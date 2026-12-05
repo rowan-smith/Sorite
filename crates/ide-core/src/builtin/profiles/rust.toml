@@ -1,0 +1,17 @@
+# Rust-oriented defaults on the same core. Other languages still open and
+# highlight normally; only semantic-service policy and defaults differ.
+id = "rust"
+name = "Rust"
+description = "Keeps rust-analyzer warm longer (it is expensive to restart) and hides Cargo build output."
+theme = "builtin.dark"
+
+[languages]
+servers = ["rust-analyzer"]
+
+[resources]
+idle_grace_seconds = 300
+max_running_services = 2
+max_restarts = 3
+
+[workspace]
+excluded_dirs = ["target"]

@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import Link from '@docusaurus/Link';
+import useBrokenLinks from '@docusaurus/useBrokenLinks';
 
 const scenes = [
   {id:'edit', label:'Code intelligence', title:'Stay in your flow.', description:'A proposed editing experience with semantic completion, precise navigation and refactoring built around the language you are working in.', link:'/docs/architecture', filename:'workspace.rs', lines:[
@@ -52,6 +53,8 @@ export function EditorConcept({scene = scenes[0]}) {
 }
 
 export default function WorkspaceShowcase() {
+  // The navbar links to /#features; register the id so link checking sees it.
+  useBrokenLinks().collectAnchor('features');
   const [index,setIndex] = useState(0);
   const scene=scenes[index];
   const step=delta=>setIndex(i=>(i+delta+scenes.length)%scenes.length);

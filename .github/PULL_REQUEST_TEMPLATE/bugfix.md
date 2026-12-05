@@ -1,15 +1,26 @@
-## Reproduction and expected behavior
+## Linked issue
 
-## Root cause
+Fixes #
 
-## Regression test and validation
+## Summary
 
-## Related issue
+What was wrong and the root cause.
 
-## Checks
+## Fix and scope
 
-- [ ] Relevant validation performed and results recorded
-- [ ] Risks and limitations disclosed
-- [ ] Contribution rights and third-party licenses reviewed
+## Tests
 
-CLA acceptance, if applicable, must be verified separately.
+The regression test that failed before this change, and commands run.
+
+## Performance and security
+
+## Documentation
+
+## Breaking changes
+
+## Reviewer checklist
+
+- [ ] Root cause addressed, not only the symptom
+- [ ] Regression test included (or explained why not)
+- [ ] No data-loss path introduced
+- [ ] Docs and known limitations updated if behaviour changed

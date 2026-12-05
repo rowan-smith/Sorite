@@ -1,0 +1,23 @@
+[package]
+name = "axiom-desktop"
+description = "Desktop IDE application (egui/eframe presentation layer)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "axiom"
+path = "src/main.rs"
+
+[dependencies]
+ide-core.workspace = true
+ide-ai.workspace = true
+eframe.workspace = true
+log.workspace = true
+env_logger.workspace = true
+
+[lints]
+workspace = true

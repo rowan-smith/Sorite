@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/rowan-smith/legendary-rotary-phone/blob/main/SECURITY.md
+    about: Do not open public issues for vulnerabilities. Follow SECURITY.md.
+  - name: Documentation
+    url: https://rowan-smith.github.io/legendary-rotary-phone/docs
+    about: Build, run and architecture documentation.

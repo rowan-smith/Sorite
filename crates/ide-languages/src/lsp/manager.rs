@@ -1,0 +1,1046 @@
+//! Lazy, shared language-service lifecycle.
+//!
+//! One service exists per `(workspace root, server id)`. A service starts when
+//! the first document that needs it is opened, is shared by every compatible
+//! document, and is shut down only after it has had no documents for
+//! [`ResourcePolicy::idle_grace`]. Crashed services restart with backoff while
+//! documents still need them. Document text is never owned here: buffers
+//! live in the core and survive any service eviction.
+//!
+//! The manager never blocks the caller except in [`LanguageServiceManager::shutdown_all`].
+//! All server output is delivered through [`LanguageServiceManager::poll`].
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use ide_text::{AppliedChange, Utf16Position};
+use lsp_types::{
+    ClientCapabilities, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GeneralClientCapabilities,
+    GotoDefinitionParams, GotoDefinitionResponse, InitializeParams, InitializeResult, Location,
+    Position, PositionEncodingKind, PublishDiagnosticsParams, Range, ServerCapabilities,
+    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncClientCapabilities, TextDocumentSyncKind, Uri, VersionedTextDocumentIdentifier,
+    WorkspaceFolder,
+};
+use serde_json::Value;
+
+use super::client::{ClientError, LspClient, PendingKind, TransportEvent};
+use super::{ServerConfig, path_to_uri};
+use crate::{Capability, CapabilitySet};
+
+/// Resource policy for language services. Values are deliberately modest;
+/// see the lazy-loading documentation for the rationale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourcePolicy {
+    /// How long a service with no open documents keeps running, so rapid tab
+    /// switching does not cause restart churn.
+    pub idle_grace: Duration,
+    /// Soft cap on concurrently running services. When reached, the
+    /// longest-idle service is stopped first; services with open documents
+    /// are never evicted to satisfy the cap.
+    pub max_running: usize,
+    /// Automatic restarts after crashes before giving up.
+    pub max_restarts: u32,
+    pub restart_backoff: Duration,
+    pub init_timeout: Duration,
+    pub request_timeout: Duration,
+    pub shutdown_timeout: Duration,
+}
+
+impl Default for ResourcePolicy {
+    fn default() -> Self {
+        Self {
+            idle_grace: Duration::from_secs(30),
+            max_running: 4,
+            max_restarts: 3,
+            restart_backoff: Duration::from_secs(2),
+            init_timeout: Duration::from_secs(60),
+            request_timeout: Duration::from_secs(10),
+            shutdown_timeout: Duration::from_secs(2),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ServiceKey {
+    pub root: PathBuf,
+    pub server_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceState {
+    Starting,
+    Running,
+    Stopping,
+    Stopped,
+    /// Crashed; restarts at `restart_at` if documents still need it.
+    Crashed {
+        message: String,
+    },
+    /// Will not be restarted automatically (missing binary, repeated crashes,
+    /// failed initialisation).
+    Failed {
+        message: String,
+    },
+}
+
+impl ServiceState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ServiceState::Starting => "starting",
+            ServiceState::Running => "running",
+            ServiceState::Stopping => "stopping",
+            ServiceState::Stopped => "stopped",
+            ServiceState::Crashed { .. } => "crashed",
+            ServiceState::Failed { .. } => "unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ServiceStatus {
+    pub key: ServiceKey,
+    pub state: ServiceState,
+    pub documents: usize,
+    pub pid: Option<u32>,
+    pub capabilities: CapabilitySet,
+}
+
+#[derive(Debug, Clone)]
+pub enum ManagerEvent {
+    /// The server is initialised. Send `didOpen` for every document returned
+    /// by [`LanguageServiceManager::documents_awaiting_open`].
+    Ready { key: ServiceKey },
+    StateChanged {
+        key: ServiceKey,
+        state: ServiceState,
+    },
+    Diagnostics {
+        key: ServiceKey,
+        uri: Uri,
+        version: Option<i32>,
+        diagnostics: Vec<Diagnostic>,
+    },
+    Definition {
+        tag: u64,
+        result: Result<Vec<Location>, String>,
+    },
+    /// `window/showMessage` from the server.
+    Message { key: ServiceKey, message: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error("language service is unavailable: {0}")]
+    Unavailable(String),
+    #[error("language service is not ready")]
+    NotReady,
+    #[error("the language server does not support {0}")]
+    Unsupported(&'static str),
+    #[error(transparent)]
+    Client(#[from] ClientError),
+}
+
+#[derive(Debug)]
+struct TrackedDocument {
+    uri: Uri,
+    language_id: String,
+    version: i32,
+    opened_on_server: bool,
+}
+
+#[derive(Debug)]
+struct Service {
+    config: ServerConfig,
+    state: ServiceState,
+    client: Option<LspClient>,
+    generation: u64,
+    /// Keyed by the URI string: `Uri` caches parsed parts internally and is
+    /// not a suitable map key.
+    documents: HashMap<String, TrackedDocument>,
+    idle_since: Option<Instant>,
+    restarts: u32,
+    restart_at: Option<Instant>,
+    started_at: Instant,
+    stop_deadline: Option<Instant>,
+    capabilities: Option<ServerCapabilities>,
+}
+
+impl Service {
+    fn sync_kind(&self) -> TextDocumentSyncKind {
+        match self
+            .capabilities
+            .as_ref()
+            .and_then(|c| c.text_document_sync.as_ref())
+        {
+            Some(TextDocumentSyncCapability::Kind(kind)) => *kind,
+            Some(TextDocumentSyncCapability::Options(options)) => {
+                options.change.unwrap_or(TextDocumentSyncKind::NONE)
+            }
+            None => TextDocumentSyncKind::NONE,
+        }
+    }
+
+    fn capability_set(&self) -> CapabilitySet {
+        let Some(caps) = &self.capabilities else {
+            return CapabilitySet::empty();
+        };
+        let mut set = CapabilitySet::empty().with(Capability::Diagnostics);
+        let mut add = |present: bool, capability| {
+            if present {
+                set.insert(capability);
+            }
+        };
+        add(caps.definition_provider.is_some(), Capability::Definition);
+        add(caps.hover_provider.is_some(), Capability::Hover);
+        add(caps.completion_provider.is_some(), Capability::Completion);
+        add(caps.references_provider.is_some(), Capability::References);
+        add(caps.rename_provider.is_some(), Capability::Rename);
+        add(
+            caps.document_formatting_provider.is_some(),
+            Capability::Formatting,
+        );
+        add(caps.code_action_provider.is_some(), Capability::CodeActions);
+        set
+    }
+}
+
+/// Uptime after which a crash no longer counts towards `max_restarts`.
+const STABLE_RUN: Duration = Duration::from_secs(120);
+
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
+pub struct LanguageServiceManager {
+    policy: ResourcePolicy,
+    services: HashMap<ServiceKey, Service>,
+    events_tx: Sender<(ServiceKey, u64, TransportEvent)>,
+    events_rx: Receiver<(ServiceKey, u64, TransportEvent)>,
+    waker: Waker,
+    next_generation: u64,
+    spawn_count: u64,
+}
+
+impl std::fmt::Debug for LanguageServiceManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LanguageServiceManager")
+            .field("policy", &self.policy)
+            .field("services", &self.services.len())
+            .finish()
+    }
+}
+
+impl LanguageServiceManager {
+    /// `waker` is invoked from transport threads whenever an event is queued,
+    /// so a UI can schedule a `poll` without busy-waiting.
+    pub fn new(policy: ResourcePolicy, waker: impl Fn() + Send + Sync + 'static) -> Self {
+        let (events_tx, events_rx) = unbounded();
+        Self {
+            policy,
+            services: HashMap::new(),
+            events_tx,
+            events_rx,
+            waker: Arc::new(waker),
+            next_generation: 0,
+            spawn_count: 0,
+        }
+    }
+
+    pub fn policy(&self) -> &ResourcePolicy {
+        &self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: ResourcePolicy) {
+        self.policy = policy;
+    }
+
+    /// Number of server processes started since creation (instrumentation).
+    pub fn spawn_count(&self) -> u64 {
+        self.spawn_count
+    }
+
+    pub fn statuses(&self) -> Vec<ServiceStatus> {
+        let mut statuses: Vec<_> = self
+            .services
+            .iter()
+            .map(|(key, service)| ServiceStatus {
+                key: key.clone(),
+                state: service.state.clone(),
+                documents: service.documents.len(),
+                pid: service.client.as_ref().map(LspClient::pid),
+                capabilities: service.capability_set(),
+            })
+            .collect();
+        statuses.sort_by(|a, b| a.key.cmp(&b.key));
+        statuses
+    }
+
+    pub fn status(&self, key: &ServiceKey) -> Option<ServiceStatus> {
+        self.statuses().into_iter().find(|s| &s.key == key)
+    }
+
+    /// Process ids of running servers, for process-tree measurements.
+    pub fn pids(&self) -> Vec<u32> {
+        self.services
+            .values()
+            .filter_map(|s| s.client.as_ref().map(LspClient::pid))
+            .collect()
+    }
+
+    /// Register a document with the service for `key`, starting the service
+    /// if needed. If the server is already initialised, `didOpen` is sent
+    /// immediately using `text`; otherwise it is sent after `Ready`.
+    pub fn open_document(
+        &mut self,
+        key: &ServiceKey,
+        config: &ServerConfig,
+        uri: Uri,
+        language_id: &str,
+        version: i32,
+        text: impl FnOnce() -> String,
+    ) -> Result<(), ServiceError> {
+        if let Some(service) = self.services.get(key)
+            && let ServiceState::Failed { message } = &service.state
+        {
+            return Err(ServiceError::Unavailable(message.clone()));
+        }
+        if !self.services.contains_key(key) {
+            self.make_room();
+            let service = self.start(key, config)?;
+            self.services.insert(key.clone(), service);
+        }
+        let service = self.services.get_mut(key).expect("inserted above");
+        service.idle_since = None;
+        service.documents.insert(
+            uri.as_str().to_owned(),
+            TrackedDocument {
+                uri: uri.clone(),
+                language_id: language_id.to_owned(),
+                version,
+                opened_on_server: false,
+            },
+        );
+        if service.state == ServiceState::Running {
+            self.send_open(key, &uri, version, text())?;
+        }
+        Ok(())
+    }
+
+    /// Documents registered with `key` whose `didOpen` has not been sent.
+    pub fn documents_awaiting_open(&self, key: &ServiceKey) -> Vec<Uri> {
+        self.services.get(key).map_or_else(Vec::new, |service| {
+            service
+                .documents
+                .values()
+                .filter(|d| !d.opened_on_server)
+                .map(|d| d.uri.clone())
+                .collect()
+        })
+    }
+
+    /// Send `didOpen` for a registered document.
+    pub fn send_open(
+        &mut self,
+        key: &ServiceKey,
+        uri: &Uri,
+        version: i32,
+        text: String,
+    ) -> Result<(), ServiceError> {
+        let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
+        let client = service.client.as_ref().ok_or(ServiceError::NotReady)?;
+        let document = service
+            .documents
+            .get_mut(uri.as_str())
+            .ok_or(ServiceError::NotReady)?;
+        client.notify(
+            "textDocument/didOpen",
+            DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: document.language_id.clone(),
+                    version,
+                    text,
+                },
+            },
+        )?;
+        document.version = version;
+        document.opened_on_server = true;
+        Ok(())
+    }
+
+    /// Forward edits. Uses incremental sync when the server supports it;
+    /// otherwise `full_text` is called once to produce the whole document.
+    pub fn change_document(
+        &mut self,
+        key: &ServiceKey,
+        uri: &Uri,
+        version: i32,
+        changes: &[AppliedChange],
+        full_text: impl FnOnce() -> String,
+    ) -> Result<(), ServiceError> {
+        let Some(service) = self.services.get_mut(key) else {
+            return Ok(());
+        };
+        let sync = service.sync_kind();
+        let Some(document) = service.documents.get_mut(uri.as_str()) else {
+            return Ok(());
+        };
+        document.version = version;
+        if !document.opened_on_server || sync == TextDocumentSyncKind::NONE {
+            // The pending didOpen will carry the latest text.
+            return Ok(());
+        }
+        let Some(client) = &service.client else {
+            return Ok(());
+        };
+        let content_changes = if sync == TextDocumentSyncKind::INCREMENTAL {
+            changes
+                .iter()
+                .map(|change| TextDocumentContentChangeEvent {
+                    range: Some(Range::new(
+                        lsp_position(change.start_utf16),
+                        lsp_position(change.old_end_utf16),
+                    )),
+                    range_length: None,
+                    text: change.inserted_text.clone(),
+                })
+                .collect()
+        } else {
+            vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: full_text(),
+            }]
+        };
+        client.notify(
+            "textDocument/didChange",
+            DidChangeTextDocumentParams {
+                text_document: VersionedTextDocumentIdentifier {
+                    uri: uri.clone(),
+                    version,
+                },
+                content_changes,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub fn save_document(&mut self, key: &ServiceKey, uri: &Uri) {
+        if let Some(service) = self.services.get(key)
+            && let (Some(client), Some(doc)) =
+                (&service.client, service.documents.get(uri.as_str()))
+            && doc.opened_on_server
+        {
+            let _ = client.notify(
+                "textDocument/didSave",
+                DidSaveTextDocumentParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    text: None,
+                },
+            );
+        }
+    }
+
+    /// Unregister a document. The service keeps running for the idle grace
+    /// period after its last document closes.
+    pub fn close_document(&mut self, key: &ServiceKey, uri: &Uri) {
+        let Some(service) = self.services.get_mut(key) else {
+            return;
+        };
+        if let Some(document) = service.documents.remove(uri.as_str())
+            && document.opened_on_server
+            && let Some(client) = &service.client
+        {
+            let _ = client.notify(
+                "textDocument/didClose",
+                DidCloseTextDocumentParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                },
+            );
+        }
+        if service.documents.is_empty() {
+            service.idle_since = Some(Instant::now());
+        }
+    }
+
+    /// Ask for the definition at `position`; the answer arrives as
+    /// [`ManagerEvent::Definition`] with the same `tag`.
+    pub fn request_definition(
+        &mut self,
+        key: &ServiceKey,
+        uri: &Uri,
+        position: Utf16Position,
+        tag: u64,
+    ) -> Result<(), ServiceError> {
+        let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
+        if service.state != ServiceState::Running {
+            return Err(ServiceError::NotReady);
+        }
+        if !service.capability_set().contains(Capability::Definition) {
+            return Err(ServiceError::Unsupported("go to definition"));
+        }
+        let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
+        client.request(
+            "textDocument/definition",
+            GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: lsp_position(position),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            PendingKind::Definition { tag },
+        )?;
+        Ok(())
+    }
+
+    /// Stop a service now, regardless of open documents (for example when
+    /// workspace trust is revoked). Documents stay registered as closed.
+    pub fn stop(&mut self, key: &ServiceKey) {
+        if let Some(service) = self.services.get_mut(key) {
+            service.documents.clear();
+            service.idle_since = Some(Instant::now());
+        }
+        self.begin_stop(key, Instant::now());
+    }
+
+    /// Restart a failed or crashed service on explicit user request.
+    pub fn restart(&mut self, key: &ServiceKey) -> Result<(), ServiceError> {
+        let Some(service) = self.services.get_mut(key) else {
+            return Ok(());
+        };
+        if let Some(mut client) = service.client.take() {
+            client.kill();
+        }
+        service.state = ServiceState::Stopped;
+        service.restarts = 0;
+        for document in service.documents.values_mut() {
+            document.opened_on_server = false;
+        }
+        if !service.documents.is_empty() {
+            let config = service.config.clone();
+            let documents = std::mem::take(&mut service.documents);
+            let mut fresh = self.start(key, &config)?;
+            fresh.documents = documents;
+            self.services.insert(key.clone(), fresh);
+        }
+        Ok(())
+    }
+
+    /// Drain transport events and apply lifecycle timers. Call from the UI
+    /// loop whenever the waker fires, and periodically for idle eviction.
+    pub fn poll(&mut self, now: Instant) -> Vec<ManagerEvent> {
+        let mut events = Vec::new();
+        while let Ok((key, generation, event)) = self.events_rx.try_recv() {
+            self.handle_transport(&key, generation, event, &mut events);
+        }
+        self.tick(now, &mut events);
+        events
+    }
+
+    /// The earliest instant at which [`poll`](Self::poll) has timer work to do.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.services
+            .values()
+            .filter_map(|s| match &s.state {
+                ServiceState::Running if s.documents.is_empty() => {
+                    s.idle_since.map(|t| t + self.policy.idle_grace)
+                }
+                ServiceState::Stopping => s.stop_deadline,
+                ServiceState::Crashed { .. } => s.restart_at,
+                ServiceState::Starting => Some(s.started_at + self.policy.init_timeout),
+                _ => None,
+            })
+            .min()
+    }
+
+    /// Stop every service, waiting at most `timeout` for orderly exits before
+    /// killing the processes.
+    pub fn shutdown_all(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut waiting = 0;
+        for service in self.services.values_mut() {
+            if let Some(client) = &mut service.client {
+                if service.state == ServiceState::Running {
+                    if client
+                        .request("shutdown", Value::Null, PendingKind::Shutdown)
+                        .is_ok()
+                    {
+                        waiting += 1;
+                    }
+                } else {
+                    client.kill();
+                }
+                service.state = ServiceState::Stopping;
+            }
+        }
+        while waiting > 0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.events_rx.recv_timeout(remaining) {
+                Ok((
+                    key,
+                    _,
+                    TransportEvent::Response {
+                        kind: PendingKind::Shutdown,
+                        ..
+                    },
+                )) => {
+                    if let Some(client) = self.services.get(&key).and_then(|s| s.client.as_ref()) {
+                        let _ = client.notify("exit", Value::Null);
+                    }
+                    waiting -= 1;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        // Give servers that received `exit` a moment to terminate cleanly.
+        let grace_end = Instant::now() + Duration::from_millis(200).min(timeout);
+        for service in self.services.values_mut() {
+            if let Some(mut client) = service.client.take() {
+                while client.try_wait().is_none() && Instant::now() < grace_end {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                client.kill();
+            }
+            service.state = ServiceState::Stopped;
+        }
+        self.services.clear();
+    }
+
+    // ---- internals --------------------------------------------------------
+
+    fn start(&mut self, key: &ServiceKey, config: &ServerConfig) -> Result<Service, ServiceError> {
+        self.next_generation += 1;
+        let generation = self.next_generation;
+        let tx = self.events_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        let sink_key = key.clone();
+        let mut client = match LspClient::spawn(config, &key.root, move |event| {
+            let _ = tx.send((sink_key.clone(), generation, event));
+            waker();
+        }) {
+            Ok(client) => client,
+            Err(err) => {
+                let message = err.to_string();
+                // Remember the failure so we do not retry on every open.
+                self.services.insert(
+                    key.clone(),
+                    Service {
+                        config: config.clone(),
+                        state: ServiceState::Failed {
+                            message: message.clone(),
+                        },
+                        client: None,
+                        generation,
+                        documents: HashMap::new(),
+                        idle_since: None,
+                        restarts: 0,
+                        restart_at: None,
+                        started_at: Instant::now(),
+                        stop_deadline: None,
+                        capabilities: None,
+                    },
+                );
+                return Err(ServiceError::Unavailable(message));
+            }
+        };
+        self.spawn_count += 1;
+        log::info!(
+            "started language server `{}` (pid {}) for {}",
+            config.id,
+            client.pid(),
+            key.root.display()
+        );
+        client.request(
+            "initialize",
+            initialize_params(&key.root),
+            PendingKind::Initialize,
+        )?;
+        Ok(Service {
+            config: config.clone(),
+            state: ServiceState::Starting,
+            client: Some(client),
+            generation,
+            documents: HashMap::new(),
+            idle_since: None,
+            restarts: 0,
+            restart_at: None,
+            started_at: Instant::now(),
+            stop_deadline: None,
+            capabilities: None,
+        })
+    }
+
+    /// Enforce `max_running` by stopping the longest-idle service.
+    fn make_room(&mut self) {
+        let running = self
+            .services
+            .values()
+            .filter(|s| matches!(s.state, ServiceState::Starting | ServiceState::Running))
+            .count();
+        if running < self.policy.max_running {
+            return;
+        }
+        let victim = self
+            .services
+            .iter()
+            .filter(|(_, s)| s.state == ServiceState::Running && s.documents.is_empty())
+            .min_by_key(|(_, s)| s.idle_since)
+            .map(|(k, _)| k.clone());
+        match victim {
+            Some(key) => self.begin_stop(&key, Instant::now()),
+            None => log::warn!(
+                "language service limit ({}) reached but every service has open documents",
+                self.policy.max_running
+            ),
+        }
+    }
+
+    fn begin_stop(&mut self, key: &ServiceKey, now: Instant) {
+        let deadline = now + self.policy.shutdown_timeout;
+        let Some(service) = self.services.get_mut(key) else {
+            return;
+        };
+        if let Some(client) = &mut service.client
+            && client
+                .request("shutdown", Value::Null, PendingKind::Shutdown)
+                .is_ok()
+        {
+            service.state = ServiceState::Stopping;
+            service.stop_deadline = Some(deadline);
+        } else {
+            if let Some(mut client) = service.client.take() {
+                client.kill();
+            }
+            service.state = ServiceState::Stopped;
+        }
+    }
+
+    fn handle_transport(
+        &mut self,
+        key: &ServiceKey,
+        generation: u64,
+        event: TransportEvent,
+        events: &mut Vec<ManagerEvent>,
+    ) {
+        let policy = self.policy.clone();
+        let Some(service) = self.services.get_mut(key) else {
+            return;
+        };
+        if service.generation != generation {
+            return; // stale event from a previous process
+        }
+        match event {
+            TransportEvent::Response { kind, result, .. } => match kind {
+                PendingKind::Initialize => match result.map_err(|e| e.message).and_then(|v| {
+                    serde_json::from_value::<InitializeResult>(v).map_err(|e| e.to_string())
+                }) {
+                    Ok(init) => {
+                        service.capabilities = Some(init.capabilities);
+                        if let Some(client) = &service.client {
+                            let _ = client.notify("initialized", serde_json::json!({}));
+                        }
+                        service.state = ServiceState::Running;
+                        if service.documents.is_empty() {
+                            service.idle_since = Some(Instant::now());
+                        }
+                        events.push(ManagerEvent::StateChanged {
+                            key: key.clone(),
+                            state: ServiceState::Running,
+                        });
+                        events.push(ManagerEvent::Ready { key: key.clone() });
+                    }
+                    Err(message) => {
+                        if let Some(mut client) = service.client.take() {
+                            client.kill();
+                        }
+                        let state = ServiceState::Failed {
+                            message: format!("initialisation failed: {message}"),
+                        };
+                        service.state = state.clone();
+                        events.push(ManagerEvent::StateChanged {
+                            key: key.clone(),
+                            state,
+                        });
+                    }
+                },
+                PendingKind::Shutdown => {
+                    if let Some(client) = &service.client {
+                        let _ = client.notify("exit", Value::Null);
+                    }
+                }
+                PendingKind::Definition { tag } => {
+                    let result = result.map_err(|e| e.message).and_then(|value| {
+                        serde_json::from_value::<Option<GotoDefinitionResponse>>(value)
+                            .map(locations)
+                            .map_err(|e| e.to_string())
+                    });
+                    events.push(ManagerEvent::Definition { tag, result });
+                }
+            },
+            TransportEvent::Notification(notification) => match notification.method.as_str() {
+                "textDocument/publishDiagnostics" => {
+                    if let Ok(params) =
+                        serde_json::from_value::<PublishDiagnosticsParams>(notification.params)
+                    {
+                        events.push(ManagerEvent::Diagnostics {
+                            key: key.clone(),
+                            uri: params.uri,
+                            version: params.version,
+                            diagnostics: params.diagnostics,
+                        });
+                    }
+                }
+                "window/showMessage" => {
+                    if let Some(message) =
+                        notification.params.get("message").and_then(Value::as_str)
+                    {
+                        events.push(ManagerEvent::Message {
+                            key: key.clone(),
+                            message: message.to_owned(),
+                        });
+                    }
+                }
+                _ => {}
+            },
+            TransportEvent::Closed => {
+                let stderr = service
+                    .client
+                    .as_ref()
+                    .map(|c| c.stderr_tail().join("\n"))
+                    .unwrap_or_default();
+                let exit = service.client.as_mut().and_then(|c| {
+                    // Give the OS a moment to report the exit status.
+                    for _ in 0..20 {
+                        if let Some(status) = c.try_wait() {
+                            return Some(status);
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    None
+                });
+                if let Some(mut client) = service.client.take() {
+                    client.kill();
+                }
+                for document in service.documents.values_mut() {
+                    document.opened_on_server = false;
+                }
+                let state = if service.state == ServiceState::Stopping {
+                    ServiceState::Stopped
+                } else {
+                    // A server that ran stably for a while gets a fresh budget;
+                    // one that crashes right after start (e.g. on didOpen) does not.
+                    if service.started_at.elapsed() >= STABLE_RUN {
+                        service.restarts = 0;
+                    }
+                    service.restarts += 1;
+                    let status =
+                        exit.map_or_else(|| "unknown status".to_owned(), |s| s.to_string());
+                    let mut message = format!("language server exited unexpectedly ({status})");
+                    // The first meaningful stderr line usually names the cause
+                    // (e.g. a missing toolchain component or a panic message).
+                    if let Some(first) = stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+                        message.push_str(": ");
+                        message.push_str(first);
+                    }
+                    log::warn!("{message}\n{stderr}");
+                    if service.restarts <= policy.max_restarts && !service.documents.is_empty() {
+                        service.restart_at =
+                            Some(Instant::now() + policy.restart_backoff * service.restarts);
+                        ServiceState::Crashed { message }
+                    } else {
+                        ServiceState::Failed { message }
+                    }
+                };
+                service.state = state.clone();
+                events.push(ManagerEvent::StateChanged {
+                    key: key.clone(),
+                    state,
+                });
+            }
+        }
+    }
+
+    fn tick(&mut self, now: Instant, events: &mut Vec<ManagerEvent>) {
+        let policy = self.policy.clone();
+        let mut to_stop = Vec::new();
+        let mut to_restart = Vec::new();
+        let mut to_remove = Vec::new();
+        for (key, service) in &mut self.services {
+            match &service.state {
+                ServiceState::Running if service.documents.is_empty() => {
+                    if service
+                        .idle_since
+                        .is_some_and(|since| now.duration_since(since) >= policy.idle_grace)
+                    {
+                        to_stop.push(key.clone());
+                    }
+                }
+                ServiceState::Stopping => {
+                    if service.stop_deadline.is_some_and(|d| now >= d) {
+                        if let Some(mut client) = service.client.take() {
+                            client.kill();
+                        }
+                        service.state = ServiceState::Stopped;
+                        events.push(ManagerEvent::StateChanged {
+                            key: key.clone(),
+                            state: ServiceState::Stopped,
+                        });
+                    }
+                }
+                ServiceState::Starting => {
+                    if now.duration_since(service.started_at) > policy.init_timeout {
+                        if let Some(mut client) = service.client.take() {
+                            client.kill();
+                        }
+                        let state = ServiceState::Failed {
+                            message: "language server did not finish initialising in time".into(),
+                        };
+                        service.state = state.clone();
+                        events.push(ManagerEvent::StateChanged {
+                            key: key.clone(),
+                            state,
+                        });
+                    }
+                }
+                ServiceState::Crashed { .. } => {
+                    if service.documents.is_empty() {
+                        to_remove.push(key.clone());
+                    } else if service.restart_at.is_some_and(|t| now >= t) {
+                        to_restart.push(key.clone());
+                    }
+                }
+                ServiceState::Stopped => {
+                    if service.documents.is_empty() {
+                        to_remove.push(key.clone());
+                    } else {
+                        // A document was opened while the service was stopping.
+                        to_restart.push(key.clone());
+                    }
+                }
+                _ => {}
+            }
+            if let Some(client) = &service.client {
+                for (_, kind) in client.take_expired(now, policy.request_timeout) {
+                    if let PendingKind::Definition { tag } = kind {
+                        events.push(ManagerEvent::Definition {
+                            tag,
+                            result: Err("the language server did not answer in time".into()),
+                        });
+                    }
+                }
+            }
+        }
+        for key in to_stop {
+            self.begin_stop(&key, now);
+            if let Some(service) = self.services.get(&key) {
+                events.push(ManagerEvent::StateChanged {
+                    key,
+                    state: service.state.clone(),
+                });
+            }
+        }
+        for key in to_remove {
+            self.services.remove(&key);
+        }
+        for key in to_restart {
+            let Some(old) = self.services.remove(&key) else {
+                continue;
+            };
+            let restarts = old.restarts;
+            let mut documents = old.documents;
+            match self.start(&key, &old.config) {
+                Ok(mut service) => {
+                    for document in documents.values_mut() {
+                        document.opened_on_server = false;
+                    }
+                    service.documents = documents;
+                    service.restarts = restarts;
+                    self.services.insert(key.clone(), service);
+                    events.push(ManagerEvent::StateChanged {
+                        key,
+                        state: ServiceState::Starting,
+                    });
+                }
+                Err(err) => {
+                    if let Some(service) = self.services.get_mut(&key) {
+                        service.documents = documents;
+                    }
+                    events.push(ManagerEvent::StateChanged {
+                        key,
+                        state: ServiceState::Failed {
+                            message: err.to_string(),
+                        },
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl Drop for LanguageServiceManager {
+    fn drop(&mut self) {
+        // Never leak server processes; LspClient::drop kills each one.
+        self.services.clear();
+    }
+}
+
+fn lsp_position(position: Utf16Position) -> Position {
+    Position::new(position.line, position.character)
+}
+
+fn locations(response: Option<GotoDefinitionResponse>) -> Vec<Location> {
+    match response {
+        None => Vec::new(),
+        Some(GotoDefinitionResponse::Scalar(location)) => vec![location],
+        Some(GotoDefinitionResponse::Array(locations)) => locations,
+        Some(GotoDefinitionResponse::Link(links)) => links
+            .into_iter()
+            .map(|link| Location::new(link.target_uri, link.target_selection_range))
+            .collect(),
+    }
+}
+
+#[allow(deprecated)] // root_uri is deprecated but still read by many servers.
+fn initialize_params(root: &std::path::Path) -> InitializeParams {
+    let root_uri = path_to_uri(root);
+    InitializeParams {
+        process_id: Some(std::process::id()),
+        root_uri: root_uri.clone(),
+        workspace_folders: root_uri.map(|uri| {
+            vec![WorkspaceFolder {
+                uri,
+                name: root
+                    .file_name()
+                    .map_or_else(|| "workspace".into(), |n| n.to_string_lossy().into_owned()),
+            }]
+        }),
+        capabilities: ClientCapabilities {
+            general: Some(GeneralClientCapabilities {
+                position_encodings: Some(vec![PositionEncodingKind::UTF16]),
+                ..Default::default()
+            }),
+            text_document: Some(TextDocumentClientCapabilities {
+                synchronization: Some(TextDocumentSyncClientCapabilities {
+                    did_save: Some(true),
+                    ..Default::default()
+                }),
+                publish_diagnostics: Some(Default::default()),
+                definition: Some(Default::default()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        client_info: Some(lsp_types::ClientInfo {
+            name: "axiom".into(),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+        ..Default::default()
+    }
+}

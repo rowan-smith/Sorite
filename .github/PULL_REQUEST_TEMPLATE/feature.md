@@ -1,15 +1,43 @@
-## User problem and acceptance criteria
+## Linked issue
 
-## Design and alternatives
+Closes #
 
-## Tests and compatibility
+## Summary
 
-## Related issue
+The user-visible outcome.
 
-## Checks
+## Scope
 
-- [ ] Relevant validation performed and results recorded
-- [ ] Risks and limitations disclosed
-- [ ] Contribution rights and third-party licenses reviewed
+Included / excluded.
 
-CLA acceptance, if applicable, must be verified separately.
+## Design
+
+Approach, alternatives considered, relevant ADRs (new ADR if a boundary or contract changes).
+
+## Tests
+
+New or updated tests and commands run, with results.
+
+## Performance
+
+Hot paths, memory or background work affected; measurements if relevant (`axiom-perf`, `--perf-typing`).
+
+## Security
+
+Trust, untrusted input, credentials, process execution.
+
+## Documentation
+
+Pages updated.
+
+## Breaking changes
+
+APIs, settings, manifest format or behaviour.
+
+## Reviewer checklist
+
+- [ ] Acceptance criteria from the issue are met
+- [ ] Ownership and dependency direction respected
+- [ ] Tests meaningful and passing; none skipped or weakened
+- [ ] Docs accurate; limitations recorded
+- [ ] Licences of new dependencies checked (`cargo deny check`)

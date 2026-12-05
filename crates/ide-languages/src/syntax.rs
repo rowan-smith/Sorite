@@ -1,0 +1,717 @@
+//! Incremental syntax classification with Tree-sitter.
+//!
+//! Each open document with a grammar owns one [`SyntaxTree`]. Edits are
+//! applied to the tree with `Tree::edit` and the document is re-parsed
+//! incrementally, reading text directly from the rope (no full-document
+//! copy). Highlights are queried only for the byte range the UI is about to
+//! draw.
+
+use std::ops::{ControlFlow, Range};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use ide_text::{AppliedChange, ByteTextPosition, Rope};
+use tree_sitter::{
+    InputEdit, Language, Node, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator,
+    Tree,
+};
+
+/// Documents larger than this are not parsed (plain rendering instead).
+///
+/// Measured: a Tree-sitter tree costs roughly 40 bytes of memory per source
+/// byte and incremental reparses of very large flat files take tens of
+/// milliseconds, so 1 MiB bounds one document's syntax state to ~40 MiB and
+/// keeps typing within a frame. Lifting this needs background or
+/// viewport-limited parsing (see the roadmap).
+pub const MAX_SYNTAX_BYTES: usize = 1024 * 1024;
+
+/// Upper bound on a single parse. Incremental re-parses of ordinary files
+/// take far less; the bound protects the UI thread from pathological input.
+pub const PARSE_BUDGET: Duration = Duration::from_millis(500);
+
+/// Built-in grammars. Grammars are compiled into the binary; there is no
+/// dynamic grammar loading in the MVP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GrammarId {
+    Rust,
+    TypeScript,
+    Tsx,
+    JavaScript,
+}
+
+impl GrammarId {
+    pub const ALL: [GrammarId; 4] = [
+        GrammarId::Rust,
+        GrammarId::TypeScript,
+        GrammarId::Tsx,
+        GrammarId::JavaScript,
+    ];
+
+    /// Parse a grammar reference used in extension manifests.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "rust" => Some(GrammarId::Rust),
+            "typescript" => Some(GrammarId::TypeScript),
+            "tsx" => Some(GrammarId::Tsx),
+            "javascript" => Some(GrammarId::JavaScript),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GrammarId::Rust => "rust",
+            GrammarId::TypeScript => "typescript",
+            GrammarId::Tsx => "tsx",
+            GrammarId::JavaScript => "javascript",
+        }
+    }
+
+    fn load(self) -> (Language, String) {
+        match self {
+            GrammarId::Rust => (
+                tree_sitter_rust::LANGUAGE.into(),
+                tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            // TypeScript queries extend the JavaScript ones; TypeScript-specific
+            // patterns come first so they take precedence.
+            GrammarId::TypeScript => (
+                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                format!(
+                    "{}\n{}",
+                    tree_sitter_typescript::HIGHLIGHTS_QUERY,
+                    tree_sitter_javascript::HIGHLIGHT_QUERY
+                ),
+            ),
+            GrammarId::Tsx => (
+                tree_sitter_typescript::LANGUAGE_TSX.into(),
+                format!(
+                    "{}\n{}\n{}",
+                    tree_sitter_typescript::HIGHLIGHTS_QUERY,
+                    tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
+                    tree_sitter_javascript::HIGHLIGHT_QUERY
+                ),
+            ),
+            GrammarId::JavaScript => (
+                tree_sitter_javascript::LANGUAGE.into(),
+                format!(
+                    "{}\n{}",
+                    tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
+                    tree_sitter_javascript::HIGHLIGHT_QUERY
+                ),
+            ),
+        }
+    }
+}
+
+/// Theme-independent syntax classes. Themes map classes to colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HighlightClass {
+    Attribute,
+    Comment,
+    Constant,
+    Constructor,
+    Function,
+    Keyword,
+    Label,
+    Number,
+    Operator,
+    Property,
+    Punctuation,
+    String,
+    Escape,
+    Tag,
+    Type,
+    Variable,
+    VariableBuiltin,
+    Macro,
+    Module,
+}
+
+impl HighlightClass {
+    pub const ALL: [HighlightClass; 19] = [
+        HighlightClass::Attribute,
+        HighlightClass::Comment,
+        HighlightClass::Constant,
+        HighlightClass::Constructor,
+        HighlightClass::Function,
+        HighlightClass::Keyword,
+        HighlightClass::Label,
+        HighlightClass::Number,
+        HighlightClass::Operator,
+        HighlightClass::Property,
+        HighlightClass::Punctuation,
+        HighlightClass::String,
+        HighlightClass::Escape,
+        HighlightClass::Tag,
+        HighlightClass::Type,
+        HighlightClass::Variable,
+        HighlightClass::VariableBuiltin,
+        HighlightClass::Macro,
+        HighlightClass::Module,
+    ];
+
+    /// Theme key, e.g. `keyword`.
+    pub fn key(self) -> &'static str {
+        match self {
+            HighlightClass::Attribute => "attribute",
+            HighlightClass::Comment => "comment",
+            HighlightClass::Constant => "constant",
+            HighlightClass::Constructor => "constructor",
+            HighlightClass::Function => "function",
+            HighlightClass::Keyword => "keyword",
+            HighlightClass::Label => "label",
+            HighlightClass::Number => "number",
+            HighlightClass::Operator => "operator",
+            HighlightClass::Property => "property",
+            HighlightClass::Punctuation => "punctuation",
+            HighlightClass::String => "string",
+            HighlightClass::Escape => "escape",
+            HighlightClass::Tag => "tag",
+            HighlightClass::Type => "type",
+            HighlightClass::Variable => "variable",
+            HighlightClass::VariableBuiltin => "variable.builtin",
+            HighlightClass::Macro => "macro",
+            HighlightClass::Module => "module",
+        }
+    }
+
+    /// Map a Tree-sitter capture name (e.g. `function.method.builtin`) to a
+    /// class by its longest known prefix.
+    pub fn from_capture_name(name: &str) -> Option<Self> {
+        let class = match name {
+            n if n.starts_with("variable.builtin") || n == "variable.parameter.builtin" => {
+                HighlightClass::VariableBuiltin
+            }
+            n if n.starts_with("attribute") => HighlightClass::Attribute,
+            n if n.starts_with("comment") => HighlightClass::Comment,
+            n if n.starts_with("constant.builtin") || n.starts_with("boolean") => {
+                HighlightClass::Constant
+            }
+            n if n.starts_with("constant") => HighlightClass::Constant,
+            n if n.starts_with("constructor") => HighlightClass::Constructor,
+            n if n.starts_with("function.macro") => HighlightClass::Macro,
+            n if n.starts_with("function") || n.starts_with("method") => HighlightClass::Function,
+            n if n.starts_with("keyword")
+                || n.starts_with("conditional")
+                || n.starts_with("repeat") =>
+            {
+                HighlightClass::Keyword
+            }
+            n if n.starts_with("label") => HighlightClass::Label,
+            n if n.starts_with("number") || n.starts_with("float") => HighlightClass::Number,
+            n if n.starts_with("operator") => HighlightClass::Operator,
+            n if n.starts_with("property") || n.starts_with("field") => HighlightClass::Property,
+            n if n.starts_with("punctuation") => HighlightClass::Punctuation,
+            n if n.starts_with("string.escape") || n.starts_with("escape") => {
+                HighlightClass::Escape
+            }
+            n if n.starts_with("string") || n.starts_with("character") => HighlightClass::String,
+            n if n.starts_with("tag") => HighlightClass::Tag,
+            n if n.starts_with("type") => HighlightClass::Type,
+            n if n.starts_with("variable") || n.starts_with("parameter") => {
+                HighlightClass::Variable
+            }
+            n if n.starts_with("module") || n.starts_with("namespace") => HighlightClass::Module,
+            n if n.starts_with("embedded") => return None,
+            _ => return None,
+        };
+        Some(class)
+    }
+}
+
+/// A classified byte range. Spans returned by [`SyntaxTree::highlights`] do
+/// not overlap and are sorted by start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HighlightSpan {
+    pub bytes: Range<usize>,
+    pub class: HighlightClass,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyntaxError {
+    #[error("grammar `{grammar}` is incompatible with the Tree-sitter runtime: {message}")]
+    Incompatible {
+        grammar: &'static str,
+        message: String,
+    },
+    #[error("highlight query for `{grammar}` failed to compile: {message}")]
+    Query {
+        grammar: &'static str,
+        message: String,
+    },
+}
+
+struct CompiledGrammar {
+    language: Language,
+    query: Query,
+    classes: Vec<Option<HighlightClass>>,
+}
+
+impl std::fmt::Debug for CompiledGrammar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompiledGrammar")
+            .field("patterns", &self.query.pattern_count())
+            .finish()
+    }
+}
+
+type GrammarSlot = OnceLock<Result<CompiledGrammar, String>>;
+static GRAMMARS: [GrammarSlot; 4] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
+/// Compile a grammar's highlight query on first use and cache it for the
+/// lifetime of the process. Grammars that are never used cost nothing.
+fn compiled(id: GrammarId) -> Result<&'static CompiledGrammar, SyntaxError> {
+    let slot = &GRAMMARS[id as usize];
+    let result = slot.get_or_init(|| {
+        let (language, source) = id.load();
+        let mut probe = Parser::new();
+        probe
+            .set_language(&language)
+            .map_err(|err| format!("incompatible: {err}"))?;
+        let query = Query::new(&language, &source).map_err(|err| format!("query: {err}"))?;
+        let classes = query
+            .capture_names()
+            .iter()
+            .map(|name| HighlightClass::from_capture_name(name))
+            .collect();
+        Ok(CompiledGrammar {
+            language,
+            query,
+            classes,
+        })
+    });
+    result.as_ref().map_err(|message| {
+        if let Some(rest) = message.strip_prefix("incompatible: ") {
+            SyntaxError::Incompatible {
+                grammar: id.name(),
+                message: rest.to_owned(),
+            }
+        } else {
+            SyntaxError::Query {
+                grammar: id.name(),
+                message: message.clone(),
+            }
+        }
+    })
+}
+
+/// Syntax state for one document.
+pub struct SyntaxTree {
+    grammar_id: GrammarId,
+    grammar: &'static CompiledGrammar,
+    parser: Parser,
+    tree: Option<Tree>,
+    last_parse: Option<Duration>,
+    stale: bool,
+}
+
+impl std::fmt::Debug for SyntaxTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyntaxTree")
+            .field("grammar", &self.grammar_id)
+            .field("has_tree", &self.tree.is_some())
+            .field("last_parse", &self.last_parse)
+            .finish()
+    }
+}
+
+fn point(position: ByteTextPosition) -> Point {
+    Point {
+        row: position.line,
+        column: position.byte_column,
+    }
+}
+
+impl SyntaxTree {
+    pub fn new(grammar_id: GrammarId) -> Result<Self, SyntaxError> {
+        let grammar = compiled(grammar_id)?;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&grammar.language)
+            .map_err(|err| SyntaxError::Incompatible {
+                grammar: grammar_id.name(),
+                message: err.to_string(),
+            })?;
+        Ok(Self {
+            grammar_id,
+            grammar,
+            parser,
+            tree: None,
+            last_parse: None,
+            stale: false,
+        })
+    }
+
+    pub fn grammar(&self) -> GrammarId {
+        self.grammar_id
+    }
+
+    /// Duration of the most recent parse, for instrumentation.
+    pub fn last_parse_duration(&self) -> Option<Duration> {
+        self.last_parse
+    }
+
+    /// True if the tree does not reflect the latest edits because the last
+    /// parse ran out of budget. Highlights still come from the previous tree
+    /// (shifted by the edits) until [`SyntaxTree::parse`] completes.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    pub fn has_tree(&self) -> bool {
+        self.tree.is_some()
+    }
+
+    /// Inform the tree of an edit. Must be called for every change, in
+    /// order, before the next [`SyntaxTree::parse`].
+    pub fn edit(&mut self, change: &AppliedChange) {
+        if let Some(tree) = &mut self.tree {
+            tree.edit(&InputEdit {
+                start_byte: change.start_byte,
+                old_end_byte: change.old_end_byte,
+                new_end_byte: change.new_end_byte,
+                start_position: point(change.start_position),
+                old_end_position: point(change.old_end_position),
+                new_end_position: point(change.new_end_position),
+            });
+        }
+    }
+
+    /// Parse (incrementally if a previous tree exists) with [`PARSE_BUDGET`].
+    pub fn parse(&mut self, rope: &Rope) -> bool {
+        self.parse_within(rope, PARSE_BUDGET)
+    }
+
+    /// Parse with a time budget. Returns `true` if the tree is up to date.
+    /// When the budget runs out, the previous (edited) tree is kept so
+    /// highlighting stays usable, and the tree is marked stale; call again
+    /// later (for example when the UI is idle) to finish.
+    pub fn parse_within(&mut self, rope: &Rope, budget: Duration) -> bool {
+        if rope.len_bytes() > MAX_SYNTAX_BYTES {
+            self.tree = None;
+            self.stale = false;
+            return true;
+        }
+        let started = Instant::now();
+        let mut read = |byte: usize, _: Point| -> &[u8] {
+            if byte >= rope.len_bytes() {
+                return &[];
+            }
+            let (chunk, chunk_start, _, _) = rope.chunk_at_byte(byte);
+            &chunk.as_bytes()[byte - chunk_start..]
+        };
+        let mut over_budget = |_: &tree_sitter::ParseState| {
+            if started.elapsed() > budget {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let options = ParseOptions::new().progress_callback(&mut over_budget);
+        let tree = self
+            .parser
+            .parse_with_options(&mut read, self.tree.as_ref(), Some(options));
+        self.last_parse = Some(started.elapsed());
+        match tree {
+            Some(tree) => {
+                self.tree = Some(tree);
+                self.stale = false;
+                true
+            }
+            None => {
+                // The text may change before the next attempt, so never resume
+                // a cancelled parse; start again from the edited old tree.
+                self.parser.reset();
+                self.stale = true;
+                false
+            }
+        }
+    }
+
+    /// Classified, non-overlapping spans intersecting `byte_range`.
+    pub fn highlights(&self, rope: &Rope, byte_range: Range<usize>) -> Vec<HighlightSpan> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let end = byte_range.end.min(rope.len_bytes());
+        let start = byte_range.start.min(end);
+        let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(start..end);
+        let text = |node: Node| {
+            let range = node.byte_range();
+            let range = range.start.min(rope.len_bytes())..range.end.min(rope.len_bytes());
+            rope.byte_slice(range).chunks().map(str::as_bytes)
+        };
+        let mut raw = Vec::new();
+        let mut captures = cursor.captures(&self.grammar.query, tree.root_node(), text);
+        while let Some((query_match, capture_index)) = captures.next() {
+            let capture = query_match.captures()[*capture_index];
+            if let Some(class) = self.grammar.classes[capture.index as usize] {
+                let range = capture.node.byte_range();
+                raw.push(HighlightSpan {
+                    bytes: range.start.max(start)..range.end.min(end),
+                    class,
+                });
+            }
+        }
+        flatten(raw)
+    }
+}
+
+/// Resolve nested and duplicate captures into non-overlapping spans: inner
+/// nodes override their parents; for identical ranges the first pattern
+/// (highest precedence) wins.
+fn flatten(mut spans: Vec<HighlightSpan>) -> Vec<HighlightSpan> {
+    spans.retain(|s| s.bytes.start < s.bytes.end);
+    // Stable: equal ranges keep query pattern order.
+    spans.sort_by(|a, b| {
+        a.bytes
+            .start
+            .cmp(&b.bytes.start)
+            .then(b.bytes.end.cmp(&a.bytes.end))
+    });
+    let mut out: Vec<HighlightSpan> = Vec::with_capacity(spans.len());
+    let mut stack: Vec<HighlightSpan> = Vec::new();
+    let mut pos = 0usize;
+
+    let emit = |out: &mut Vec<HighlightSpan>, range: Range<usize>, class: HighlightClass| {
+        if range.start >= range.end {
+            return;
+        }
+        if let Some(last) = out.last_mut()
+            && last.class == class
+            && last.bytes.end == range.start
+        {
+            last.bytes.end = range.end;
+            return;
+        }
+        out.push(HighlightSpan {
+            bytes: range,
+            class,
+        });
+    };
+
+    for mut span in spans {
+        while let Some(top) = stack.last() {
+            if top.bytes.end > span.bytes.start {
+                break;
+            }
+            let top = stack.pop().expect("non-empty");
+            emit(&mut out, pos.max(top.bytes.start)..top.bytes.end, top.class);
+            pos = pos.max(top.bytes.end);
+        }
+        if let Some(top) = stack.last() {
+            if top.bytes == span.bytes {
+                continue; // first pattern wins
+            }
+            span.bytes.end = span.bytes.end.min(top.bytes.end);
+            emit(
+                &mut out,
+                pos.max(top.bytes.start)..span.bytes.start,
+                top.class,
+            );
+        }
+        pos = pos.max(span.bytes.start);
+        stack.push(span);
+    }
+    while let Some(top) = stack.pop() {
+        emit(&mut out, pos.max(top.bytes.start)..top.bytes.end, top.class);
+        pos = pos.max(top.bytes.end);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_text::{Document, EditCommand, Selection};
+
+    fn classes_for(tree: &SyntaxTree, doc: &Document, needle: &str) -> Vec<HighlightClass> {
+        let text = doc.text();
+        let start = text.find(needle).expect("needle present");
+        tree.highlights(doc.rope(), 0..doc.len_bytes())
+            .into_iter()
+            .filter(|s| s.bytes.start <= start && start < s.bytes.end)
+            .map(|s| s.class)
+            .collect()
+    }
+
+    #[test]
+    fn all_builtin_grammars_compile() {
+        for id in GrammarId::ALL {
+            SyntaxTree::new(id).unwrap_or_else(|err| panic!("{id:?}: {err}"));
+        }
+    }
+
+    #[test]
+    fn highlights_rust() {
+        let doc = Document::from_text("fn main() {\n    let s = \"hi\"; // note\n}\n");
+        let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "fn"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "main"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "\"hi\""),
+            vec![HighlightClass::String]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// note"),
+            vec![HighlightClass::Comment]
+        );
+    }
+
+    #[test]
+    fn highlights_typescript() {
+        let doc = Document::from_text("interface Point { x: number }\nconst p = 42;\n");
+        let mut tree = SyntaxTree::new(GrammarId::TypeScript).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "interface"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+        assert_eq!(
+            classes_for(&tree, &doc, "Point"),
+            vec![HighlightClass::Type]
+        );
+    }
+
+    #[test]
+    fn incremental_edits_match_full_parse() {
+        let mut doc = Document::from_text("fn a() {}\n");
+        let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
+        tree.parse(doc.rope());
+        let mut sel = Selection::caret(doc.len_chars());
+        for text in ["// é😀 comment\n", "fn b() { let x = 1; }\n"] {
+            for change in doc
+                .execute(&mut sel, EditCommand::Insert(text.into()))
+                .unwrap()
+            {
+                tree.edit(&change);
+            }
+            tree.parse(doc.rope());
+        }
+        let mut fresh = SyntaxTree::new(GrammarId::Rust).unwrap();
+        fresh.parse(doc.rope());
+        let all = 0..doc.len_bytes();
+        assert_eq!(
+            tree.highlights(doc.rope(), all.clone()),
+            fresh.highlights(doc.rope(), all)
+        );
+    }
+
+    #[test]
+    fn spans_are_sorted_and_disjoint_and_range_limited() {
+        let source = "fn main() { println!(\"{}\", 1 + 2); }\n".repeat(50);
+        let doc = Document::from_text(&source);
+        let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
+        tree.parse(doc.rope());
+        let range = 100..400;
+        let spans = tree.highlights(doc.rope(), range.clone());
+        assert!(!spans.is_empty());
+        for pair in spans.windows(2) {
+            assert!(pair[0].bytes.end <= pair[1].bytes.start);
+        }
+        assert!(
+            spans
+                .iter()
+                .all(|s| s.bytes.start >= range.start && s.bytes.end <= range.end)
+        );
+    }
+
+    #[test]
+    fn over_budget_parse_keeps_previous_tree_until_finished() {
+        let source = "fn f() { let x = 1; }\n".repeat(20_000);
+        let mut doc = Document::from_text(&source);
+        let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
+        assert!(tree.parse(doc.rope()));
+        let mut sel = Selection::caret(0);
+        for change in doc
+            .execute(&mut sel, EditCommand::Insert("struct S;\n".into()))
+            .unwrap()
+        {
+            tree.edit(&change);
+        }
+        // A zero budget cannot finish a reparse of ~460 KB.
+        assert!(!tree.parse_within(doc.rope(), Duration::ZERO));
+        assert!(tree.is_stale());
+        assert!(tree.has_tree(), "previous tree is kept");
+        assert!(!tree.highlights(doc.rope(), 0..doc.len_bytes()).is_empty());
+        assert!(tree.parse(doc.rope()));
+        assert!(!tree.is_stale());
+        let first = tree.highlights(doc.rope(), 0..6);
+        assert_eq!(
+            first[0].class,
+            HighlightClass::Keyword,
+            "reparse sees `struct`"
+        );
+    }
+
+    #[test]
+    fn flatten_resolves_nesting() {
+        let spans = vec![
+            HighlightSpan {
+                bytes: 0..10,
+                class: HighlightClass::String,
+            },
+            HighlightSpan {
+                bytes: 2..4,
+                class: HighlightClass::Escape,
+            },
+            HighlightSpan {
+                bytes: 2..4,
+                class: HighlightClass::Keyword,
+            },
+        ];
+        assert_eq!(
+            flatten(spans),
+            vec![
+                HighlightSpan {
+                    bytes: 0..2,
+                    class: HighlightClass::String
+                },
+                HighlightSpan {
+                    bytes: 2..4,
+                    class: HighlightClass::Escape
+                },
+                HighlightSpan {
+                    bytes: 4..10,
+                    class: HighlightClass::String
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn capture_names_map_to_classes() {
+        assert_eq!(
+            HighlightClass::from_capture_name("function.method"),
+            Some(HighlightClass::Function)
+        );
+        assert_eq!(
+            HighlightClass::from_capture_name("function.macro"),
+            Some(HighlightClass::Macro)
+        );
+        assert_eq!(
+            HighlightClass::from_capture_name("variable.builtin"),
+            Some(HighlightClass::VariableBuiltin)
+        );
+        assert_eq!(
+            HighlightClass::from_capture_name("string.special"),
+            Some(HighlightClass::String)
+        );
+        assert_eq!(HighlightClass::from_capture_name("nonsense"), None);
+    }
+}

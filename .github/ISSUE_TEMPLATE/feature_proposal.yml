@@ -1,0 +1,45 @@
+name: Feature proposal
+description: Propose a user-visible capability, sized for one pull request where possible.
+labels: [enhancement, needs-triage]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Problem or user outcome
+      description: Who needs what, and why. Describe the outcome, not a solution.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Proposed scope
+      description: The smallest useful change. Link the relevant architecture pages and ADRs.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable, testable statements.
+      placeholder: |
+        - [ ] …
+    validations:
+      required: true
+  - type: input
+    id: components
+    attributes:
+      label: Components
+      placeholder: ide-core, apps/desktop, …
+  - type: textarea
+    id: risks
+    attributes:
+      label: Performance and security implications
+      description: Hot paths, memory, background work, trust, credentials, untrusted input.
+  - type: textarea
+    id: exclusions
+    attributes:
+      label: Explicitly out of scope
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

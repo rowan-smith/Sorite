@@ -1,0 +1,19 @@
+# Example declarative extension bundled with the IDE. It uses only the public
+# manifest format; the core gives it no special treatment.
+manifest_version = 1
+id = "axiom.todo-highlights"
+name = "TODO Highlights"
+version = "0.1.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "Highlights TODO, FIXME and HACK markers and adds a command to insert one."
+
+[[contributes.decorations]]
+id = "markers"
+pattern = "\\b(TODO|FIXME|HACK)\\b"
+style = "warning"
+
+[[contributes.commands]]
+id = "insert-todo"
+title = "Insert TODO Comment"
+action = { insert_text = "// TODO: " }

@@ -1,0 +1,36 @@
+name: Performance regression
+description: A measured slowdown or memory increase.
+labels: [performance, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: Please include measurements. See the benchmarking guide in the documentation; estimates cannot be triaged.
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Scenario
+      description: What you did, on which file sizes and languages.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: How it was measured
+      description: Exact commands, e.g. `axiom-perf --iterations 30 --json` or `axiom --perf-typing 300 FILE`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Baseline and regressed results
+      description: Commits compared, sample counts, median/p95/max or memory per process.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: CPU, RAM, OS, GPU or software rendering, build mode (release?), warm or cold, language servers running.
+    validations:
+      required: true
