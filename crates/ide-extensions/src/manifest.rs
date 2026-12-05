@@ -1,10 +1,16 @@
-//! The extension manifest (`extension.toml`), format version 1.
+//! The extension manifest (`extension.toml`), formats 1 and 2.
 //!
-//! Version 1 extensions are *declarative*: they contribute data (themes,
-//! language associations, decoration rules, commands with built-in actions)
+//! Extensions are *declarative*: they contribute data (themes, language
+//! associations, decoration rules, commands with built-in actions, settings)
 //! and never execute code. Unknown fields are rejected so that a manifest
 //! written for a future code-executing runtime cannot be silently loaded with
 //! weaker semantics.
+//!
+//! Format 2 adds dependencies (`requires`), language provider references
+//! (qualified ids of trusted providers compiled into the IDE), a provider
+//! contract version and settings. Format 1 manifests load unchanged: they
+//! are read into the same model with those fields empty, and using a
+//! format 2 field in a format 1 manifest is an error.
 
 use std::collections::BTreeMap;
 
@@ -16,8 +22,14 @@ use serde::Deserialize;
 /// semver requirement against it in `engine`.
 pub const EXTENSION_API_VERSION: Version = Version::new(0, 1, 0);
 
-/// The only manifest format understood by this build.
-pub const MANIFEST_FORMAT: u32 = 1;
+/// The newest manifest format understood by this build.
+pub const MANIFEST_FORMAT: u32 = 2;
+/// The oldest manifest format still accepted.
+pub const MIN_MANIFEST_FORMAT: u32 = 1;
+/// Upper bound on `requires` entries.
+pub const MAX_REQUIRES: usize = 16;
+/// Upper bound on a string setting's length.
+pub const MAX_SETTING_STRING: usize = 4096;
 
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 pub const MAX_CONTRIBUTIONS_PER_KIND: usize = 64;
@@ -30,8 +42,14 @@ pub enum ManifestError {
     TooLarge,
     #[error("manifest is not valid TOML: {0}")]
     Syntax(String),
-    #[error("unsupported manifest_version {0}; this build understands version {MANIFEST_FORMAT}")]
+    #[error(
+        "unsupported manifest_version {0}; this build understands versions {MIN_MANIFEST_FORMAT} to {MANIFEST_FORMAT}"
+    )]
     UnsupportedFormat(u32),
+    #[error("`{0}` needs manifest_version 2")]
+    NeedsFormat2(&'static str),
+    #[error("invalid dependency `{0}`: {1}")]
+    InvalidDependency(String, String),
     #[error(
         "invalid extension id `{0}`: use lowercase `publisher.name` with letters, digits and `-`"
     )]
@@ -65,6 +83,9 @@ pub struct Manifest {
     pub description: String,
     #[serde(default)]
     pub publisher: String,
+    /// Extension ids that must be active for this one to activate (format 2).
+    #[serde(default)]
+    pub requires: Vec<String>,
     #[serde(default)]
     pub contributes: Contributes,
 }
@@ -80,6 +101,9 @@ pub struct Contributes {
     pub decorations: Vec<DecorationContribution>,
     #[serde(default)]
     pub commands: Vec<CommandContribution>,
+    /// Settings with typed defaults (format 2).
+    #[serde(default)]
+    pub settings: Vec<SettingContribution>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -116,6 +140,66 @@ pub struct LanguageContribution {
     /// Name of a built-in grammar to reuse (e.g. `javascript`), if any.
     #[serde(default)]
     pub grammar: Option<String>,
+    /// Provider contract version the providers were chosen for (format 2).
+    #[serde(default)]
+    pub provider_contract: Option<u32>,
+    /// Trusted providers by role (format 2). Values are qualified ids such
+    /// as `axiom.rust/project`; they name code compiled into the IDE.
+    #[serde(default)]
+    pub providers: ProviderRefs,
+}
+
+/// Provider references of a language, one optional id per role.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderRefs {
+    pub project: Option<String>,
+    pub toolchain: Option<String>,
+    pub semantic: Option<String>,
+    pub tasks: Option<String>,
+    pub debug: Option<String>,
+    pub prediction: Option<String>,
+    pub ai_context: Option<String>,
+}
+
+impl ProviderRefs {
+    /// `(role, id)` pairs that are set, in a fixed order.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("project", &self.project),
+            ("toolchain", &self.toolchain),
+            ("semantic", &self.semantic),
+            ("tasks", &self.tasks),
+            ("debug", &self.debug),
+            ("prediction", &self.prediction),
+            ("ai_context", &self.ai_context),
+        ]
+        .into_iter()
+        .filter_map(|(role, id)| id.as_deref().map(|id| (role, id)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+}
+
+/// A setting an extension declares, with a typed, bounded default.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingContribution {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub value: SettingValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SettingValue {
+    Bool { default: bool },
+    Integer { default: i64, min: i64, max: i64 },
+    String { default: String, max_length: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -214,11 +298,37 @@ impl Manifest {
     }
 
     fn validate(&self) -> Result<(), ManifestError> {
-        if self.manifest_version != MANIFEST_FORMAT {
+        if !(MIN_MANIFEST_FORMAT..=MANIFEST_FORMAT).contains(&self.manifest_version) {
             return Err(ManifestError::UnsupportedFormat(self.manifest_version));
         }
         if !valid_extension_id(&self.id) {
             return Err(ManifestError::InvalidId(self.id.clone()));
+        }
+        if self.manifest_version < 2 {
+            self.reject_format2_fields()?;
+        }
+        if self.requires.len() > MAX_REQUIRES {
+            return Err(ManifestError::TooManyContributions("requires"));
+        }
+        for dependency in &self.requires {
+            if !valid_extension_id(dependency) {
+                return Err(ManifestError::InvalidDependency(
+                    dependency.clone(),
+                    "not a valid extension id".into(),
+                ));
+            }
+            if *dependency == self.id {
+                return Err(ManifestError::InvalidDependency(
+                    dependency.clone(),
+                    "an extension cannot require itself".into(),
+                ));
+            }
+        }
+        if let Some(twice) = duplicate(self.requires.iter().map(String::as_str)) {
+            return Err(ManifestError::InvalidDependency(
+                twice.into(),
+                "listed twice".into(),
+            ));
         }
         Version::parse(&self.version)
             .map_err(|e| ManifestError::InvalidVersion(self.version.clone(), e.to_string()))?;
@@ -230,6 +340,7 @@ impl Manifest {
         check_ids("language", c.languages.iter().map(|l| l.id.as_str()))?;
         check_ids("decoration", c.decorations.iter().map(|d| d.id.as_str()))?;
         check_ids("command", c.commands.iter().map(|d| d.id.as_str()))?;
+        check_ids("setting", c.settings.iter().map(|d| d.id.as_str()))?;
 
         for theme in &c.themes {
             for (key, value) in theme.editor.iter().chain(&theme.syntax) {
@@ -287,8 +398,88 @@ impl Manifest {
                 return Err(invalid("command", &command.id, "title is empty".into()));
             }
         }
+        for language in &c.languages {
+            if language.provider_contract == Some(0) {
+                return Err(invalid(
+                    "language",
+                    &language.id,
+                    "provider_contract starts at 1".into(),
+                ));
+            }
+            for (role, id) in language.providers.iter() {
+                if !valid_provider_id(id) {
+                    return Err(invalid(
+                        "language",
+                        &language.id,
+                        format!("{role} provider `{id}` must be `publisher.extension/name`"),
+                    ));
+                }
+            }
+        }
+        for setting in &c.settings {
+            if setting.title.trim().is_empty() {
+                return Err(invalid("setting", &setting.id, "title is empty".into()));
+            }
+            match &setting.value {
+                SettingValue::Bool { .. } => {}
+                SettingValue::Integer { default, min, max } => {
+                    if !(min <= default && default <= max) {
+                        return Err(invalid(
+                            "setting",
+                            &setting.id,
+                            format!("default {default} is outside {min}..={max}"),
+                        ));
+                    }
+                }
+                SettingValue::String {
+                    default,
+                    max_length,
+                } => {
+                    if *max_length > MAX_SETTING_STRING || default.len() > *max_length {
+                        return Err(invalid(
+                            "setting",
+                            &setting.id,
+                            format!(
+                                "max_length must be at most {MAX_SETTING_STRING} and fit the default"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
         Ok(())
     }
+
+    fn reject_format2_fields(&self) -> Result<(), ManifestError> {
+        let c = &self.contributes;
+        if !self.requires.is_empty() {
+            return Err(ManifestError::NeedsFormat2("requires"));
+        }
+        if !c.settings.is_empty() {
+            return Err(ManifestError::NeedsFormat2("contributes.settings"));
+        }
+        for language in &c.languages {
+            if !language.providers.is_empty() {
+                return Err(ManifestError::NeedsFormat2("languages.providers"));
+            }
+            if language.provider_contract.is_some() {
+                return Err(ManifestError::NeedsFormat2("languages.provider_contract"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_provider_id(id: &str) -> bool {
+    id.len() <= 128
+        && id
+            .split_once('/')
+            .is_some_and(|(owner, local)| valid_extension_id(owner) && valid_local_id(local))
+}
+
+fn duplicate<'a>(mut items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut seen = std::collections::BTreeSet::new();
+    items.find(|item| !seen.insert(*item))
 }
 
 fn invalid(kind: &'static str, id: &str, message: String) -> ManifestError {
@@ -378,7 +569,8 @@ syntax = { keyword = "#0000ffcc" }
     #[test]
     fn rejects_bad_metadata() {
         let cases = [
-            ("manifest_version = 1", "manifest_version = 2"),
+            ("manifest_version = 1", "manifest_version = 3"),
+            ("manifest_version = 1", "manifest_version = 0"),
             ("id = \"example.todo\"", "id = \"NoPublisher\""),
             ("version = \"1.2.3\"", "version = \"one\""),
             ("engine = \"^0.1\"", "engine = \"not a req\""),
@@ -417,5 +609,113 @@ syntax = { keyword = "#0000ffcc" }
         assert!(future.is_compatible().unwrap_err().contains("0.1.0"));
         let ranged = Manifest::parse(&VALID.replace("^0.1", ">=0.1, <1")).unwrap();
         assert!(ranged.is_compatible().is_ok());
+    }
+
+    const V2: &str = r##"
+manifest_version = 2
+id = "example.lang"
+name = "Lang"
+version = "1.0.0"
+engine = "^0.1"
+requires = ["example.base"]
+
+[[contributes.languages]]
+id = "lang"
+name = "Lang"
+extensions = ["lang"]
+provider_contract = 1
+providers = { project = "axiom.rust/project", semantic = "axiom.rust/rust-analyzer" }
+
+[[contributes.settings]]
+id = "level"
+title = "Level"
+value = { integer = { default = 3, min = 0, max = 10 } }
+"##;
+
+    #[test]
+    fn format_1_manifests_load_into_the_format_2_model() {
+        let manifest = Manifest::parse(VALID).unwrap();
+        assert_eq!(manifest.manifest_version, 1);
+        assert!(manifest.requires.is_empty());
+        assert!(manifest.contributes.settings.is_empty());
+        assert!(
+            manifest
+                .contributes
+                .languages
+                .iter()
+                .all(|l| l.providers.is_empty())
+        );
+    }
+
+    #[test]
+    fn format_2_fields_parse_and_are_refused_in_format_1() {
+        let manifest = Manifest::parse(V2).unwrap();
+        let language = &manifest.contributes.languages[0];
+        assert_eq!(
+            language.providers.iter().collect::<Vec<_>>(),
+            [
+                ("project", "axiom.rust/project"),
+                ("semantic", "axiom.rust/rust-analyzer")
+            ]
+        );
+        assert_eq!(manifest.requires, ["example.base"]);
+        assert_eq!(
+            manifest.contributes.settings[0].value,
+            SettingValue::Integer {
+                default: 3,
+                min: 0,
+                max: 10
+            }
+        );
+        let as_v1 = V2.replace("manifest_version = 2", "manifest_version = 1");
+        assert_eq!(
+            Manifest::parse(&as_v1),
+            Err(ManifestError::NeedsFormat2("requires"))
+        );
+        let as_v1 = as_v1.replace("requires = [\"example.base\"]", "");
+        assert_eq!(
+            Manifest::parse(&as_v1),
+            Err(ManifestError::NeedsFormat2("contributes.settings"))
+        );
+    }
+
+    #[test]
+    fn format_2_rejects_bad_references_dependencies_and_settings() {
+        let cases = [
+            (
+                "project = \"axiom.rust/project\"",
+                "project = \"/usr/bin/cargo\"",
+            ),
+            ("project = \"axiom.rust/project\"", "project = \"rust\""),
+            (
+                "project = \"axiom.rust/project\"",
+                "launcher = \"axiom.rust/project\"",
+            ),
+            ("provider_contract = 1", "provider_contract = 0"),
+            (
+                "requires = [\"example.base\"]",
+                "requires = [\"example.lang\"]",
+            ),
+            (
+                "requires = [\"example.base\"]",
+                "requires = [\"a.b\", \"a.b\"]",
+            ),
+            ("requires = [\"example.base\"]", "requires = [\"../x\"]"),
+            ("default = 3", "default = 11"),
+            ("title = \"Level\"", "title = \"\""),
+            (
+                "{ integer = { default = 3, min = 0, max = 10 } }",
+                "{ string = { default = \"abc\", max_length = 2 } }",
+            ),
+            (
+                "{ integer = { default = 3, min = 0, max = 10 } }",
+                "{ script = { default = \"x\" } }",
+            ),
+        ];
+        for (from, to) in cases {
+            let source = V2.replace(from, to);
+            assert_ne!(source, V2, "replacement {from} applied");
+            assert!(Manifest::parse(&source).is_err(), "{to}");
+        }
     }
 }

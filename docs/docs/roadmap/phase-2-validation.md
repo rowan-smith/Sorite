@@ -23,6 +23,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 005 | Revision-safe asynchronous core | Done |
 | 004 (corrections) | Transport accounting, wakeups and completion | Done |
 | 006 | Tiered CI | Done (first Actions run: see entry) |
+| 007 | Versioned language architecture | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -89,6 +90,25 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Tests:** 26 rule tests covering branch push, same-repo and fork drafts, ready PR, merge queue, main, schedule, manual (including a refused `none`), unknown event, shared-dependency and member-manifest changes, workflow and selector changes, unknown and force-pushed ranges, docs-only, inert files, mixed code and docs, transitive and dev-dependency dependants, unclassified targets and the exact commands for each tier. The CI result logic was run locally against all-skipped, passing, failed, cancelled and failed-plan inputs.
 - **Commands (Linux x86_64, Python 3.13, rustc 1.97.0):** `python3 -m unittest discover -s tools/ci` passed (26). `selection.py test --tier fast` on every package passed in about 8 s, against about 20 s for the whole workspace suite. The workflow parsed as YAML, and a script checked that every job dependency and plan output it references exists and that every job has a timeout. Docs build passed.
 - **Unverified / limits:** actionlint was not run, because running a downloaded binary was not permitted in this environment. Branch protection was not changed; a maintainer should require **CI result**. The scheduled tier only starts once the workflow is on `main`. macOS/Windows suites run only in the extended tier until they pass there. The first real Actions run is recorded below once observed.
+
+### 007: Versioned language architecture
+
+- **Commit:** `phase2(007): versioned language provider architecture`.
+- **Paths:** new `crates/ide-languages/src/provider/{mod,snapshot,bundled,tests}.rs`; `ide-languages` `language.rs`, `lib.rs`, `Cargo.toml` (adds the existing workspace `toml` dependency); `crates/ide-extensions/src/{manifest,lib}.rs`; `crates/ide-core/src/{session,background,profile,lib}.rs`, `builtin/profiles/rust.toml`, new `tests/languages.rs`; new bundled manifests `extensions/{rust,csharp,python}-language/`; `apps/desktop/src/app.rs`; `tools/ci/{test-tiers.toml,test_selection.py}`; docs: extensions, languages, profiles, [ADR 0015](../adr/0015-language-provider-contracts.md).
+- **Delivered:**
+  - **Contracts and registry:** qualified provider ids and a provider contract version. UI-free contracts for project discovery (bounded, cancellable snapshot → `ProjectDescriptor`), toolchain status with setup guidance, semantic configuration, tasks (descriptor → typed `Invocation`) and debug (`DebugConfig` → `LaunchPlan`). Prediction and AI context ids are reserved. Every role a provider lacks returns `Unsupported`. Resolution accepts only registered providers that offer the role.
+  - **Manifest format 2:** adds `requires`, `providers`, `provider_contract` and typed bounded settings. Format 1 loads unchanged; format 2 fields in format 1 are refused. Extensions with missing dependencies wait and activate when the dependency does.
+  - **Bundled languages:** Rust, C# and Python are separate bundled extensions. Rust moved out of the built-ins and its language server now comes from `axiom.rust/rust-analyzer`; JS/TS stay built in.
+  - **Enable and disable:** enabling or disabling re-detects open documents, stops services no language uses, unregisters settings and re-runs discovery, with no restart.
+  - **Discovery:** lazy (`request_projects`), on the background pool, names and ≤256 KiB manifests only, with per-provider error and panic isolation.
+  - **Desktop:** the hard-coded root marker list is replaced by provider markers.
+  - **Profiles:** the Rust profile no longer limits language servers.
+- **Tests:**
+  - **Providers (11 unit):** id validation; resolution of unknown, wrong-role and non-id references; duplicate registration; explicit absence; mixed Rust/C#/Python discovery that skips `target`, `bin` and `node_modules` and never runs `setup.py`; snapshot truncation, depth limit and links not followed; cancellation; error and panic isolation; root lookup with suffix markers and its depth bound; `PATH` lookup that ignores relative entries, with missing-toolchain guidance.
+  - **Manifests (3 new) and dependencies (1 new):** format 1 loads into the format 2 model; format 2 fields are refused in format 1; bad provider ids, roles, contract version, self, duplicate or invalid dependencies and out-of-range settings are rejected; dependency activation follows toggles.
+  - **Core `languages.rs` (6, fast tier):** bundled languages toggle independently, including highlighting removed and restored without a restart; disabling a fake-provider language stops its fake server and re-enabling restarts it on demand; invalid references, a newer contract and a `.rs` conflict are reported while a valid language still loads; lazy mixed discovery with a panicking fake provider isolated, no service started and re-discovery after a disable; root lookup follows active providers; a dependant waits and its settings disappear and return.
+- **Commands (Linux x86_64, rustc 1.97.0, Python 3.13):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed (`ide-languages` 35 unit, `ide-extensions` 12, `ide-core` `languages` 6; all other suites unchanged and passing). `languages.rs` passed 5× in a row. `python3 -m unittest discover -s tools/ci` passed (26), and `selection.py check-tiers` confirms the new target is classified. Docs build passed.
+- **Unverified / limits:** toolchain versions, task lists, debug plans, prediction and AI context have contracts only; bundled providers return `Unsupported` until tasks 011 to 019. Targets are package-level, read statically. Grammar token-class overrides are not in format 2. Root lookup for a file given on the command line still checks up to 8 folders on the UI thread when it opens. Desktop behaviour was checked by build only. macOS/Windows not run for this task.
 
 ## Final acceptance
 

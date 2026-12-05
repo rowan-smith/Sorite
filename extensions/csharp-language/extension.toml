@@ -1,0 +1,20 @@
+# Bundled C# support. Data only: project and toolchain discovery are compiled
+# into the IDE. Semantics, tasks and debugging arrive with the .NET
+# integration.
+manifest_version = 2
+id = "axiom.csharp"
+name = "C#"
+version = "0.1.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "C# files, solution and project discovery, and .NET SDK detection."
+
+[[contributes.languages]]
+id = "csharp"
+name = "C#"
+extensions = ["cs", "csx"]
+provider_contract = 1
+
+[contributes.languages.providers]
+project = "axiom.csharp/project"
+toolchain = "axiom.csharp/toolchain"

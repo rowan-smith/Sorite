@@ -71,6 +71,14 @@ pub(crate) enum Job {
         limit: usize,
     },
     List(ExpandJob),
+    /// List the workspace within limits and ask project providers what
+    /// they find. Reads names and small manifests only.
+    Discover {
+        root: PathBuf,
+        limits: ide_languages::provider::SnapshotLimits,
+        providers: Vec<std::sync::Arc<dyn ide_languages::provider::LanguageProvider>>,
+        cancel: ide_languages::provider::CancelToken,
+    },
     /// Occupy a worker (tests: prove the caller never waits on workers).
     Delay(std::time::Duration),
 }
@@ -81,6 +89,9 @@ pub(crate) enum Outcome {
     Saved(Result<Fingerprint, WriteError>),
     Probed(Probe),
     Listed(Listing),
+    Discovered(
+        Result<ide_languages::provider::DiscoveryReport, ide_languages::provider::ProviderError>,
+    ),
     /// Cancelled before it started.
     Skipped,
 }
@@ -306,6 +317,16 @@ fn run(job: Job) -> Outcome {
             limit,
         } => Outcome::Probed(probe_file(&path, &known, acknowledged, limit)),
         Job::List(job) => Outcome::Listed(job.run()),
+        Job::Discover {
+            root,
+            limits,
+            providers,
+            cancel,
+        } => Outcome::Discovered(
+            ide_languages::provider::WorkspaceSnapshot::scan(&root, &limits, &cancel).and_then(
+                |snapshot| ide_languages::provider::discover_all(&providers, &snapshot, &cancel),
+            ),
+        ),
         Job::Delay(duration) => {
             thread::sleep(duration);
             Outcome::Skipped

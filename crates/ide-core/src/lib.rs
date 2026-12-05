@@ -23,7 +23,7 @@ pub mod workspace;
 pub use background::{BackgroundLimits, Busy};
 pub use session::{
     Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
-    LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, SemanticStatus,
+    LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
 };
 
 pub use ide_extensions as extensions;

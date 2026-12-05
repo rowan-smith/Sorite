@@ -12,10 +12,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ide_extensions::{CommandAction, ExtensionRegistry, ExtensionSource};
+use ide_extensions::{
+    CommandAction, Contributed, ExtensionRegistry, ExtensionSource, SettingContribution,
+};
 use ide_languages::lsp::{
     LanguageServiceManager, ManagerEvent, ServerConfig, ServiceKey, ServiceState, path_to_uri,
     uri_to_path,
+};
+use ide_languages::provider::{
+    CancelToken, DiscoveryReport, LanguageProvider, LanguageProviders, PROVIDER_CONTRACT_VERSION,
+    ProviderError, ProviderRegistry, ProviderRole, RootMarker, SnapshotLimits,
 };
 use ide_languages::{
     Capability, CapabilitySet, DefinitionSource, DocumentCapabilities, GrammarId, HighlightClass,
@@ -50,7 +56,26 @@ use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
 pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/todo-highlights/extension.toml"),
     include_str!("../../../extensions/solarized-themes/extension.toml"),
+    include_str!("../../../extensions/rust-language/extension.toml"),
+    include_str!("../../../extensions/csharp-language/extension.toml"),
+    include_str!("../../../extensions/python-language/extension.toml"),
 ];
+
+/// Folders searched upwards from a file for a project root marker.
+const ROOT_SEARCH_DEPTH: usize = 8;
+/// Names read per folder when a marker is a file-name suffix.
+const ROOT_SEARCH_ENTRIES: usize = 512;
+
+/// Project discovery for the open workspace. Discovery is lazy: it starts
+/// on the first [`Ide::request_projects`] and reads names only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ProjectsState {
+    #[default]
+    NotRequested,
+    Discovering,
+    Ready(DiscoveryReport),
+    Failed(String),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
@@ -157,6 +182,13 @@ pub struct IdeOptions {
     pub waker: Box<dyn Fn() + Send + Sync>,
     /// Bounds of the background file workers.
     pub background: BackgroundLimits,
+    /// Extra trusted provider implementations (tests use fakes). Manifests
+    /// can reference them like bundled providers.
+    pub providers: Vec<Arc<dyn LanguageProvider>>,
+    /// Extra manifests treated as bundled (tests).
+    pub extra_extensions: Vec<String>,
+    /// Bounds of the workspace listing used for project discovery.
+    pub snapshot_limits: SnapshotLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -174,6 +206,9 @@ impl IdeOptions {
             config,
             profile: None,
             server_overrides: Vec::new(),
+            providers: Vec::new(),
+            extra_extensions: Vec::new(),
+            snapshot_limits: SnapshotLimits::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -207,6 +242,10 @@ enum PendingJob {
         epoch: u64,
         job: ExpandJob,
     },
+    Discover {
+        epoch: u64,
+        providers: u64,
+    },
 }
 
 impl PendingJob {
@@ -215,7 +254,7 @@ impl PendingJob {
             PendingJob::Reload { doc, .. }
             | PendingJob::Save { doc, .. }
             | PendingJob::Probe { doc, .. } => Some(*doc),
-            PendingJob::Open { .. } | PendingJob::List { .. } => None,
+            PendingJob::Open { .. } | PendingJob::List { .. } | PendingJob::Discover { .. } => None,
         }
     }
 }
@@ -239,6 +278,16 @@ pub struct Ide {
     profile: Profile,
     base_languages: LanguageRegistry,
     languages: LanguageRegistry,
+    /// Trusted provider implementations; manifests refer to them by id.
+    providers: ProviderRegistry,
+    server_overrides: Vec<(LanguageId, Option<ServerConfig>)>,
+    projects: ProjectsState,
+    /// The running discovery, cancelled when its inputs change.
+    discovery: Option<(JobId, CancelToken)>,
+    /// Bumped when the set of active providers changes.
+    providers_generation: u64,
+    snapshot_limits: SnapshotLimits,
+    settings_contributions: Vec<Contributed<SettingContribution>>,
     extensions: ExtensionRegistry,
     themes: Vec<Theme>,
     theme: Theme,
@@ -324,15 +373,21 @@ impl Ide {
             ));
         }
 
-        let mut base_languages = LanguageRegistry::with_builtins();
-        for (language, server) in options.server_overrides {
-            base_languages.set_server(&language, server);
+        let base_languages = LanguageRegistry::with_builtins();
+        let mut providers = ProviderRegistry::bundled();
+        for provider in options.providers {
+            if let Err(err) = providers.register(provider) {
+                notices.push(Notice::Warning(err.to_string()));
+            }
         }
 
         let mut disabled = settings.disabled_extensions.clone();
         disabled.extend(profile.extensions.disabled.iter().cloned());
         let mut extensions = ExtensionRegistry::new();
         for manifest in BUNDLED_EXTENSIONS {
+            extensions.add(ExtensionSource::Bundled, manifest, &disabled);
+        }
+        for manifest in &options.extra_extensions {
             extensions.add(ExtensionSource::Bundled, manifest, &disabled);
         }
         if let Err(err) = extensions.discover(&paths.extensions(), &disabled) {
@@ -358,6 +413,13 @@ impl Ide {
             profile,
             languages: base_languages.clone(),
             base_languages,
+            providers,
+            server_overrides: options.server_overrides,
+            projects: ProjectsState::NotRequested,
+            discovery: None,
+            providers_generation: 0,
+            snapshot_limits: options.snapshot_limits,
+            settings_contributions: Vec::new(),
             extensions,
             themes: Vec::new(),
             theme: theme::builtin_dark(),
@@ -415,6 +477,89 @@ impl Ide {
 
     pub fn languages(&self) -> &LanguageRegistry {
         &self.languages
+    }
+
+    pub fn providers(&self) -> &ProviderRegistry {
+        &self.providers
+    }
+
+    /// Project discovery state for the open workspace.
+    pub fn projects(&self) -> &ProjectsState {
+        &self.projects
+    }
+
+    /// Start project discovery if it has not run for the current workspace
+    /// and providers. Reads file names (and small manifests) on a
+    /// background worker; never runs project code or starts a service.
+    pub fn request_projects(&mut self) -> Result<(), Busy> {
+        if !matches!(
+            self.projects,
+            ProjectsState::NotRequested | ProjectsState::Failed(_)
+        ) {
+            return Ok(());
+        }
+        let Some(workspace) = &self.workspace else {
+            return Ok(());
+        };
+        let cancel = CancelToken::new();
+        let job = Job::Discover {
+            root: workspace.root().to_path_buf(),
+            limits: self.snapshot_limits.clone(),
+            providers: self.active_providers(ProviderRole::Project),
+            cancel: cancel.clone(),
+        };
+        let id = self.background.submit(job)?;
+        self.jobs.insert(
+            id,
+            PendingJob::Discover {
+                epoch: self.workspace_epoch,
+                providers: self.providers_generation,
+            },
+        );
+        self.discovery = Some((id, cancel));
+        self.projects = ProjectsState::Discovering;
+        Ok(())
+    }
+
+    /// The folder to open for `file`: the nearest ancestor with a project
+    /// marker from an active provider (or a generic marker such as `.git`),
+    /// else the file's folder. Checks at most a few folders.
+    pub fn project_root_for(&self, file: &Path) -> PathBuf {
+        let mut markers: Vec<RootMarker> = self
+            .providers
+            .iter()
+            .filter(|p| p.roles().is_empty())
+            .flat_map(|p| p.root_markers().iter().copied())
+            .collect();
+        for provider in self.active_providers(ProviderRole::Project) {
+            markers.extend(provider.root_markers().iter().copied());
+        }
+        ide_languages::provider::project_root_for(
+            file,
+            &markers,
+            ROOT_SEARCH_DEPTH,
+            ROOT_SEARCH_ENTRIES,
+        )
+    }
+
+    /// Providers that active languages use for `role`, without duplicates.
+    pub fn active_providers(&self, role: ProviderRole) -> Vec<Arc<dyn LanguageProvider>> {
+        let mut seen = BTreeSet::new();
+        self.languages
+            .iter()
+            .filter_map(|l| l.providers.get(role))
+            .filter(|id| seen.insert((*id).clone()))
+            .filter_map(|id| self.providers.get(id).cloned())
+            .collect()
+    }
+
+    fn cancel_discovery(&mut self) {
+        if let Some((job, cancel)) = self.discovery.take() {
+            cancel.cancel();
+            self.background.cancel(job);
+            self.jobs.remove(&job);
+        }
+        self.projects = ProjectsState::NotRequested;
     }
 
     pub fn workspace(&self) -> Option<&Workspace> {
@@ -479,6 +624,7 @@ impl Ide {
         self.cancel_definition();
         // Listings and opens for the old folder no longer apply.
         self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
+        self.cancel_discovery();
         self.permission_epoch += 1;
         self.workspace_epoch += 1;
         log::info!(
@@ -1813,6 +1959,25 @@ impl Ide {
             };
             match (pending, outcome) {
                 (_, Outcome::Skipped) => {}
+                (PendingJob::Discover { epoch, providers }, Outcome::Discovered(result)) => {
+                    if epoch != self.workspace_epoch || providers != self.providers_generation {
+                        continue;
+                    }
+                    self.discovery = None;
+                    self.projects = match result {
+                        Ok(report) => {
+                            for (provider, message) in &report.failures {
+                                events.push(IdeEvent::Notice(Notice::Warning(format!(
+                                    "project discovery by {provider} failed: {message}"
+                                ))));
+                            }
+                            ProjectsState::Ready(report)
+                        }
+                        Err(ProviderError::Cancelled) => ProjectsState::NotRequested,
+                        Err(err) => ProjectsState::Failed(err.to_string()),
+                    };
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Open { epoch, reveal }, Outcome::Opened(result)) => {
                     if epoch != self.workspace_epoch {
                         continue;
@@ -2272,27 +2437,65 @@ impl Ide {
         }
     }
 
-    /// Recompute languages, themes, decorations and commands from the active
-    /// extensions. Open documents keep their current language.
+    /// Recompute languages, themes, decorations, commands and settings from
+    /// the active extensions, then move open documents to their new
+    /// languages and stop language work no active language owns.
     fn rebuild_contributions(&mut self) {
         let contributions = self.extensions.active_contributions();
 
         let mut languages = self.base_languages.clone();
         for contributed in &contributions.languages {
             let item = &contributed.item;
+            let warn = |notices: &mut Vec<Notice>, message: String| {
+                notices.push(Notice::Warning(format!(
+                    "{}: language `{}`: {message}",
+                    contributed.extension_id, item.id
+                )));
+            };
             let grammar = match item
                 .grammar
                 .as_deref()
                 .map(|g| (g, GrammarId::from_name(g)))
             {
                 Some((name, None)) => {
-                    self.notices.push(Notice::Warning(format!(
-                        "{}: unknown grammar `{name}` for language `{}`",
-                        contributed.extension_id, item.id
-                    )));
+                    warn(&mut self.notices, format!("unknown grammar `{name}`"));
                     None
                 }
                 Some((_, grammar)) => grammar,
+                None => None,
+            };
+            let contract = item.provider_contract.unwrap_or(1);
+            if contract > PROVIDER_CONTRACT_VERSION {
+                warn(
+                    &mut self.notices,
+                    format!(
+                        "needs provider contract {contract}, this build provides {PROVIDER_CONTRACT_VERSION}"
+                    ),
+                );
+                continue;
+            }
+            let references = item
+                .providers
+                .iter()
+                .map(|(role, id)| (role_from_label(role), id.to_owned()))
+                .collect();
+            let providers = match self.providers.resolve(&references) {
+                Ok(providers) => providers,
+                Err(err) => {
+                    // Isolated: this language is skipped, others load.
+                    warn(&mut self.notices, err.to_string());
+                    continue;
+                }
+            };
+            let server = match providers.get(ProviderRole::Semantic) {
+                Some(id) => match self.providers.get(id).map(|p| p.semantic()) {
+                    Some(Ok(config)) => Some(config.server),
+                    Some(Err(err)) => {
+                        warn(&mut self.notices, err.to_string());
+                        None
+                    }
+                    None => None,
+                },
                 None => None,
             };
             let definition = LanguageDefinition {
@@ -2301,7 +2504,8 @@ impl Ide {
                 extensions: item.extensions.clone(),
                 file_names: item.file_names.clone(),
                 grammar,
-                server: None,
+                server,
+                providers,
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
             };
             if let Err(err) = languages.register(definition) {
@@ -2311,7 +2515,21 @@ impl Ide {
                 )));
             }
         }
+        for (language, server) in &self.server_overrides {
+            languages.set_server(language, server.clone());
+        }
+        let providers_changed = provider_set(&self.languages) != provider_set(&languages);
         self.languages = languages;
+        self.settings_contributions = contributions.settings.clone();
+        if providers_changed {
+            self.providers_generation += 1;
+            if !matches!(self.projects, ProjectsState::NotRequested) {
+                self.cancel_discovery();
+                // Re-run with the new providers; lazily requested before.
+                let _ = self.request_projects();
+            }
+        }
+        self.apply_language_changes();
 
         let mut themes = vec![theme::builtin_dark(), theme::builtin_light()];
         for contributed in &contributions.themes {
@@ -2352,6 +2570,68 @@ impl Ide {
         self.commands.set_extension_commands(&contributions);
     }
 
+    /// Re-detect open documents' languages and stop language services that
+    /// no active language uses any more. Edits are never touched.
+    fn apply_language_changes(&mut self) {
+        let wanted: BTreeSet<String> = self
+            .languages
+            .iter()
+            .filter_map(|l| l.server.as_ref().map(|s| s.id.clone()))
+            .collect();
+        let ids: Vec<_> = self.documents.keys().copied().collect();
+        let mut orphaned = BTreeSet::new();
+        for id in ids {
+            let doc = self.documents.get_mut(&id).expect("listed");
+            let language = self.languages.detect(&doc.path);
+            let (new_id, grammar) = (language.id.clone(), language.grammar);
+            let server = language.server.as_ref().map(|s| s.id.clone());
+            let changed = doc.language != new_id;
+            let stale_service = doc
+                .service
+                .as_ref()
+                .is_some_and(|key| changed || server.as_deref() != Some(key.server_id.as_str()));
+            if stale_service {
+                let key = doc.service.take().expect("checked");
+                if let Some(uri) = &doc.uri {
+                    self.services.close_document(&key, uri);
+                }
+                doc.diagnostics.clear();
+                doc.diagnostics_freshness = DiagnosticsFreshness::None;
+                orphaned.insert(key);
+            }
+            if changed {
+                doc.language = new_id;
+                self.start_syntax(id, grammar);
+            }
+        }
+        for status in self.services.statuses() {
+            if !wanted.contains(&status.key.server_id) {
+                orphaned.insert(status.key);
+            }
+        }
+        for key in orphaned {
+            if !wanted.contains(&key.server_id) {
+                if self
+                    .pending_definition
+                    .as_ref()
+                    .is_some_and(|(_, k)| *k == key)
+                {
+                    self.cancel_definition();
+                }
+                self.services.stop(&key);
+            }
+        }
+        let ids: Vec<_> = self.documents.keys().copied().collect();
+        for id in ids {
+            self.attach_service(id);
+        }
+    }
+
+    /// Settings declared by active extensions.
+    pub fn contributed_settings(&self) -> &[Contributed<SettingContribution>] {
+        &self.settings_contributions
+    }
+
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
         self.services.shutdown_all(Duration::from_secs(2));
@@ -2378,6 +2658,18 @@ impl Drop for Ide {
     fn drop(&mut self) {
         self.services.shutdown_all(Duration::from_millis(500));
     }
+}
+
+fn role_from_label(label: &str) -> ProviderRole {
+    ProviderRole::ALL
+        .into_iter()
+        .find(|role| role.label() == label)
+        .expect("manifest roles match provider roles")
+}
+
+/// Which providers the languages use, to notice when discovery is stale.
+fn provider_set(languages: &LanguageRegistry) -> Vec<LanguageProviders> {
+    languages.iter().map(|l| l.providers.clone()).collect()
 }
 
 fn acknowledged(version: Option<ExternalVersion>) -> Option<Fingerprint> {

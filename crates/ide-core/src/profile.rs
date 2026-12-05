@@ -171,7 +171,8 @@ mod tests {
         let rust = profiles.iter().find(|p| p.id == "rust").unwrap();
         assert!(generic.languages.allows("rust-analyzer"));
         assert!(rust.languages.allows("rust-analyzer"));
-        assert!(!rust.languages.allows("typescript-language-server"));
+        // Profiles are defaults, not language gates (polyglot workspaces).
+        assert!(rust.languages.allows("typescript-language-server"));
         assert!(rust.resources.idle_grace_seconds > generic.resources.idle_grace_seconds);
         assert!(rust.workspace.excluded_dirs.contains(&"target".to_owned()));
     }

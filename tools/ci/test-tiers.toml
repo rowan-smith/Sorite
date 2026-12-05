@@ -8,7 +8,7 @@
 # deep: spawns many processes or relies on timing; runs on ready PRs.
 
 [fast]
-ide-core = ["session"]
+ide-core = ["languages", "session"]
 ide-process = ["supervisor"]
 
 [deep]

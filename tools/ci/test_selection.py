@@ -153,8 +153,13 @@ class Tiers(unittest.TestCase):
 
     def test_fast_commands_are_unit_plus_fast_targets(self):
         cmds = ci.test_commands("fast", ["ide-core", "axiom-desktop"], WS)
-        self.assertIn(["cargo", "test", "--locked", "-p", "ide-core", "--lib", "--bins", "--test", "session"], cmds)
-        self.assertNotIn("async_core", " ".join(" ".join(c) for c in cmds))
+        tiers = ci.load_tiers(WS)["ide-core"]
+        core = next(c for c in cmds if "ide-core" in c)
+        self.assertEqual(core[:7], ["cargo", "test", "--locked", "-p", "ide-core", "--lib", "--bins"])
+        self.assertEqual(core[7:], [arg for t in tiers["fast"] for arg in ("--test", t)])
+        self.assertIn("session", tiers["fast"])
+        for deep in tiers["deep"]:
+            self.assertNotIn(deep, core)
         desktop = next(c for c in cmds if "axiom-desktop" in c)
         self.assertNotIn("--lib", desktop, "binary-only package")
 

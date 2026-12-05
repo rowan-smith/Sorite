@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 pub use manifest::{
     CommandAction, CommandContribution, Contributes, DecorationContribution, DecorationStyle,
     EXTENSION_API_VERSION, LanguageContribution, MANIFEST_FORMAT, MAX_CONTRIBUTIONS_PER_KIND,
-    Manifest, ManifestError, ThemeContribution, ThemeKind,
+    MAX_REQUIRES, MIN_MANIFEST_FORMAT, Manifest, ManifestError, ProviderRefs, SettingContribution,
+    SettingValue, ThemeContribution, ThemeKind,
 };
 
 pub const MANIFEST_FILE: &str = "extension.toml";
@@ -45,6 +46,8 @@ pub enum ExtensionSource {
 pub enum ExtensionState {
     Enabled,
     Disabled,
+    /// Enabled by the user, but a required extension is not active.
+    MissingDependency(String),
     Incompatible(String),
     Invalid(String),
 }
@@ -85,6 +88,7 @@ pub struct ActiveContributions {
     pub languages: Vec<Contributed<LanguageContribution>>,
     pub decorations: Vec<Contributed<DecorationContribution>>,
     pub commands: Vec<Contributed<CommandContribution>>,
+    pub settings: Vec<Contributed<SettingContribution>>,
 }
 
 #[derive(Debug, Default)]
@@ -161,8 +165,73 @@ impl ExtensionRegistry {
             log::warn!("extension `{}` not loaded: {reason}", record.id);
         }
         self.generation += 1;
+        let id = record.id.clone();
         self.records.push(record);
-        self.records.last().expect("just pushed")
+        self.resolve_dependencies();
+        // Duplicate ids keep the first record; return the one just added.
+        self.records
+            .iter()
+            .rev()
+            .find(|r| r.id == id)
+            .expect("just pushed")
+    }
+
+    /// Recompute which user-enabled extensions can be active: an extension
+    /// is active only when every extension it `requires` is active.
+    fn resolve_dependencies(&mut self) {
+        let wanted = |state: &ExtensionState| {
+            matches!(
+                state,
+                ExtensionState::Enabled | ExtensionState::MissingDependency(_)
+            )
+        };
+        let mut active: BTreeSet<String> = self
+            .records
+            .iter()
+            .filter(|r| wanted(&r.state))
+            .map(|r| r.id.clone())
+            .collect();
+        let mut missing: std::collections::BTreeMap<String, String> = Default::default();
+        loop {
+            let before = active.len();
+            for record in &self.records {
+                let Some(manifest) = &record.manifest else {
+                    continue;
+                };
+                if !active.contains(&record.id) {
+                    continue;
+                }
+                if let Some(dependency) = manifest.requires.iter().find(|d| !active.contains(*d)) {
+                    missing.insert(
+                        record.id.clone(),
+                        format!("requires `{dependency}`, which is not active"),
+                    );
+                    active.remove(&record.id);
+                }
+            }
+            if active.len() == before {
+                break;
+            }
+        }
+        let mut changed = false;
+        for record in &mut self.records {
+            if !wanted(&record.state) {
+                continue;
+            }
+            let state = match missing.get(&record.id) {
+                Some(reason) if !active.contains(&record.id) => {
+                    ExtensionState::MissingDependency(reason.clone())
+                }
+                _ => ExtensionState::Enabled,
+            };
+            if record.state != state {
+                record.state = state;
+                changed = true;
+            }
+        }
+        if changed {
+            self.generation += 1;
+        }
     }
 
     /// Discover `<dir>/<name>/extension.toml`. Missing directories are not an
@@ -225,12 +294,15 @@ impl ExtensionRegistry {
             (ExtensionState::Invalid(reason) | ExtensionState::Incompatible(reason), true) => {
                 return Err(format!("extension `{id}` cannot be enabled: {reason}"));
             }
-            (ExtensionState::Enabled, true) | (ExtensionState::Disabled, false) => {
+            (ExtensionState::Enabled | ExtensionState::MissingDependency(_), true)
+            | (ExtensionState::Disabled, false) => {
                 return Ok(false);
             }
             (_, true) => ExtensionState::Enabled,
             (_, false) => match &record.state {
-                ExtensionState::Enabled => ExtensionState::Disabled,
+                ExtensionState::Enabled | ExtensionState::MissingDependency(_) => {
+                    ExtensionState::Disabled
+                }
                 other => other.clone(),
             },
         };
@@ -238,6 +310,7 @@ impl ExtensionRegistry {
         record.state = target;
         if changed {
             self.generation += 1;
+            self.resolve_dependencies();
         }
         Ok(changed)
     }
@@ -268,6 +341,11 @@ impl ExtensionRegistry {
                 }));
             out.commands
                 .extend(c.commands.iter().cloned().map(|item| Contributed {
+                    extension_id: wrap(&record.id),
+                    item,
+                }));
+            out.settings
+                .extend(c.settings.iter().cloned().map(|item| Contributed {
                     extension_id: wrap(&record.id),
                     item,
                 }));
@@ -390,6 +468,55 @@ action = {{ insert_text = "hello" }}
                 .discover(&dir.path().join("missing"), &BTreeSet::new())
                 .unwrap(),
             0
+        );
+    }
+
+    #[test]
+    fn dependencies_gate_activation_and_follow_toggles() {
+        let v2 = |id: &str, requires: &str| {
+            format!(
+                "manifest_version = 2\nid = \"{id}\"\nname = \"T\"\nversion = \"0.1.0\"\nengine = \"^0.1\"\nrequires = [{requires}]\n"
+            )
+        };
+        let mut registry = ExtensionRegistry::new();
+        let none = BTreeSet::new();
+        // Added before its dependency: waits, then activates.
+        let state = registry
+            .add(ExtensionSource::Bundled, &v2("a.top", "\"a.base\""), &none)
+            .state
+            .clone();
+        assert!(
+            matches!(state, ExtensionState::MissingDependency(_)),
+            "{state:?}"
+        );
+        registry.add(ExtensionSource::Bundled, &v2("a.base", ""), &none);
+        assert!(registry.get("a.top").unwrap().is_active());
+        // Disabling the dependency deactivates the dependant; re-enabling restores it.
+        assert_eq!(registry.set_enabled("a.base", false), Ok(true));
+        assert!(matches!(
+            registry.get("a.top").unwrap().state,
+            ExtensionState::MissingDependency(_)
+        ));
+        assert_eq!(registry.set_enabled("a.base", true), Ok(true));
+        assert!(registry.get("a.top").unwrap().is_active());
+        // A user can still disable a waiting extension.
+        assert_eq!(registry.set_enabled("a.base", false), Ok(true));
+        assert_eq!(registry.set_enabled("a.top", false), Ok(true));
+        assert_eq!(
+            registry.get("a.top").unwrap().state,
+            ExtensionState::Disabled
+        );
+        // Unknown dependency.
+        let state = registry
+            .add(
+                ExtensionSource::Bundled,
+                &v2("a.lone", "\"a.nowhere\""),
+                &none,
+            )
+            .state
+            .clone();
+        assert!(
+            matches!(state, ExtensionState::MissingDependency(ref m) if m.contains("a.nowhere"))
         );
     }
 }

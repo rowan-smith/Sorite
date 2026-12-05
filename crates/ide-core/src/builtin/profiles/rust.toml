@@ -1,12 +1,13 @@
-# Rust-oriented defaults on the same core. Other languages still open and
-# highlight normally; only semantic-service policy and defaults differ.
+# Rust-oriented defaults on the same core. Every language, including its
+# language server, stays available: a profile tunes defaults, it does not
+# turn languages off. Users who want fewer servers set `servers` themselves.
 id = "rust"
 name = "Rust"
 description = "Keeps rust-analyzer warm longer (it is expensive to restart) and hides Cargo build output."
 theme = "builtin.dark"
 
 [languages]
-servers = ["rust-analyzer"]
+servers = ["*"]
 
 [resources]
 idle_grace_seconds = 300

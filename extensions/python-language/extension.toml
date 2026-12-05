@@ -1,0 +1,20 @@
+# Bundled Python support. Data only: project and interpreter discovery are
+# compiled into the IDE. Semantics, tasks and debugging arrive with the
+# Python integration.
+manifest_version = 2
+id = "axiom.python"
+name = "Python"
+version = "0.1.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "Python files, project discovery and interpreter detection."
+
+[[contributes.languages]]
+id = "python"
+name = "Python"
+extensions = ["py", "pyi", "pyw"]
+provider_contract = 1
+
+[contributes.languages.providers]
+project = "axiom.python/project"
+toolchain = "axiom.python/toolchain"

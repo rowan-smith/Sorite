@@ -206,7 +206,7 @@ impl AxiomApp {
     /// Open a folder, or a file together with its parent folder.
     fn open_path(&mut self, path: &Path) {
         let (folder, file) = if path.is_file() {
-            (project_root_for(path), Some(path.to_path_buf()))
+            (self.ide.project_root_for(path), Some(path.to_path_buf()))
         } else {
             (path.to_path_buf(), None)
         };
@@ -1330,8 +1330,12 @@ impl AxiomApp {
                                 .map(|m| m.version.clone())
                                 .unwrap_or_default();
                             match &record.state {
-                                ExtensionState::Enabled | ExtensionState::Disabled => {
-                                    let mut enabled = record.state == ExtensionState::Enabled;
+                                ExtensionState::Enabled
+                                | ExtensionState::Disabled
+                                | ExtensionState::MissingDependency(_) => {
+                                    // A waiting extension is on; it activates
+                                    // once what it requires is enabled.
+                                    let mut enabled = record.state != ExtensionState::Disabled;
                                     if ui
                                         .checkbox(&mut enabled, format!("{name} {version}"))
                                         .changed()
@@ -1339,6 +1343,10 @@ impl AxiomApp {
                                         toggle = Some((record.id.clone(), enabled));
                                     }
                                     ui.weak(&record.id);
+                                    if let ExtensionState::MissingDependency(reason) = &record.state
+                                    {
+                                        ui.colored_label(ui.visuals().warn_fg_color, reason);
+                                    }
                                 }
                                 ExtensionState::Incompatible(reason)
                                 | ExtensionState::Invalid(reason) => {
@@ -1558,23 +1566,6 @@ impl AxiomApp {
 /// Folder to open for a single file: the nearest ancestor that looks like a
 /// project root (VCS or build manifest), else the file's own directory.
 /// Only reads directory entries; nothing in the project is executed.
-fn project_root_for(file: &Path) -> PathBuf {
-    const MARKERS: &[&str] = &[
-        ".git",
-        "Cargo.toml",
-        "package.json",
-        "tsconfig.json",
-        "pyproject.toml",
-        "go.mod",
-    ];
-    let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
-    parent
-        .ancestors()
-        .take(8)
-        .find(|dir| MARKERS.iter().any(|m| dir.join(m).exists()))
-        .map_or(parent.clone(), Path::to_path_buf)
-}
-
 fn expand_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
