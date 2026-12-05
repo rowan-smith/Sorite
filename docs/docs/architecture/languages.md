@@ -42,8 +42,8 @@ enum ProviderKind { Syntax, Semantic }
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.
-- Each document owns a syntax tree. Edits are applied with `Tree::edit` and the document is re-parsed incrementally, reading straight from the rope.
-- Highlights are queried only for the byte range being drawn and reduced to non-overlapping spans of theme-independent classes (`keyword`, `function`, `type`, `string`, …). Themes map classes to colours.
+- One background syntax worker owns every parser and tree. The UI posts a rope snapshot (a cheap, structure-sharing clone) and the coordinates of each edit; the worker applies edits only when they continue its tree's revision exactly, otherwise it parses from scratch. Results are tagged with the revision they describe.
+- Highlights are queried only for the window around the lines being drawn and reduced to non-overlapping spans of theme-independent classes (`keyword`, `function`, `type`, `string`, …). Themes map classes to colours.
 - Limits protect responsiveness and memory; see [lazy loading and resources](./lazy-loading.md#syntax-analysis-limits).
 
 ## Adding a language

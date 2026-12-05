@@ -16,7 +16,12 @@
 //!   a response to an unknown id and a `workspace/applyEdit` request;
 //!   `stop-reading` stops reading stdin;
 //! - `--never-answer-definition` ignores definition requests;
-//! - `--record <file>` appends every message received from the client.
+//! - `--record <file>` appends every message received from the client;
+//! - `--position-encoding <kind>` announces that position encoding;
+//! - `--definition-delay-ms <n>` answers definitions after `n` ms;
+//! - `--unversioned` publishes diagnostics without a version;
+//! - a document containing `BAD_RANGE` gets a diagnostic on a line that
+//!   does not exist.
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -26,6 +31,8 @@ use std::io::{self, BufReader};
 use ide_text::{Document, Edit, EditGroupHint, Selection, Utf16Position};
 use lsp_server::{Message, Notification, Response};
 use serde_json::{Value, json};
+
+static UNVERSIONED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -60,6 +67,11 @@ fn main() {
     let after_init = value_of("--after-init");
     let record = value_of("--record");
     let full_sync = args.iter().any(|a| a == "--full-sync");
+    let position_encoding = value_of("--position-encoding");
+    let definition_delay = value_of("--definition-delay-ms")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis);
+    let _ = UNVERSIONED.set(args.iter().any(|a| a == "--unversioned"));
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let mut stdout = io::stdout();
@@ -82,17 +94,28 @@ fn main() {
         match message {
             Message::Request(request) => {
                 let result = match request.method.as_str() {
-                    "initialize" => json!({
-                        "capabilities": {
+                    "initialize" => {
+                        let mut capabilities = json!({
                             "textDocumentSync": if full_sync { 1 } else { 2 },
                             "definitionProvider": true,
-                        },
-                        "serverInfo": { "name": "ide-fake-lsp" }
-                    }),
+                        });
+                        if let Some(encoding) = &position_encoding {
+                            capabilities["positionEncoding"] = json!(encoding);
+                        }
+                        json!({
+                            "capabilities": capabilities,
+                            "serverInfo": { "name": "ide-fake-lsp" }
+                        })
+                    }
                     "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
                     "textDocument/definition" if never_answer_definition => continue,
-                    "textDocument/definition" => definition(&documents, &request.params),
+                    "textDocument/definition" => {
+                        if let Some(delay) = definition_delay {
+                            std::thread::sleep(delay);
+                        }
+                        definition(&documents, &request.params)
+                    }
                     _ => {
                         let response = Response::new_err(
                             request.id,
@@ -263,7 +286,22 @@ fn publish(
             })
         })
         .collect();
-    let params = json!({ "uri": uri, "version": version, "diagnostics": diagnostics });
+    let mut diagnostics = diagnostics;
+    if text.contains("BAD_RANGE") {
+        diagnostics.push(json!({
+            "range": {
+                "start": { "line": 100_000, "character": 0 },
+                "end": { "line": 100_000, "character": 1 },
+            },
+            "severity": 1,
+            "message": "out of range",
+        }));
+    }
+    let params = if UNVERSIONED.get().copied().unwrap_or(false) {
+        json!({ "uri": uri, "diagnostics": diagnostics })
+    } else {
+        json!({ "uri": uri, "version": version, "diagnostics": diagnostics })
+    };
     let _ = Message::Notification(Notification::new(
         "textDocument/publishDiagnostics".into(),
         params,

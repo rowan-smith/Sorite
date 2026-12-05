@@ -31,7 +31,7 @@ All measurements ran on a 4-vCPU cloud VM with **no GPU**: the window was render
 | Idle memory before language servers < 150–200 MiB | 123 MiB RSS / 117 MiB PSS, one process, one file open | Met here (includes software renderer) |
 | Typing within a 60 Hz frame (16.7 ms) | Frame CPU p95 ≤ 10.3 ms, max ≤ 13.3 ms on files up to 900 KB | Met for CPU time; presentation not measured |
 | No language servers at launch | 0 server processes after opening a folder and files in an untrusted folder | Met (also covered by tests) |
-| No unbounded background work | No indexing exists; parsing is incremental and budgeted; idle window draws 0 frames | Met |
+| No unbounded background work | No indexing exists; parsing is incremental on one worker with bounded mailboxes; file work uses a bounded pool; idle window draws 0 frames | Met |
 
 ## Desktop application
 
@@ -100,7 +100,7 @@ A syntax tree costs roughly 40 bytes per source byte, which set the 1 MiB syntax
 
 ## Findings turned into tickets
 
-- Opening a file near the syntax limit blocks the UI for about 0.1 s (initial parse on the UI thread).
+- Opening a file near the syntax limit blocked the UI for about 0.1 s (initial parse on the UI thread). Phase 2 task 005 moved reading and parsing off the UI thread; not yet re-measured.
 - Files over 1 MiB lose highlighting; background or viewport-limited parsing would lift the limit.
 - Memory freed after closing documents is not returned to the OS.
 - No measurements yet on macOS, Windows or real GPUs.

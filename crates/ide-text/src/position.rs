@@ -90,6 +90,32 @@ pub(crate) fn utf16_position_to_char(rope: &Rope, position: Utf16Position) -> us
     rope.utf16_cu_to_char(target_units)
 }
 
+/// Strict conversion for positions received from another process: `None`
+/// if the line does not exist, the column is past the end of the line, or
+/// the column falls inside a surrogate pair. Unlike
+/// [`utf16_position_to_char`], nothing is clamped.
+pub(crate) fn checked_utf16_position_to_char(
+    rope: &Rope,
+    position: Utf16Position,
+) -> Option<usize> {
+    let line = position.line as usize;
+    // ropey counts a final empty line after a trailing newline, which LSP
+    // also addresses, so `len_lines` is the exclusive bound.
+    if line >= rope.len_lines() {
+        return None;
+    }
+    let line_start = rope.line_to_char(line);
+    let line_end = line_start + line_len_chars(rope, line);
+    let line_start_units = rope.char_to_utf16_cu(line_start);
+    let target = line_start_units.checked_add(position.character as usize)?;
+    if target > rope.char_to_utf16_cu(line_end) {
+        return None;
+    }
+    let char_idx = rope.utf16_cu_to_char(target);
+    // Inside a surrogate pair, `utf16_cu_to_char` rounds down; detect it.
+    (rope.char_to_utf16_cu(char_idx) == target).then_some(char_idx)
+}
+
 pub(crate) fn char_to_byte_position(rope: &Rope, char_offset: usize) -> ByteTextPosition {
     let char_offset = clamp_char(rope, char_offset);
     let line = rope.char_to_line(char_offset);
@@ -176,6 +202,23 @@ mod tests {
             },
         );
         assert!(char_idx <= 1);
+    }
+
+    #[test]
+    fn checked_conversion_rejects_instead_of_clamping() {
+        let rope = Rope::from_str("a😀b\nxy\n");
+        let at = |line, character| {
+            checked_utf16_position_to_char(&rope, Utf16Position { line, character })
+        };
+        assert_eq!(at(0, 0), Some(0));
+        assert_eq!(at(0, 3), Some(2), "after the emoji");
+        assert_eq!(at(0, 4), Some(3), "end of line");
+        assert_eq!(at(0, 2), None, "inside the surrogate pair");
+        assert_eq!(at(0, 5), None, "past the end of the line");
+        assert_eq!(at(1, 2), Some(6));
+        assert_eq!(at(2, 0), Some(7), "empty last line after a newline");
+        assert_eq!(at(3, 0), None, "no such line");
+        assert_eq!(at(0, u32::MAX), None);
     }
 
     #[test]

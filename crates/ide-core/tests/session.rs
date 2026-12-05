@@ -1,6 +1,7 @@
 //! End-to-end tests of the core session without a GUI.
 
 use std::fs;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -81,6 +82,20 @@ fn poll_until(ide: &mut Ide, mut done: impl FnMut(&mut Ide, &[IdeEvent]) -> bool
     panic!("timed out; events so far: {all:?}");
 }
 
+/// Highlights for `lines` once the syntax worker has caught up.
+fn spans(
+    ide: &mut Ide,
+    id: DocumentId,
+    lines: Range<usize>,
+) -> Vec<(Range<usize>, HighlightClass)> {
+    ide.syntax_spans(id, lines.clone()); // requests the window
+    assert!(
+        ide.wait_for_syntax(Duration::from_secs(10)),
+        "syntax worker idle"
+    );
+    ide.syntax_spans(id, lines)
+}
+
 fn type_text(ide: &mut Ide, id: DocumentId, text: &str) {
     for ch in text.chars() {
         ide.edit(id, EditCommand::Type(ch.to_string()));
@@ -108,7 +123,7 @@ fn restricted_workspace_edits_and_highlights_without_starting_servers() {
         ide.language_status(main).semantic,
         SemanticStatus::RestrictedWorkspace { .. }
     ));
-    let spans = ide.syntax_spans(main, 0..3);
+    let spans = spans(&mut ide, main, 0..3);
     assert!(
         spans
             .iter()
@@ -153,7 +168,7 @@ fn trusted_workspace_shares_one_server_and_supports_diagnostics_and_definition()
     );
     assert_eq!(ide.language_status(ts).semantic, SemanticStatus::NoServer);
     assert!(
-        !ide.syntax_spans(ts, 0..1).is_empty(),
+        !spans(&mut ide, ts, 0..1).is_empty(),
         "TypeScript is highlighted"
     );
 
@@ -240,10 +255,24 @@ fn missing_language_server_degrades_gracefully() {
     ide.set_workspace_trust(true).unwrap();
     let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
     let lib = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
-    let notices = ide.take_notices();
+    // The server is started off the calling thread, so the failure is
+    // reported through `poll`.
+    let events = poll_until(&mut ide, |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(_)))
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let later = ide.poll(Instant::now());
+    let notices: Vec<_> = events
+        .iter()
+        .chain(&later)
+        .filter_map(|e| match e {
+            IdeEvent::Notice(n) => Some(n.clone()),
+            _ => None,
+        })
+        .collect();
     assert_eq!(notices.len(), 1, "reported once, not per file: {notices:?}");
     assert!(notices[0].text().contains("not found"));
-    assert!(!ide.syntax_spans(lib, 0..1).is_empty());
+    assert!(!spans(&mut ide, lib, 0..1).is_empty());
     type_text(&mut ide, main, "x");
     assert!(ide.document(main).unwrap().is_dirty());
 }
@@ -271,7 +300,7 @@ fn profile_can_disable_language_servers_without_blocking_files() {
         SemanticStatus::DisabledByProfile { .. }
     ));
     assert!(
-        !ide.syntax_spans(ts, 0..1).is_empty(),
+        !spans(&mut ide, ts, 0..1).is_empty(),
         "polyglot editing still works"
     );
 }
@@ -444,7 +473,7 @@ grammar = "javascript"
     let id = ide.open_file(&f.root.join("x.myl")).unwrap();
     assert_eq!(ide.document(id).unwrap().language.as_str(), "mylang");
     assert!(
-        ide.syntax_spans(id, 0..1)
+        spans(&mut ide, id, 0..1)
             .iter()
             .any(|(_, c)| *c == HighlightClass::Keyword)
     );
@@ -547,37 +576,38 @@ fn files_over_the_syntax_limit_open_as_plain_text() {
     let status = ide.language_status(id);
     assert!(status.syntax_too_large);
     assert_eq!(status.grammar, None);
-    assert!(ide.syntax_spans(id, 0..10).is_empty());
+    assert!(spans(&mut ide, id, 0..10).is_empty());
     ide.move_caret(id, Movement::DocumentEnd, false);
     type_text(&mut ide, id, "// still editable");
     assert!(ide.document(id).unwrap().is_dirty());
 }
 
 #[test]
-fn slow_reparses_are_deferred_and_finished_later() {
+fn typing_never_parses_on_the_calling_thread_and_catches_up() {
     let f = fixture();
-    // Near the syntax limit, invalid edits at the top exceed the keystroke budget.
+    // Near the syntax limit; invalid edits at the top force large reparses.
     let path = f.root.join("big.rs");
     let unit = "pub fn item() -> u32 { let value = 1 + 2; value * 3 }\n";
     fs::write(&path, unit.repeat(900_000 / unit.len())).unwrap();
     let mut ide = ide(&f);
     ide.open_workspace(&f.root).unwrap();
     let id = ide.open_file(&path).unwrap();
-    let mut deferred = false;
     for _ in 0..50 {
         ide.edit(id, EditCommand::Type("x".into()));
         ide.edit(id, EditCommand::Type(" ".into()));
-        deferred |= ide.has_pending_syntax();
+        // Old highlights stay usable (shifted) while the worker parses.
+        let _ = ide.syntax_spans(id, 0..5);
     }
-    // Timing-dependent: on a very fast machine every reparse may fit the budget.
-    if deferred {
-        ide.finish_pending_syntax();
-    }
+    assert!(ide.wait_for_syntax(Duration::from_secs(30)));
     assert!(!ide.has_pending_syntax());
-    assert!(
-        !ide.syntax_spans(id, 0..5).is_empty(),
-        "highlighting is current"
-    );
+    let incremental = spans(&mut ide, id, 0..5);
+    assert!(!incremental.is_empty(), "highlighting is current");
+
+    // Same text parsed from scratch gives the same highlights.
+    let copy = f.root.join("copy.rs");
+    fs::write(&copy, ide.document(id).unwrap().text.text()).unwrap();
+    let fresh = ide.open_file(&copy).unwrap();
+    assert_eq!(spans(&mut ide, fresh, 0..5), incremental);
 }
 
 fn plain_ide(fixture: &Fixture) -> Ide {

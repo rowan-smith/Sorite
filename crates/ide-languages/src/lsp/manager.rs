@@ -140,6 +140,9 @@ pub enum ManagerEvent {
     },
     Definition {
         tag: u64,
+        /// The service generation that answered; compare with the one
+        /// recorded when the request was sent.
+        generation: u64,
         result: Result<Vec<Location>, String>,
     },
     /// `window/showMessage` from the server.
@@ -302,7 +305,7 @@ impl LanguageServiceManager {
                 key: key.clone(),
                 state: service.state.clone(),
                 documents: service.documents.len(),
-                pid: service.client.as_ref().map(LspClient::pid),
+                pid: service.client.as_ref().and_then(LspClient::pid),
                 capabilities: service.capability_set(),
             })
             .collect();
@@ -318,7 +321,7 @@ impl LanguageServiceManager {
     pub fn pids(&self) -> Vec<u32> {
         self.services
             .values()
-            .filter_map(|s| s.client.as_ref().map(LspClient::pid))
+            .filter_map(|s| s.client.as_ref().and_then(LspClient::pid))
             .collect()
     }
 
@@ -498,15 +501,30 @@ impl LanguageServiceManager {
         }
     }
 
+    /// The generation of the running process for `key`. Results carry the
+    /// generation that produced them; a restart changes it.
+    pub fn generation(&self, key: &ServiceKey) -> Option<u64> {
+        self.services.get(key).map(|s| s.generation)
+    }
+
+    /// Cancel an outstanding definition request (`$/cancelRequest`); a late
+    /// answer is dropped. Does nothing if it already completed.
+    pub fn cancel_definition(&mut self, key: &ServiceKey, tag: u64) {
+        if let Some(client) = self.services.get(key).and_then(|s| s.client.as_ref()) {
+            client.cancel_kind(PendingKind::Definition { tag });
+        }
+    }
+
     /// Ask for the definition at `position`; the answer arrives as
-    /// [`ManagerEvent::Definition`] with the same `tag`.
+    /// [`ManagerEvent::Definition`] with the same `tag`. Returns the
+    /// generation of the service that will answer.
     pub fn request_definition(
         &mut self,
         key: &ServiceKey,
         uri: &Uri,
         position: Utf16Position,
         tag: u64,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<u64, ServiceError> {
         let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
         if service.state != ServiceState::Running {
             return Err(ServiceError::NotReady);
@@ -527,7 +545,7 @@ impl LanguageServiceManager {
             },
             PendingKind::Definition { tag },
         )?;
-        Ok(())
+        Ok(service.generation)
     }
 
     /// Stop a service now, regardless of open documents (for example when
@@ -699,7 +717,7 @@ impl LanguageServiceManager {
         let reap_deadline = deadline.max(Instant::now() + Duration::from_millis(500));
         for client in &clients {
             if !client.wait_timeout(reap_deadline.saturating_duration_since(Instant::now())) {
-                log::warn!("language server {} was not reaped in time", client.pid());
+                log::warn!("language server {:?} was not reaped in time", client.pid());
             }
         }
         self.services.clear();
@@ -754,9 +772,8 @@ impl LanguageServiceManager {
         };
         self.spawn_count += 1;
         log::info!(
-            "started language server `{}` (pid {}) for {}",
+            "starting language server `{}` for {}",
             config.id,
-            client.pid(),
             key.root.display()
         );
         client.request(
@@ -848,53 +865,84 @@ impl LanguageServiceManager {
             return; // stale event from a previous process
         }
         match event {
-            TransportEvent::Response { kind, result, .. } => match kind {
-                PendingKind::Initialize => match result.map_err(|e| e.message).and_then(|v| {
-                    serde_json::from_value::<InitializeResult>(v).map_err(|e| e.to_string())
-                }) {
-                    Ok(init) => {
-                        service.capabilities = Some(init.capabilities);
+            TransportEvent::Response { kind, result, .. } => {
+                match kind {
+                    PendingKind::Initialize => match result.map_err(|e| e.message).and_then(|v| {
+                        serde_json::from_value::<InitializeResult>(v).map_err(|e| e.to_string())
+                    }) {
+                        Ok(init)
+                            if init.capabilities.position_encoding.as_ref().is_some_and(
+                                |encoding| *encoding != PositionEncodingKind::UTF16,
+                            ) =>
+                        {
+                            // Only UTF-16 is offered; positions in any other
+                            // encoding would be misapplied, so refuse the server.
+                            if let Some(client) = service.client.take() {
+                                client.kill();
+                            }
+                            let state = ServiceState::Failed {
+                                message: format!(
+                                    "the server chose position encoding `{}`, but only UTF-16 was offered",
+                                    init.capabilities
+                                        .position_encoding
+                                        .as_ref()
+                                        .map_or("", |e| e.as_str())
+                                ),
+                            };
+                            service.state = state.clone();
+                            events.push(ManagerEvent::StateChanged {
+                                key: key.clone(),
+                                state,
+                            });
+                        }
+                        Ok(init) => {
+                            service.capabilities = Some(init.capabilities);
+                            if let Some(client) = &service.client {
+                                let _ = client.notify("initialized", serde_json::json!({}));
+                            }
+                            service.state = ServiceState::Running;
+                            if service.documents.is_empty() {
+                                service.idle_since = Some(Instant::now());
+                            }
+                            events.push(ManagerEvent::StateChanged {
+                                key: key.clone(),
+                                state: ServiceState::Running,
+                            });
+                            events.push(ManagerEvent::Ready { key: key.clone() });
+                        }
+                        Err(message) => {
+                            if let Some(client) = service.client.take() {
+                                client.kill();
+                            }
+                            let state = ServiceState::Failed {
+                                message: format!("initialisation failed: {message}"),
+                            };
+                            service.state = state.clone();
+                            events.push(ManagerEvent::StateChanged {
+                                key: key.clone(),
+                                state,
+                            });
+                        }
+                    },
+                    PendingKind::Shutdown => {
                         if let Some(client) = &service.client {
-                            let _ = client.notify("initialized", serde_json::json!({}));
+                            let _ = client.notify("exit", Value::Null);
                         }
-                        service.state = ServiceState::Running;
-                        if service.documents.is_empty() {
-                            service.idle_since = Some(Instant::now());
-                        }
-                        events.push(ManagerEvent::StateChanged {
-                            key: key.clone(),
-                            state: ServiceState::Running,
-                        });
-                        events.push(ManagerEvent::Ready { key: key.clone() });
                     }
-                    Err(message) => {
-                        if let Some(client) = service.client.take() {
-                            client.kill();
-                        }
-                        let state = ServiceState::Failed {
-                            message: format!("initialisation failed: {message}"),
-                        };
-                        service.state = state.clone();
-                        events.push(ManagerEvent::StateChanged {
-                            key: key.clone(),
-                            state,
+                    PendingKind::Definition { tag } => {
+                        let result = result.map_err(|e| e.message).and_then(|value| {
+                            serde_json::from_value::<Option<GotoDefinitionResponse>>(value)
+                                .map(locations)
+                                .map_err(|e| e.to_string())
+                        });
+                        events.push(ManagerEvent::Definition {
+                            tag,
+                            generation,
+                            result,
                         });
                     }
-                },
-                PendingKind::Shutdown => {
-                    if let Some(client) = &service.client {
-                        let _ = client.notify("exit", Value::Null);
-                    }
                 }
-                PendingKind::Definition { tag } => {
-                    let result = result.map_err(|e| e.message).and_then(|value| {
-                        serde_json::from_value::<Option<GotoDefinitionResponse>>(value)
-                            .map(locations)
-                            .map_err(|e| e.to_string())
-                    });
-                    events.push(ManagerEvent::Definition { tag, result });
-                }
-            },
+            }
             TransportEvent::Notification(notification) => match notification.method.as_str() {
                 "textDocument/publishDiagnostics" => {
                     if let Ok(params) =
@@ -920,6 +968,20 @@ impl LanguageServiceManager {
                 }
                 _ => {}
             },
+            TransportEvent::StartFailed { message } => {
+                // Never started: not a crash, so no automatic restart.
+                service.client = None;
+                self.spawn_count = self.spawn_count.saturating_sub(1);
+                for document in service.documents.values_mut() {
+                    document.opened_on_server = false;
+                }
+                let state = ServiceState::Failed { message };
+                service.state = state.clone();
+                events.push(ManagerEvent::StateChanged {
+                    key: key.clone(),
+                    state,
+                });
+            }
             TransportEvent::Closed {
                 status: exit,
                 error: protocol_error,
@@ -1072,6 +1134,7 @@ impl LanguageServiceManager {
                     if let PendingKind::Definition { tag } = kind {
                         events.push(ManagerEvent::Definition {
                             tag,
+                            generation: service.generation,
                             result: Err("the language server did not answer in time".into()),
                         });
                     }

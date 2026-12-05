@@ -163,7 +163,7 @@ fn incremental_changes_and_definition() {
             )
             .unwrap();
         let locations = wait_for(&mut manager, &[(u.clone(), &doc)], |event| match event {
-            ManagerEvent::Definition { tag: 7, result } => Some(result.clone()),
+            ManagerEvent::Definition { tag: 7, result, .. } => Some(result.clone()),
             _ => None,
         })
         .unwrap();
@@ -239,10 +239,19 @@ fn missing_server_is_reported_once_and_not_retried() {
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");
-    let err = manager
+    // The process is started off the calling thread, so opening returns
+    // at once and the failure arrives as an event.
+    manager
         .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, String::new)
-        .unwrap_err();
-    assert!(err.to_string().contains("not found"), "{err}");
+        .unwrap();
+    let message = wait_for(&mut manager, &[], |event| match event {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        _ => None,
+    });
+    assert!(message.contains("not found"), "{message}");
     let err = manager
         .open_document(&key(dir.path()), &config, u, "rust", 0, String::new)
         .unwrap_err();
@@ -252,6 +261,9 @@ fn missing_server_is_reported_once_and_not_retried() {
         manager.status(&key(dir.path())).unwrap().state,
         ServiceState::Failed { .. }
     ));
+    // Not retried: no further state changes.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(manager.poll(Instant::now()).is_empty());
 }
 
 #[test]
@@ -736,7 +748,7 @@ fn requests_time_out_once_are_cancelled_and_pending_is_bounded() {
     let deadline = Instant::now() + Duration::from_millis(800);
     while Instant::now() < deadline {
         for event in manager.poll(Instant::now()) {
-            if let ManagerEvent::Definition { tag, result } = event {
+            if let ManagerEvent::Definition { tag, result, .. } = event {
                 assert!(result.is_err());
                 timeouts.push(tag);
             }
@@ -794,5 +806,29 @@ fn a_full_outbound_queue_restarts_and_resynchronises_instead_of_dropping_edits()
         matches!(e, ManagerEvent::Ready { .. }).then_some(())
     });
     assert_eq!(manager.spawn_count(), 2);
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+#[test]
+fn a_server_choosing_an_unoffered_position_encoding_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fake_server(&["--position-encoding", "utf-8"]);
+    let mut manager = LanguageServiceManager::new(policy(100), || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let u = uri(dir.path(), "a.rs");
+    manager
+        .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, || {
+            doc.text()
+        })
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u, &doc)], |event| match event {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        ManagerEvent::Ready { .. } => panic!("accepted a utf-8 server"),
+        _ => None,
+    });
+    assert!(message.contains("utf-8"), "{message}");
     manager.shutdown_all(Duration::from_secs(2));
 }

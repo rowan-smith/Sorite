@@ -12,7 +12,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::process::ChildStdin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -83,6 +83,11 @@ pub enum TransportEvent {
         status: Option<String>,
         error: Option<String>,
     },
+    /// The process could not be started (for example, not installed).
+    /// Not retried automatically.
+    StartFailed {
+        message: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -141,8 +146,91 @@ impl Outbound {
 
 type Pending = Arc<Mutex<HashMap<RequestId, (PendingKind, Instant)>>>;
 
+enum SlotState {
+    Starting { killed: bool },
+    Running(ProcessHandle),
+    Failed,
+}
+
+/// The server process, which appears once the connection thread started it.
+struct ProcessSlot {
+    state: Mutex<SlotState>,
+    changed: Condvar,
+}
+
+impl Default for ProcessSlot {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(SlotState::Starting { killed: false }),
+            changed: Condvar::new(),
+        }
+    }
+}
+
+impl ProcessSlot {
+    /// Store the outcome of starting. Returns `false` (after killing the
+    /// new process) if the client was killed while it started.
+    fn set(&self, new: SlotState) -> bool {
+        let mut state = lock(&self.state);
+        let killed = matches!(*state, SlotState::Starting { killed: true });
+        if killed && let SlotState::Running(handle) = &new {
+            handle.kill();
+        }
+        *state = new;
+        self.changed.notify_all();
+        !killed
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&ProcessHandle) -> T) -> Option<T> {
+        match &*lock(&self.state) {
+            SlotState::Running(handle) => Some(f(handle)),
+            _ => None,
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        matches!(
+            *lock(&self.state),
+            SlotState::Failed | SlotState::Starting { killed: true }
+        )
+    }
+
+    fn kill(&self) {
+        let mut state = lock(&self.state);
+        match &mut *state {
+            SlotState::Starting { killed } => *killed = true,
+            SlotState::Running(handle) => handle.kill(),
+            SlotState::Failed => {}
+        }
+    }
+
+    fn wait_timeout(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = lock(&self.state);
+        while matches!(*state, SlotState::Starting { .. }) {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        let watcher = match &*state {
+            SlotState::Running(handle) => handle.watcher(),
+            _ => return true,
+        };
+        drop(state);
+        watcher
+            .wait_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_some()
+    }
+}
+
 pub struct LspClient {
-    process: ProcessHandle,
+    process: Arc<ProcessSlot>,
     outgoing: Outbound,
     next_id: i32,
     pending: Pending,
@@ -152,7 +240,7 @@ pub struct LspClient {
 impl std::fmt::Debug for LspClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LspClient")
-            .field("pid", &self.process.pid())
+            .field("pid", &self.pid())
             .finish()
     }
 }
@@ -193,23 +281,7 @@ impl LspClient {
         spec.stdin = Input::Piped;
         spec.stdout = OutputMode::Piped;
         spec.stderr_lines = STDERR_TAIL_LINES;
-        let mut process = supervisor.spawn(spec, None).map_err(|err| match err {
-            ide_process::SpawnError::NotFound { .. } => ClientError::NotFound {
-                command: command.clone(),
-            },
-            ide_process::SpawnError::Spawn { source, .. } => ClientError::Spawn {
-                command: command.clone(),
-                source,
-            },
-            other => ClientError::Containment {
-                command: command.clone(),
-                message: other.to_string(),
-            },
-        })?;
 
-        let stdin = process.take_stdin().expect("stdin is piped");
-        let stdout = process.take_stdout().expect("stdout is piped");
-        let watcher = process.watcher();
         let (tx, outgoing_rx) = bounded::<Vec<u8>>(limits.max_outbound_messages.max(1));
         let outgoing = Outbound {
             tx,
@@ -218,35 +290,72 @@ impl LspClient {
             lost: Arc::default(),
         };
         let pending: Pending = Arc::default();
+        let process = Arc::new(ProcessSlot::default());
 
+        // Starting a process can be slow (antivirus scanners, network
+        // file systems), so it happens on the connection thread, which then
+        // becomes the writer. Messages sent meanwhile wait in the bounded
+        // outbound queue.
         let name = config.id.clone();
-        thread::Builder::new()
-            .name(format!("lsp-write-{name}"))
-            .spawn({
-                let bytes = Arc::clone(&outgoing.bytes);
-                move || write_loop(stdin, &outgoing_rx, &bytes)
-            })
-            .map_err(|source| ClientError::Spawn {
-                command: command.clone(),
-                source,
-            })?;
-
         let reader_pending = Arc::clone(&pending);
         let reply = outgoing.clone();
+        let bytes = Arc::clone(&outgoing.bytes);
+        let slot = Arc::clone(&process);
+        let supervisor = supervisor.clone();
+        let reader_name = name.clone();
         thread::Builder::new()
-            .name(format!("lsp-read-{name}"))
+            .name(format!("lsp-write-{name}"))
             .spawn(move || {
-                let mut reader = BufReader::new(stdout);
-                let error = read_loop(&mut reader, &limits.frame, &reader_pending, &reply, &sink);
-                if let Some(error) = &error {
-                    log::warn!("closing language server connection: {error}");
+                let mut handle = match supervisor.spawn(spec, None) {
+                    Ok(handle) => handle,
+                    Err(err) => {
+                        let error = match err {
+                            ide_process::SpawnError::NotFound { .. } => {
+                                ClientError::NotFound { command }
+                            }
+                            ide_process::SpawnError::Spawn { source, .. } => {
+                                ClientError::Spawn { command, source }
+                            }
+                            other => ClientError::Containment {
+                                command,
+                                message: other.to_string(),
+                            },
+                        };
+                        slot.set(SlotState::Failed);
+                        sink(TransportEvent::StartFailed {
+                            message: error.to_string(),
+                        });
+                        return;
+                    }
+                };
+                let stdin = handle.take_stdin().expect("stdin is piped");
+                let stdout = handle.take_stdout().expect("stdout is piped");
+                let watcher = handle.watcher();
+                if !slot.set(SlotState::Running(handle)) {
+                    return; // killed while starting; the handle was killed
                 }
-                // Off the UI thread: wait briefly for the exit status.
-                let status = watcher.wait_timeout(EXIT_STATUS_WAIT).map(|r| r.status);
-                sink(TransportEvent::Closed { status, error });
+                let reader = thread::Builder::new()
+                    .name(format!("lsp-read-{reader_name}"))
+                    .spawn(move || {
+                        let mut reader = BufReader::new(stdout);
+                        let error =
+                            read_loop(&mut reader, &limits.frame, &reader_pending, &reply, &sink);
+                        if let Some(error) = &error {
+                            log::warn!("closing language server connection: {error}");
+                        }
+                        // Off the UI thread: wait briefly for the exit status.
+                        let status = watcher.wait_timeout(EXIT_STATUS_WAIT).map(|r| r.status);
+                        sink(TransportEvent::Closed { status, error });
+                    });
+                if let Err(err) = reader {
+                    log::error!("could not start the language server reader: {err}");
+                    slot.kill();
+                    return;
+                }
+                write_loop(stdin, &outgoing_rx, &bytes);
             })
             .map_err(|source| ClientError::Spawn {
-                command: command.clone(),
+                command: config.command.display().to_string(),
                 source,
             })?;
 
@@ -259,8 +368,9 @@ impl LspClient {
         })
     }
 
-    pub fn pid(&self) -> u32 {
-        self.process.pid()
+    /// The server's process id, once it has started.
+    pub fn pid(&self) -> Option<u32> {
+        self.process.with(|h| h.pid())
     }
 
     /// Requests sent and not yet answered. A service with outstanding
@@ -316,6 +426,18 @@ impl LspClient {
         }
     }
 
+    /// Cancel the outstanding request(s) of `kind`.
+    pub fn cancel_kind(&self, kind: PendingKind) {
+        let ids: Vec<RequestId> = lock(&self.pending)
+            .iter()
+            .filter(|(_, (k, _))| *k == kind)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.cancel(&id);
+        }
+    }
+
     /// Remove and return requests older than `timeout`, telling the server
     /// to cancel them. Each request times out at most once; a late
     /// response is ignored.
@@ -342,24 +464,28 @@ impl LspClient {
     }
 
     pub fn has_exited(&self) -> bool {
-        self.process.is_finished()
+        self.process
+            .with(ProcessHandle::is_finished)
+            .unwrap_or_else(|| self.process.is_done())
     }
 
     /// Wait up to `timeout` for the process to be reaped. Not for UI
     /// threads; used during application shutdown.
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
-        self.process.wait_timeout(timeout).is_some()
+        self.process.wait_timeout(timeout)
     }
 
-    /// Kill the server's whole process tree. Does not wait; the supervisor
-    /// reaps it in the background.
+    /// Kill the server's whole process tree, or prevent it from starting.
+    /// Does not wait; the supervisor reaps it in the background.
     pub fn kill(&self) {
         self.process.kill();
     }
 
     /// Last lines the server wrote to stderr (redacted), for crash reports.
     pub fn stderr_tail(&self) -> Vec<String> {
-        self.process.stderr_tail()
+        self.process
+            .with(ProcessHandle::stderr_tail)
+            .unwrap_or_default()
     }
 }
 

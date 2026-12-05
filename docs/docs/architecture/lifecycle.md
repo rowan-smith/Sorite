@@ -9,14 +9,14 @@ title: Application, workspace and document lifecycle
 1. `main` parses arguments and creates the window.
 2. `Ide::new` loads settings, profiles, trust and extensions from the user config directory. It starts no processes and makes no network requests; invalid configuration becomes a notice and safe defaults.
 3. If a path was given, the folder is opened (only its top level is read).
-4. Each frame the UI drains core events (`Ide::poll`), applies input, and paints. Language-service timers schedule a repaint at their deadline, so an idle app draws nothing.
+4. Each frame the UI drains core events (`Ide::poll`), applies input, and paints. Background work (files, syntax, language servers) wakes the UI when a result is ready, and language-service timers schedule a repaint at their deadline, so an idle app draws nothing.
 5. On quit with unsaved changes the app asks first. On exit, language servers get `shutdown`/`exit`; whatever is left of each process tree is killed after 2 s and reaped within a fixed deadline, so no server or child of one is left behind.
 
 ## Workspace
 
 A workspace is identified by its canonical root path. Opening one:
 
-- reads only the root directory; subdirectories are read when expanded and never re-read implicitly (use **Refresh Explorer**);
+- reads only the root directory; subdirectories are read in the background when expanded (shown as *loading…*) and never re-read implicitly (use **Refresh Explorer**);
 - hides `.git`, `.hg`, `.svn`, `node_modules`, `__pycache__`, `.venv` plus profile additions such as `target`;
 - lists directory symlinks but does not follow one that resolves to its own ancestor;
 - records unreadable directories as errors on their node;
@@ -44,6 +44,36 @@ A clean document that changes on disk simply reloads and stays clean.
 - **Saving** re-reads the file and compares its content (length and a 64-bit hash) with the last loaded or saved version, even without a watcher. If it differs, the save is refused with a conflict that carries the version found. See [safe saving](#safe-saving).
 - **External changes** are checked when the window regains focus. Metadata (size, modification time, Unix status-change time and inode) decides whether to re-read; content decides whether it changed. The states are *modified*, *deleted*, *replaced* (now a link, folder or special file) and *inaccessible*. Clean documents reload; dirty ones show a banner with **Compare**, **Reload from disk…** (asks before discarding), **Keep mine** and **Save As…**, and are never changed silently.
 - **Closing** a dirty document asks Save / Discard / Cancel. Closing unregisters it from its language service, which may then become idle.
+
+## Background work and stale results
+
+The UI thread owns the documents. Everything slow runs elsewhere and comes back through `Ide::poll`:
+
+| Work | Where | Applied only if |
+|---|---|---|
+| Open, reload, save, external-change check, directory listing | file pool (2 threads, 64 jobs in flight, 256 MiB of queued save text) | the workspace is the same, and for a reload the buffer was not edited meanwhile |
+| Parsing and highlighting | syntax worker | it is the latest result; older ones are shifted through later edits |
+| Language-server start | connection thread | the service generation still matches |
+| Go to definition | language server | the request ticket still matches |
+
+A **request ticket** records the request id, workspace/permission epoch, document id, revision, service generation, kind and caret. It is checked again when the answer arrives; an edit, caret move, close, workspace or trust change, or server restart makes the answer stale, and the request is also cancelled on the server. Document ids are never reused, so an answer for a closed file cannot land on a new document at the same path.
+
+```mermaid
+sequenceDiagram
+  participant UI
+  participant W as Worker
+  UI->>W: job + ticket (doc, revision)
+  UI->>UI: user keeps typing (revision + 1)
+  W-->>UI: result for old revision
+  UI->>UI: ticket stale: drop, keep edits
+```
+
+- **Saving** captures a snapshot and seals the undo group. Text typed while the write is in flight stays dirty; the stored fingerprint is that of the bytes written, so the next check does not report a false conflict. Saving again during a save queues one more. Closing and quitting still save synchronously, because they must know the outcome.
+- **Reloading** is dropped if the buffer changed while the file was read; an automatic reload then reports the conflict instead.
+- **Diagnostics** must match the LSP version when the server sends one. Without a version they are shown as received, never shifted onto newer text, and cleared on the next edit. Positions are converted strictly from UTF-16; a position outside the document is dropped, not clamped.
+- **LSP versions** are derived from the revision. Before one would exceed `i32::MAX`, the document is closed and reopened on the server at version 0.
+
+Headless callers (tests, the benchmark tool) keep synchronous `open_file`, `save`, `reload` and `check_external_changes`, plus `wait_for_syntax` and `wait_for_background`.
 
 ## Safe saving
 

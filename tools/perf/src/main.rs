@@ -352,11 +352,10 @@ fn main() -> Result<(), String> {
             let started = Instant::now();
             ide.edit(*id, EditCommand::Type(ch.into()));
             samples.push(started.elapsed());
-            if let Some(d) = ide
-                .document(*id)
-                .and_then(|d| d.syntax.as_ref())
-                .and_then(|s| s.last_parse_duration())
-            {
+            // The reparse runs on the syntax worker; wait (outside the
+            // measured keystroke) to record how long it took there.
+            ide.wait_for_syntax(Duration::from_secs(5));
+            if let Some(d) = ide.syntax_parse_time(*id) {
                 reparse.push(d);
             }
         }
@@ -401,7 +400,9 @@ fn main() -> Result<(), String> {
     }
 
     // What the editor asks for on every frame/tab switch: 60 visible lines of
-    // syntax spans and decorations. Alternate between documents.
+    // syntax spans and decorations. Alternate between documents. Highlights
+    // come from the worker, so this measures mapping and lookup only.
+    ide.wait_for_syntax(Duration::from_secs(10));
     let mut samples = Vec::new();
     for i in 0..n * ids.len() {
         let (_, id) = ids[i % ids.len()];

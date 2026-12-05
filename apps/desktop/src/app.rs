@@ -19,7 +19,9 @@ use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::text::Selection;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
-use ide_core::{Authorization, CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, SemanticStatus};
+use ide_core::{
+    Authorization, CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus,
+};
 
 use crate::editor::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
@@ -91,6 +93,8 @@ enum Dialog {
     Compare {
         id: DocumentId,
         disk: String,
+        /// Buffer text captured when the dialog opened, not on every frame.
+        mine: String,
     },
     SaveAs {
         id: DocumentId,
@@ -220,10 +224,20 @@ impl AxiomApp {
         }
     }
 
+    /// Open without blocking the frame: the file is read in the background
+    /// and shown when `poll` reports it.
     fn open_file(&mut self, path: &Path) {
-        match self.ide.open_file(path) {
-            Ok(id) => self.show_document(id),
+        match self.ide.open_file_async(path) {
+            Ok(OpenRequest::Existing(id)) => self.show_document(id),
+            Ok(OpenRequest::Started) => {}
             Err(err) => self.notify(Notice::Error(err.to_string())),
+        }
+    }
+
+    /// Ctrl+S: write in the background; typing continues meanwhile.
+    fn save_in_background(&mut self, id: DocumentId) {
+        if let Err(err) = self.ide.save_async(id) {
+            self.notify(Notice::Error(err.to_string()));
         }
     }
 
@@ -269,7 +283,14 @@ impl AxiomApp {
 
     fn open_compare(&mut self, id: DocumentId) {
         match self.ide.disk_text(id) {
-            Ok(disk) => self.dialog = Some(Dialog::Compare { id, disk }),
+            Ok(disk) => {
+                let mine = self
+                    .ide
+                    .document(id)
+                    .map(|d| d.text.text())
+                    .unwrap_or_default();
+                self.dialog = Some(Dialog::Compare { id, disk, mine });
+            }
             Err(err) => self.notify(Notice::Error(err.to_string())),
         }
     }
@@ -295,7 +316,7 @@ impl AxiomApp {
             }
             ids::SAVE => {
                 if let Some(doc) = self.active {
-                    self.save(doc);
+                    self.save_in_background(doc);
                 }
             }
             ids::SAVE_AS => {
@@ -457,7 +478,12 @@ impl AxiomApp {
             match event {
                 IdeEvent::Notice(notice) => self.notify(notice),
                 IdeEvent::Navigate(doc) => self.show_document(doc),
-                IdeEvent::Changed => {}
+                IdeEvent::Saved(_) | IdeEvent::Changed => {}
+                IdeEvent::SaveFailed {
+                    id,
+                    error: SaveError::Conflict { external, .. },
+                } => self.dialog = Some(Dialog::SaveConflict { id, external }),
+                IdeEvent::SaveFailed { error, .. } => self.notify(Notice::Error(error.to_string())),
             }
         }
         // Language-service timers (idle eviction, restarts) without polling loops.
@@ -492,11 +518,8 @@ impl AxiomApp {
         // External changes are checked when the window regains focus (no polling).
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         if focused && !self.was_focused {
-            for event in self.ide.check_external_changes() {
-                if let IdeEvent::Notice(notice) = event {
-                    self.notify(notice);
-                }
-            }
+            // Probed on background threads; outcomes arrive through `poll`.
+            self.ide.check_external_changes_async();
         }
         self.was_focused = focused;
     }
@@ -564,10 +587,9 @@ impl AxiomApp {
                 item(ui, ids::DENY_SHARING, "Turn Off Sharing with AI");
                 item(ui, ids::RESTART_SERVERS, "Restart Language Servers");
                 if ui.button("Refresh Explorer").clicked() {
-                    if let Some(ws) = self.ide.workspace_mut()
-                        && let Err(err) = ws.tree.reload()
-                    {
-                        self.notices.push((Notice::Error(err), Instant::now()));
+                    if let Err(err) = self.ide.refresh_tree() {
+                        self.notices
+                            .push((Notice::Error(err.to_string()), Instant::now()));
                     }
                     ui.close();
                 }
@@ -1058,7 +1080,7 @@ impl AxiomApp {
                     }
                     Some(ConflictAction::Reload) => {
                         keep_open = false;
-                        if let Err(err) = self.ide.reload(id) {
+                        if let Err(err) = self.ide.reload_async(id) {
                             self.notify(Notice::Error(err.to_string()));
                         }
                     }
@@ -1117,7 +1139,7 @@ impl AxiomApp {
                     ui.horizontal(|ui| {
                         if ui.button("Reload and discard mine").clicked() {
                             keep_open = false;
-                            if let Err(err) = self.ide.reload(id) {
+                            if let Err(err) = self.ide.reload_async(id) {
                                 self.notify(Notice::Error(err.to_string()));
                             }
                         }
@@ -1130,12 +1152,7 @@ impl AxiomApp {
                     next = Some(Dialog::ConfirmReload(id));
                 }
             }
-            Dialog::Compare { id, disk } => {
-                let mine = self
-                    .ide
-                    .document(id)
-                    .map(|d| d.text.text())
-                    .unwrap_or_default();
+            Dialog::Compare { id, disk, mine } => {
                 modal.show(ctx, |ui| {
                     ui.heading("Compare with disk");
                     ui.label(compare_summary(&disk, &mine));
@@ -1161,7 +1178,7 @@ impl AxiomApp {
                     }
                 });
                 if keep_open {
-                    next = Some(Dialog::Compare { id, disk });
+                    next = Some(Dialog::Compare { id, disk, mine });
                 }
             }
             Dialog::SaveAs { id, mut input } => {
@@ -1430,11 +1447,11 @@ impl AxiomApp {
                     .frame_started
                     .map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
                 // cpu_usage describes the previous frame (ui + tessellation + paint submission).
+                // Parsing runs on the syntax worker; this is its latest
+                // parse, not time spent in this frame.
                 let parse_ms = self
                     .active
-                    .and_then(|d| self.ide.document(d))
-                    .and_then(|d| d.syntax.as_ref())
-                    .and_then(|s| s.last_parse_duration())
+                    .and_then(|d| self.ide.syntax_parse_time(d))
                     .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
                 self.perf
                     .typing_samples
@@ -1621,7 +1638,7 @@ impl eframe::App for AxiomApp {
                     ui.separator();
                     let actions = explorer::show(
                         ui,
-                        &mut workspace.tree,
+                        &workspace.tree,
                         &mut self.explorer,
                         active_path.as_deref(),
                         &dirty,
@@ -1629,6 +1646,11 @@ impl eframe::App for AxiomApp {
                     for action in actions {
                         match action {
                             ExplorerAction::Open(path) => self.open_file(&path),
+                            ExplorerAction::Load(node) => {
+                                if let Err(err) = self.ide.expand_directory(node) {
+                                    log::debug!("directory listing deferred: {err}");
+                                }
+                            }
                         }
                     }
                 });
@@ -1639,15 +1661,7 @@ impl eframe::App for AxiomApp {
         self.notices_overlay(&ctx);
         self.perf_hooks(&ctx, frame);
 
-        // Input first: deferred syntax work runs only on frames without input.
-        if self.ide.has_pending_syntax() {
-            let had_input = self.perf.synthetic_input || ctx.input(|i| !i.events.is_empty());
-            if had_input {
-                ctx.request_repaint();
-            } else {
-                self.ide.finish_pending_syntax();
-            }
-        }
+        // Syntax and file work run in the background; their waker repaints.
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

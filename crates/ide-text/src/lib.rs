@@ -29,7 +29,7 @@ mod selection;
 
 pub use document::{
     AppliedChange, Document, DocumentError, Edit, LineEnding, MAX_DOCUMENT_BYTES, Revision,
-    TextEncoding,
+    SaveMarker, TextEncoding, TextSnapshot,
 };
 pub use editing::EditCommand;
 pub use history::EditGroupHint;

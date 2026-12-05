@@ -1,0 +1,345 @@
+//! Bounded background file work.
+//!
+//! A small fixed pool runs file-system jobs (open, reload, save, external
+//! change probes, directory listings) so the UI thread never waits on a
+//! disk, network share or antivirus scanner. The pool knows nothing about
+//! documents: the session tags each job and decides, when the result is
+//! taken, whether it still applies.
+//!
+//! Bounds: a fixed number of threads, a cap on jobs submitted and not yet
+//! taken back, and a cap on bytes held by queued saves. Cancelled jobs that
+//! have not started are skipped.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
+use ide_text::{Document, TextSnapshot};
+
+use crate::documents::OpenError;
+use crate::fsio::{ExternalVersion, Fingerprint, Probe, WriteError};
+use crate::workspace::{ExpandJob, Listing};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackgroundLimits {
+    pub workers: usize,
+    /// Jobs submitted and whose results were not yet taken.
+    pub max_in_flight: usize,
+    /// Text held by saves that have not finished.
+    pub max_save_bytes: usize,
+}
+
+impl Default for BackgroundLimits {
+    fn default() -> Self {
+        Self {
+            workers: 2,
+            max_in_flight: 64,
+            max_save_bytes: 256 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct JobId(u64);
+
+pub(crate) enum Job {
+    /// Canonicalise, read and decode a file.
+    Open {
+        path: PathBuf,
+        limit: usize,
+    },
+    /// Read and decode a file already open.
+    Reload {
+        path: PathBuf,
+        limit: usize,
+    },
+    /// Serialise a snapshot and write it with conflict checks.
+    Save {
+        path: PathBuf,
+        snapshot: TextSnapshot,
+        allowed: Vec<ExternalVersion>,
+        limit: usize,
+    },
+    /// Compare the file with the known (and acknowledged) version.
+    Probe {
+        path: PathBuf,
+        known: Fingerprint,
+        acknowledged: Option<Fingerprint>,
+        limit: usize,
+    },
+    List(ExpandJob),
+    /// Occupy a worker (tests: prove the caller never waits on workers).
+    Delay(std::time::Duration),
+}
+
+pub(crate) enum Outcome {
+    Opened(Result<(PathBuf, Document, Fingerprint), OpenError>),
+    Reloaded(Result<(Document, Fingerprint), OpenError>),
+    Saved(Result<Fingerprint, WriteError>),
+    Probed(Probe),
+    Listed(Listing),
+    /// Cancelled before it started.
+    Skipped,
+}
+
+/// Why a job was not accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Busy {
+    #[error("too much file work is already queued; try again shortly")]
+    Queue,
+    #[error("too much unsaved text is already being written; try again shortly")]
+    SaveBytes,
+    #[error("background file work is unavailable")]
+    Stopped,
+}
+
+struct Queued {
+    id: JobId,
+    job: Job,
+    cancelled: Arc<AtomicBool>,
+}
+
+pub(crate) struct Background {
+    jobs: Option<Sender<Queued>>,
+    results: Receiver<(JobId, Outcome)>,
+    cancel: Mutex<HashMap<JobId, Arc<AtomicBool>>>,
+    in_flight: usize,
+    save_bytes: Arc<AtomicUsize>,
+    limits: BackgroundLimits,
+    next: u64,
+    workers: Vec<thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Background {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Background")
+            .field("in_flight", &self.in_flight)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Background {
+    pub(crate) fn new(limits: BackgroundLimits, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        // Capacity covers every job allowed in flight, so `try_send` only
+        // fails when the in-flight check would have refused anyway.
+        let (tx, rx) = bounded::<Queued>(limits.max_in_flight.max(1));
+        // Bounded by construction: one result per accepted job, and
+        // accepted jobs are capped by `max_in_flight` until taken.
+        let (result_tx, results) = unbounded();
+        let save_bytes = Arc::new(AtomicUsize::new(0));
+        let mut workers = Vec::new();
+        for n in 0..limits.workers.max(1) {
+            let rx: Receiver<Queued> = rx.clone();
+            let result_tx: Sender<(JobId, Outcome)> = result_tx.clone();
+            let waker = Arc::clone(&waker);
+            let save_bytes = Arc::clone(&save_bytes);
+            let spawned = thread::Builder::new()
+                .name(format!("file-work-{n}"))
+                .spawn(move || {
+                    for queued in rx {
+                        let size = match &queued.job {
+                            Job::Save { snapshot, .. } => snapshot.rope.len_bytes(),
+                            _ => 0,
+                        };
+                        let outcome = if queued.cancelled.load(Ordering::SeqCst) {
+                            None
+                        } else {
+                            Some(run(queued.job))
+                        };
+                        save_bytes.fetch_sub(size, Ordering::SeqCst);
+                        // Cancelled jobs still report, so the in-flight
+                        // count drops when the caller takes the result.
+                        let outcome = outcome.unwrap_or(Outcome::Skipped);
+                        if result_tx.send((queued.id, outcome)).is_err() {
+                            return;
+                        }
+                        waker();
+                    }
+                });
+            match spawned {
+                Ok(handle) => workers.push(handle),
+                Err(err) => log::error!("could not start a file worker: {err}"),
+            }
+        }
+        Self {
+            jobs: (!workers.is_empty()).then_some(tx),
+            results,
+            cancel: Mutex::default(),
+            in_flight: 0,
+            save_bytes,
+            limits,
+            next: 0,
+            workers,
+        }
+    }
+
+    pub(crate) fn submit(&mut self, job: Job) -> Result<JobId, Busy> {
+        let Some(jobs) = &self.jobs else {
+            return Err(Busy::Stopped);
+        };
+        if self.in_flight >= self.limits.max_in_flight {
+            return Err(Busy::Queue);
+        }
+        let size = match &job {
+            Job::Save { snapshot, .. } => snapshot.rope.len_bytes(),
+            _ => 0,
+        };
+        if size > 0 {
+            let held = self.save_bytes.fetch_add(size, Ordering::SeqCst);
+            // A single save larger than the cap is allowed when nothing
+            // else is being written, so big files can always be saved.
+            if held > 0 && held + size > self.limits.max_save_bytes {
+                self.save_bytes.fetch_sub(size, Ordering::SeqCst);
+                return Err(Busy::SaveBytes);
+            }
+        }
+        self.next += 1;
+        let id = JobId(self.next);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        match jobs.try_send(Queued {
+            id,
+            job,
+            cancelled: Arc::clone(&cancelled),
+        }) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.save_bytes.fetch_sub(size, Ordering::SeqCst);
+                return Err(Busy::Queue);
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.save_bytes.fetch_sub(size, Ordering::SeqCst);
+                return Err(Busy::Stopped);
+            }
+        }
+        self.in_flight += 1;
+        self.cancel
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id, cancelled);
+        Ok(id)
+    }
+
+    /// Skip a job if it has not started. Its result, if any, is still
+    /// returned by [`Background::take`] and must be ignored by the caller.
+    pub(crate) fn cancel(&self, id: JobId) {
+        if let Some(flag) = self
+            .cancel
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&id)
+        {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Finished jobs, without waiting.
+    pub(crate) fn take(&mut self) -> Vec<(JobId, Outcome)> {
+        let done: Vec<_> = self.results.try_iter().collect();
+        self.forget(&done);
+        done
+    }
+
+    /// Wait for at least one result (tests and headless use).
+    pub(crate) fn take_blocking(&mut self, timeout: std::time::Duration) -> Vec<(JobId, Outcome)> {
+        let mut done = Vec::new();
+        if self.in_flight > 0
+            && let Ok(first) = self.results.recv_timeout(timeout)
+        {
+            done.push(first);
+            done.extend(self.results.try_iter());
+        }
+        self.forget(&done);
+        done
+    }
+
+    fn forget(&mut self, done: &[(JobId, Outcome)]) {
+        self.in_flight = self.in_flight.saturating_sub(done.len());
+        let mut cancel = self.cancel.lock().unwrap_or_else(|p| p.into_inner());
+        for (id, _) in done {
+            cancel.remove(id);
+        }
+    }
+
+    pub(crate) fn in_flight(&self) -> usize {
+        self.in_flight
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        // Closing the queue ends the workers after their current job; a
+        // save in progress is completed rather than abandoned half-way.
+        self.jobs = None;
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run(job: Job) -> Outcome {
+    match job {
+        Job::Open { path, limit } => Outcome::Opened(open(&path, limit)),
+        Job::Reload { path, limit } => {
+            Outcome::Reloaded(crate::documents::read_document(&path, limit))
+        }
+        Job::Save {
+            path,
+            snapshot,
+            allowed,
+            limit,
+        } => {
+            let bytes = snapshot.to_bytes();
+            Outcome::Saved(crate::fsio::save_checked(
+                &path,
+                &bytes,
+                &allowed,
+                limit.max(bytes.len()),
+            ))
+        }
+        Job::Probe {
+            path,
+            known,
+            acknowledged,
+            limit,
+        } => Outcome::Probed(probe_file(&path, &known, acknowledged, limit)),
+        Job::List(job) => Outcome::Listed(job.run()),
+        Job::Delay(duration) => {
+            thread::sleep(duration);
+            Outcome::Skipped
+        }
+    }
+}
+
+fn open(
+    path: &std::path::Path,
+    limit: usize,
+) -> Result<(PathBuf, Document, Fingerprint), OpenError> {
+    let canonical = crate::workspace::canonicalize(path).map_err(|err| OpenError::Io {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })?;
+    let (document, fingerprint) = crate::documents::read_document(&canonical, limit)?;
+    Ok((canonical, document, fingerprint))
+}
+
+/// Compare a file with the known version. A version the user acknowledged
+/// (chose to overwrite) is not reported again.
+pub(crate) fn probe_file(
+    path: &std::path::Path,
+    known: &Fingerprint,
+    acknowledged: Option<Fingerprint>,
+    limit: usize,
+) -> Probe {
+    if let Some(ack) = acknowledged
+        && matches!(
+            crate::fsio::probe(path, &ack, limit),
+            Probe::Unchanged | Probe::Refreshed(_)
+        )
+    {
+        return Probe::Unchanged;
+    }
+    crate::fsio::probe(path, known, limit)
+}

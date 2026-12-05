@@ -113,6 +113,48 @@ pub struct AppliedChange {
     pub inserted_text: String,
 }
 
+/// Text and file format captured by [`Document::snapshot`].
+#[derive(Debug, Clone)]
+pub struct TextSnapshot {
+    pub rope: Rope,
+    pub line_ending: LineEnding,
+    pub bom: bool,
+    pub revision: Revision,
+}
+
+impl TextSnapshot {
+    /// The bytes a save writes: BOM and line endings restored.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.rope.len_bytes() + self.rope.len_lines());
+        if self.bom {
+            out.extend_from_slice(UTF8_BOM);
+        }
+        for chunk in self.rope.chunks() {
+            match self.line_ending {
+                LineEnding::Lf => out.extend_from_slice(chunk.as_bytes()),
+                LineEnding::Crlf => {
+                    for part in chunk.split_inclusive('\n') {
+                        if let Some(line) = part.strip_suffix('\n') {
+                            out.extend_from_slice(line.as_bytes());
+                            out.extend_from_slice(b"\r\n");
+                        } else {
+                            out.extend_from_slice(part.as_bytes());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Identifies the text captured by [`Document::begin_save`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveMarker {
+    state: StateId,
+    pub revision: Revision,
+}
+
 /// A text document: content, encoding metadata and undo history.
 ///
 /// `Document` owns no file paths, widgets or language state. File IO lives in
@@ -182,26 +224,52 @@ impl Document {
 
     /// Serialise for saving: restores the BOM and line endings.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.rope.len_bytes() + self.rope.len_lines());
-        if self.encoding.bom {
-            out.extend_from_slice(UTF8_BOM);
+        self.snapshot().to_bytes()
+    }
+
+    /// An immutable copy of the text and its file format, cheap to take
+    /// (the rope shares structure) and safe to serialise on another thread.
+    pub fn snapshot(&self) -> TextSnapshot {
+        TextSnapshot {
+            rope: self.rope.clone(),
+            line_ending: self.line_ending,
+            bom: self.encoding.bom,
+            revision: self.revision,
         }
-        for chunk in self.rope.chunks() {
-            match self.line_ending {
-                LineEnding::Lf => out.extend_from_slice(chunk.as_bytes()),
-                LineEnding::Crlf => {
-                    for part in chunk.split_inclusive('\n') {
-                        if let Some(line) = part.strip_suffix('\n') {
-                            out.extend_from_slice(line.as_bytes());
-                            out.extend_from_slice(b"\r\n");
-                        } else {
-                            out.extend_from_slice(part.as_bytes());
-                        }
-                    }
-                }
-            }
+    }
+
+    /// Replace the whole content with a document decoded elsewhere (for
+    /// example on a background thread). Like
+    /// [`Document::reload_from_bytes`], history is cleared and the document
+    /// becomes clean; the revision keeps increasing.
+    pub fn reload_from(&mut self, fresh: Document) -> AppliedChange {
+        let end = self.rope.len_chars();
+        let start_position = position::char_to_byte_position(&self.rope, 0);
+        let old_end_position = position::char_to_byte_position(&self.rope, end);
+        let old_end_utf16 = position::char_to_utf16_position(&self.rope, end);
+        let old_end_byte = self.rope.len_bytes();
+        self.rope = fresh.rope;
+        self.revision.0 += 1;
+        self.line_ending = fresh.line_ending;
+        self.mixed_line_endings = fresh.mixed_line_endings;
+        self.encoding = fresh.encoding;
+        self.history.clear();
+        self.saved_state = Some(self.history.current_state());
+        let new_end_char = self.rope.len_chars();
+        AppliedChange {
+            start_char: 0,
+            old_end_char: end,
+            new_end_char,
+            start_byte: 0,
+            old_end_byte,
+            new_end_byte: self.rope.len_bytes(),
+            start_position,
+            old_end_position,
+            new_end_position: position::char_to_byte_position(&self.rope, new_end_char),
+            start_utf16: Utf16Position::default(),
+            old_end_utf16,
+            inserted_text: self.rope.to_string(),
         }
-        out
     }
 
     pub fn rope(&self) -> &Rope {
@@ -295,6 +363,12 @@ impl Document {
         position::utf16_position_to_char(&self.rope, position)
     }
 
+    /// Strict form of [`Document::utf16_to_char`] for positions from other
+    /// processes: `None` instead of clamping an invalid position.
+    pub fn checked_utf16_to_char(&self, position: Utf16Position) -> Option<usize> {
+        position::checked_utf16_position_to_char(&self.rope, position)
+    }
+
     pub fn char_to_byte_position(&self, char_offset: usize) -> ByteTextPosition {
         position::char_to_byte_position(&self.rope, char_offset)
     }
@@ -320,6 +394,27 @@ impl Document {
     pub fn mark_saved(&mut self) {
         self.saved_state = Some(self.history.current_state());
         self.mixed_line_endings = false;
+        self.history.seal();
+    }
+
+    /// Start an asynchronous save of the current text. Later edits start a
+    /// new undo entry, so [`Document::finish_save`] can tell exactly which
+    /// text was written.
+    pub fn begin_save(&mut self) -> SaveMarker {
+        self.history.seal();
+        SaveMarker {
+            state: self.history.current_state(),
+            revision: self.revision,
+        }
+    }
+
+    /// Record that the text described by `marker` reached the disk. Edits
+    /// made since [`Document::begin_save`] keep the document dirty.
+    pub fn finish_save(&mut self, marker: SaveMarker) {
+        self.saved_state = Some(marker.state);
+        if marker.revision == self.revision {
+            self.mixed_line_endings = false;
+        }
         self.history.seal();
     }
 
@@ -698,5 +793,48 @@ mod tests {
             Document::from_bytes(&big),
             Err(DocumentError::TooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn edits_during_an_async_save_keep_the_document_dirty() {
+        let mut doc = Document::from_text("ab");
+        let mut sel = Selection::caret(2);
+        doc.execute(&mut sel, crate::EditCommand::Type("c".into()))
+            .unwrap();
+        let marker = doc.begin_save();
+        // Typing continues while the write is in flight; it would normally
+        // merge into the same undo entry.
+        doc.execute(&mut sel, crate::EditCommand::Type("d".into()))
+            .unwrap();
+        doc.finish_save(marker);
+        assert!(doc.is_dirty(), "the typed `d` was not written");
+        doc.undo();
+        assert!(!doc.is_dirty(), "undo returns to exactly the saved text");
+        assert_eq!(doc.text(), "abc");
+
+        let marker = doc.begin_save();
+        doc.finish_save(marker);
+        assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn reload_from_a_decoded_document_matches_reload_from_bytes() {
+        let bytes = b"\xEF\xBB\xBFa\r\nb\r\n";
+        let mut a = Document::from_text("old 😀 text");
+        let mut b = Document::from_text("old 😀 text");
+        let mut sel = Selection::caret(0);
+        a.execute(&mut sel, crate::EditCommand::Type("x".into()))
+            .unwrap();
+        b.execute(&mut sel, crate::EditCommand::Type("x".into()))
+            .unwrap();
+        let before = a.revision();
+        let change_a = a.reload_from_bytes(bytes).unwrap();
+        let change_b = b.reload_from(Document::from_bytes(bytes).unwrap());
+        assert_eq!(change_a, change_b);
+        assert_eq!(a.text(), b.text());
+        assert_eq!(a.to_bytes(), b.to_bytes());
+        assert_eq!(b.to_bytes(), bytes);
+        assert!(b.revision() > before && !b.is_dirty() && !b.can_undo());
+        assert_eq!(b.snapshot().to_bytes(), bytes);
     }
 }

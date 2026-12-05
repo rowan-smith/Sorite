@@ -38,4 +38,6 @@ Caret movement and columns count scalar values, so a flag emoji or an accented l
 - Every change returns an `AppliedChange` describing it in char, byte, line/byte-column and UTF-16 terms, which is exactly what Tree-sitter and LSP need.
 - Consecutive single-character typing is merged into one undo step until whitespace, a caret move or a save; consecutive backspaces merge likewise. History is capped at 10 000 steps.
 - Every state has an id. The document is dirty when the current id differs from the id at the last save, so undoing back to the saved text makes it clean again.
-- A revision counter increases with every change (including undo/redo). Language-server versions are derived from it, and stale diagnostics are discarded.
+- A revision counter increases with every change (including undo/redo) and never goes back, even on reload. Language-server versions are derived from it, and stale results are discarded.
+- `snapshot()` captures the rope, line ending and BOM for another thread to serialise. `begin_save`/`finish_save` mark exactly the text that was written, so edits made during a background save keep the document dirty.
+- `checked_utf16_to_char` converts positions from other processes strictly: a missing line, a column past the line end or inside a surrogate pair gives `None`. The clamping conversion remains for UI input.

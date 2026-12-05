@@ -301,6 +301,45 @@ fn compiled(id: GrammarId) -> Result<&'static CompiledGrammar, SyntaxError> {
     })
 }
 
+/// The coordinates of one change, without its text: what a syntax tree
+/// (or a cache of highlights) needs to follow an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxEdit {
+    pub start_byte: usize,
+    pub old_end_byte: usize,
+    pub new_end_byte: usize,
+    pub start_position: ByteTextPosition,
+    pub old_end_position: ByteTextPosition,
+    pub new_end_position: ByteTextPosition,
+}
+
+impl From<&AppliedChange> for SyntaxEdit {
+    fn from(change: &AppliedChange) -> Self {
+        Self {
+            start_byte: change.start_byte,
+            old_end_byte: change.old_end_byte,
+            new_end_byte: change.new_end_byte,
+            start_position: change.start_position,
+            old_end_position: change.old_end_position,
+            new_end_position: change.new_end_position,
+        }
+    }
+}
+
+impl SyntaxEdit {
+    /// Where a byte offset from before the edit ends up after it, or `None`
+    /// if the byte was inside the replaced range.
+    pub fn map_byte(&self, offset: usize) -> Option<usize> {
+        if offset <= self.start_byte {
+            Some(offset)
+        } else if offset >= self.old_end_byte {
+            Some(offset - self.old_end_byte + self.new_end_byte)
+        } else {
+            None
+        }
+    }
+}
+
 /// Syntax state for one document.
 pub struct SyntaxTree {
     grammar_id: GrammarId,
@@ -371,14 +410,19 @@ impl SyntaxTree {
     /// Inform the tree of an edit. Must be called for every change, in
     /// order, before the next [`SyntaxTree::parse`].
     pub fn edit(&mut self, change: &AppliedChange) {
+        self.apply_edit(&SyntaxEdit::from(change));
+    }
+
+    /// [`SyntaxTree::edit`] for an edit description without text.
+    pub fn apply_edit(&mut self, edit: &SyntaxEdit) {
         if let Some(tree) = &mut self.tree {
             tree.edit(&InputEdit {
-                start_byte: change.start_byte,
-                old_end_byte: change.old_end_byte,
-                new_end_byte: change.new_end_byte,
-                start_position: point(change.start_position),
-                old_end_position: point(change.old_end_position),
-                new_end_position: point(change.new_end_position),
+                start_byte: edit.start_byte,
+                old_end_byte: edit.old_end_byte,
+                new_end_byte: edit.new_end_byte,
+                start_position: point(edit.start_position),
+                old_end_position: point(edit.old_end_position),
+                new_end_position: point(edit.new_end_position),
             });
         }
     }
@@ -393,6 +437,22 @@ impl SyntaxTree {
     /// highlighting stays usable, and the tree is marked stale; call again
     /// later (for example when the UI is idle) to finish.
     pub fn parse_within(&mut self, rope: &Rope, budget: Duration) -> bool {
+        let started = Instant::now();
+        self.parse_until(rope, &|| started.elapsed() > budget)
+    }
+
+    /// Forget the tree so the next parse starts from scratch (used when
+    /// edits were missed and the old tree can no longer be trusted).
+    pub fn reset(&mut self) {
+        self.tree = None;
+        self.stale = false;
+        self.parser.reset();
+    }
+
+    /// Parse until done or until `stop` returns `true` (checked
+    /// periodically by Tree-sitter). Returns `true` if the tree is up to
+    /// date; on stop the edited old tree is kept and marked stale.
+    pub fn parse_until(&mut self, rope: &Rope, stop: &dyn Fn() -> bool) -> bool {
         if rope.len_bytes() > MAX_SYNTAX_BYTES {
             self.tree = None;
             self.stale = false;
@@ -407,7 +467,7 @@ impl SyntaxTree {
             &chunk.as_bytes()[byte - chunk_start..]
         };
         let mut over_budget = |_: &tree_sitter::ParseState| {
-            if started.elapsed() > budget {
+            if stop() {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())

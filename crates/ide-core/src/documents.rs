@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use ide_languages::lsp::ServiceKey;
 use ide_languages::lsp::lsp_types::{DiagnosticSeverity, Uri};
-use ide_languages::{LanguageId, SyntaxTree};
+use ide_languages::{GrammarId, Highlights, LanguageId, SyntaxEdit};
 use ide_text::{Document, DocumentError, Revision, Selection};
 
 pub use crate::fsio::{ExternalVersion, Fingerprint};
@@ -54,6 +54,62 @@ impl Severity {
     }
 }
 
+/// What is known about the text a document's diagnostics describe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiagnosticsFreshness {
+    /// No diagnostics received for the current service.
+    #[default]
+    None,
+    /// Published for this exact LSP version; edits since then were mapped.
+    Versioned { version: i32, mapped: bool },
+    /// The server did not say which version it checked. Shown as received
+    /// and cleared on the next edit, never presented as current.
+    Unversioned,
+}
+
+/// Syntax highlighting received from the worker, plus the edits made since,
+/// so older highlights can be shifted until fresh ones arrive.
+#[derive(Debug)]
+pub(crate) struct SyntaxState {
+    pub grammar: GrammarId,
+    pub highlights: Option<Highlights>,
+    /// Edits after `highlights.revision`, tagged with the revision they led to.
+    pub since: Vec<(u64, SyntaxEdit)>,
+    /// Too many edits to map: highlights are hidden until fresh ones arrive.
+    pub since_overflow: bool,
+    /// Revision last posted to the worker.
+    pub posted: u64,
+    pub has_tree: bool,
+    pub failed: Option<String>,
+    pub parse_time: Option<std::time::Duration>,
+}
+
+/// Edits kept for mapping stale highlights.
+pub(crate) const MAX_MAPPED_EDITS: usize = 256;
+
+impl SyntaxState {
+    pub(crate) fn new(grammar: GrammarId, revision: u64) -> Self {
+        Self {
+            grammar,
+            highlights: None,
+            since: Vec::new(),
+            since_overflow: false,
+            posted: revision,
+            has_tree: false,
+            failed: None,
+            parse_time: None,
+        }
+    }
+
+    pub(crate) fn is_current(&self, revision: u64) -> bool {
+        self.failed.is_some()
+            || self
+                .highlights
+                .as_ref()
+                .is_some_and(|h| h.revision == revision)
+    }
+}
+
 /// A diagnostic converted to char offsets of the current text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentDiagnostic {
@@ -71,8 +127,14 @@ pub struct OpenDocument {
     pub text: Document,
     pub selection: Selection,
     pub preferred_column: Option<usize>,
-    pub syntax: Option<SyntaxTree>,
+    /// Syntax state mirrored from the background syntax worker.
+    pub(crate) syntax: Option<SyntaxState>,
     pub diagnostics: Vec<DocumentDiagnostic>,
+    /// How far `diagnostics` can be trusted for the current text.
+    pub diagnostics_freshness: DiagnosticsFreshness,
+    /// Subtracted from the revision to form the LSP version, so the version
+    /// can restart at 0 (by reopening) before it would exceed `i32::MAX`.
+    pub(crate) lsp_base: i64,
     pub(crate) uri: Option<Uri>,
     /// Language service this document is registered with, if any.
     pub(crate) service: Option<ServiceKey>,
@@ -101,9 +163,16 @@ impl OpenDocument {
         )
     }
 
+    /// The LSP version for the current text, or `None` once it no longer
+    /// fits an `i32` (the document must then be reopened on the server).
+    pub(crate) fn checked_lsp_version(&self) -> Option<i32> {
+        let revision = i64::try_from(self.text.revision().0).ok()?;
+        i32::try_from(revision.checked_sub(self.lsp_base)?).ok()
+    }
+
     /// The LSP version for the current text.
     pub(crate) fn lsp_version(&self) -> i32 {
-        i32::try_from(self.text.revision().0).unwrap_or(i32::MAX)
+        self.checked_lsp_version().unwrap_or(i32::MAX)
     }
 
     /// Keep diagnostics attached to the right text while edits arrive and the
@@ -143,7 +212,7 @@ pub enum OpenError {
     NotRegular { path: PathBuf, kind: &'static str },
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SaveError {
     /// The file changed on disk. `external` is the version found, when it
     /// could be read; pass it to `Ide::overwrite` to replace exactly it.

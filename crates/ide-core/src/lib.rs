@@ -6,6 +6,7 @@
 //! `ide-languages` and `ide-extensions`, and on no GUI toolkit; the desktop
 //! app is one client of this API, the benchmark tool another.
 
+mod background;
 pub mod commands;
 pub mod config;
 pub mod decorations;
@@ -15,12 +16,14 @@ pub mod metrics;
 pub mod profile;
 mod session;
 pub mod theme;
+pub mod tickets;
 pub mod trust;
 pub mod workspace;
 
+pub use background::{BackgroundLimits, Busy};
 pub use session::{
     Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
-    LanguageStatus, Notice, OpenWorkspaceError, SemanticStatus,
+    LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, SemanticStatus,
 };
 
 pub use ide_extensions as extensions;

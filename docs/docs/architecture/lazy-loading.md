@@ -24,7 +24,7 @@ stateDiagram-v2
 A service is shared by every compatible document while it runs; "idle" means it has no documents. Failure to start covers a missing binary, an initialisation error and the 60 s initialisation timeout.
 
 1. Opening a folder starts no language server.
-2. Opening a document identifies its language and parses it (syntax is available at once).
+2. Opening a document reads it on a background thread, identifies its language and hands it to the syntax worker; highlighting appears when the first parse finishes.
 3. A server starts only for a trusted folder, a file inside it, and a server the profile allows.
 4. One service runs per *(workspace root, server id)*; every compatible document shares it. Ten Rust tabs use one rust-analyzer.
 5. A TypeScript document cannot start rust-analyzer; different languages use different services.
@@ -42,11 +42,13 @@ Measurements showed that a Tree-sitter tree uses about 40 bytes per source byte 
 | Limit | Value | Effect |
 |---|---|---|
 | Syntax size limit | 1 MiB | Larger files open as plain text; the status bar says why. |
-| Keystroke reparse budget | 6 ms | A slower reparse is stopped; the previous tree (shifted by the edit) keeps highlighting usable. |
-| Deferred reparse | next frame without input | Highlighting catches up as soon as typing pauses. |
-| Open-time parse budget | 500 ms | Pathological input cannot freeze the window. |
+| Where parsing runs | syntax worker thread | Typing never waits for a parse; older highlights are shifted through the edits until fresh ones arrive. |
+| Superseded parse | abandoned | A parse is stopped as soon as newer text arrives and restarted from the latest snapshot. |
+| Edits queued per document | 1024 | More means a full reparse instead of an unbounded queue. |
+| Highlight window | 256 KiB, 20 000 spans | Only the visible lines plus a screen either side are queried. |
+| Mapped edits for stale highlights | 256 | More hides highlighting until the worker catches up, rather than guessing. |
 
-Lifting the 1 MiB limit requires background or viewport-limited parsing; it is on the [backlog](../roadmap/backlog.md).
+The 1 MiB limit stays: it bounds the memory of one tree (about 40 MiB). Lifting it needs viewport-limited parsing; it is on the [backlog](../roadmap/backlog.md).
 
 ## Other bounded resources
 

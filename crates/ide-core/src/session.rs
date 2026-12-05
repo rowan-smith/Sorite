@@ -1,11 +1,15 @@
 //! The IDE session: one workspace, its open documents, and the services
-//! around them. This is the API the desktop UI drives. It is synchronous
-//! and never blocks on language servers; call [`Ide::poll`] when the waker
-//! fires.
+//! around them. This is the API the desktop UI drives. The UI thread owns
+//! the documents; file reads and writes, directory listings, syntax parsing
+//! and language-server processes run in the background. Results come back
+//! through [`Ide::poll`] (call it when the waker fires) and are applied only
+//! if the document, revision, workspace and service they were computed for
+//! are still current.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ide_extensions::{CommandAction, ExtensionRegistry, ExtensionSource};
@@ -15,9 +19,17 @@ use ide_languages::lsp::{
 };
 use ide_languages::{
     Capability, CapabilitySet, DefinitionSource, DocumentCapabilities, GrammarId, HighlightClass,
-    LanguageDefinition, LanguageId, LanguageRegistry, SyntaxTree,
+    LanguageDefinition, LanguageId, LanguageRegistry, SyntaxEdit, SyntaxLimits, SyntaxService,
+    SyntaxUpdate,
 };
-use ide_text::{AppliedChange, EditCommand, Movement, Selection, TextPosition, Utf16Position};
+use ide_text::{
+    AppliedChange, EditCommand, Movement, Revision, SaveMarker, Selection, TextPosition,
+    Utf16Position,
+};
+
+use crate::background::{Background, BackgroundLimits, Busy, Job, JobId, Outcome};
+use crate::fsio::{Fingerprint, Probe};
+use crate::tickets::{Current, RequestKind, RequestTicket};
 
 use crate::commands::{CommandHandler, CommandRegistry, ids};
 use crate::config::{ConfigPaths, Settings};
@@ -25,17 +37,13 @@ use crate::decorations::{
     Decoration, DecorationProvider, PatternDecorationProvider, diagnostic_decorations,
 };
 use crate::documents::{
-    DiskState, DocumentDiagnostic, DocumentId, ExternalVersion, OpenDocument, OpenError, SaveError,
-    Severity, open_error, read_document,
+    DiagnosticsFreshness, DiskState, DocumentDiagnostic, DocumentId, ExternalVersion,
+    MAX_MAPPED_EDITS, OpenDocument, OpenError, SaveError, Severity, SyntaxState, read_document,
 };
 use crate::profile::Profile;
 use crate::theme::{self, Theme, ThemeVariant};
 use crate::trust::{Permission, Resolved, TrustStore};
-use crate::workspace::{Workspace, WorkspaceError};
-
-/// Time a keystroke may spend re-parsing before the work is deferred to
-/// [`Ide::finish_pending_syntax`]. Keeps input latency inside a 60 Hz frame.
-pub const KEYSTROKE_PARSE_BUDGET: Duration = Duration::from_millis(6);
+use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
 
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
@@ -62,8 +70,16 @@ impl Notice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdeEvent {
     Notice(Notice),
-    /// The UI should show this document (after go-to-definition).
+    /// The UI should show this document (after go-to-definition or an
+    /// asynchronous open).
     Navigate(DocumentId),
+    /// An asynchronous save finished.
+    Saved(DocumentId),
+    /// An asynchronous save failed; conflicts carry the external version.
+    SaveFailed {
+        id: DocumentId,
+        error: SaveError,
+    },
     /// Something visible changed (diagnostics, service state).
     Changed,
 }
@@ -139,6 +155,8 @@ pub struct IdeOptions {
     pub server_overrides: Vec<(LanguageId, Option<ServerConfig>)>,
     /// Called from background threads when [`Ide::poll`] has work.
     pub waker: Box<dyn Fn() + Send + Sync>,
+    /// Bounds of the background file workers.
+    pub background: BackgroundLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -157,8 +175,61 @@ impl IdeOptions {
             profile: None,
             server_overrides: Vec::new(),
             waker: Box::new(|| {}),
+            background: BackgroundLimits::default(),
         }
     }
+}
+
+/// What a background job was started for.
+#[derive(Debug)]
+enum PendingJob {
+    Open {
+        epoch: u64,
+        /// Place the caret here once open (go to definition).
+        reveal: Option<Utf16Position>,
+    },
+    Reload {
+        doc: DocumentId,
+        revision: Revision,
+        /// Started by the external-change check, not by the user.
+        automatic: bool,
+    },
+    Save {
+        doc: DocumentId,
+        marker: SaveMarker,
+        path: PathBuf,
+    },
+    Probe {
+        doc: DocumentId,
+        known: Fingerprint,
+    },
+    List {
+        epoch: u64,
+        job: ExpandJob,
+    },
+}
+
+impl PendingJob {
+    fn document(&self) -> Option<DocumentId> {
+        match self {
+            PendingJob::Reload { doc, .. }
+            | PendingJob::Save { doc, .. }
+            | PendingJob::Probe { doc, .. } => Some(*doc),
+            PendingJob::Open { .. } | PendingJob::List { .. } => None,
+        }
+    }
+}
+
+/// Bytes of a newly opened document highlighted before the editor asks.
+const INITIAL_SYNTAX_WINDOW: usize = 64 * 1024;
+
+/// Result of [`Ide::open_file_async`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenRequest {
+    /// Already open under this exact path.
+    Existing(DocumentId),
+    /// Reading in the background; [`IdeEvent::Navigate`] follows.
+    Started,
 }
 
 pub struct Ide {
@@ -179,11 +250,19 @@ pub struct Ide {
     next_document: u64,
     services: LanguageServiceManager,
     reported_failures: HashSet<ServiceKey>,
-    /// Tag, document and permission epoch of the outstanding request.
-    pending_definition: Option<(u64, DocumentId, u64)>,
+    /// The outstanding go-to-definition request and the service asked.
+    pending_definition: Option<(RequestTicket, ServiceKey)>,
+    syntax: SyntaxService,
+    background: Background,
+    /// What each background job was for, to apply or drop its result.
+    jobs: HashMap<JobId, PendingJob>,
+    /// Documents saved again while a save was in flight.
+    resave: HashSet<DocumentId>,
     /// Bumped whenever the workspace or any of its permissions changes, so
     /// work authorised earlier can be recognised and dropped.
     permission_epoch: u64,
+    /// Bumped only when another folder is opened.
+    workspace_epoch: u64,
     next_tag: u64,
     notices: Vec<Notice>,
     /// Largest file opened, reloaded or compared, in bytes.
@@ -263,9 +342,16 @@ impl Ide {
             )));
         }
 
-        let waker = options.waker;
+        let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
+        let manager_waker = Arc::clone(&waker);
         let mut ide = Self {
-            services: LanguageServiceManager::new(profile.resources.policy(), waker),
+            services: LanguageServiceManager::new(profile.resources.policy(), move || {
+                manager_waker()
+            }),
+            syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
+            background: Background::new(options.background, waker),
+            jobs: HashMap::new(),
+            resave: HashSet::new(),
             paths,
             settings,
             profiles,
@@ -285,6 +371,7 @@ impl Ide {
             reported_failures: HashSet::new(),
             pending_definition: None,
             permission_epoch: 0,
+            workspace_epoch: 0,
             next_tag: 0,
             notices,
         };
@@ -389,8 +476,11 @@ impl Ide {
         // Non-blocking: old services finish stopping in the background.
         self.services.stop_all();
         self.reported_failures.clear();
-        self.pending_definition = None;
+        self.cancel_definition();
+        // Listings and opens for the old folder no longer apply.
+        self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
         self.permission_epoch += 1;
+        self.workspace_epoch += 1;
         log::info!(
             "opened workspace {} ({:?})",
             workspace.root().display(),
@@ -508,7 +598,7 @@ impl Ide {
                 self.attach_service(id);
             }
         } else {
-            self.pending_definition = None;
+            self.cancel_definition();
             let mut keys = BTreeSet::new();
             for id in ids {
                 if let Some(doc) = self.documents.get_mut(&id)
@@ -526,7 +616,8 @@ impl Ide {
 
     // ---- documents ------------------------------------------------------------
 
-    /// Open a file, or return the existing document for it.
+    /// Open a file, or return the existing document for it. Reads on the
+    /// calling thread; the UI uses [`Ide::open_file_async`].
     pub fn open_file(&mut self, path: &Path) -> Result<DocumentId, OpenError> {
         let canonical = crate::workspace::canonicalize(path).map_err(|err| OpenError::Io {
             path: path.to_path_buf(),
@@ -536,19 +627,44 @@ impl Ide {
             return Ok(doc.id);
         }
         let (text, fingerprint) = read_document(&canonical, self.max_document_bytes)?;
+        Ok(self.insert_document(canonical, text, fingerprint))
+    }
+
+    /// Open a file without blocking: canonicalising, reading and decoding
+    /// happen on a background thread, and [`IdeEvent::Navigate`] (or an
+    /// error notice) arrives through [`Ide::poll`].
+    pub fn open_file_async(&mut self, path: &Path) -> Result<OpenRequest, Busy> {
+        if let Some(doc) = self.documents.values().find(|d| d.path == path) {
+            return Ok(OpenRequest::Existing(doc.id));
+        }
+        self.start_open(path, None)?;
+        Ok(OpenRequest::Started)
+    }
+
+    fn start_open(&mut self, path: &Path, reveal: Option<Utf16Position>) -> Result<(), Busy> {
+        let id = self.background.submit(Job::Open {
+            path: path.to_path_buf(),
+            limit: self.max_document_bytes,
+        })?;
+        self.jobs.insert(
+            id,
+            PendingJob::Open {
+                epoch: self.workspace_epoch,
+                reveal,
+            },
+        );
+        Ok(())
+    }
+
+    /// Register a loaded document (the owner commit), then start syntax and
+    /// language-service work for it.
+    fn insert_document(
+        &mut self,
+        canonical: PathBuf,
+        text: ide_text::Document,
+        fingerprint: Fingerprint,
+    ) -> DocumentId {
         let language = self.languages.detect(&canonical);
-        let syntax = language
-            .grammar
-            .and_then(|grammar| match SyntaxTree::new(grammar) {
-                Ok(mut tree) => {
-                    tree.parse(text.rope());
-                    Some(tree)
-                }
-                Err(err) => {
-                    self.notices.push(Notice::Warning(err.to_string()));
-                    None
-                }
-            });
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let document = OpenDocument {
@@ -559,8 +675,10 @@ impl Ide {
             text,
             selection: Selection::default(),
             preferred_column: None,
-            syntax,
+            syntax: None,
             diagnostics: Vec::new(),
+            diagnostics_freshness: DiagnosticsFreshness::None,
+            lsp_base: 0,
             service: None,
             fingerprint: Some(fingerprint),
             disk_state: DiskState::InSync,
@@ -574,9 +692,29 @@ impl Ide {
                 document.text.line_ending().label()
             )));
         }
+        let grammar = language.grammar;
         self.documents.insert(id, document);
+        self.start_syntax(id, grammar);
         self.attach_service(id);
-        Ok(id)
+        id
+    }
+
+    /// Hand a document to the syntax worker (or stop if it has no grammar).
+    fn start_syntax(&mut self, id: DocumentId, grammar: Option<GrammarId>) {
+        self.syntax.close(id.0);
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        doc.syntax = None;
+        let Some(grammar) = grammar.filter(|_| self.syntax.is_available()) else {
+            return;
+        };
+        let revision = doc.revision().0;
+        doc.syntax = Some(SyntaxState::new(grammar, revision));
+        // Start with the top of the file; the editor asks for what it shows.
+        let window = 0..doc.text.len_bytes().min(INITIAL_SYNTAX_WINDOW);
+        self.syntax
+            .open(id.0, grammar, revision, doc.text.rope().clone(), window);
     }
 
     /// Close a document. Refuses to discard unsaved changes unless `force`.
@@ -591,9 +729,16 @@ impl Ide {
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             self.services.close_document(key, uri);
         }
-        if self.pending_definition.is_some_and(|(_, d, _)| d == id) {
-            self.pending_definition = None;
+        self.syntax.close(id.0);
+        self.resave.remove(&id);
+        if self
+            .pending_definition
+            .as_ref()
+            .is_some_and(|(t, _)| t.document == id)
+        {
+            self.cancel_definition();
         }
+        self.cancel_jobs(|job| job.document() == Some(id));
         Ok(())
     }
 
@@ -616,6 +761,7 @@ impl Ide {
     }
 
     pub fn move_caret(&mut self, id: DocumentId, movement: Movement, extend: bool) {
+        self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
             let mut preferred = doc.preferred_column;
             doc.selection =
@@ -627,6 +773,7 @@ impl Ide {
     }
 
     pub fn set_selection(&mut self, id: DocumentId, selection: Selection) {
+        self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.selection = selection.clamped(doc.text.len_chars());
             doc.preferred_column = None;
@@ -635,6 +782,7 @@ impl Ide {
     }
 
     pub fn select_all(&mut self, id: DocumentId) {
+        self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.selection = Selection::new(0, doc.text.len_chars());
         }
@@ -669,18 +817,57 @@ impl Ide {
         if changes.is_empty() {
             return;
         }
+        // Any edit makes an outstanding definition for this document stale.
+        if self
+            .pending_definition
+            .as_ref()
+            .is_some_and(|(t, _)| t.document == id)
+        {
+            self.cancel_definition();
+        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
+        let revision = doc.revision().0;
         if let Some(syntax) = &mut doc.syntax {
-            for change in changes {
-                syntax.edit(change);
+            // Never parses here: the worker gets a snapshot and the edits.
+            let edits: Vec<SyntaxEdit> = changes.iter().map(SyntaxEdit::from).collect();
+            if syntax.since.len() + edits.len() > MAX_MAPPED_EDITS {
+                syntax.since.clear();
+                syntax.since_overflow = true;
+            } else if !syntax.since_overflow {
+                syntax.since.extend(edits.iter().map(|e| (revision, *e)));
             }
-            // Bounded work per keystroke; the rest happens on idle frames.
-            syntax.parse_within(doc.text.rope(), KEYSTROKE_PARSE_BUDGET);
+            self.syntax.update(
+                id.0,
+                syntax.posted,
+                revision,
+                edits,
+                doc.text.rope().clone(),
+            );
+            syntax.posted = revision;
         }
-        for change in changes {
-            doc.shift_diagnostics(change);
+        match doc.diagnostics_freshness {
+            // Unknown base text: clearing is the only safe mapping.
+            DiagnosticsFreshness::Unversioned => {
+                doc.diagnostics.clear();
+                doc.diagnostics_freshness = DiagnosticsFreshness::None;
+            }
+            DiagnosticsFreshness::Versioned { version, .. } => {
+                for change in changes {
+                    doc.shift_diagnostics(change);
+                }
+                doc.diagnostics_freshness = DiagnosticsFreshness::Versioned {
+                    version,
+                    mapped: true,
+                };
+            }
+            DiagnosticsFreshness::None => {}
+        }
+        if doc.service.is_some() && doc.checked_lsp_version().is_none() {
+            // The LSP version would overflow `i32`: reopen at version 0.
+            self.reopen_on_server(id);
+            return;
         }
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             let version = doc.lsp_version();
@@ -692,6 +879,65 @@ impl Ide {
                 log::warn!("could not send change to language server: {err}");
             }
         }
+    }
+
+    /// Close and reopen a document on its language server, restarting the
+    /// LSP version at 0 for the current text.
+    fn reopen_on_server(&mut self, id: DocumentId) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        if let (Some(key), Some(uri)) = (doc.service.take(), &doc.uri) {
+            self.services.close_document(&key, uri);
+        }
+        doc.lsp_base = i64::try_from(doc.revision().0).unwrap_or(i64::MAX);
+        doc.diagnostics.clear();
+        doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.attach_service(id);
+    }
+
+    /// Test hook: pretend the document has been edited so often that its
+    /// next LSP version would not fit an `i32`.
+    #[doc(hidden)]
+    pub fn exhaust_lsp_versions_for_test(&mut self, id: DocumentId) {
+        if let Some(doc) = self.documents.get_mut(&id) {
+            let revision = i64::try_from(doc.revision().0).unwrap_or(i64::MAX);
+            doc.lsp_base = revision - i64::from(i32::MAX);
+        }
+    }
+
+    fn caret_moved(&mut self, id: DocumentId) {
+        if self
+            .pending_definition
+            .as_ref()
+            .is_some_and(|(t, _)| t.document == id && t.kind.is_caret_bound())
+        {
+            self.cancel_definition();
+        }
+    }
+
+    fn cancel_definition(&mut self) {
+        if let Some((ticket, key)) = self.pending_definition.take() {
+            self.services.cancel_definition(&key, ticket.id);
+        }
+    }
+
+    fn cancel_jobs(&mut self, matches: impl Fn(&PendingJob) -> bool) {
+        let ids: Vec<JobId> = self
+            .jobs
+            .iter()
+            .filter(|(_, job)| matches(job))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.background.cancel(id);
+            self.jobs.remove(&id);
+        }
+    }
+
+    /// The outstanding caret-bound request, if any (for tests and status).
+    pub fn pending_request(&self) -> Option<&RequestTicket> {
+        self.pending_definition.as_ref().map(|(t, _)| t)
     }
 
     /// Limit the size of files opened, reloaded or compared. Clamped to
@@ -758,6 +1004,62 @@ impl Ide {
         }
     }
 
+    /// Save on a background thread. The text is captured now (a cheap
+    /// snapshot); edits made while the write is in flight keep the document
+    /// dirty, and the recorded fingerprint is that of the bytes written.
+    /// [`IdeEvent::Saved`] or [`IdeEvent::SaveFailed`] follows. Saving
+    /// again while a save is in flight queues one more save.
+    pub fn save_async(&mut self, id: DocumentId) -> Result<(), Busy> {
+        let in_flight = self
+            .jobs
+            .values()
+            .any(|j| matches!(j, PendingJob::Save { doc, .. } if *doc == id));
+        if in_flight {
+            self.resave.insert(id);
+            return Ok(());
+        }
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return Ok(());
+        };
+        let mut allowed = vec![
+            doc.fingerprint
+                .map_or(ExternalVersion::Missing, ExternalVersion::Present),
+            ExternalVersion::Missing,
+        ];
+        allowed.extend(doc.acknowledged);
+        let snapshot = doc.text.snapshot();
+        let job = Job::Save {
+            path: doc.path.clone(),
+            snapshot,
+            allowed,
+            limit: self.max_document_bytes,
+        };
+        let path = doc.path.clone();
+        let job = self.background.submit(job)?;
+        let marker = self
+            .documents
+            .get_mut(&id)
+            .expect("checked above")
+            .text
+            .begin_save();
+        self.jobs.insert(
+            job,
+            PendingJob::Save {
+                doc: id,
+                marker,
+                path,
+            },
+        );
+        Ok(())
+    }
+
+    /// True while a background save of the document is in flight.
+    pub fn is_saving(&self, id: DocumentId) -> bool {
+        self.jobs
+            .values()
+            .any(|j| matches!(j, PendingJob::Save { doc, .. } if *doc == id))
+    }
+
     /// Save, replacing exactly the external version the user saw (for
     /// example the one reported by [`SaveError::Conflict`]). If the file
     /// changed again since, this is another conflict.
@@ -820,15 +1122,9 @@ impl Ide {
         }
         let language = self.languages.detect(&resolved);
         let doc = self.documents.get_mut(&id).expect("checked above");
-        if doc.language != language.id {
+        let language_changed = doc.language != language.id;
+        if language_changed {
             doc.language = language.id.clone();
-            doc.syntax = language
-                .grammar
-                .and_then(|grammar| SyntaxTree::new(grammar).ok())
-                .map(|mut tree| {
-                    tree.parse(doc.text.rope());
-                    tree
-                });
         }
         doc.uri = path_to_uri(&resolved);
         doc.path = resolved;
@@ -837,8 +1133,12 @@ impl Ide {
         doc.external = None;
         doc.acknowledged = None;
         doc.diagnostics.clear();
+        doc.diagnostics_freshness = DiagnosticsFreshness::None;
         if doc.revision() == revision {
             doc.text.mark_saved();
+        }
+        if language_changed {
+            self.start_syntax(id, language.grammar);
         }
         self.attach_service(id);
         Ok(())
@@ -869,33 +1169,68 @@ impl Ide {
     }
 
     /// Replace the buffer with the file on disk, discarding unsaved edits.
-    /// On failure the buffer, history and dirty state are untouched.
+    /// On failure the buffer, history and dirty state are untouched. Reads
+    /// on the calling thread; the UI uses [`Ide::reload_async`].
     pub fn reload(&mut self, id: DocumentId) -> Result<(), OpenError> {
-        let Some(doc) = self.documents.get_mut(&id) else {
+        let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
-        let (bytes, fingerprint) = crate::fsio::read_bounded(&doc.path, self.max_document_bytes)
-            .map_err(|err| open_error(&doc.path, err))?;
-        // Decode first so a failure leaves the buffer as it was.
-        ide_text::Document::from_bytes(&bytes).map_err(|source| OpenError::Unsupported {
+        let (fresh, fingerprint) = read_document(&doc.path, self.max_document_bytes)?;
+        self.apply_reload(id, fresh, fingerprint);
+        Ok(())
+    }
+
+    /// Reload from disk on a background thread. The result is applied only
+    /// if the buffer has not changed since; otherwise it is dropped and the
+    /// user is told.
+    pub fn reload_async(&mut self, id: DocumentId) -> Result<(), Busy> {
+        self.start_reload(id, false)
+    }
+
+    fn start_reload(&mut self, id: DocumentId, automatic: bool) -> Result<(), Busy> {
+        let Some(doc) = self.documents.get(&id) else {
+            return Ok(());
+        };
+        if self
+            .jobs
+            .values()
+            .any(|j| matches!(j, PendingJob::Reload { doc, .. } if *doc == id))
+        {
+            return Ok(());
+        }
+        let job = self.background.submit(Job::Reload {
             path: doc.path.clone(),
-            source,
+            limit: self.max_document_bytes,
         })?;
-        let change =
-            doc.text
-                .reload_from_bytes(&bytes)
-                .map_err(|source| OpenError::Unsupported {
-                    path: doc.path.clone(),
-                    source,
-                })?;
+        self.jobs.insert(
+            job,
+            PendingJob::Reload {
+                doc: id,
+                revision: doc.revision(),
+                automatic,
+            },
+        );
+        Ok(())
+    }
+
+    fn apply_reload(
+        &mut self,
+        id: DocumentId,
+        fresh: ide_text::Document,
+        fingerprint: Fingerprint,
+    ) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let change = doc.text.reload_from(fresh);
         doc.fingerprint = Some(fingerprint);
         doc.disk_state = DiskState::InSync;
         doc.external = None;
         doc.acknowledged = None;
         doc.selection = doc.selection.clamped(doc.text.len_chars());
         doc.diagnostics.clear();
+        doc.diagnostics_freshness = DiagnosticsFreshness::None;
         self.after_changes(id, &[change]);
-        Ok(())
     }
 
     /// Keep the buffer: the external version that was reported becomes the
@@ -914,9 +1249,9 @@ impl Ide {
     }
 
     /// Detect external modifications. Clean documents reload automatically;
-    /// dirty ones are flagged and left untouched.
+    /// dirty ones are flagged and left untouched. Reads on the calling
+    /// thread; the UI uses [`Ide::check_external_changes_async`].
     pub fn check_external_changes(&mut self) -> Vec<IdeEvent> {
-        use crate::fsio::Probe;
         let mut events = Vec::new();
         let ids: Vec<_> = self.documents.keys().copied().collect();
         for id in ids {
@@ -924,79 +1259,133 @@ impl Ide {
             let Some(known) = doc.fingerprint else {
                 continue;
             };
-            // An acknowledged version is not reported again.
-            let probe = match doc.acknowledged {
-                Some(ExternalVersion::Present(ack)) => {
-                    match crate::fsio::probe(&doc.path, &ack, self.max_document_bytes) {
-                        Probe::Unchanged | Probe::Refreshed(_) => continue,
-                        _ => crate::fsio::probe(&doc.path, &known, self.max_document_bytes),
-                    }
-                }
-                _ => crate::fsio::probe(&doc.path, &known, self.max_document_bytes),
-            };
-            let name = doc.file_name();
-            let dirty = doc.is_dirty();
-            let previous = doc.disk_state;
-            let doc = self.documents.get_mut(&id).expect("exists");
-            let (state, external, message) = match probe {
-                Probe::Unchanged => {
-                    if previous != DiskState::InSync && doc.acknowledged.is_none() {
-                        doc.disk_state = DiskState::InSync;
-                        doc.external = None;
-                    }
-                    continue;
-                }
-                Probe::Refreshed(current) => {
-                    doc.fingerprint = Some(current);
-                    continue;
-                }
-                Probe::Modified(Some(_)) if !dirty => {
-                    match self.reload(id) {
-                        Ok(()) => events.push(IdeEvent::Notice(Notice::Info(format!(
-                            "{name} changed on disk and was reloaded"
-                        )))),
-                        Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
-                    }
-                    continue;
-                }
-                Probe::Modified(current) => (
-                    DiskState::ModifiedOnDisk,
-                    current.map(ExternalVersion::Present),
-                    format!(
-                        "{name} changed on disk and has unsaved changes here; choose Reload, Compare or Keep mine"
-                    ),
-                ),
-                Probe::Deleted => (
-                    DiskState::DeletedOnDisk,
-                    Some(ExternalVersion::Missing),
-                    format!("{name} was deleted on disk; saving will recreate it"),
-                ),
-                Probe::Replaced => (
-                    DiskState::ReplacedOnDisk,
-                    None,
-                    format!(
-                        "{name} was replaced by a link, folder or special file; saving there is refused, use Save As"
-                    ),
-                ),
-                Probe::Inaccessible(reason) => (
-                    DiskState::Inaccessible,
-                    None,
-                    format!("{name} can no longer be read ({reason})"),
-                ),
-            };
-            if previous == state && doc.external == external {
-                continue; // already reported
-            }
-            doc.disk_state = state;
-            doc.external = external;
-            events.push(IdeEvent::Notice(Notice::Warning(message)));
+            let probe = crate::background::probe_file(
+                &doc.path,
+                &known,
+                acknowledged(doc.acknowledged),
+                self.max_document_bytes,
+            );
+            self.apply_probe(id, probe, false, &mut events);
         }
         events
     }
 
+    /// Start external-change checks on background threads. Documents with
+    /// a save, reload or check in progress are skipped; results arrive
+    /// through [`Ide::poll`].
+    pub fn check_external_changes_async(&mut self) {
+        let busy: HashSet<DocumentId> = self
+            .jobs
+            .values()
+            .filter_map(PendingJob::document)
+            .collect();
+        let ids: Vec<_> = self.documents.keys().copied().collect();
+        for id in ids {
+            let doc = &self.documents[&id];
+            let Some(known) = doc.fingerprint else {
+                continue;
+            };
+            if busy.contains(&id) {
+                continue;
+            }
+            let job = Job::Probe {
+                path: doc.path.clone(),
+                known,
+                acknowledged: acknowledged(doc.acknowledged),
+                limit: self.max_document_bytes,
+            };
+            match self.background.submit(job) {
+                Ok(job) => {
+                    self.jobs.insert(job, PendingJob::Probe { doc: id, known });
+                }
+                Err(_) => break, // busy: the next focus change checks again
+            }
+        }
+    }
+
+    fn apply_probe(
+        &mut self,
+        id: DocumentId,
+        probe: Probe,
+        background: bool,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let name = doc.file_name();
+        let dirty = doc.is_dirty();
+        let previous = doc.disk_state;
+        let doc = self.documents.get_mut(&id).expect("exists");
+        let (state, external, message) = match probe {
+            Probe::Unchanged => {
+                if previous != DiskState::InSync && doc.acknowledged.is_none() {
+                    doc.disk_state = DiskState::InSync;
+                    doc.external = None;
+                }
+                return;
+            }
+            Probe::Refreshed(current) => {
+                doc.fingerprint = Some(current);
+                return;
+            }
+            Probe::Modified(Some(_)) if !dirty => {
+                if background {
+                    // The notice follows when the reload is applied.
+                    if let Err(err) = self.start_reload(id, true) {
+                        events.push(IdeEvent::Notice(Notice::Warning(format!(
+                            "{name} changed on disk: {err}"
+                        ))));
+                    }
+                    return;
+                }
+                match self.reload(id) {
+                    Ok(()) => events.push(IdeEvent::Notice(Notice::Info(format!(
+                        "{name} changed on disk and was reloaded"
+                    )))),
+                    Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
+                }
+                return;
+            }
+            Probe::Modified(current) => (
+                DiskState::ModifiedOnDisk,
+                current.map(ExternalVersion::Present),
+                format!(
+                    "{name} changed on disk and has unsaved changes here; choose Reload, Compare or Keep mine"
+                ),
+            ),
+            Probe::Deleted => (
+                DiskState::DeletedOnDisk,
+                Some(ExternalVersion::Missing),
+                format!("{name} was deleted on disk; saving will recreate it"),
+            ),
+            Probe::Replaced => (
+                DiskState::ReplacedOnDisk,
+                None,
+                format!(
+                    "{name} was replaced by a link, folder or special file; saving there is refused, use Save As"
+                ),
+            ),
+            Probe::Inaccessible(reason) => (
+                DiskState::Inaccessible,
+                None,
+                format!("{name} can no longer be read ({reason})"),
+            ),
+        };
+        if previous == state && doc.external == external {
+            return; // already reported
+        }
+        doc.disk_state = state;
+        doc.external = external;
+        events.push(IdeEvent::Notice(Notice::Warning(message)));
+    }
+
     // ---- language features --------------------------------------------------
 
-    /// Syntax classes for `lines`, as char ranges.
+    /// Syntax classes for `lines`, as char ranges. Never parses: returns
+    /// the worker's latest highlights for this revision, or older ones
+    /// shifted through the edits since (spans touching an edit are dropped),
+    /// and asks the worker for this window if it is not covered.
     pub fn syntax_spans(
         &self,
         id: DocumentId,
@@ -1009,18 +1398,52 @@ impl Ide {
             return Vec::new();
         };
         let text = &doc.text;
-        let start_byte = text.rope().line_to_byte(lines.start.min(text.len_lines()));
-        let end_byte = text.rope().line_to_byte(lines.end.min(text.len_lines()));
-        syntax
-            .highlights(text.rope(), start_byte..end_byte)
-            .into_iter()
-            .map(|span| {
-                (
-                    text.byte_to_char(span.bytes.start)..text.byte_to_char(span.bytes.end),
-                    span.class,
-                )
+        let rope = text.rope();
+        let start_byte = rope.line_to_byte(lines.start.min(text.len_lines()));
+        let end_byte = rope.line_to_byte(lines.end.min(text.len_lines()));
+        let revision = doc.revision().0;
+        let covered = syntax.highlights.as_ref().is_some_and(|h| {
+            h.revision == revision && h.window.start <= start_byte && h.window.end >= end_byte
+        });
+        if !covered && syntax.failed.is_none() {
+            // Ask for the visible lines plus a screen either side.
+            let margin = lines.end.saturating_sub(lines.start).max(1);
+            let window_start = rope.line_to_byte(lines.start.saturating_sub(margin));
+            let window_end =
+                rope.line_to_byte(lines.end.saturating_add(margin).min(text.len_lines()));
+            self.syntax.request_window(id.0, window_start..window_end);
+        }
+        let Some(highlights) = &syntax.highlights else {
+            return Vec::new();
+        };
+        if highlights.revision != revision && syntax.since_overflow {
+            return Vec::new(); // cannot be mapped safely: hide until fresh
+        }
+        let edits: Vec<&SyntaxEdit> = syntax
+            .since
+            .iter()
+            .filter(|(r, _)| *r > highlights.revision)
+            .map(|(_, e)| e)
+            .collect();
+        let map = |byte: usize| edits.iter().try_fold(byte, |b, e| e.map_byte(b));
+        highlights
+            .spans
+            .iter()
+            .filter_map(|span| {
+                let start = map(span.bytes.start)?;
+                let end = map(span.bytes.end)?;
+                (start < end && end > start_byte && start < end_byte).then(|| {
+                    let start = start.min(text.len_bytes());
+                    let end = end.min(text.len_bytes());
+                    (text.byte_to_char(start)..text.byte_to_char(end), span.class)
+                })
             })
             .collect()
+    }
+
+    /// Duration of the worker's latest parse of a document (instrumentation).
+    pub fn syntax_parse_time(&self, id: DocumentId) -> Option<Duration> {
+        self.documents.get(&id)?.syntax.as_ref()?.parse_time
     }
 
     /// Decorations for `lines`, ordered by layer.
@@ -1046,7 +1469,7 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return caps;
         };
-        if doc.syntax.is_some() {
+        if doc.syntax.as_ref().is_some_and(|s| s.failed.is_none()) {
             caps.syntax.insert(Capability::SyntaxHighlighting);
         }
         if let SemanticStatus::Service {
@@ -1074,8 +1497,8 @@ impl Ide {
         let grammar = doc
             .syntax
             .as_ref()
-            .filter(|s| s.has_tree())
-            .map(SyntaxTree::grammar);
+            .filter(|s| s.has_tree)
+            .map(|s| s.grammar);
         let syntax_too_large = definition.is_some_and(|d| d.grammar.is_some())
             && doc.text.len_bytes() > ide_languages::syntax::MAX_SYNTAX_BYTES;
         let semantic = match definition.and_then(|d| d.server.as_ref()) {
@@ -1143,15 +1566,29 @@ impl Ide {
         let position = doc.text.char_to_utf16(doc.selection.head);
         self.next_tag += 1;
         let tag = self.next_tag;
-        self.services
+        let (revision, caret) = (doc.revision(), doc.selection.head);
+        // A newer request replaces an outstanding one.
+        self.cancel_definition();
+        let generation = self
+            .services
             .request_definition(&key, &uri, position, tag)
             .map_err(|err| err.to_string())?;
-        self.pending_definition = Some((tag, id, self.permission_epoch));
+        let ticket = RequestTicket {
+            id: tag,
+            epoch: self.permission_epoch,
+            document: id,
+            revision,
+            generation,
+            kind: RequestKind::Definition,
+            caret: Some(caret),
+        };
+        self.pending_definition = Some((ticket, key));
         Ok(())
     }
 
     /// Restart every language service used by open documents.
     pub fn restart_language_services(&mut self) {
+        self.cancel_definition();
         let keys: BTreeSet<_> = self
             .documents
             .values()
@@ -1232,6 +1669,11 @@ impl Ide {
             .into_iter()
             .map(IdeEvent::Notice)
             .collect();
+        let done = self.background.take();
+        self.apply_job_results(done, &mut events);
+        if self.apply_syntax_updates() {
+            events.push(IdeEvent::Changed);
+        }
         for event in self.services.poll(now) {
             match event {
                 ManagerEvent::Ready { key } => {
@@ -1268,6 +1710,7 @@ impl Ide {
                             .filter(|d| d.service.as_ref() == Some(&key))
                         {
                             doc.diagnostics.clear();
+                            doc.diagnostics_freshness = DiagnosticsFreshness::None;
                         }
                     }
                     events.push(IdeEvent::Changed);
@@ -1278,68 +1721,35 @@ impl Ide {
                     version,
                     diagnostics,
                 } => {
-                    // Late results from a service the document no longer
-                    // uses (for example after revoking trust) are dropped.
-                    if let Some(doc) = self
-                        .documents
-                        .values_mut()
-                        .find(|d| d.uri.as_ref() == Some(&uri) && d.service.as_ref() == Some(&key))
-                    {
-                        if version.is_some_and(|v| v != doc.lsp_version()) {
-                            continue; // stale: a newer publication will follow
-                        }
-                        let text = &doc.text;
-                        doc.diagnostics = diagnostics
-                            .into_iter()
-                            .map(|d| {
-                                let start = text.utf16_to_char(to_utf16(d.range.start));
-                                let end = text.utf16_to_char(to_utf16(d.range.end)).max(start);
-                                DocumentDiagnostic {
-                                    range: start..end,
-                                    severity: Severity::from_lsp(d.severity),
-                                    message: d.message,
-                                    source: d.source,
-                                }
-                            })
-                            .collect();
+                    if self.apply_diagnostics(&key, &uri, version, diagnostics) {
                         events.push(IdeEvent::Changed);
                     }
                 }
-                ManagerEvent::Definition { tag, result } => {
-                    // Drop results requested before a trust change.
-                    if self.pending_definition.map(|(t, _, e)| (t, e))
-                        != Some((tag, self.permission_epoch))
-                    {
+                ManagerEvent::Definition {
+                    tag,
+                    generation,
+                    result,
+                } => {
+                    let Some((ticket, _)) = self.pending_definition.as_ref() else {
+                        continue; // cancelled
+                    };
+                    if ticket.id != tag {
                         continue;
                     }
+                    let doc = self.documents.get(&ticket.document);
+                    let current = Current {
+                        epoch: self.permission_epoch,
+                        revision: doc.map(OpenDocument::revision),
+                        caret: doc.map(|d| d.selection.head),
+                        generation,
+                    };
+                    let stale = ticket.stale_reason(&current);
                     self.pending_definition = None;
-                    match result {
-                        Ok(locations) => match locations.first() {
-                            None => events
-                                .push(IdeEvent::Notice(Notice::Info("No definition found".into()))),
-                            Some(location) => match uri_to_path(&location.uri) {
-                                Some(path) => match self.open_file(&path) {
-                                    Ok(target) => {
-                                        let doc =
-                                            self.documents.get_mut(&target).expect("just opened");
-                                        let offset =
-                                            doc.text.utf16_to_char(to_utf16(location.range.start));
-                                        doc.selection = Selection::caret(offset);
-                                        events.push(IdeEvent::Navigate(target));
-                                    }
-                                    Err(err) => events
-                                        .push(IdeEvent::Notice(Notice::Error(err.to_string()))),
-                                },
-                                None => events.push(IdeEvent::Notice(Notice::Info(format!(
-                                    "Definition is in a non-file location: {}",
-                                    location.uri.as_str()
-                                )))),
-                            },
-                        },
-                        Err(message) => events.push(IdeEvent::Notice(Notice::Error(format!(
-                            "Go to definition failed: {message}"
-                        )))),
+                    if let Some(reason) = stale {
+                        log::debug!("dropped a definition result: {reason}");
+                        continue;
                     }
+                    self.apply_definition(result, &mut events);
                 }
                 ManagerEvent::Message { key, message } => {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
@@ -1352,23 +1762,402 @@ impl Ide {
         events
     }
 
-    /// True if a document's syntax tree is behind its text (a keystroke
-    /// reparse ran out of budget).
-    pub fn has_pending_syntax(&self) -> bool {
-        self.documents
-            .values()
-            .any(|d| d.syntax.as_ref().is_some_and(SyntaxTree::is_stale))
+    /// Take the syntax worker's latest results. Results for an older
+    /// revision are still stored (they are mapped through later edits when
+    /// drawn); a newer one is impossible because revisions only grow.
+    fn apply_syntax_updates(&mut self) -> bool {
+        let mut changed = false;
+        for (key, update) in self.syntax.take_updates() {
+            let Some(doc) = self.documents.get_mut(&DocumentId(key)) else {
+                continue; // closed since
+            };
+            let Some(syntax) = &mut doc.syntax else {
+                continue;
+            };
+            match update {
+                SyntaxUpdate::Highlights {
+                    highlights,
+                    has_tree,
+                    parse_time,
+                } => {
+                    if syntax
+                        .highlights
+                        .as_ref()
+                        .is_some_and(|h| h.revision > highlights.revision)
+                    {
+                        continue;
+                    }
+                    syntax.since.retain(|(r, _)| *r > highlights.revision);
+                    if syntax.since.is_empty() {
+                        syntax.since_overflow = false;
+                    }
+                    syntax.highlights = Some(highlights);
+                    syntax.has_tree = has_tree;
+                    syntax.parse_time = parse_time;
+                }
+                SyntaxUpdate::Failed(message) => {
+                    self.notices.push(Notice::Warning(message.clone()));
+                    syntax.failed = Some(message);
+                    syntax.highlights = None;
+                }
+            }
+            changed = true;
+        }
+        changed
     }
 
-    /// Finish deferred reparses. Call when the UI has no pending input.
-    pub fn finish_pending_syntax(&mut self) {
-        for doc in self.documents.values_mut() {
-            if let Some(syntax) = &mut doc.syntax
-                && syntax.is_stale()
-            {
-                syntax.parse(doc.text.rope());
+    fn apply_job_results(&mut self, done: Vec<(JobId, Outcome)>, events: &mut Vec<IdeEvent>) {
+        for (job, outcome) in done {
+            let Some(pending) = self.jobs.remove(&job) else {
+                continue; // cancelled
+            };
+            match (pending, outcome) {
+                (_, Outcome::Skipped) => {}
+                (PendingJob::Open { epoch, reveal }, Outcome::Opened(result)) => {
+                    if epoch != self.workspace_epoch {
+                        continue;
+                    }
+                    match result {
+                        Ok((canonical, text, fingerprint)) => {
+                            // Opened meanwhile (two requests for one file).
+                            let id = match self.documents.values().find(|d| d.path == canonical) {
+                                Some(doc) => doc.id,
+                                None => self.insert_document(canonical, text, fingerprint),
+                            };
+                            if let Some(position) = reveal {
+                                self.reveal(id, position, events);
+                            }
+                            events.push(IdeEvent::Navigate(id));
+                        }
+                        Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
+                    }
+                }
+                (
+                    PendingJob::Reload {
+                        doc,
+                        revision,
+                        automatic,
+                    },
+                    Outcome::Reloaded(result),
+                ) => {
+                    let Some(current) = self.documents.get(&doc) else {
+                        continue;
+                    };
+                    let name = current.file_name();
+                    if current.revision() != revision {
+                        // Edited while reading: never discard those edits.
+                        if automatic {
+                            if let Some(d) = self.documents.get_mut(&doc) {
+                                d.disk_state = DiskState::ModifiedOnDisk;
+                            }
+                            events.push(IdeEvent::Notice(Notice::Warning(format!(
+                                "{name} changed on disk and has unsaved changes here; choose Reload, Compare or Keep mine"
+                            ))));
+                        } else {
+                            events.push(IdeEvent::Notice(Notice::Info(format!(
+                                "Reload of {name} was cancelled because it was edited meanwhile"
+                            ))));
+                        }
+                        continue;
+                    }
+                    match result {
+                        Ok((fresh, fingerprint)) => {
+                            self.apply_reload(doc, fresh, fingerprint);
+                            if automatic {
+                                events.push(IdeEvent::Notice(Notice::Info(format!(
+                                    "{name} changed on disk and was reloaded"
+                                ))));
+                            }
+                            events.push(IdeEvent::Changed);
+                        }
+                        Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
+                    }
+                }
+                (PendingJob::Save { doc, marker, path }, Outcome::Saved(result)) => {
+                    self.finish_save(doc, marker, path, result, events);
+                }
+                (PendingJob::Probe { doc, known }, Outcome::Probed(probe)) => {
+                    // A save or reload since the check changed what is known.
+                    if self
+                        .documents
+                        .get(&doc)
+                        .is_some_and(|d| d.fingerprint == Some(known))
+                        && !self.is_saving(doc)
+                    {
+                        self.apply_probe(doc, probe, true, events);
+                    }
+                }
+                (PendingJob::List { epoch, job }, Outcome::Listed(listing)) => {
+                    if epoch == self.workspace_epoch
+                        && let Some(workspace) = &mut self.workspace
+                        && workspace.tree.finish_expand(&job, listing)
+                    {
+                        events.push(IdeEvent::Changed);
+                    }
+                }
+                (pending, _) => log::error!("mismatched background result for {pending:?}"),
             }
         }
+    }
+
+    fn finish_save(
+        &mut self,
+        id: DocumentId,
+        marker: SaveMarker,
+        path: PathBuf,
+        result: Result<Fingerprint, crate::fsio::WriteError>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        if doc.path != path {
+            return; // saved under another name meanwhile
+        }
+        match result {
+            Ok(fingerprint) => {
+                // The fingerprint describes the bytes written, even if the
+                // user kept typing; those edits stay dirty.
+                doc.fingerprint = Some(fingerprint);
+                doc.disk_state = DiskState::InSync;
+                doc.external = None;
+                doc.acknowledged = None;
+                doc.text.finish_save(marker);
+                if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
+                    self.services.save_document(key, uri);
+                }
+                events.push(IdeEvent::Saved(id));
+                if self.resave.remove(&id)
+                    && self.documents.get(&id).is_some_and(OpenDocument::is_dirty)
+                    && let Err(err) = self.save_async(id)
+                {
+                    events.push(IdeEvent::Notice(Notice::Error(err.to_string())));
+                }
+            }
+            Err(err) => {
+                self.resave.remove(&id);
+                let error = match err {
+                    crate::fsio::WriteError::Conflict(external) => {
+                        doc.acknowledged = None;
+                        doc.external = external;
+                        doc.disk_state = match external {
+                            Some(ExternalVersion::Missing) => DiskState::DeletedOnDisk,
+                            _ => DiskState::ModifiedOnDisk,
+                        };
+                        SaveError::Conflict { path, external }
+                    }
+                    crate::fsio::WriteError::Unsafe(reason) => {
+                        doc.disk_state = DiskState::ReplacedOnDisk;
+                        SaveError::Unsafe { path, reason }
+                    }
+                    crate::fsio::WriteError::Io(err) => SaveError::Io {
+                        path,
+                        message: crate::fsio::describe(&err),
+                    },
+                };
+                events.push(IdeEvent::SaveFailed { id, error });
+            }
+        }
+    }
+
+    /// Read a directory of the explorer tree in the background.
+    pub fn expand_directory(&mut self, node: NodeId) -> Result<(), Busy> {
+        let Some(workspace) = &mut self.workspace else {
+            return Ok(());
+        };
+        let Some(job) = workspace.tree.begin_expand(node) else {
+            return Ok(());
+        };
+        match self.background.submit(Job::List(job.clone())) {
+            Ok(id) => {
+                self.jobs.insert(
+                    id,
+                    PendingJob::List {
+                        epoch: self.workspace_epoch,
+                        job,
+                    },
+                );
+                Ok(())
+            }
+            Err(err) => {
+                // Not loading after all; the explorer may ask again.
+                workspace.tree.cancel_expand(&job);
+                Err(err)
+            }
+        }
+    }
+
+    /// Re-read the explorer tree from the root, in the background.
+    pub fn refresh_tree(&mut self) -> Result<(), Busy> {
+        let Some(workspace) = &mut self.workspace else {
+            return Ok(());
+        };
+        workspace.tree.reset();
+        let root = workspace.tree.root();
+        self.cancel_jobs(|job| matches!(job, PendingJob::List { .. }));
+        self.expand_directory(root)
+    }
+
+    /// Convert and apply diagnostics. Returns `true` if anything changed.
+    fn apply_diagnostics(
+        &mut self,
+        key: &ServiceKey,
+        uri: &ide_languages::lsp::lsp_types::Uri,
+        version: Option<i32>,
+        diagnostics: Vec<ide_languages::lsp::lsp_types::Diagnostic>,
+    ) -> bool {
+        // Late results from a service the document no longer uses (for
+        // example after revoking trust) are dropped.
+        let Some(doc) = self
+            .documents
+            .values_mut()
+            .find(|d| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+        else {
+            return false;
+        };
+        let freshness = match version {
+            Some(v) if v != doc.lsp_version() => return false, // stale
+            Some(v) => DiagnosticsFreshness::Versioned {
+                version: v,
+                mapped: false,
+            },
+            None => DiagnosticsFreshness::Unversioned,
+        };
+        let text = &doc.text;
+        let mut invalid = 0usize;
+        let converted: Vec<DocumentDiagnostic> = diagnostics
+            .into_iter()
+            .filter_map(|d| {
+                // Strict: a range outside the text is reported, not clamped
+                // onto some other code.
+                let start = text.checked_utf16_to_char(to_utf16(d.range.start));
+                let end = text.checked_utf16_to_char(to_utf16(d.range.end));
+                match (start, end) {
+                    (Some(start), Some(end)) if start <= end => Some(DocumentDiagnostic {
+                        range: start..end,
+                        severity: Severity::from_lsp(d.severity),
+                        message: d.message,
+                        source: d.source,
+                    }),
+                    _ => {
+                        invalid += 1;
+                        None
+                    }
+                }
+            })
+            .collect();
+        if invalid > 0 {
+            log::warn!(
+                "{}: ignored {invalid} diagnostic(s) with positions outside the document",
+                key.server_id
+            );
+        }
+        doc.diagnostics = converted;
+        doc.diagnostics_freshness = freshness;
+        true
+    }
+
+    /// Navigate to the first definition location, opening the file in the
+    /// background if needed.
+    fn apply_definition(
+        &mut self,
+        result: Result<Vec<ide_languages::lsp::lsp_types::Location>, String>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        let location = match result {
+            Err(message) => {
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "Go to definition failed: {message}"
+                ))));
+                return;
+            }
+            Ok(locations) => match locations.into_iter().next() {
+                Some(location) => location,
+                None => {
+                    events.push(IdeEvent::Notice(Notice::Info("No definition found".into())));
+                    return;
+                }
+            },
+        };
+        let Some(path) = uri_to_path(&location.uri) else {
+            events.push(IdeEvent::Notice(Notice::Info(format!(
+                "Definition is in a non-file location: {}",
+                location.uri.as_str()
+            ))));
+            return;
+        };
+        let position = to_utf16(location.range.start);
+        if let Some(target) = self
+            .documents
+            .values()
+            .find(|d| d.path == path)
+            .map(|d| d.id)
+        {
+            self.reveal(target, position, events);
+            events.push(IdeEvent::Navigate(target));
+        } else if let Err(err) = self.start_open(&path, Some(position)) {
+            events.push(IdeEvent::Notice(Notice::Error(err.to_string())));
+        }
+    }
+
+    /// Put the caret at an LSP position, if it exists in the document.
+    fn reveal(&mut self, id: DocumentId, position: Utf16Position, events: &mut Vec<IdeEvent>) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        match doc.text.checked_utf16_to_char(position) {
+            Some(offset) => doc.selection = Selection::caret(offset),
+            None => events.push(IdeEvent::Notice(Notice::Warning(format!(
+                "The definition position is outside {}",
+                doc.file_name()
+            )))),
+        }
+    }
+
+    /// True while a document's highlights are behind its text.
+    pub fn has_pending_syntax(&self) -> bool {
+        self.documents.values().any(|d| {
+            d.syntax
+                .as_ref()
+                .is_some_and(|s| !s.is_current(d.revision().0))
+        })
+    }
+
+    /// Block until the syntax worker has caught up and its results are
+    /// applied (tests and headless tools; the UI never calls this).
+    /// Returns `false` on timeout.
+    pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
+        let done = self.syntax.wait_idle(timeout);
+        self.apply_syntax_updates();
+        done
+    }
+
+    /// Block until every background file job has finished, applying the
+    /// results (tests and headless tools). Returns the resulting events.
+    pub fn wait_for_background(&mut self, timeout: Duration) -> Vec<IdeEvent> {
+        let deadline = Instant::now() + timeout;
+        let mut events = Vec::new();
+        while self.background.in_flight() > 0 {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let done = self.background.take_blocking(deadline - now);
+            self.apply_job_results(done, &mut events);
+        }
+        events
+    }
+
+    /// Test hook: keep one background worker busy for `duration`, standing
+    /// in for a slow disk or network share.
+    #[doc(hidden)]
+    pub fn occupy_background_for_test(&mut self, duration: Duration) {
+        let _ = self.background.submit(Job::Delay(duration));
+    }
+
+    /// Background file jobs not yet finished and applied.
+    pub fn background_jobs(&self) -> usize {
+        self.background.in_flight()
     }
 
     /// When `poll` next needs to run for timers (idle eviction, restarts).
@@ -1588,6 +2377,13 @@ impl Ide {
 impl Drop for Ide {
     fn drop(&mut self) {
         self.services.shutdown_all(Duration::from_millis(500));
+    }
+}
+
+fn acknowledged(version: Option<ExternalVersion>) -> Option<Fingerprint> {
+    match version {
+        Some(ExternalVersion::Present(fingerprint)) => Some(fingerprint),
+        _ => None,
     }
 }
 

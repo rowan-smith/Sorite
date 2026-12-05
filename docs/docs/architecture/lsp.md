@@ -28,7 +28,7 @@ sequenceDiagram
 
 ## Threads and blocking
 
-Each server is started by the [process supervisor](./process-supervision.md), which owns its process tree, passes only a minimal environment and keeps the last 40 stderr lines (redacted) for crash reports. The client adds a writer thread (owns stdin) and a reader thread (owns stdout). Requests return immediately; responses and notifications are queued and delivered when the UI calls `poll`. The only blocking call is the bounded shutdown on exit.
+The server process is started on the connection thread, which then becomes the writer, so a slow start never blocks the UI; a missing binary is reported as a failed state through `poll` and not retried. Each server is started by the [process supervisor](./process-supervision.md), which owns its process tree, passes only a minimal environment and keeps the last 40 stderr lines (redacted) for crash reports. The client adds a writer thread (owns stdin) and a reader thread (owns stdout). Requests return immediately; responses and notifications are queued and delivered when the UI calls `poll`. The only blocking call is the bounded shutdown on exit.
 
 Requests the server sends to the client are answered by the reader thread so the server never waits on the UI: `workspace/configuration` returns defaults, registration and progress requests are acknowledged, unknown methods get `MethodNotFound`.
 
@@ -36,9 +36,10 @@ Requests the server sends to the client are answered by the reader thread so the
 
 | Topic | Behaviour |
 |---|---|
-| Position encoding | UTF-16 (advertised explicitly; conversions in `ide-text`). |
+| Position encoding | Only UTF-16 is offered; a server that answers with another encoding is refused. Incoming positions are converted strictly and invalid ones dropped. |
 | Document sync | Incremental when the server supports it, otherwise full text; `didSave` is sent so rust-analyzer runs `cargo check`. |
-| Versions | Derived from the document revision; diagnostics for an older version are dropped. |
+| Versions | Derived from the document revision; diagnostics for an older version are dropped; unversioned diagnostics are cleared on the next edit; near `i32::MAX` the document is reopened at 0. |
+| Definition results | Carry the service generation; applied only if the [request ticket](./lifecycle.md#background-work-and-stale-results) still matches. |
 | Definition | `textDocument/definition`; `Location`, `Location[]` and `LocationLink[]` are accepted; the first result is opened. |
 | Timeouts | Initialisation 60 s, requests 10 s; an expired request is completed once and `$/cancelRequest` is sent. |
 | Unknown responses | Responses with an unknown or already-expired ID are ignored. |

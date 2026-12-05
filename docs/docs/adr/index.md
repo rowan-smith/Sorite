@@ -30,6 +30,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0011](./0011-trust-decisions-and-permission-epochs.md) | Nearest explicit trust decision, separate sharing permission, permission epochs | Proposed |
 | [0012](./0012-process-supervision.md) | `ide-process` supervisor owning process trees | Proposed |
 | [0013](./0013-bounded-transports.md) | Bounded LSP and AI transports | Proposed |
+| [0014](./0014-revision-safe-async-core.md) | Revision-safe asynchronous core | Proposed |
 
 ## Template
 

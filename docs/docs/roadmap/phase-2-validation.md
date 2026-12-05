@@ -20,6 +20,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 002 | Persistent trust and revocation | Done |
 | 003 | Owned process lifecycle | Done |
 | 004 | Bounded LSP and AI transport | Done |
+| 005 | Revision-safe asynchronous core | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -57,6 +58,16 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Found while testing:** AI tests share the global running-job counter, so they now run serially within the crate; the cancel test allows one chunk already being handed over when cancel lands.
 - **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` passed; LSP lifecycle suite 10× and `ide-ai` suite 10× without failure; docs build passed.
 - **Unverified / limits:** real network abort of a blocked HTTP read is left to tasks 008/017 (cancel takes effect at the next chunk or read timeout). Desktop UI flood behaviour is covered through the manager, not an end-to-end GUI test.
+
+### 005: Revision-safe asynchronous core
+
+- **Commit:** `phase2(005): revision-safe asynchronous core`.
+- **Paths:** `crates/ide-text/src/{document,position,lib}.rs`; `crates/ide-languages/src/{syntax,syntax_service,lib}.rs`, `src/lsp/{client,manager}.rs`, `src/bin/fake_lsp.rs`, `tests/lsp_lifecycle.rs`; `crates/ide-core/src/{background,tickets,session,documents,workspace,lib}.rs`, `Cargo.toml`, `tests/{session,async_core}.rs`; `apps/desktop/src/{app,explorer}.rs`; `tools/perf/src/main.rs`; docs: lifecycle, text, LSP, languages, lazy loading, architecture overview, performance, testing, [ADR 0014](../adr/0014-revision-safe-async-core.md).
+- **Delivered:** request tickets (id, epoch, document, revision, service generation, kind, caret) checked on consumption and cancelled on edit, caret move, close, workspace/trust change and restart; strict UTF-16 conversion (invalid positions dropped), UTF-16-only negotiation (other encodings refused), unversioned diagnostics cleared on edit, LSP version exhaustion handled by reopen at 0. Bounded file pool for open, reload, save, external-change probes and directory listings, with cancellation on close and workspace switch; async open/reload/save/expand with loading and error state; saves serialise a snapshot on the worker, edits during a save stay dirty and the fingerprint is the written content. Syntax worker owns parsers and trees (grammar compiled there), applies only contiguous edits, abandons superseded parses, bounds edits, window and spans, keeps one result per document; the UI maps older highlights through recent edits or hides them. Language-server processes start on the connection thread. Desktop uses the async paths, no longer parses or reads directories while drawing, and no longer clones the buffer every frame in the Compare dialog.
+- **Tests:** `ide-text` 3 new (strict conversion, edits during async save, reload from decoded document). `ide-languages` 4 syntax-worker tests (incremental equals fresh, skipped revision forces full parse, window/span bounds, closed/large documents) and 1 lifecycle test (unoffered position encoding refused); missing-server test updated to the asynchronous contract. `ide-core`: 1 ticket unit test and 8 integration tests in `async_core.rs` (delayed definition dropped after edit, caret move, restart and close/reopen; save while typing; stale reload and open after workspace switch; no waiting on a worker held for 1.5 s; bounded jobs; UTF-16 and out-of-range diagnostics plus unversioned clearing; version exhaustion reopen recorded by the fake server; 20 rounds of rapid workspace switching); session tests updated to wait for the worker, and the deferred-reparse test replaced by one checking that incremental results equal a fresh parse.
+- **Flood fairness:** covered by the task 004 lifecycle test; not repeated here.
+- **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` passed; `ide-core` integration suites 8× and `ide-languages` 5× without failure; docs build passed.
+- **Unverified / limits:** opening a workspace still reads its root directory synchronously, and Compare reads the disk version synchronously. Close/quit saves stay synchronous by design. Reload still copies the new text once for the language-server change. Typing and open latency were not re-measured (advisory). Desktop behaviour checked by build only, no GUI run.
 
 ## Final acceptance
 
