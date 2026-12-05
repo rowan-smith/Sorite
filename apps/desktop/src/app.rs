@@ -56,6 +56,11 @@ struct Perf {
     process_start: Instant,
     startup: bool,
     idle_memory: Option<u64>,
+    typing: Option<usize>,
+    typing_samples: Vec<(f64, Option<f32>, f64)>,
+    frame_started: Option<Instant>,
+    /// A benchmark keystroke was applied this frame.
+    synthetic_input: bool,
     frames: u64,
     first_ui_done: Option<Duration>,
     reported: bool,
@@ -103,6 +108,10 @@ impl AxiomApp {
                 process_start,
                 startup: args.perf_startup,
                 idle_memory: args.perf_idle_memory,
+                typing: args.perf_typing,
+                typing_samples: Vec::new(),
+                frame_started: None,
+                synthetic_input: false,
                 frames: 0,
                 first_ui_done: None,
                 reported: false,
@@ -492,6 +501,7 @@ impl AxiomApp {
                 // Syntax and semantic providers are shown separately.
                 let syntax = match status.grammar {
                     Some(grammar) => format!("Syntax: Tree-sitter ({})", grammar.name()),
+                    None if status.syntax_too_large => "Syntax: off (file over 1 MiB)".into(),
                     None => "Syntax: none".into(),
                 };
                 ui.label(syntax);
@@ -1074,9 +1084,95 @@ impl AxiomApp {
         }
     }
 
-    fn perf_hooks(&mut self, ctx: &egui::Context) {
+    /// Called at the start of a frame: in typing mode, apply one keystroke so
+    /// the frame includes re-highlighting and re-layout of the edited text.
+    fn perf_before_frame(&mut self) {
+        self.perf.frame_started = Some(Instant::now());
+        self.perf.synthetic_input = false;
+        if let (Some(remaining), Some(doc)) = (self.perf.typing, self.active)
+            && remaining > 0
+            && self.perf.frames >= 3
+        {
+            let ch = if remaining % 6 == 0 { " " } else { "x" };
+            self.ide
+                .edit(doc, ide_core::text::EditCommand::Type(ch.into()));
+            self.perf.synthetic_input = true;
+            self.views.entry(doc).or_default().scroll_to_caret = true;
+        }
+    }
+
+    fn perf_hooks(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.perf.frames += 1;
         if self.perf.reported {
+            return;
+        }
+        if let Some(remaining) = self.perf.typing {
+            if self.active.is_none() {
+                println!(
+                    "{{\"metric\":\"typing\",\"error\":\"open a file: axiom --perf-typing N FILE\"}}"
+                );
+                self.perf.reported = true;
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if self.perf.frames > 3 {
+                let ui_ms = self
+                    .perf
+                    .frame_started
+                    .map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+                // cpu_usage describes the previous frame (ui + tessellation + paint submission).
+                let parse_ms = self
+                    .active
+                    .and_then(|d| self.ide.document(d))
+                    .and_then(|d| d.syntax.as_ref())
+                    .and_then(|s| s.last_parse_duration())
+                    .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+                self.perf
+                    .typing_samples
+                    .push((ui_ms, frame.info().cpu_usage, parse_ms));
+                self.perf.typing = Some(remaining - 1);
+            }
+            if remaining > 1 || self.perf.frames <= 3 {
+                ctx.request_repaint();
+                return;
+            }
+            let mut ui_times: Vec<f64> = self.perf.typing_samples.iter().map(|s| s.0).collect();
+            let mut parse: Vec<f64> = self.perf.typing_samples.iter().map(|s| s.2).collect();
+            let mut cpu: Vec<f64> = self
+                .perf
+                .typing_samples
+                .iter()
+                .filter_map(|s| s.1)
+                .map(|c| f64::from(c) * 1000.0)
+                .collect();
+            let stats = |v: &mut Vec<f64>| {
+                v.sort_by(f64::total_cmp);
+                if v.is_empty() {
+                    return "null".to_owned();
+                }
+                let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
+                format!(
+                    "{{\"median_ms\":{:.3},\"p95_ms\":{:.3},\"max_ms\":{:.3},\"samples\":{}}}",
+                    q(0.5),
+                    q(0.95),
+                    v[v.len() - 1],
+                    v.len()
+                )
+            };
+            let lines = self
+                .active
+                .and_then(|d| self.ide.document(d))
+                .map_or(0, |d| d.text.len_lines());
+            println!(
+                "{{\"metric\":\"typing\",\"document_lines\":{lines},\"ui_pass\":{},\"frame_cpu\":{},\"syntax_reparse\":{}}}",
+                stats(&mut ui_times),
+                stats(&mut cpu),
+                stats(&mut parse)
+            );
+            self.perf.reported = true;
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
         if self.perf.startup {
@@ -1162,8 +1258,9 @@ fn expand_home(path: &str) -> PathBuf {
 }
 
 impl eframe::App for AxiomApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.perf_before_frame();
         if self.applied_theme != self.ide.theme().id {
             style::apply(&ctx, self.ide.theme());
             self.applied_theme = self.ide.theme().id.clone();
@@ -1224,7 +1321,17 @@ impl eframe::App for AxiomApp {
 
         self.dialogs(&ctx);
         self.notices_overlay(&ctx);
-        self.perf_hooks(&ctx);
+        self.perf_hooks(&ctx, frame);
+
+        // Input first: deferred syntax work runs only on frames without input.
+        if self.ide.has_pending_syntax() {
+            let had_input = self.perf.synthetic_input || ctx.input(|i| !i.events.is_empty());
+            if had_input {
+                ctx.request_repaint();
+            } else {
+                self.ide.finish_pending_syntax();
+            }
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

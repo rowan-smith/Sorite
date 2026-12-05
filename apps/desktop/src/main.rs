@@ -22,6 +22,9 @@ pub struct Args {
     pub perf_startup: bool,
     /// Print process-tree memory after N idle seconds and exit.
     pub perf_idle_memory: Option<u64>,
+    /// Type N characters (one per frame) into the opened file, print frame
+    /// timings and exit. The file is not saved.
+    pub perf_typing: Option<usize>,
 }
 
 const USAGE: &str = "\
@@ -33,6 +36,7 @@ Options:
   --profile <ID>            Use an application profile (generic, rust, or a user profile)
   --perf-startup            Print startup timing as JSON after the first frame, then exit
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
+  --perf-typing <N>         Type N characters into the opened FILE, print frame timings, exit (no save)
   -h, --help                Show this help
   -V, --version             Show the version
 
@@ -66,6 +70,15 @@ fn parse_args() -> Result<Args, String> {
                     .and_then(|v| v.parse().ok())
                     .ok_or("--perf-idle-memory expects whole seconds")?;
                 args.perf_idle_memory = Some(seconds);
+            }
+            Some("--perf-typing") => {
+                let value = iter.next().ok_or("--perf-typing needs a value")?;
+                let count = value
+                    .to_str()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|n: &usize| *n > 0)
+                    .ok_or("--perf-typing expects a positive number")?;
+                args.perf_typing = Some(count);
             }
             Some(flag) if flag.starts_with('-') => {
                 return Err(format!("unknown option {flag}\n\n{USAGE}"));

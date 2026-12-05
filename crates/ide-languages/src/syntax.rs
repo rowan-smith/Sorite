@@ -17,7 +17,13 @@ use tree_sitter::{
 };
 
 /// Documents larger than this are not parsed (plain rendering instead).
-pub const MAX_SYNTAX_BYTES: usize = 16 * 1024 * 1024;
+///
+/// Measured: a Tree-sitter tree costs roughly 40 bytes of memory per source
+/// byte and incremental reparses of very large flat files take tens of
+/// milliseconds, so 1 MiB bounds one document's syntax state to ~40 MiB and
+/// keeps typing within a frame. Lifting this needs background or
+/// viewport-limited parsing (see the roadmap).
+pub const MAX_SYNTAX_BYTES: usize = 1024 * 1024;
 
 /// Upper bound on a single parse. Incremental re-parses of ordinary files
 /// take far less; the bound protects the UI thread from pathological input.
@@ -302,7 +308,7 @@ pub struct SyntaxTree {
     parser: Parser,
     tree: Option<Tree>,
     last_parse: Option<Duration>,
-    timed_out: bool,
+    stale: bool,
 }
 
 impl std::fmt::Debug for SyntaxTree {
@@ -338,7 +344,7 @@ impl SyntaxTree {
             parser,
             tree: None,
             last_parse: None,
-            timed_out: false,
+            stale: false,
         })
     }
 
@@ -351,9 +357,11 @@ impl SyntaxTree {
         self.last_parse
     }
 
-    /// True if the last parse exceeded [`PARSE_BUDGET`] and was abandoned.
-    pub fn timed_out(&self) -> bool {
-        self.timed_out
+    /// True if the tree does not reflect the latest edits because the last
+    /// parse ran out of budget. Highlights still come from the previous tree
+    /// (shifted by the edits) until [`SyntaxTree::parse`] completes.
+    pub fn is_stale(&self) -> bool {
+        self.stale
     }
 
     pub fn has_tree(&self) -> bool {
@@ -375,11 +383,20 @@ impl SyntaxTree {
         }
     }
 
-    /// Parse (incrementally if a previous tree exists).
-    pub fn parse(&mut self, rope: &Rope) {
+    /// Parse (incrementally if a previous tree exists) with [`PARSE_BUDGET`].
+    pub fn parse(&mut self, rope: &Rope) -> bool {
+        self.parse_within(rope, PARSE_BUDGET)
+    }
+
+    /// Parse with a time budget. Returns `true` if the tree is up to date.
+    /// When the budget runs out, the previous (edited) tree is kept so
+    /// highlighting stays usable, and the tree is marked stale; call again
+    /// later (for example when the UI is idle) to finish.
+    pub fn parse_within(&mut self, rope: &Rope, budget: Duration) -> bool {
         if rope.len_bytes() > MAX_SYNTAX_BYTES {
             self.tree = None;
-            return;
+            self.stale = false;
+            return true;
         }
         let started = Instant::now();
         let mut read = |byte: usize, _: Point| -> &[u8] {
@@ -390,7 +407,7 @@ impl SyntaxTree {
             &chunk.as_bytes()[byte - chunk_start..]
         };
         let mut over_budget = |_: &tree_sitter::ParseState| {
-            if started.elapsed() > PARSE_BUDGET {
+            if started.elapsed() > budget {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -400,13 +417,21 @@ impl SyntaxTree {
         let tree = self
             .parser
             .parse_with_options(&mut read, self.tree.as_ref(), Some(options));
-        self.timed_out = tree.is_none();
-        if self.timed_out {
-            // Reset so the next attempt does not resume a cancelled parse.
-            self.parser.reset();
-        }
-        self.tree = tree;
         self.last_parse = Some(started.elapsed());
+        match tree {
+            Some(tree) => {
+                self.tree = Some(tree);
+                self.stale = false;
+                true
+            }
+            None => {
+                // The text may change before the next attempt, so never resume
+                // a cancelled parse; start again from the edited old tree.
+                self.parser.reset();
+                self.stale = true;
+                false
+            }
+        }
     }
 
     /// Classified, non-overlapping spans intersecting `byte_range`.
@@ -603,6 +628,34 @@ mod tests {
             spans
                 .iter()
                 .all(|s| s.bytes.start >= range.start && s.bytes.end <= range.end)
+        );
+    }
+
+    #[test]
+    fn over_budget_parse_keeps_previous_tree_until_finished() {
+        let source = "fn f() { let x = 1; }\n".repeat(20_000);
+        let mut doc = Document::from_text(&source);
+        let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
+        assert!(tree.parse(doc.rope()));
+        let mut sel = Selection::caret(0);
+        for change in doc
+            .execute(&mut sel, EditCommand::Insert("struct S;\n".into()))
+            .unwrap()
+        {
+            tree.edit(&change);
+        }
+        // A zero budget cannot finish a reparse of ~460 KB.
+        assert!(!tree.parse_within(doc.rope(), Duration::ZERO));
+        assert!(tree.is_stale());
+        assert!(tree.has_tree(), "previous tree is kept");
+        assert!(!tree.highlights(doc.rope(), 0..doc.len_bytes()).is_empty());
+        assert!(tree.parse(doc.rope()));
+        assert!(!tree.is_stale());
+        let first = tree.highlights(doc.rope(), 0..6);
+        assert_eq!(
+            first[0].class,
+            HighlightClass::Keyword,
+            "reparse sees `struct`"
         );
     }
 

@@ -526,3 +526,52 @@ fn real_rust_analyzer_reports_diagnostics_and_definitions() {
         );
     }
 }
+
+#[test]
+fn files_over_the_syntax_limit_open_as_plain_text() {
+    let f = fixture();
+    let big = f.root.join("generated.rs");
+    let line = "pub const VALUE: u32 = 1; // generated\n";
+    fs::write(
+        &big,
+        line.repeat(ide_core::languages::syntax::MAX_SYNTAX_BYTES / line.len() + 10),
+    )
+    .unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    let id = ide.open_file(&big).unwrap();
+    let status = ide.language_status(id);
+    assert!(status.syntax_too_large);
+    assert_eq!(status.grammar, None);
+    assert!(ide.syntax_spans(id, 0..10).is_empty());
+    ide.move_caret(id, Movement::DocumentEnd, false);
+    type_text(&mut ide, id, "// still editable");
+    assert!(ide.document(id).unwrap().is_dirty());
+}
+
+#[test]
+fn slow_reparses_are_deferred_and_finished_later() {
+    let f = fixture();
+    // Near the syntax limit, invalid edits at the top exceed the keystroke budget.
+    let path = f.root.join("big.rs");
+    let unit = "pub fn item() -> u32 { let value = 1 + 2; value * 3 }\n";
+    fs::write(&path, unit.repeat(900_000 / unit.len())).unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let mut deferred = false;
+    for _ in 0..50 {
+        ide.edit(id, EditCommand::Type("x".into()));
+        ide.edit(id, EditCommand::Type(" ".into()));
+        deferred |= ide.has_pending_syntax();
+    }
+    // Timing-dependent: on a very fast machine every reparse may fit the budget.
+    if deferred {
+        ide.finish_pending_syntax();
+    }
+    assert!(!ide.has_pending_syntax());
+    assert!(
+        !ide.syntax_spans(id, 0..5).is_empty(),
+        "highlighting is current"
+    );
+}

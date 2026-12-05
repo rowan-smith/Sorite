@@ -33,6 +33,10 @@ use crate::theme::{self, Theme, ThemeVariant};
 use crate::trust::{TrustState, TrustStore};
 use crate::workspace::{Workspace, WorkspaceError};
 
+/// Time a keystroke may spend re-parsing before the work is deferred to
+/// [`Ide::finish_pending_syntax`]. Keeps input latency inside a 60 Hz frame.
+pub const KEYSTROKE_PARSE_BUDGET: Duration = Duration::from_millis(6);
+
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
 pub const BUNDLED_EXTENSIONS: &[&str] = &[
@@ -88,7 +92,11 @@ pub enum SemanticStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguageStatus {
     pub language: String,
+    /// Grammar in use, if the document is being parsed.
     pub grammar: Option<GrammarId>,
+    /// The language has a grammar but the document exceeds
+    /// [`ide_languages::syntax::MAX_SYNTAX_BYTES`].
+    pub syntax_too_large: bool,
     pub semantic: SemanticStatus,
 }
 
@@ -551,7 +559,8 @@ impl Ide {
             for change in changes {
                 syntax.edit(change);
             }
-            syntax.parse(doc.text.rope());
+            // Bounded work per keystroke; the rest happens on idle frames.
+            syntax.parse_within(doc.text.rope(), KEYSTROKE_PARSE_BUDGET);
         }
         for change in changes {
             doc.shift_diagnostics(change);
@@ -747,12 +756,19 @@ impl Ide {
             return LanguageStatus {
                 language: String::new(),
                 grammar: None,
+                syntax_too_large: false,
                 semantic: SemanticStatus::NoServer,
             };
         };
         let definition = self.languages.get(&doc.language);
         let language = definition.map_or_else(|| doc.language.to_string(), |d| d.name.clone());
-        let grammar = doc.syntax.as_ref().map(SyntaxTree::grammar);
+        let grammar = doc
+            .syntax
+            .as_ref()
+            .filter(|s| s.has_tree())
+            .map(SyntaxTree::grammar);
+        let syntax_too_large = definition.is_some_and(|d| d.grammar.is_some())
+            && doc.text.len_bytes() > ide_languages::syntax::MAX_SYNTAX_BYTES;
         let semantic = match definition.and_then(|d| d.server.as_ref()) {
             None => SemanticStatus::NoServer,
             Some(server) if !self.profile.languages.allows(&server.id) => {
@@ -789,6 +805,7 @@ impl Ide {
         LanguageStatus {
             language,
             grammar,
+            syntax_too_large,
             semantic,
         }
     }
@@ -1017,6 +1034,25 @@ impl Ide {
             }
         }
         events
+    }
+
+    /// True if a document's syntax tree is behind its text (a keystroke
+    /// reparse ran out of budget).
+    pub fn has_pending_syntax(&self) -> bool {
+        self.documents
+            .values()
+            .any(|d| d.syntax.as_ref().is_some_and(SyntaxTree::is_stale))
+    }
+
+    /// Finish deferred reparses. Call when the UI has no pending input.
+    pub fn finish_pending_syntax(&mut self) {
+        for doc in self.documents.values_mut() {
+            if let Some(syntax) = &mut doc.syntax
+                && syntax.is_stale()
+            {
+                syntax.parse(doc.text.rope());
+            }
+        }
     }
 
     /// When `poll` next needs to run for timers (idle eviction, restarts).
