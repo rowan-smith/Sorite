@@ -604,7 +604,12 @@ fn a_cancel_is_reported_as_cancelled_even_after_the_deadline() {
     );
     let prepared = s
         .service
-        .prepare(&host, Purpose::Chat, AiAction::ExplainSelection, &selection())
+        .prepare(
+            &host,
+            Purpose::Chat,
+            AiAction::ExplainSelection,
+            &selection(),
+        )
         .unwrap();
     let job = s.service.send(&host, prepared, Instant::now()).unwrap();
     s.service.cancel(job);
