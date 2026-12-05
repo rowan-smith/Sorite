@@ -200,6 +200,40 @@ pub fn show(
                 );
             }
 
+            // Where the debugger is paused, and this file's breakpoints.
+            let paused_line = ide
+                .debug_position()
+                .filter(|(path, _)| *path == doc.path)
+                .map(|(_, line)| line as usize);
+            if let Some(line) = paused_line.and_then(|l| l.checked_sub(1)) {
+                let y = line_top(line);
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(painter.clip_rect().min.x, y),
+                        Pos2::new(painter.clip_rect().max.x, y + line_height),
+                    ),
+                    CornerRadius::ZERO,
+                    color(editor_theme.warning).gamma_multiply(0.25),
+                );
+            }
+            let breakpoints: Vec<(u32, bool)> = ide
+                .breakpoints()
+                .get(&doc.path)
+                .map(|lines| {
+                    lines
+                        .iter()
+                        .map(|&line| {
+                            let unverified =
+                                ide.debug_session().is_some_and(|s| s.state().is_live())
+                                    && ide
+                                        .breakpoint_status(&doc.path, line)
+                                        .is_some_and(|b| !b.verified);
+                            (line, unverified)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
             // Decorations, in layer order (backgrounds under text, underlines over it).
             let decorations = ide.decorations(id, first..last);
             let range_rects = |range: &std::ops::Range<usize>| -> Vec<Rect> {
@@ -339,6 +373,33 @@ pub fn show(
                     font_id.clone(),
                     color(number_color),
                 );
+                let center = Pos2::new(
+                    gutter.min.x + TEXT_MARGIN * 0.75,
+                    line_top(v.line) + line_height * 0.5,
+                );
+                let radius = (line_height * 0.25).min(TEXT_MARGIN * 0.6);
+                if let Some((_, unverified)) =
+                    breakpoints.iter().find(|(l, _)| *l as usize == v.line + 1)
+                {
+                    let red = color(editor_theme.error);
+                    if *unverified {
+                        painter.circle_stroke(center, radius, Stroke::new(1.5, red));
+                    } else {
+                        painter.circle_filled(center, radius, red);
+                    }
+                }
+                if paused_line == Some(v.line + 1) {
+                    let tip = Pos2::new(gutter.min.x + TEXT_MARGIN * 1.6, center.y);
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(tip.x - radius * 1.6, center.y - radius),
+                            tip,
+                            Pos2::new(tip.x - radius * 1.6, center.y + radius),
+                        ],
+                        color(editor_theme.warning),
+                        Stroke::NONE,
+                    ));
+                }
             }
 
             // Pointer interaction.
@@ -360,7 +421,21 @@ pub fn show(
             if response.clicked() || response.drag_started() {
                 response.request_focus();
             }
-            if let Some(pos) = response.interact_pointer_pos()
+            // A click in the gutter sets or clears a breakpoint.
+            let in_gutter = response
+                .interact_pointer_pos()
+                .is_some_and(|pos| gutter.contains(pos));
+            if in_gutter && response.clicked() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let line = ((pos.y - origin.y) / line_height).floor().max(0.0) as usize;
+                    if line < total_lines {
+                        let path = doc.path.clone();
+                        if let Err(err) = ide.toggle_breakpoint(&path, line as u32 + 1) {
+                            output.notice = Some(Notice::Warning(err));
+                        }
+                    }
+                }
+            } else if let Some(pos) = response.interact_pointer_pos()
                 && let Some(offset) = char_at(pos)
             {
                 if response.double_clicked() {

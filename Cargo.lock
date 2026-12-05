@@ -444,6 +444,7 @@ dependencies = [
  "ide-core",
  "log",
  "rfd",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1728,6 +1729,7 @@ dependencies = [
  "crossbeam-channel",
  "dirs",
  "ide-ai",
+ "ide-debug",
  "ide-extensions",
  "ide-languages",
  "ide-process",
@@ -1741,6 +1743,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "ide-debug"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "ide-process",
+ "log",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

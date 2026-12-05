@@ -27,7 +27,7 @@ pub use session::{
     Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
     LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
 };
-pub use session::{fileops, recovery, search, semantics, tasks, terminals, transaction};
+pub use session::{debug, fileops, recovery, search, semantics, tasks, terminals, transaction};
 
 pub use ide_ai as ai;
 pub use ide_extensions as extensions;

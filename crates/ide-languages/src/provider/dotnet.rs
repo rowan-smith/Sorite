@@ -1220,6 +1220,22 @@ impl LanguageProvider for DotnetDebug {
             }
             DebugRequest::Attach { .. } => PathBuf::new(),
         };
+        // netcoredbg's launch arguments (the `coreclr` configuration): an
+        // assembly is started through the `dotnet` host it finds itself.
+        let arguments = match &config.request {
+            DebugRequest::Launch { program, args } => serde_json::json!({
+                "name": config.name,
+                "type": "coreclr",
+                "request": "launch",
+                "program": program,
+                "args": args,
+                "cwd": cwd,
+                "stopAtEntry": false,
+                "console": "internalConsole",
+                "justMyCode": true,
+            }),
+            DebugRequest::Attach { process_id } => serde_json::json!({ "processId": process_id }),
+        };
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: adapter,
@@ -1227,6 +1243,8 @@ impl LanguageProvider for DotnetDebug {
                 cwd: cwd.clone(),
                 env: BTreeMap::new(),
             },
+            adapter_id: "coreclr".into(),
+            arguments,
             request: config.request.clone(),
             cwd,
         })

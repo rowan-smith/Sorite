@@ -5,6 +5,7 @@
 //! trust decisions live in `ide-core` and below.
 
 mod app;
+mod debug_ui;
 mod editor;
 mod explorer;
 mod style;

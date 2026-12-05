@@ -42,7 +42,7 @@ title: Known limitations
 
 - Rust, .NET and Python provide tasks. Custom commands get raw output only.
 - Rust discovery is static: targets that only `cargo metadata` knows (from build scripts) are missed, and `members` globs other than `*` are not matched. `cargo metadata` is never run.
-- Rust, .NET and Python debug launch plans need a user-installed `lldb-dap`, `netcoredbg` or debugpy; the adapter protocol itself is task 015.
+- Debugging needs a user-installed `lldb-dap`, `netcoredbg` or debugpy. One session at a time; no attach, conditional breakpoints, logpoints or exception filter choice ([debugging](../architecture/debugging.md)). netcoredbg is verified in CI only.
 - Python interpreters are offered from conventional environment folders and `PATH` only; conda, pyenv and Poetry environments elsewhere are not listed. Project metadata from `setup.py` or a build backend is not read. pytest results need its JUnit report; unittest results come from its verbose output.
 - .NET discovery never evaluates MSBuild: conditional or computed properties are shown as unresolved, `global.json` `paths` (SDK 10) is not read, and csharp-ls picks the solution in its root folder itself (several solutions in one folder are not chosen between). `dotnet test` results need the VSTest TRX logger; projects that switch to Microsoft.Testing.Platform get problems and raw output only.
 - Task settings last for the session; they are not saved.

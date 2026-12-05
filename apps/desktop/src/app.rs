@@ -22,6 +22,7 @@ use ide_core::search::SearchLimits;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus};
 
+use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
 use crate::editor::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
 use crate::tasks_ui::{
@@ -179,6 +180,7 @@ pub struct AxiomApp {
     ai_service: Option<AiService>,
     show_problems: bool,
     tasks: TasksPanel,
+    debug: DebugPanel,
     terminal: TerminalPanel,
     find: FindBar,
     /// Match count for the find bar, recomputed only when it can change.
@@ -223,6 +225,7 @@ impl AxiomApp {
             ai_service: None,
             show_problems: false,
             tasks: TasksPanel::default(),
+            debug: DebugPanel::default(),
             terminal: TerminalPanel::default(),
             find: FindBar::default(),
             find_count: None,
@@ -634,6 +637,51 @@ impl AxiomApp {
                 self.dialog = Some(Dialog::TaskEditor(Box::new(draft)));
             }
             ids::NEW_TERMINAL => self.new_terminal(),
+            ids::TOGGLE_DEBUG => {
+                self.debug.open = !self.debug.open;
+                if self.debug.open {
+                    self.discover_tasks();
+                }
+            }
+            ids::DEBUG_START => {
+                let live = self
+                    .ide
+                    .debug_session()
+                    .is_some_and(|s| s.state().is_live());
+                if live {
+                    self.debug_action(DebugAction::Continue);
+                } else {
+                    self.debug.open = true;
+                    self.discover_tasks();
+                    let targets = self.debug_targets();
+                    let target = self
+                        .debug
+                        .target
+                        .clone()
+                        .filter(|t| targets.contains(t))
+                        .or_else(|| targets.first().cloned());
+                    match target {
+                        Some(target) => self.debug_action(DebugAction::Start(target)),
+                        None => self.notify(Notice::Info(
+                            "Nothing to debug yet: build a project or open a Python file".into(),
+                        )),
+                    }
+                }
+            }
+            ids::DEBUG_STOP => self.debug_action(DebugAction::Stop),
+            ids::DEBUG_PAUSE => self.debug_action(DebugAction::Pause),
+            ids::DEBUG_STEP_OVER => self.debug_action(DebugAction::StepOver),
+            ids::DEBUG_STEP_INTO => self.debug_action(DebugAction::StepIn),
+            ids::DEBUG_STEP_OUT => self.debug_action(DebugAction::StepOut),
+            ids::TOGGLE_BREAKPOINT => {
+                if let Some(doc) = self.active
+                    && let Some((line, _)) = self.ide.caret_display(doc)
+                    && let Some(path) = self.ide.document(doc).map(|d| d.path.clone())
+                    && let Err(err) = self.ide.toggle_breakpoint(&path, line as u32)
+                {
+                    self.notify(Notice::Warning(err));
+                }
+            }
             ids::FOCUS_EDITOR => {
                 if let Some(doc) = self.active {
                     self.views.entry(doc).or_default().request_focus = true;
@@ -939,6 +987,15 @@ impl AxiomApp {
                 item(ui, ids::CONFIGURE_TASKS, "");
                 item(ui, ids::TOGGLE_TASKS, "");
                 ui.separator();
+                item(ui, ids::DEBUG_START, "");
+                item(ui, ids::DEBUG_PAUSE, "");
+                item(ui, ids::DEBUG_STEP_OVER, "");
+                item(ui, ids::DEBUG_STEP_INTO, "");
+                item(ui, ids::DEBUG_STEP_OUT, "");
+                item(ui, ids::DEBUG_STOP, "");
+                item(ui, ids::TOGGLE_BREAKPOINT, "");
+                item(ui, ids::TOGGLE_DEBUG, "");
+                ui.separator();
                 item(ui, ids::NEW_TERMINAL, "");
             });
             ui.menu_button("Code", |ui| {
@@ -1202,6 +1259,68 @@ impl AxiomApp {
                 }
                 TasksAction::Close => self.tasks.open = false,
             }
+        }
+    }
+
+    fn debug_targets(&self) -> Vec<DebugTarget> {
+        let active = self
+            .active
+            .and_then(|d| self.ide.document(d))
+            .map(|d| d.path.clone());
+        debug_ui::targets(&self.ide, active)
+    }
+
+    fn debug_panel(&mut self, ui: &mut egui::Ui) {
+        let targets = self.debug_targets();
+        for action in debug_ui::debug_panel(ui, &self.ide, &mut self.debug, &targets) {
+            self.debug_action(action);
+        }
+    }
+
+    fn debug_action(&mut self, action: DebugAction) {
+        let result = match action {
+            DebugAction::Start(target) => {
+                self.debug.target = Some(target.clone());
+                match target {
+                    DebugTarget::Program { project, path } => {
+                        self.ide.debug_program(&project, &path).map(|_| ())
+                    }
+                    DebugTarget::Artifact { run, target } => {
+                        self.ide.debug_artifact(run, &target).map(|_| ())
+                    }
+                }
+            }
+            DebugAction::Continue => self.ide.debug_continue(),
+            DebugAction::Pause => self.ide.debug_pause(),
+            DebugAction::StepOver => self.ide.debug_step_over(),
+            DebugAction::StepIn => self.ide.debug_step_in(),
+            DebugAction::StepOut => self.ide.debug_step_out(),
+            DebugAction::Stop => {
+                self.ide.debug_stop();
+                Ok(())
+            }
+            DebugAction::SelectFrame(frame) => self.ide.debug_select_frame(frame).map(|events| {
+                self.handle_ide_events(events);
+            }),
+            DebugAction::MoreFrames => self.ide.debug_load_more_frames(),
+            DebugAction::Expand(reference) => self.ide.debug_expand(reference),
+            DebugAction::Collapse(reference) => {
+                self.ide.debug_collapse(reference);
+                Ok(())
+            }
+            DebugAction::AddWatch(expression) => self.ide.debug_add_watch(&expression).map(|_| ()),
+            DebugAction::EvaluateWatch(id) => self.ide.debug_evaluate_watch(id),
+            DebugAction::RemoveWatch(id) => {
+                self.ide.debug_remove_watch(id);
+                Ok(())
+            }
+            DebugAction::Close => {
+                self.debug.open = false;
+                Ok(())
+            }
+        };
+        if let Err(err) = result {
+            self.notify(Notice::Warning(err));
         }
     }
 
@@ -2549,6 +2668,12 @@ impl eframe::App for AxiomApp {
                 .resizable(true)
                 .default_size(220.0)
                 .show(ui, |ui| self.tasks_panel(ui));
+        }
+        if self.debug.open {
+            egui::Panel::bottom("debug")
+                .resizable(true)
+                .default_size(300.0)
+                .show(ui, |ui| self.debug_panel(ui));
         }
         if self.terminal.open {
             egui::Panel::bottom("terminal")

@@ -598,6 +598,115 @@ fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
     assert_eq!(h.state().ide.selected_toolchain(project), None);
 }
 
+fn fake_adapter() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-dap{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-debug", "--bin", "ide-fake-dap"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+#[test]
+fn debugging_through_the_debug_panel_and_gutter() {
+    use ide_core::debug::SessionState;
+    use ide_core::languages::provider::{DebugRequest, Invocation, LaunchPlan};
+    let f = fixture();
+    let program = f.root.join("notes.md");
+    fs::write(&program, "a = 1\nb = 2\nc = 3\n").unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().open_path(&program);
+    wait_until(&mut h, "the file", |app| app.active.is_some());
+    // F9 sets a breakpoint on the caret's line (line 1).
+    h.key_press(Key::F9);
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state()
+            .ide
+            .breakpoints()
+            .get(&program)
+            .map(|l| l.iter().copied().collect::<Vec<_>>()),
+        Some(vec![1])
+    );
+    h.key_press(Key::F9);
+    frames(&mut h, 1);
+    assert!(h.state().ide.breakpoints().is_empty());
+    h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
+
+    let plan = LaunchPlan {
+        adapter: Invocation {
+            program: fake_adapter(),
+            args: Vec::new(),
+            cwd: f.root.clone(),
+            env: Default::default(),
+        },
+        adapter_id: "fake".into(),
+        request: DebugRequest::Launch {
+            program: program.clone(),
+            args: Vec::new(),
+        },
+        arguments: serde_json::json!({ "program": program }),
+        cwd: f.root.clone(),
+    };
+    h.state_mut().ide.start_debugging(plan, "notes").unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D);
+    wait_until(&mut h, "the stop", |app| {
+        app.ide.debug_position().is_some_and(|(_, line)| line == 2)
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("notes: paused (breakpoint)");
+    h.get_by_label_contains("main  notes.md:2");
+    // Variables are fetched when a scope is opened.
+    h.get_by_label("Locals").click();
+    wait_until(&mut h, "locals", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.children(100),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("line = 2: int");
+    // A watch is evaluated only when asked.
+    h.get_by_label("Watch expression").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("line".into()));
+    h.get_by_label("Add").click();
+    frames(&mut h, 2);
+    h.get_by_label_contains("line = not evaluated");
+    h.get_by_label("Evaluate").click();
+    wait_until(&mut h, "the watch", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(&s.watches()[0].result, ide_core::debug::WatchResult::Value { value, .. } if value == "2")
+        })
+    });
+    // Step with F10, then run to the end with the toolbar.
+    h.key_press(Key::F10);
+    wait_until(&mut h, "the step", |app| {
+        app.ide.debug_position().is_some_and(|(_, line)| line == 3)
+    });
+    h.get_by_label("Continue").click();
+    wait_until(&mut h, "the end", |app| {
+        app.ide
+            .debug_session()
+            .is_some_and(|s| *s.state() == SessionState::Ended)
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("exit code 0");
+    h.get_by_label("Start Debugging");
+}
+
 #[test]
 fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     let f = fixture();

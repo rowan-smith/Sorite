@@ -51,6 +51,14 @@ pub mod ids {
     pub const TOGGLE_TASKS: &str = "view.toggleTasks";
     pub const NEW_TERMINAL: &str = "terminal.new";
     pub const FOCUS_EDITOR: &str = "view.focusEditor";
+    pub const DEBUG_START: &str = "debug.startOrContinue";
+    pub const DEBUG_STOP: &str = "debug.stop";
+    pub const DEBUG_PAUSE: &str = "debug.pause";
+    pub const DEBUG_STEP_OVER: &str = "debug.stepOver";
+    pub const DEBUG_STEP_INTO: &str = "debug.stepInto";
+    pub const DEBUG_STEP_OUT: &str = "debug.stepOut";
+    pub const TOGGLE_BREAKPOINT: &str = "debug.toggleBreakpoint";
+    pub const TOGGLE_DEBUG: &str = "view.toggleDebug";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +135,14 @@ impl CommandRegistry {
             (ids::CONFIGURE_TASKS, "Configure Tasks…"),
             (ids::TOGGLE_TASKS, "Toggle Tasks Panel"),
             (ids::NEW_TERMINAL, "New Terminal"),
+            (ids::DEBUG_START, "Start or Continue Debugging"),
+            (ids::DEBUG_STOP, "Stop Debugging"),
+            (ids::DEBUG_PAUSE, "Pause"),
+            (ids::DEBUG_STEP_OVER, "Step Over"),
+            (ids::DEBUG_STEP_INTO, "Step Into"),
+            (ids::DEBUG_STEP_OUT, "Step Out"),
+            (ids::TOGGLE_BREAKPOINT, "Toggle Breakpoint"),
+            (ids::TOGGLE_DEBUG, "Toggle Debug Panel"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::MANAGE_EXTENSIONS, "Manage Extensions"),

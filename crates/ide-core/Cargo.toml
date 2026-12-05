@@ -13,6 +13,7 @@ ide-text.workspace = true
 ide-languages.workspace = true
 ide-process.workspace = true
 ide-terminal.workspace = true
+ide-debug.workspace = true
 ide-extensions.workspace = true
 serde.workspace = true
 toml.workspace = true

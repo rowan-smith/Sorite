@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::bundled::read_small_toml;
+use super::bundled::{find_versioned_on_path, read_small_toml};
 use super::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageProvider,
     LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget,
@@ -773,6 +773,7 @@ impl LanguageProvider for RustDebug {
         let adapter = LLDB_DAP
             .iter()
             .find_map(|name| find_on_path(name, path_var.as_deref()))
+            .or_else(|| find_versioned_on_path("lldb-dap", path_var.as_deref()))
             .ok_or_else(|| {
                 ProviderError::Failed(
                     "lldb-dap was not found on PATH. Install LLDB (LLVM 18 or newer) from your system packages or https://releases.llvm.org; Axiom does not download it.".into(),
@@ -790,6 +791,18 @@ impl LanguageProvider for RustDebug {
             }
             DebugRequest::Attach { .. } => PathBuf::new(),
         };
+        // lldb-dap's documented launch arguments; the program's output
+        // comes back as protocol events.
+        let arguments = match &config.request {
+            DebugRequest::Launch { program, args } => serde_json::json!({
+                "name": config.name,
+                "program": program,
+                "args": args,
+                "cwd": cwd,
+                "stopOnEntry": false,
+            }),
+            DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
+        };
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: adapter,
@@ -797,6 +810,8 @@ impl LanguageProvider for RustDebug {
                 cwd: cwd.clone(),
                 env: BTreeMap::new(),
             },
+            adapter_id: "lldb-dap".into(),
+            arguments,
             request: config.request.clone(),
             cwd,
         })

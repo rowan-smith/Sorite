@@ -312,11 +312,22 @@ pub(crate) fn venv_has(venv: &Path, module: &str) -> Option<bool> {
             }
         }
     }
-    Some(
-        site_dirs
-            .iter()
-            .any(|site| site.join(module).is_dir() || site.join(format!("{module}.py")).is_file()),
-    )
+    let found = site_dirs
+        .iter()
+        .any(|site| site.join(module).is_dir() || site.join(format!("{module}.py")).is_file());
+    // An environment that also sees the base interpreter's packages may
+    // have the module there; that is not known without running it.
+    let shares_base = std::fs::read_to_string(venv.join("pyvenv.cfg")).is_ok_and(|cfg| {
+        cfg.lines().any(|l| {
+            l.split_once('=').is_some_and(|(k, v)| {
+                k.trim() == "include-system-site-packages" && v.trim() == "true"
+            })
+        })
+    });
+    if !found && shares_base {
+        return None;
+    }
+    Some(found)
 }
 
 #[derive(Debug)]
@@ -993,6 +1004,24 @@ impl LanguageProvider for PythonDebug {
             ));
         }
         let cwd = program.parent().map(Path::to_path_buf).unwrap_or_default();
+        let DebugRequest::Launch { args, .. } = &config.request else {
+            unreachable!("attach was refused above")
+        };
+        // debugpy's documented launch configuration: output comes back as
+        // protocol events, and only the user's code is stepped into.
+        let arguments = json!({
+            "name": config.name,
+            "type": "debugpy",
+            "request": "launch",
+            "program": program,
+            "args": args,
+            "cwd": cwd,
+            "python": [interpreter.clone()],
+            "console": "internalConsole",
+            "redirectOutput": true,
+            "justMyCode": true,
+            "showReturnValue": false,
+        });
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: interpreter,
@@ -1000,7 +1029,9 @@ impl LanguageProvider for PythonDebug {
                 cwd: cwd.clone(),
                 env: BTreeMap::new(),
             },
+            adapter_id: "debugpy".into(),
             request: config.request.clone(),
+            arguments,
             cwd,
         })
     }

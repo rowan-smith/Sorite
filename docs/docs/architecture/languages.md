@@ -33,7 +33,7 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 | Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance); optionally candidates the user can choose from, validation of a choice, and language-server settings for it | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `axiom.python/toolchain` (the interpreter chosen per project), without running them |
 | Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls`, `axiom.python/pyright` |
 | Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`, `axiom.python/tasks` |
-| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg`, `axiom.python/debugpy` (plans only; the adapter protocol is task 015) |
+| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg`, `axiom.python/debugpy` ([debugging](./debugging.md)) |
 | Prediction, AI context | ids reserved | none yet (tasks 016, 008/019) |
 
 Rules every provider follows:
@@ -60,7 +60,7 @@ Rust is the first complete slice. You install the tools; Axiom finds them on `PA
 | Toolchain | `cargo` on `PATH`; the channel from `rust-toolchain.toml` or `rust-toolchain` is shown, and a missing one gets `rustup toolchain install <channel>` guidance | — |
 | Tasks | `cargo build`, `check`, `test`, `fetch` for the workspace; build and test per package; run per binary; test per integration test. Compiler errors, artifacts and test outcomes are parsed from Cargo's JSON and libtest's output | Trust, `cargo` |
 | Semantic | rust-analyzer: completion, hover, signature help, diagnostics, definition, references, rename, formatting, code actions ([LSP](./lsp.md)) | Trust, `rust-analyzer` |
-| Debug | Launch plan for an executable a Cargo task reported building, with `lldb-dap` (LLVM 18 or newer; `lldb-vscode` before that) | Trust, `lldb-dap`; debugging itself arrives in task 015 |
+| Debug | Debugging an executable a Cargo task reported building, with `lldb-dap` (LLVM 18 or newer; `lldb-vscode` before that) | Trust, `lldb-dap` ([debugging](./debugging.md)) |
 
 Set up: install Rust with [rustup](https://rustup.rs), then `rustup component add rust-analyzer`. Through rustup, rust-analyzer follows the project's toolchain selection, so add the component to the toolchain the project pins; otherwise the server stops with rustup's message in the status bar. Cargo tasks set `RUSTUP_AUTO_INSTALL=0`, so a project that selects a toolchain you do not have fails with a message instead of starting a download.
 
@@ -79,7 +79,7 @@ Modern, cross-platform C# on the .NET SDK. .NET Framework, Unity, MAUI, advanced
 | Toolchain | `dotnet` on `PATH`; installed SDKs listed from the `sdk` folder beside it (what `dotnet --list-sdks` prints, without running it); the nearest `global.json` and its `rollForward` policy pick one; a project targeting a newer `netX.Y` than the picked SDK is reported | — |
 | Tasks | `dotnet build`, `test`, `restore` for the solution; build per project; `run` per executable; `test` per test project; one task per target framework when a project has several. MSBuild diagnostics, built assemblies (`Name -> path`) and TRX test results are parsed | Trust, the SDK |
 | Semantic | [csharp-ls](https://github.com/razzmatazz/csharp-language-server) (MIT, Roslyn-based): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md) | Trust, `csharp-ls` |
-| Debug | Launch plan for an assembly a build reported, with [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | Trust, `netcoredbg`; debugging itself arrives in task 015 |
+| Debug | Debugging an assembly a build reported, with [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | Trust, `netcoredbg` ([debugging](./debugging.md)) |
 
 Set up: install the [.NET SDK](https://dotnet.microsoft.com/download), then `dotnet tool install --global csharp-ls` and put `~/.dotnet/tools` on `PATH`. Opening a folder never restores packages. `build`, `run` and `test` restore implicitly, as `dotnet` does; `restore` is also its own task. Tasks turn off .NET telemetry and the banner.
 
@@ -100,7 +100,7 @@ Python 3 projects with `pyproject.toml`, `setup.py` or `setup.cfg`. Nothing runs
 | Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders, and `python3`/`python` on `PATH`. A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
 | Tasks | `python -m <package>` per runnable package, `pytest` (results from its JUnit report) and `unittest discover` (results from its verbose output) for the tests folder, all with the chosen interpreter. Tracebacks become problems | Trust, the interpreter; pytest installed in it for the pytest task |
 | Semantic | [Pyright](https://github.com/microsoft/pyright) (MIT): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md), with the chosen interpreter's packages | Trust, `pyright-langserver` (Node.js) |
-| Debug | Launch plan for a `.py` file with debugpy's adapter, run by the chosen interpreter | Trust, `debugpy` in the environment; debugging itself arrives in task 015 |
+| Debug | Debugging a `.py` file with debugpy's adapter, run by the chosen interpreter | Trust, `debugpy` in the environment ([debugging](./debugging.md)) |
 
 Set up: install Python 3, create an environment yourself (`python3 -m venv .venv`, then install what the project needs), and install Pyright (`npm install --global pyright` or `pipx install pyright`). Open the Tasks panel, pick a Python task and choose the environment under **Use:**. Changing it restarts only the Python server of that project; other servers keep running.
 

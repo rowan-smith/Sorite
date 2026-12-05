@@ -38,6 +38,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0019](./0019-rust-vertical-slice.md) | Static Cargo discovery, one rust-analyzer per Cargo workspace, artifacts from Cargo | Proposed |
 | [0020](./0020-dotnet-vertical-slice.md) | Static .NET discovery, SDK selection from disk, csharp-ls, TRX results | Proposed |
 | [0021](./0021-python-vertical-slice.md) | Python interpreters chosen by the user, Pyright, pytest JUnit results | Proposed |
+| [0022](./0022-debug-adapter-client.md) | A UI-free DAP client crate with suspend generations | Proposed |
 
 ## Template
 

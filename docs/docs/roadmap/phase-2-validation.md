@@ -403,6 +403,31 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - debugpy is not installed here; the plan test checks the refusal. Real debugging is task 015.
   - Real-tool tests run on Linux only. Conda, pyenv and Poetry environments outside the project are not listed (they can still be found on `PATH`).
 
+### 015 Shared debugger and three real adapters
+
+- **Delivered:**
+  - **`ide-debug` crate** (UI-free, no new third-party dependency): validated DAP messages over the shared bounded framing; adapter supervised by `ide-process`; bounded queues (a full outgoing queue fails the session instead of blocking); reverse requests (`runInTerminal`, `startDebugging`) refused with an error answer and shown in the console.
+  - **Session state machine:** starting → launching → configuring → running/paused → stopping → ended/failed, with the specification's sequencing (breakpoints, default exception filters and `configurationDone` after `initialized`), events before responses, late/unknown/duplicate answers ignored, per-request timeouts (start-up ones fail the session), and `terminate` → `disconnect` → tree kill after a grace period.
+  - **Inspection:** threads, paged stack traces, frame selection, scopes, lazily expanded variables (lazy values marked), explicit watch evaluation only, exception details, console. Every stop and resume changes the suspend generation; stale answers are dropped and the view is cleared on resume. `StopSnapshot` gives fetched values with provenance and a safe-inspection flag; watch results are never in it.
+  - **Core:** breakpoints per file (sent to a live session at once), one session, execution trust required, attach refused, trust revocation and folder switch kill the session, navigation to the paused line, `debug_snapshot`, and source-match evidence (background hash of project sources at launch, build time of compiled programs, unsaved edits).
+  - **Providers:** `LaunchPlan` gains `adapter_id` and the adapter's own launch arguments for lldb-dap, netcoredbg (`coreclr`) and debugpy. Versioned `lldb-dap-<N>` names are found on `PATH`. debugpy's presence is unknown (not refused) for environments that share the base interpreter's packages.
+  - **Desktop:** debug panel (target selector, toolbar, call stack, variables, watch with a side-effect warning, console, source-mismatch warning), gutter breakpoints (filled, or hollow when unverified), paused-line highlight and marker, commands and shortcuts (F5, Shift+F5, F6, F9, F10, F11, Shift+F11, Ctrl+Shift+D).
+  - ADR [0022](../adr/0022-debug-adapter-client.md); [debugging](../architecture/debugging.md) page; components, languages and limitations updated.
+- **Tests:**
+  - `ide-debug` (8): message validation; full sequence with verified/unverified breakpoints, paged frames, lazy variables, snapshot safety flags, explicit watches, stale answers after a step, end with exit code and no live process; breakpoint replacement while paused and exception details; refused reverse requests (no command run); malformed, oversized and failed-launch adapters and a crash; duplicate answers, launch and evaluation timeouts and late answers; tiny limits; an adapter ignoring `disconnect` killed with its child. A fake adapter (`ide-fake-dap`) drives them.
+  - `ide-core` `debugger.rs` (3): trust and attach refusal; breakpoints, navigation, source evidence (verified, unsaved edits, changed file), breakpoint added while paused, stepping, end; trust revocation kills the session; a new session replaces the old.
+  - `debug_real.rs` (3, opt-in; CI real-toolchains job): Python (debugpy) and Rust (lldb-dap) stop at a breakpoint, read `result = 6`, evaluate a watch (Python), report verified sources, step, run to the end and leave no adapter or debuggee process. The .NET test does the same with netcoredbg.
+  - Desktop UI: F9 breakpoints, a fake session through the panel (stop, call stack, opening Locals, adding and evaluating a watch, F10, Continue, end).
+- **Commands (Linux x86_64; rustc 1.97.0, lldb-dap 18.1.3 (Ubuntu `lldb-18`), Python 3.13.18 with debugpy 1.8.22, .NET SDK 10.0.115):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 370 tests, 16 ignored (opt-in real-tool tests).
+  - `cargo test -p ide-core --test debug_real -- --ignored debugpy lldb`: 2 passed, run 4 times. `rust_real` passed again.
+  - `sessions`, `debugger`, `toolchains`, `tasks`, `session`, the `ide-debug` unit tests and the desktop tests ran 20 times each (10 pinned to one CPU) with no failure.
+  - `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` and the docs build passed.
+- **Unverified / limits:**
+  - **netcoredbg is pending CI** (and task 020 if CI cannot run it): installing a downloaded adapter binary here was not permitted. The .NET test built the project here and stopped at "netcoredbg was not found on PATH". CI installs netcoredbg 3.1.3-1062 from its GitHub release.
+  - Gutter clicks are not covered by a UI test (F9 is). Real adapters are verified on Linux only.
+  - One session at a time; no attach, conditional breakpoints, logpoints or exception filter choice.
+
 ## Final acceptance
 
 Track real Rust, C# and Python desktop and debugger workflows, mixed workspace, AI-disabled operation, permission and resource safety. Mock providers and controlled HTTP fixtures are valid for deterministic AI testing; real language/debug providers are required for language acceptance. Record verification and remaining limitations here. Performance assessment is advisory, not a CI or release gate.

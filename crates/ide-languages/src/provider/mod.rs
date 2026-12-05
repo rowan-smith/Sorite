@@ -29,7 +29,7 @@ use crate::capability::CapabilitySet;
 use crate::language::LanguageId;
 use crate::lsp::ServerConfig;
 
-pub use bundled::{bundled_providers, find_on_path};
+pub use bundled::{bundled_providers, find_on_path, find_versioned_on_path};
 pub use snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
 pub use task::{
     BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction, TaskDiagnostic,
@@ -323,10 +323,15 @@ pub enum DebugRequest {
 }
 
 /// What the debugger host will start: an adapter and its typed launch.
+/// Everything adapter-specific is decided here, by the provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchPlan {
     pub adapter: Invocation,
+    /// `adapterID` sent in the protocol's `initialize`.
+    pub adapter_id: String,
     pub request: DebugRequest,
+    /// The adapter's own `launch` (or `attach`) arguments.
+    pub arguments: serde_json::Value,
     pub cwd: PathBuf,
 }
 

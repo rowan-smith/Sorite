@@ -1,0 +1,428 @@
+//! Deterministic debug adapter for tests. Never shipped.
+//!
+//! It "runs" the launch argument `program` (a text file) line by line:
+//! - breakpoints on non-empty lines that exist are verified, others are
+//!   not (with a message);
+//! - `configurationDone` and `continue` run to the next breakpoint after
+//!   the current line (`stopped`, reason `breakpoint`), or to the end
+//!   (`exited` 0, `terminated`); a line containing `raise` stops with
+//!   reason `exception`;
+//! - `next`, `stepIn` and `stepOut` move one line (`stopped`, `step`);
+//! - `pause` stops at once;
+//! - one thread; `stackTrace` reports the current line plus
+//!   `--frames <n>` (default 3) more frames, paged by `startFrame`/`levels`;
+//! - scopes `Locals` (100) and `Globals` (200, expensive); variables 100:
+//!   `line`, `obj` (101, `--children <n>` children, default 3) and `getter`
+//!   (lazy); 200: `G`;
+//! - `evaluate`: `line` gives the current line, `boom` fails, anything
+//!   else echoes `value of <expr>`; every evaluation is appended to the
+//!   `--record` file as `EVAL <expr>`.
+//!
+//! The `initialized` event is sent before the `launch` response (events
+//! before responses), and `stopped` before a step's response.
+//!
+//! Misbehaviour flags: `--fail-launch`, `--malformed-after-init`,
+//! `--oversized-after-init`, `--reverse-requests`, `--crash-on-continue`,
+//! `--duplicate-responses`, `--ignore-disconnect`, `--no-terminate`,
+//! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
+//! `--record <file>` (every received message, one JSON per line).
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{self, BufReader, Write};
+use std::time::Duration;
+
+use ide_debug::protocol::{Message, frame};
+use ide_process::framing::{FrameLimits, read_frame};
+use serde_json::{Value, json};
+
+struct Adapter {
+    out: io::Stdout,
+    seq: i64,
+    record: Option<String>,
+    duplicate: bool,
+    program: Vec<String>,
+    program_path: String,
+    breakpoints: BTreeMap<String, Vec<u32>>,
+    line: u32,
+    extra_frames: usize,
+    children: usize,
+}
+
+impl Adapter {
+    fn write(&mut self, message: &Message) {
+        let bytes = frame(message);
+        let _ = self.out.write_all(&bytes);
+        let _ = self.out.flush();
+    }
+
+    fn next_seq(&mut self) -> i64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    fn event(&mut self, event: &str, body: Value) {
+        let seq = self.next_seq();
+        self.write(&Message::Event {
+            seq,
+            event: event.into(),
+            body,
+        });
+    }
+
+    fn respond(&mut self, request_seq: i64, command: &str, result: Result<Value, String>) {
+        let seq = self.next_seq();
+        let (success, message, body) = match result {
+            Ok(body) => (true, None, body),
+            Err(message) => (false, Some(message), Value::Null),
+        };
+        let response = Message::Response {
+            seq,
+            request_seq,
+            success,
+            command: command.into(),
+            message,
+            body,
+        };
+        self.write(&response);
+        if self.duplicate {
+            self.write(&response);
+        }
+    }
+
+    fn note(&self, text: &str) {
+        if let Some(path) = &self.record {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("record file");
+            let _ = writeln!(file, "{text}");
+        }
+    }
+
+    fn line_text(&self, line: u32) -> Option<&str> {
+        self.program
+            .get((line as usize).checked_sub(1)?)
+            .map(String::as_str)
+    }
+
+    /// Run from after the current line to the next breakpoint or the end.
+    fn run(&mut self) {
+        let lines = self
+            .breakpoints
+            .get(&self.program_path)
+            .cloned()
+            .unwrap_or_default();
+        let from = self.line + 1;
+        for line in from..=self.program.len() as u32 {
+            if self.line_text(line).is_some_and(|t| t.contains("raise")) {
+                self.line = line;
+                self.event(
+                    "stopped",
+                    json!({ "reason": "exception", "threadId": 1, "text": "ValueError: bad" }),
+                );
+                return;
+            }
+            if lines.contains(&line) {
+                self.line = line;
+                self.event(
+                    "stopped",
+                    json!({ "reason": "breakpoint", "threadId": 1, "allThreadsStopped": true }),
+                );
+                return;
+            }
+        }
+        self.event(
+            "output",
+            json!({ "category": "stdout", "output": "done\n" }),
+        );
+        self.event("exited", json!({ "exitCode": 0 }));
+        self.event("terminated", json!({}));
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let value = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    if flag("--sleeper") {
+        std::thread::sleep(Duration::from_secs(3600));
+        return;
+    }
+    if let Some(pid_file) = value("--spawn-child") {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--sleeper")
+            .spawn()
+            .expect("spawn child");
+        std::fs::write(pid_file, child.id().to_string()).unwrap();
+        // Left running on purpose: the test checks the tree is killed.
+        std::mem::forget(child);
+    }
+    let delays: HashMap<String, Duration> = args
+        .windows(2)
+        .filter(|w| w[0] == "--delay")
+        .filter_map(|w| {
+            let (command, ms) = w[1].split_once('=')?;
+            Some((command.to_owned(), Duration::from_millis(ms.parse().ok()?)))
+        })
+        .collect();
+    let mut adapter = Adapter {
+        out: io::stdout(),
+        seq: 0,
+        record: value("--record"),
+        duplicate: flag("--duplicate-responses"),
+        program: Vec::new(),
+        program_path: String::new(),
+        breakpoints: BTreeMap::new(),
+        line: 0,
+        extra_frames: value("--frames").and_then(|n| n.parse().ok()).unwrap_or(3),
+        children: value("--children")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(3),
+    };
+    let stdin = io::stdin();
+    let mut reader = BufReader::new(stdin.lock());
+    let limits = FrameLimits::default();
+    while let Ok(Some(bytes)) = read_frame(&mut reader, &limits) {
+        let Ok(message) = Message::parse(&bytes) else {
+            std::process::exit(4);
+        };
+        if let Some(path) = &adapter.record {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("record file");
+            let _ = writeln!(file, "{}", String::from_utf8_lossy(&bytes));
+        }
+        let (seq, command, arguments) = match message {
+            Message::Request {
+                seq,
+                command,
+                arguments,
+            } => (seq, command, arguments),
+            Message::Response {
+                command, success, ..
+            } => {
+                adapter.note(&format!("ANSWER {command} {success}"));
+                continue;
+            }
+            Message::Event { .. } => continue,
+        };
+        if let Some(delay) = delays.get(&command) {
+            std::thread::sleep(*delay);
+        }
+        match command.as_str() {
+            "initialize" => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({
+                        "supportsConfigurationDoneRequest": true,
+                        "supportsTerminateRequest": !flag("--no-terminate"),
+                        "supportsExceptionInfoRequest": true,
+                        "exceptionBreakpointFilters": [
+                            { "filter": "raised", "label": "Raised", "default": false },
+                            { "filter": "uncaught", "label": "Uncaught", "default": true }
+                        ]
+                    })),
+                );
+                if flag("--malformed-after-init") {
+                    let _ = adapter.out.write_all(b"Content-Length: 9\r\n\r\n{not json");
+                    let _ = adapter.out.flush();
+                }
+                if flag("--oversized-after-init") {
+                    let _ = adapter
+                        .out
+                        .write_all(b"Content-Length: 999999999999\r\n\r\n{}");
+                    let _ = adapter.out.flush();
+                }
+            }
+            "launch" => {
+                if flag("--fail-launch") {
+                    adapter.respond(seq, &command, Err("no such program".into()));
+                    continue;
+                }
+                adapter.program_path = arguments["program"].as_str().unwrap_or_default().into();
+                adapter.program = std::fs::read_to_string(&adapter.program_path)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect();
+                adapter.event("initialized", Value::Null);
+                if flag("--reverse-requests") {
+                    for reverse in ["runInTerminal", "startDebugging"] {
+                        let seq = adapter.next_seq();
+                        adapter.write(&Message::Request {
+                            seq,
+                            command: reverse.into(),
+                            arguments: json!({ "args": ["touch", "/tmp/should-not-exist"] }),
+                        });
+                    }
+                }
+                adapter.event(
+                    "process",
+                    json!({ "name": "fake", "systemProcessId": std::process::id() }),
+                );
+                adapter.event("thread", json!({ "reason": "started", "threadId": 1 }));
+                adapter.respond(seq, &command, Ok(Value::Null));
+            }
+            "setBreakpoints" => {
+                let path = arguments["source"]["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let lines: Vec<u32> = arguments["breakpoints"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|b| b["line"].as_u64().map(|l| l as u32))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let program = std::fs::read_to_string(&path).unwrap_or_default();
+                let source: Vec<&str> = program.lines().collect();
+                let reported: Vec<Value> = lines
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &line)| {
+                        let ok = source
+                            .get((line as usize).wrapping_sub(1))
+                            .is_some_and(|t| !t.trim().is_empty());
+                        if ok {
+                            json!({ "id": i + 1, "verified": true, "line": line })
+                        } else {
+                            json!({ "id": i + 1, "verified": false, "message": "no code on this line" })
+                        }
+                    })
+                    .collect();
+                adapter.breakpoints.insert(path, lines);
+                adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
+            }
+            "setExceptionBreakpoints" => {
+                adapter.note(&format!("FILTERS {}", arguments["filters"]));
+                adapter.respond(seq, &command, Ok(Value::Null));
+            }
+            "configurationDone" => {
+                adapter.respond(seq, &command, Ok(Value::Null));
+                adapter.run();
+            }
+            "threads" => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "threads": [{ "id": 1, "name": "main" }] })),
+                );
+            }
+            "stackTrace" => {
+                let start = arguments["startFrame"].as_u64().unwrap_or(0) as usize;
+                let levels = arguments["levels"].as_u64().unwrap_or(20) as usize;
+                let total = 1 + adapter.extra_frames;
+                let frames: Vec<Value> = (start..total.min(start + levels))
+                    .map(|i| {
+                        if i == 0 {
+                            json!({
+                                "id": 1000, "name": "main",
+                                "source": { "path": adapter.program_path, "name": "program" },
+                                "line": adapter.line, "column": 1
+                            })
+                        } else {
+                            json!({ "id": 1000 + i, "name": format!("caller{i}"), "line": i, "column": 1 })
+                        }
+                    })
+                    .collect();
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "stackFrames": frames, "totalFrames": total })),
+                );
+            }
+            "scopes" => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "scopes": [
+                        { "name": "Locals", "variablesReference": 100, "expensive": false },
+                        { "name": "Globals", "variablesReference": 200, "expensive": true }
+                    ] })),
+                );
+            }
+            "variables" => {
+                let reference = arguments["variablesReference"].as_i64().unwrap_or(0);
+                let variables = match reference {
+                    100 => json!([
+                        { "name": "line", "value": adapter.line.to_string(), "type": "int", "variablesReference": 0 },
+                        { "name": "obj", "value": "Obj", "variablesReference": 101 },
+                        { "name": "getter", "value": "", "variablesReference": 102, "presentationHint": { "lazy": true } }
+                    ]),
+                    101 => Value::Array(
+                        (0..adapter.children)
+                            .map(|i| json!({ "name": format!("f{i}"), "value": i.to_string(), "variablesReference": 0 }))
+                            .collect(),
+                    ),
+                    200 => json!([{ "name": "G", "value": "1", "variablesReference": 0 }]),
+                    _ => json!([]),
+                };
+                adapter.respond(seq, &command, Ok(json!({ "variables": variables })));
+            }
+            "evaluate" => {
+                let expression = arguments["expression"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                adapter.note(&format!("EVAL {expression}"));
+                let result = match expression.as_str() {
+                    "line" => {
+                        Ok(json!({ "result": adapter.line.to_string(), "variablesReference": 0 }))
+                    }
+                    "boom" => Err("name 'boom' is not defined".into()),
+                    other => Ok(
+                        json!({ "result": format!("value of {other}"), "variablesReference": 0 }),
+                    ),
+                };
+                adapter.respond(seq, &command, result);
+            }
+            "exceptionInfo" => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "exceptionId": "ValueError", "description": "bad", "breakMode": "unhandled" })),
+                );
+            }
+            "continue" => {
+                if flag("--crash-on-continue") {
+                    std::process::exit(3);
+                }
+                adapter.respond(seq, &command, Ok(json!({ "allThreadsContinued": true })));
+                adapter.run();
+            }
+            "next" | "stepIn" | "stepOut" => {
+                adapter.line += 1;
+                adapter.event("stopped", json!({ "reason": "step", "threadId": 1 }));
+                adapter.respond(seq, &command, Ok(Value::Null));
+            }
+            "pause" => {
+                adapter.respond(seq, &command, Ok(Value::Null));
+                adapter.event("stopped", json!({ "reason": "pause", "threadId": 1 }));
+            }
+            "terminate" => {
+                adapter.respond(seq, &command, Ok(Value::Null));
+                adapter.event("terminated", json!({}));
+            }
+            "disconnect" => {
+                adapter.respond(seq, &command, Ok(Value::Null));
+                if !flag("--ignore-disconnect") {
+                    return;
+                }
+            }
+            other => {
+                adapter.respond(seq, other, Err(format!("unknown command {other}")));
+            }
+        }
+    }
+}

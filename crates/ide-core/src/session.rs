@@ -73,6 +73,9 @@ pub mod terminals;
 #[path = "toolchains.rs"]
 mod toolchains;
 
+#[path = "debug.rs"]
+pub mod debug;
+
 use semantics::SemanticState;
 
 /// Extensions compiled into the application. They go through the same
@@ -220,6 +223,8 @@ pub struct IdeOptions {
     pub recovery: recovery::RecoveryLimits,
     /// Bounds of task execution.
     pub tasks: tasks::TaskLimits,
+    /// Bounds of debug sessions.
+    pub debug: debug::DebugLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -242,6 +247,7 @@ impl IdeOptions {
             snapshot_limits: SnapshotLimits::default(),
             recovery: recovery::RecoveryLimits::default(),
             tasks: tasks::TaskLimits::default(),
+            debug: debug::DebugLimits::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -352,6 +358,7 @@ pub struct Ide {
     /// Task configurations, runs and their queue.
     tasks: tasks::TaskState,
     terminals: terminals::TerminalState,
+    debug: debug::DebugState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -478,6 +485,7 @@ impl Ide {
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
+            debug: debug::DebugState::new(options.debug),
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
@@ -742,6 +750,7 @@ impl Ide {
         self.cancel_discovery();
         self.reset_tasks();
         self.close_all_terminals();
+        self.debug_kill("another folder was opened");
         self.permission_epoch += 1;
         self.workspace_epoch += 1;
         log::info!(
@@ -867,6 +876,7 @@ impl Ide {
             self.reset_semantics();
             self.cancel_all_tasks("trust was revoked");
             self.close_all_terminals();
+            self.debug_kill("trust was revoked");
             let mut keys = BTreeSet::new();
             for id in ids {
                 if let Some(doc) = self.documents.get_mut(&id)
@@ -1981,6 +1991,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.tasks_tick();
+        self.debug_tick(now, &mut events);
         if self.apply_syntax_updates() {
             events.push(IdeEvent::Changed);
         }
@@ -2458,10 +2469,14 @@ impl Ide {
 
     /// When `poll` next needs to run for timers (idle eviction, restarts).
     pub fn next_wakeup(&self) -> Option<Instant> {
-        match (self.services.next_deadline(), self.semantics_deadline()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            self.services.next_deadline(),
+            self.semantics_deadline(),
+            self.debug.next_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     // ---- commands, themes, extensions -----------------------------------------
@@ -2794,6 +2809,7 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
+        self.debug.shutdown();
         self.close_all_terminals();
         self.shutdown_tasks(Duration::from_secs(2));
         self.services.shutdown_all(Duration::from_secs(2));
@@ -2818,6 +2834,7 @@ impl Ide {
 
 impl Drop for Ide {
     fn drop(&mut self) {
+        self.debug.shutdown();
         self.shutdown_tasks(Duration::from_millis(500));
         self.services.shutdown_all(Duration::from_millis(500));
     }
