@@ -11,7 +11,12 @@
 //!
 //! The editor core does not depend on this crate; the desktop app wires them.
 
+mod endpoint;
+pub mod host;
 mod openai;
+pub mod permission;
+pub mod registry;
+pub mod service;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +26,8 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, RecvTimeoutError, SendTimeoutError, bounded};
 use serde::Serialize;
 
-pub use openai::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+pub use endpoint::{Endpoint, Secret, SecretSource, process_env};
+pub use openai::{OpenAiCompatibleConfig, OpenAiCompatibleProvider, Timeouts};
 
 /// Selections longer than this are truncated before sending.
 pub const MAX_CONTEXT_CHARS: usize = 16_000;
@@ -167,21 +173,55 @@ impl AiRequest {
     }
 }
 
-/// Shared cancellation flag.
-#[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+/// Shared cancellation flag. Transports register hooks that abort blocked
+/// I/O, so cancelling stops the network read itself, not just the next
+/// loop iteration.
+#[derive(Clone, Default)]
+pub struct CancelToken(Arc<CancelInner>);
+
+#[derive(Default)]
+struct CancelInner {
+    cancelled: AtomicBool,
+    hooks: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+}
+
+impl std::fmt::Debug for CancelToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("CancelToken")
+            .field(&self.is_cancelled())
+            .finish()
+    }
+}
 
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Cancel and run every registered hook once.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        if self.0.cancelled.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let hooks = std::mem::take(&mut *self.0.hooks.lock().unwrap_or_else(|p| p.into_inner()));
+        for hook in hooks {
+            hook();
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Run `hook` when cancelled (at once if already cancelled).
+    pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static) {
+        let mut hooks = self.0.hooks.lock().unwrap_or_else(|p| p.into_inner());
+        if self.is_cancelled() {
+            drop(hooks);
+            hook();
+        } else {
+            hooks.push(Box::new(hook));
+        }
     }
 }
 
@@ -189,6 +229,14 @@ impl CancelToken {
 pub enum AiError {
     #[error("AI provider is not configured: {0}")]
     NotConfigured(String),
+    #[error("AI is turned off")]
+    Disabled,
+    #[error("not allowed: {0}")]
+    Denied(String),
+    #[error("{0}")]
+    Stale(String),
+    #[error("too many AI requests are waiting; try again shortly")]
+    Busy,
     #[error("request was cancelled")]
     Cancelled,
     #[error("network error: {0}")]
@@ -236,8 +284,14 @@ pub struct AiLimits {
     pub max_queued_events: usize,
     /// Total response text per request; more fails the request.
     pub max_output_bytes: usize,
-    /// Requests running at the same time across the application.
+    /// Requests running at the same time across the application (a hard
+    /// cap under the scheduler's per-kind limits).
     pub max_concurrent_jobs: usize,
+    /// Retries of a network or server failure that happened before any
+    /// output. A request that produced output is never retried
+    /// automatically.
+    pub max_retries: u32,
+    pub retry_backoff: Duration,
 }
 
 impl Default for AiLimits {
@@ -245,7 +299,9 @@ impl Default for AiLimits {
         Self {
             max_queued_events: 64,
             max_output_bytes: 1024 * 1024,
-            max_concurrent_jobs: 2,
+            max_concurrent_jobs: 4,
+            max_retries: 0,
+            retry_backoff: Duration::from_millis(500),
         }
     }
 }
@@ -321,34 +377,62 @@ impl AiJob {
                 let _guard = guard;
                 let mut produced = 0usize;
                 let mut overflow = false;
-                let result = provider.stream(&messages, &token, &mut |chunk| {
-                    if token.is_cancelled() {
-                        return;
-                    }
-                    produced = produced.saturating_add(chunk.len());
-                    if produced > limits.max_output_bytes {
-                        overflow = true;
-                        token.cancel(); // stops the provider
-                        return;
-                    }
-                    let mut event = AiEvent::Chunk(chunk.to_owned());
-                    loop {
-                        match tx.send_timeout(event, Duration::from_millis(20)) {
-                            Ok(()) => break,
-                            Err(SendTimeoutError::Timeout(back)) => {
-                                if token.is_cancelled() {
+                let mut attempt = 0;
+                let result = loop {
+                    let result = provider.stream(&messages, &token, &mut |chunk| {
+                        if token.is_cancelled() {
+                            return;
+                        }
+                        produced = produced.saturating_add(chunk.len());
+                        if produced > limits.max_output_bytes {
+                            overflow = true;
+                            token.cancel(); // stops the provider
+                            return;
+                        }
+                        let mut event = AiEvent::Chunk(chunk.to_owned());
+                        loop {
+                            match tx.send_timeout(event, Duration::from_millis(20)) {
+                                Ok(()) => break,
+                                Err(SendTimeoutError::Timeout(back)) => {
+                                    if token.is_cancelled() {
+                                        return;
+                                    }
+                                    event = back;
+                                }
+                                Err(SendTimeoutError::Disconnected(_)) => {
+                                    token.cancel();
                                     return;
                                 }
-                                event = back;
-                            }
-                            Err(SendTimeoutError::Disconnected(_)) => {
-                                token.cancel();
-                                return;
                             }
                         }
+                        waker();
+                    });
+                    // Retry only a failure before any output, never after the
+                    // user has seen part of an answer.
+                    let retryable = matches!(
+                        &result,
+                        Err(AiError::Network(_))
+                            | Err(AiError::Http {
+                                status: 429 | 500..=599,
+                                ..
+                            })
+                    );
+                    if retryable
+                        && produced == 0
+                        && attempt < limits.max_retries
+                        && !token.is_cancelled()
+                    {
+                        attempt += 1;
+                        let until = std::time::Instant::now() + limits.retry_backoff;
+                        while std::time::Instant::now() < until && !token.is_cancelled() {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        if !token.is_cancelled() {
+                            continue;
+                        }
                     }
-                    waker();
-                });
+                    break result;
+                };
                 let event = match result {
                     _ if overflow => AiEvent::Failed(format!(
                         "the response exceeded {} bytes and was stopped",

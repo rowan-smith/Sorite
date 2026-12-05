@@ -48,7 +48,7 @@ sequenceDiagram
 ```
 
 - Revoking execution stops the folder's language services, clears their diagnostics and drops outstanding requests and late results.
-- Turning sharing off cancels a running AI request and blocks sending a preview that was already open.
+- Turning sharing off, switching folder, or changing trust cancels a running AI request and makes an open preview stale. See [AI grants](./ai.md#permissions-and-grants).
 
 :::note[Process clean-up]
 
@@ -68,7 +68,7 @@ Revocation stops services immediately, but full process-tree termination and per
 | Child processes leaking secrets or outliving the IDE | Minimal allowlisted environment with secret-named variables dropped; whole process trees owned and reaped ([process supervision](./process-supervision.md)); redacted stderr. | Daemons that leave their tree; allowlisted proxy URLs may embed credentials. |
 | Untrusted language-server output | Positions clamped, stale versions dropped, unknown server requests rejected, bounded stderr capture. | Servers run with full user privileges; they are not sandboxed. |
 | Data loss | Content-checked atomic saves; overwrite only of an acknowledged external version; confirmation before reload, close or quit discards work. | Outside Linux, a writer racing the final rename can lose its change. |
-| Leaking code or secrets to AI providers | User-initiated requests, exact preview, secret-pattern warnings, file name only. | Warnings are heuristics; the user decides. |
+| Leaking code or secrets to AI providers | User-initiated requests, exact preview, single-use scoped grants, secret-pattern warnings, file name only. HTTPS for remote endpoints, no redirects, keys redacted. | Warnings are heuristics; the user decides. |
 | Credential exposure | Keys only via environment variables; redacted from debug output; no logging of request bodies. | Environment variables are visible to other processes of the same user. |
 | Path tricks | Paths resolved and pinned at open; saves refuse targets or folders that became links; exclusive random temp files; reads refuse links, pipes and devices; symlink cycles not followed. | Hard links are split by a save. |
 | Dependencies | `cargo deny` checks advisories, licences and sources in CI. | Advisory databases lag new issues. |

@@ -18,7 +18,7 @@ Use Rust for the core and the UI. Split the workspace by ownership of state:
 - `ide-core`: the session that composes them (workspace, documents, trust, profiles, themes, decorations, commands).
 - `apps/desktop` (UI) and `tools/perf` (benchmarks) as binaries.
 
-Dependencies point downwards only; the core must not depend on the GUI toolkit or the AI crate. `unsafe` is forbidden in workspace crates.
+Dependencies point downwards only; the core must not depend on the GUI toolkit. The core may depend on `ide-ai` to host it ([ADR 0008](./0008-ai-boundary.md)); `ide-ai` never depends on the core. `unsafe` is forbidden in workspace crates.
 
 ## Alternatives considered
 

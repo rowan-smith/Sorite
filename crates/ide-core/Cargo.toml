@@ -19,6 +19,7 @@ dirs.workspace = true
 thiserror.workspace = true
 log.workspace = true
 crossbeam-channel.workspace = true
+ide-ai.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]

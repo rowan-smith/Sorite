@@ -4,7 +4,7 @@
 //! cannot change IDE settings, enable extensions, or point the AI provider
 //! elsewhere: those are user decisions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -63,14 +63,130 @@ impl ConfigPaths {
     }
 }
 
-/// `[ai]` section. The API key itself is never stored here.
+/// `[ai]` section of the global settings. Workspaces cannot set it. API
+/// keys are never stored: only the names of environment variables.
+///
+/// The short form (`base_url`, `model`, `api_key_env`) configures one
+/// provider used for chat. The long form lists `[[ai.providers]]` and
+/// routes each purpose (`chat`, `inline`, `edit`, `agent`) to
+/// `"provider/model"` under `[ai.routes]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiSettings {
-    pub base_url: String,
-    pub model: String,
-    #[serde(default)]
+    /// The global switch.
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<AiProviderSettings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routes: BTreeMap<String, String>,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiProviderSettings {
+    pub id: String,
+    pub base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    pub models: Vec<String>,
+}
+
+impl AiSettings {
+    /// The short form: one provider for chat.
+    pub fn single(base_url: &str, model: &str, api_key_env: Option<&str>) -> Self {
+        Self {
+            enabled: true,
+            base_url: Some(base_url.to_owned()),
+            model: Some(model.to_owned()),
+            api_key_env: api_key_env.map(str::to_owned),
+            providers: Vec::new(),
+            routes: BTreeMap::new(),
+        }
+    }
+
+    /// Validate into the AI registry configuration. Nothing is contacted.
+    pub fn to_config(&self) -> Result<ide_ai::registry::AiConfig, ide_ai::AiError> {
+        use ide_ai::registry::{
+            AiConfig, AiProviderId, ModelConfig, ModelId, ModelLimits, ProviderConfig,
+            ProviderKind, Purpose, Route,
+        };
+        use ide_ai::{AiError, Endpoint, SecretSource};
+        let mut providers = Vec::new();
+        let mut routes = BTreeMap::new();
+        let provider = |id: &str, url: &str, key: &Option<String>, models: &[String]| {
+            Ok::<_, AiError>(ProviderConfig {
+                id: AiProviderId::new(id)?,
+                kind: ProviderKind::OpenAiCompatible,
+                endpoint: Endpoint::parse(url)?,
+                secret: key.clone().map(SecretSource::Env),
+                models: models
+                    .iter()
+                    .map(|m| {
+                        Ok(ModelConfig {
+                            id: ModelId::new(m)?,
+                            limits: ModelLimits::default(),
+                        })
+                    })
+                    .collect::<Result<_, AiError>>()?,
+            })
+        };
+        match (&self.base_url, &self.model) {
+            (Some(url), Some(model)) => {
+                providers.push(provider(
+                    "default",
+                    url,
+                    &self.api_key_env,
+                    std::slice::from_ref(model),
+                )?);
+                routes.insert(
+                    Purpose::Chat,
+                    Route {
+                        provider: AiProviderId::new("default")?,
+                        model: ModelId::new(model)?,
+                    },
+                );
+            }
+            (None, None) => {}
+            _ => {
+                return Err(AiError::NotConfigured(
+                    "set both base_url and model, or neither".into(),
+                ));
+            }
+        }
+        for p in &self.providers {
+            providers.push(provider(&p.id, &p.base_url, &p.api_key_env, &p.models)?);
+        }
+        for (purpose, target) in &self.routes {
+            let purpose = Purpose::from_label(purpose)
+                .ok_or_else(|| AiError::NotConfigured(format!("unknown purpose `{purpose}`")))?;
+            let (provider, model) = target.split_once('/').ok_or_else(|| {
+                AiError::NotConfigured(format!("route `{target}` must be `provider/model`"))
+            })?;
+            routes.insert(
+                purpose,
+                Route {
+                    provider: AiProviderId::new(provider)?,
+                    model: ModelId::new(model)?,
+                },
+            );
+        }
+        Ok(AiConfig {
+            enabled: self.enabled,
+            providers,
+            routes,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,13 +257,68 @@ mod tests {
         assert_eq!(settings, Settings::default());
         settings.theme = Some("builtin.light".into());
         settings.disabled_extensions.insert("a.b".into());
-        settings.ai = Some(AiSettings {
-            base_url: "http://localhost:11434/v1".into(),
-            model: "llama".into(),
-            api_key_env: None,
-        });
+        settings.ai = Some(AiSettings::single(
+            "http://localhost:11434/v1",
+            "llama",
+            None,
+        ));
         settings.save(&paths.settings()).unwrap();
         assert_eq!(Settings::load(&paths.settings()).unwrap(), settings);
+    }
+
+    #[test]
+    fn ai_settings_route_purposes_to_configured_providers() {
+        use ide_ai::registry::Purpose;
+        let settings: Settings = toml::from_str(
+            r#"
+[ai]
+enabled = false
+
+[[ai.providers]]
+id = "local"
+base_url = "http://127.0.0.1:11434/v1"
+models = ["small", "large"]
+
+[[ai.providers]]
+id = "hosted"
+base_url = "https://api.example.com/v1"
+api_key_env = "EXAMPLE_KEY"
+models = ["pro"]
+
+[ai.routes]
+chat = "hosted/pro"
+inline = "local/small"
+"#,
+        )
+        .unwrap();
+        let config = settings.ai.unwrap().to_config().unwrap();
+        assert!(!config.enabled);
+        assert_eq!(config.providers.len(), 2);
+        assert_eq!(config.routes[&Purpose::Chat].to_string(), "hosted/pro");
+        assert_eq!(config.routes[&Purpose::Inline].to_string(), "local/small");
+        assert!(
+            !config.routes.contains_key(&Purpose::Agent),
+            "no implicit fallback"
+        );
+    }
+
+    #[test]
+    fn ai_settings_reject_unsafe_endpoints_and_bad_routes() {
+        let unsafe_urls = [
+            "http://api.example.com/v1",
+            "https://user:secret@api.example.com/v1",
+            "https://api.example.com/v1?key=secret",
+        ];
+        for url in unsafe_urls {
+            let err = AiSettings::single(url, "m", None).to_config().unwrap_err();
+            assert!(!err.to_string().contains("secret"), "{err}");
+        }
+        let mut settings = AiSettings::single("http://localhost:11434/v1", "m", None);
+        settings.routes.insert("chat".into(), "no-slash".into());
+        assert!(settings.to_config().is_err());
+        let mut settings = AiSettings::single("http://localhost:11434/v1", "m", None);
+        settings.routes.insert("dream".into(), "default/m".into());
+        assert!(settings.to_config().is_err());
     }
 
     #[test]

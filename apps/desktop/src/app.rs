@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
-use ide_ai::{
-    AiAction, AiContext, AiEvent, AiJob, AiProvider, AiRequest, OpenAiCompatibleConfig,
-    OpenAiCompatibleProvider,
-};
+use ide_ai::host::ContextRequest;
+use ide_ai::registry::{AiRegistry, Purpose, default_factory};
+use ide_ai::service::{AiJobId, AiService, Prepared, SchedulerLimits};
+use ide_ai::{AiAction, AiError, AiEvent};
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
@@ -19,9 +19,7 @@ use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::text::Selection;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
-use ide_core::{
-    Authorization, CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus,
-};
+use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus};
 
 use crate::editor::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
@@ -104,19 +102,16 @@ enum Dialog {
         query: String,
     },
     AiPreview {
-        request: AiRequest,
-        provider: Arc<dyn AiProvider>,
-        authorization: Authorization,
+        prepared: Box<Prepared>,
     },
     Extensions,
 }
 
 struct AiPanel {
-    authorization: Authorization,
     title: String,
     sent_to: String,
     text: String,
-    job: Option<AiJob>,
+    job: Option<AiJobId>,
     status: String,
 }
 
@@ -143,6 +138,9 @@ pub struct AxiomApp {
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
     ai: Option<AiPanel>,
+    /// Built on first use from the global settings; never contacts a
+    /// provider until the user sends a previewed request.
+    ai_service: Option<AiService>,
     show_problems: bool,
     applied_theme: String,
     was_focused: bool,
@@ -167,6 +165,7 @@ impl AxiomApp {
             notices: Vec::new(),
             dialog: None,
             ai: None,
+            ai_service: None,
             show_problems: false,
             applied_theme: String::new(),
             was_focused: true,
@@ -340,7 +339,7 @@ impl AxiomApp {
                     self.dialog = Some(Dialog::ConfirmTrust);
                 }
             }
-            ids::EXPLAIN_SELECTION => self.prepare_explain(),
+            ids::EXPLAIN_SELECTION => self.prepare_explain(ctx),
             ids::MANAGE_EXTENSIONS => self.dialog = Some(Dialog::Extensions),
             _ => match self.ide.execute_command(id, self.active) {
                 Ok(CommandOutcome::Done) => {
@@ -359,53 +358,70 @@ impl AxiomApp {
         ctx.request_repaint();
     }
 
-    fn prepare_explain(&mut self) {
-        let authorization = match self.ide.authorize(Permission::ExternalSharing) {
-            Ok(authorization) => authorization,
-            Err(reason) => {
-                self.notify(Notice::Info(format!("AI is unavailable here: {reason}")));
-                return;
-            }
-        };
+    /// The AI service, created from the global settings the first time it
+    /// is needed. No provider is contacted here.
+    fn ensure_ai_service(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        if self.ai_service.is_none() {
+            let Some(settings) = self.ide.settings().ai.clone() else {
+                return Err(format!(
+                    "AI is not configured. Add an [ai] section to {} (see the AI documentation).",
+                    self.ide.config_paths().settings().display()
+                ));
+            };
+            let config = settings.to_config().map_err(|e| e.to_string())?;
+            let registry =
+                AiRegistry::new(config, default_factory(), Arc::new(ide_ai::process_env))
+                    .map_err(|e| e.to_string())?;
+            let ctx = ctx.clone();
+            self.ai_service = Some(AiService::new(
+                registry,
+                SchedulerLimits::default(),
+                Arc::new(move || ctx.request_repaint()),
+            ));
+        }
+        Ok(())
+    }
+
+    fn prepare_explain(&mut self, ctx: &egui::Context) {
         let Some(doc_id) = self.active else {
             self.notify(Notice::Info(
                 "Open a document and select code to explain".into(),
             ));
             return;
         };
-        let Some(selection) = self.ide.selected_text(doc_id) else {
-            self.notify(Notice::Info("Select some code to explain first".into()));
+        if let Err(message) = self.ensure_ai_service(ctx) {
+            self.notify(Notice::Info(message));
             return;
+        }
+        let result = match self.ai_service.as_mut() {
+            Some(service) => service.prepare(
+                &self.ide,
+                Purpose::Chat,
+                AiAction::ExplainSelection,
+                &ContextRequest::Selection {
+                    document: doc_id.as_u64(),
+                },
+            ),
+            None => return,
         };
-        let Some(settings) = self.ide.settings().ai.clone() else {
-            self.notify(Notice::Info(format!(
-                "AI is not configured. Add an [ai] section to {} (see the AI documentation).",
-                self.ide.config_paths().settings().display()
-            )));
-            return;
-        };
-        let provider = match OpenAiCompatibleProvider::from_config(OpenAiCompatibleConfig {
-            base_url: settings.base_url,
-            model: settings.model,
-            api_key_env: settings.api_key_env,
-        }) {
-            Ok(provider) => provider,
-            Err(err) => {
-                self.notify(Notice::Error(err.to_string()));
-                return;
-            }
-        };
-        let doc = self.ide.document(doc_id).expect("active document exists");
-        let language = self.ide.language_status(doc_id).language;
-        match AiContext::for_selection(Some(&doc.file_name()), &language, &selection) {
-            Ok(context) => {
+        match result {
+            Ok(prepared) => {
                 self.dialog = Some(Dialog::AiPreview {
-                    request: AiRequest::new(AiAction::ExplainSelection, context),
-                    provider: Arc::new(provider),
-                    authorization,
+                    prepared: Box::new(prepared),
                 });
             }
-            Err(err) => self.notify(Notice::Info(err.to_string())),
+            Err(AiError::Disabled) => self.notify(Notice::Info(
+                "AI is turned off. Turn it on in View → AI Enabled.".into(),
+            )),
+            Err(err) => self.notify(Notice::Info(format!("AI is unavailable here: {err}"))),
+        }
+    }
+
+    /// The global AI switch: off cancels running requests at once.
+    fn set_ai_enabled(&mut self, enabled: bool) {
+        self.ide.set_ai_enabled(enabled);
+        if let Some(service) = &mut self.ai_service {
+            service.set_enabled(enabled);
         }
     }
 
@@ -490,29 +506,27 @@ impl AxiomApp {
         if let Some(deadline) = self.ide.next_wakeup() {
             ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
-        if let Some(panel) = &mut self.ai
-            && let Some(job) = &panel.job
-            && !self.ide.is_authorized(&panel.authorization)
-        {
-            // Permission revoked or workspace switched: stop and drop
-            // anything that arrives later.
-            job.cancel();
-            panel.job = None;
-            panel.status = "Cancelled: sharing permission changed".into();
-        }
-        if let Some(panel) = &mut self.ai
-            && let Some(job) = &panel.job
-        {
-            while let Some(event) = job.try_next() {
+        // AI events. The service re-checks the workspace, permission epoch
+        // and sharing permission first, and cancels work that lost them.
+        if let Some(service) = &mut self.ai_service {
+            let now = Instant::now();
+            for (job, event) in service.poll(&self.ide, now) {
+                let Some(panel) = &mut self.ai else { continue };
+                if panel.job != Some(job) {
+                    continue;
+                }
                 match event {
                     AiEvent::Chunk(text) => panel.text.push_str(&text),
                     AiEvent::Finished => panel.status = "Done".into(),
                     AiEvent::Cancelled => panel.status = "Cancelled".into(),
                     AiEvent::Failed(message) => panel.status = format!("Failed: {message}"),
                 }
+                if panel.status != "Receiving…" {
+                    panel.job = None;
+                }
             }
-            if panel.status != "Receiving…" {
-                panel.job = None;
+            if let Some(deadline) = service.next_deadline() {
+                ctx.request_repaint_after(deadline.saturating_duration_since(now));
             }
         }
         // External changes are checked when the window regains focus (no polling).
@@ -579,6 +593,12 @@ impl AxiomApp {
                     }
                 });
                 item(ui, ids::MANAGE_EXTENSIONS, "Extensions…");
+                if let Some(ai) = self.ide.settings().ai.as_ref() {
+                    let mut enabled = ai.enabled;
+                    if ui.checkbox(&mut enabled, "AI Enabled").changed() {
+                        self.set_ai_enabled(enabled);
+                    }
+                }
             });
             ui.menu_button("Workspace", |ui| {
                 item(ui, ids::TRUST_WORKSPACE, "Trust This Folder");
@@ -774,17 +794,15 @@ impl AxiomApp {
     fn ai_panel(&mut self, ui: &mut egui::Ui) {
         let Some(panel) = &mut self.ai else { return };
         let mut close = false;
+        let mut cancel = None;
         ui.horizontal(|ui| {
             ui.strong(&panel.title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
                     close = true;
                 }
-                if let Some(job) = &panel.job
-                    && ui.small_button("Cancel").clicked()
-                {
-                    job.cancel();
-                    panel.status = "Cancelled".into();
+                if panel.job.is_some() && ui.small_button("Cancel").clicked() {
+                    cancel = panel.job;
                 }
                 if !panel.text.is_empty() && ui.small_button("Copy").clicked() {
                     ui.ctx().copy_text(panel.text.clone());
@@ -800,8 +818,14 @@ impl AxiomApp {
             .show(ui, |ui| {
                 ui.add(egui::Label::new(&panel.text).selectable(true).wrap());
             });
+        if let (Some(job), Some(service)) = (
+            cancel.or(close.then_some(panel.job).flatten()),
+            &mut self.ai_service,
+        ) {
+            service.cancel(job);
+        }
         if close {
-            self.ai = None; // dropping the job cancels it
+            self.ai = None;
         }
     }
 
@@ -1256,26 +1280,22 @@ impl AxiomApp {
                     next = Some(Dialog::Palette { query });
                 }
             }
-            Dialog::AiPreview {
-                request,
-                provider,
-                authorization,
-            } => {
-                let description = provider.describe();
-                let warnings = request.context.sensitive_content_warnings();
+            Dialog::AiPreview { prepared } => {
+                let warnings = prepared.request.context.sensitive_content_warnings();
+                let route = prepared.route.route.to_string();
+                let endpoint = prepared.route.endpoint.to_string();
                 let mut send = false;
                 modal.show(ctx, |ui| {
                     ui.set_width(620.0);
                     ui.heading("Explain selection");
                     ui.label(format!(
-                        "The text below will be sent to {} ({}), model {}. Nothing else from your workspace is sent, and no file will be changed.",
-                        description.name, description.endpoint, description.model
+                        "The text below will be sent to {endpoint}, model {route}. Nothing else from your workspace is sent, and no file will be changed."
                     ));
                     for warning in warnings {
                         ui.colored_label(ui.visuals().warn_fg_color, format!("Warning: the selection {warning}."));
                     }
                     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(request.preview()).monospace()).selectable(true).wrap());
+                        ui.add(egui::Label::new(RichText::new(prepared.preview()).monospace()).selectable(true).wrap());
                     });
                     ui.horizontal(|ui| {
                         send = ui.button("Send").clicked();
@@ -1284,28 +1304,28 @@ impl AxiomApp {
                         }
                     });
                 });
-                if send && !self.ide.is_authorized(&authorization) {
-                    // Sharing was turned off or the workspace changed.
-                    self.notify(Notice::Info(
-                        "Not sent: sharing permission changed while the preview was open".into(),
-                    ));
-                } else if send {
-                    let ctx2 = ctx.clone();
-                    let job = AiJob::spawn(provider, &request, move || ctx2.request_repaint());
-                    self.ai = Some(AiPanel {
-                        authorization,
-                        title: request.action.title().into(),
-                        sent_to: format!("{} · {}", description.endpoint, description.model),
-                        text: String::new(),
-                        job: Some(job),
-                        status: "Receiving…".into(),
-                    });
+                if send {
+                    let title = prepared.request.action.title().to_owned();
+                    let result = match &mut self.ai_service {
+                        Some(service) => service.send(&self.ide, *prepared, Instant::now()),
+                        None => Err(AiError::Disabled),
+                    };
+                    match result {
+                        Ok(job) => {
+                            self.ai = Some(AiPanel {
+                                title,
+                                sent_to: format!("{endpoint} · {route}"),
+                                text: String::new(),
+                                job: Some(job),
+                                status: "Receiving…".into(),
+                            });
+                        }
+                        // Sharing turned off, workspace switched, settings
+                        // changed or AI switched off while the preview was open.
+                        Err(err) => self.notify(Notice::Info(format!("Not sent: {err}"))),
+                    }
                 } else if keep_open && !escape {
-                    next = Some(Dialog::AiPreview {
-                        request,
-                        provider,
-                        authorization,
-                    });
+                    next = Some(Dialog::AiPreview { prepared });
                 }
             }
             Dialog::Extensions => {

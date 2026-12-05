@@ -1685,6 +1685,7 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "dirs",
+ "ide-ai",
  "ide-extensions",
  "ide-languages",
  "ide-text",

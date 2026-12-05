@@ -39,7 +39,7 @@ title: Known limitations
 
 - Extensions are declarative only; no code-executing runtime, signing or marketplace.
 - Changing profile requires a restart; profiles do not configure keybindings or layout.
-- AI: only Explain Selection; tested against a local OpenAI-compatible server, not against hosted services. Cancellation stops the UI immediately but the HTTP read ends at the next chunk or timeout.
+- AI: only Explain Selection; tested against a local OpenAI-compatible server, not against hosted services. Keys come from environment variables only (keychain comes with task 017). Automatic completion has a grant type but no feature or saved opt-in yet.
 
 ## Engineering
 

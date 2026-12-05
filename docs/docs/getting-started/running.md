@@ -63,4 +63,4 @@ model = "qwen2.5-coder"
 # api_key_env = "OPENAI_API_KEY"
 ```
 
-Nothing in the opened folder can change these settings.
+Nothing in the opened folder can change these settings. For several providers and per-purpose routes, see [AI](../architecture/ai.md#providers-and-routing).

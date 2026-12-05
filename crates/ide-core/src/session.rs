@@ -479,6 +479,21 @@ impl Ide {
         &self.languages
     }
 
+    /// Bumped on every trust, permission or workspace change.
+    pub fn permission_epoch(&self) -> u64 {
+        self.permission_epoch
+    }
+
+    /// Turn AI on or off globally and remember the choice.
+    pub fn set_ai_enabled(&mut self, enabled: bool) {
+        if let Some(ai) = &mut self.settings.ai
+            && ai.enabled != enabled
+        {
+            ai.enabled = enabled;
+            self.persist_settings();
+        }
+    }
+
     pub fn providers(&self) -> &ProviderRegistry {
         &self.providers
     }

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::endpoint::{Endpoint, Secret, SecretSource, process_env};
 use crate::{AiError, AiProvider, CancelToken, ChatMessage, ProviderDescription};
 
 /// User configuration. The API key is never stored in configuration; only
@@ -23,59 +24,89 @@ pub struct OpenAiCompatibleConfig {
     pub api_key_env: Option<String>,
 }
 
-pub struct OpenAiCompatibleProvider {
-    config: OpenAiCompatibleConfig,
-    api_key: Option<String>,
-    agent: ureq::Agent,
+/// Connection timeouts. Cancellation does not wait for them: it shuts the
+/// connection down (see [`OpenAiCompatibleProvider::stream`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    pub connect: Duration,
+    /// Until the response headers arrive.
+    pub response: Duration,
+    /// Longest silence between reads of a streaming body.
+    pub per_read: Duration,
 }
 
-impl std::fmt::Debug for OpenAiCompatibleProvider {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never print the key.
-        f.debug_struct("OpenAiCompatibleProvider")
-            .field("config", &self.config)
-            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
-            .finish()
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(10),
+            response: Duration::from_secs(60),
+            per_read: Duration::from_secs(60),
+        }
     }
+}
+
+#[derive(Debug)]
+pub struct OpenAiCompatibleProvider {
+    endpoint: Endpoint,
+    model: String,
+    secret: Option<Secret>,
+    timeouts: Timeouts,
 }
 
 impl OpenAiCompatibleProvider {
-    /// Build a provider, reading the key from the configured environment
-    /// variable. No network traffic happens here.
-    pub fn from_config(config: OpenAiCompatibleConfig) -> Result<Self, AiError> {
-        if !(config.base_url.starts_with("https://") || config.base_url.starts_with("http://")) {
-            return Err(AiError::NotConfigured(
-                "base_url must start with http:// or https://".into(),
-            ));
-        }
-        if config.model.trim().is_empty() {
+    /// Build a provider from validated parts. No network traffic happens
+    /// here or until [`AiProvider::stream`].
+    pub fn new(endpoint: Endpoint, model: &str, secret: Option<Secret>) -> Result<Self, AiError> {
+        if model.trim().is_empty() {
             return Err(AiError::NotConfigured("model is empty".into()));
         }
-        let api_key = match &config.api_key_env {
-            Some(var) => Some(std::env::var(var).map_err(|_| {
-                AiError::NotConfigured(format!("environment variable `{var}` is not set"))
-            })?),
-            None => None,
-        };
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_recv_response(Some(Duration::from_secs(60)))
-            .timeout_per_read(Some(Duration::from_secs(60)))
-            .build()
-            .new_agent();
         Ok(Self {
-            config,
-            api_key,
-            agent,
+            endpoint,
+            model: model.to_owned(),
+            secret,
+            timeouts: Timeouts::default(),
         })
     }
 
-    fn endpoint(&self) -> String {
-        format!(
-            "{}/chat/completions",
-            self.config.base_url.trim_end_matches('/')
-        )
+    pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+        self.timeouts = timeouts;
+        self
+    }
+
+    /// Build from user configuration, reading the key from the process
+    /// environment.
+    pub fn from_config(config: OpenAiCompatibleConfig) -> Result<Self, AiError> {
+        let endpoint = Endpoint::parse(&config.base_url)?;
+        let secret = config
+            .api_key_env
+            .map(|name| SecretSource::Env(name).resolve(&process_env))
+            .transpose()?;
+        Self::new(endpoint, &config.model, secret)
+    }
+
+    fn url(&self) -> String {
+        self.endpoint.join("chat/completions")
+    }
+
+    /// One agent per request, so cancelling can shut down exactly this
+    /// request's connection. Redirects are never followed.
+    fn agent(&self) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .https_only(!self.endpoint.is_loopback())
+            .timeout_connect(Some(self.timeouts.connect))
+            .timeout_recv_response(Some(self.timeouts.response))
+            .timeout_per_read(Some(self.timeouts.per_read))
+            .build()
+            .new_agent()
+    }
+
+    fn scrub(&self, text: String) -> String {
+        match &self.secret {
+            Some(secret) => secret.scrub(&text),
+            None => text,
+        }
     }
 }
 
@@ -83,8 +114,8 @@ impl AiProvider for OpenAiCompatibleProvider {
     fn describe(&self) -> ProviderDescription {
         ProviderDescription {
             name: "OpenAI-compatible".into(),
-            endpoint: self.endpoint(),
-            model: self.config.model.clone(),
+            endpoint: self.url(),
+            model: self.model.clone(),
         }
     }
 
@@ -94,18 +125,34 @@ impl AiProvider for OpenAiCompatibleProvider {
         cancel: &CancelToken,
         on_chunk: &mut dyn FnMut(&str),
     ) -> Result<(), AiError> {
-        let body = json!({ "model": self.config.model, "messages": messages, "stream": true });
-        let mut request = self
-            .agent
-            .post(self.endpoint())
-            .header("Accept", "text/event-stream");
-        if let Some(key) = &self.api_key {
-            request = request.header("Authorization", format!("Bearer {key}"));
+        if cancel.is_cancelled() {
+            return Err(AiError::Cancelled);
         }
-        let response = request
-            .send_json(body)
-            .map_err(|err| AiError::Network(err.to_string()))?;
+        let body = json!({ "model": self.model, "messages": messages, "stream": true });
+        let agent = self.agent();
+        // Cancelling closes the socket, so a blocked connect, header wait or
+        // body read returns at once instead of waiting for a timeout.
+        let shutdown = agent.clone();
+        cancel.on_cancel(move || shutdown.shutdown());
+        let mut request = agent.post(self.url()).header("Accept", "text/event-stream");
+        if let Some(secret) = &self.secret {
+            request = request.header("Authorization", format!("Bearer {}", secret.expose()));
+        }
+        let network = |err: &dyn std::fmt::Display| {
+            if cancel.is_cancelled() {
+                AiError::Cancelled
+            } else {
+                AiError::Network(self.scrub(err.to_string()))
+            }
+        };
+        let response = request.send_json(body).map_err(|err| network(&err))?;
         let status = response.status().as_u16();
+        if (300..400).contains(&status) {
+            return Err(AiError::Http {
+                status,
+                message: "the provider redirected the request; redirects are not followed".into(),
+            });
+        }
         let mut reader = BufReader::new(response.into_body().into_reader());
         if !(200..300).contains(&status) {
             let mut text = String::new();
@@ -114,7 +161,10 @@ impl AiProvider for OpenAiCompatibleProvider {
                 .ok()
                 .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| text.chars().take(200).collect());
-            return Err(AiError::Http { status, message });
+            return Err(AiError::Http {
+                status,
+                message: self.scrub(message),
+            });
         }
 
         let mut line = String::new();
@@ -128,7 +178,7 @@ impl AiProvider for OpenAiCompatibleProvider {
             // buffer without limit.
             let read = std::io::Read::take(&mut reader, MAX_EVENT_LINE_BYTES as u64 + 1)
                 .read_line(&mut line)
-                .map_err(|err| AiError::Network(err.to_string()))?;
+                .map_err(|err| network(&err))?;
             if read == 0 {
                 return Err(AiError::Protocol("stream ended without [DONE]".into()));
             }
@@ -155,7 +205,7 @@ impl AiProvider for OpenAiCompatibleProvider {
             let value: Value = serde_json::from_str(data)
                 .map_err(|err| AiError::Protocol(format!("invalid event: {err}")))?;
             if let Some(message) = value["error"]["message"].as_str() {
-                return Err(AiError::Protocol(message.to_owned()));
+                return Err(AiError::Protocol(self.scrub(message.to_owned())));
             }
             if let Some(content) = value["choices"][0]["delta"]["content"].as_str()
                 && !content.is_empty()

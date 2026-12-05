@@ -14,12 +14,13 @@ flowchart TB
     Text["ide-text<br/>rope, edits, undo"]
     Lang["ide-languages<br/>registry, Tree-sitter,<br/>LSP client + lifecycle"]
     Ext["ide-extensions<br/>manifests, registry"]
-    AI["ide-ai<br/>request model, providers"]
+    AI["ide-ai<br/>providers, routing,<br/>grants, scheduler"]
   end
   LS["language server<br/>(e.g. rust-analyzer)"]
   Model["AI provider<br/>(user-configured)"]
   UI --> Core
   UI --> AI
+  Core --> AI
   Core --> Text
   Core --> Lang
   Core --> Ext
@@ -28,7 +29,7 @@ flowchart TB
   AI -- "HTTPS, on user request" --> Model
 ```
 
-Arrows are compile-time dependencies (and, for the two external boxes, runtime communication). There are no cycles; the core does not depend on egui or on the AI crate.
+Arrows are compile-time dependencies (and, for the two external boxes, runtime communication). There are no cycles. The core does not depend on egui. It hosts AI through a trait that `ide-ai` defines, and `ide-ai` never depends on the core.
 
 ## Principles in practice
 

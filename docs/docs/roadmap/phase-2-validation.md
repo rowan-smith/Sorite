@@ -24,6 +24,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 004 (corrections) | Transport accounting, wakeups and completion | Done |
 | 006 | Tiered CI | Done (first Actions run: see entry) |
 | 007 | Versioned language architecture | Done |
+| 008 | AI host boundary and permissions | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -109,6 +110,28 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - **Core `languages.rs` (6, fast tier):** bundled languages toggle independently, including highlighting removed and restored without a restart; disabling a fake-provider language stops its fake server and re-enabling restarts it on demand; invalid references, a newer contract and a `.rs` conflict are reported while a valid language still loads; lazy mixed discovery with a panicking fake provider isolated, no service started and re-discovery after a disable; root lookup follows active providers; a dependant waits and its settings disappear and return.
 - **Commands (Linux x86_64, rustc 1.97.0, Python 3.13):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed (`ide-languages` 35 unit, `ide-extensions` 12, `ide-core` `languages` 6; all other suites unchanged and passing). `languages.rs` passed 5× in a row. `python3 -m unittest discover -s tools/ci` passed (26), and `selection.py check-tiers` confirms the new target is classified. Docs build passed.
 - **Unverified / limits:** toolchain versions, task lists, debug plans, prediction and AI context have contracts only; bundled providers return `Unsupported` until tasks 011 to 019. Targets are package-level, read statically. Grammar token-class overrides are not in format 2. Root lookup for a file given on the command line still checks up to 8 folders on the UI thread when it opens. Desktop behaviour was checked by build only. macOS/Windows not run for this task.
+
+### 008: AI host boundary
+
+- **Commit:** `phase2(008): AI host boundary, grants and scheduler`.
+- **Paths:** new `crates/ide-ai/src/{endpoint,host,permission,registry,service}.rs` and `tests/{service,transport}.rs`; `ide-ai` `lib.rs`, `openai.rs`; `crates/ide-core/src/{ai_host,config,session,lib}.rs`, `Cargo.toml` (adds `ide-ai`), new `tests/ai.rs`; `apps/desktop/src/app.rs`; `tools/ci/test-tiers.toml`; docs: [ADR 0008](../adr/0008-ai-boundary.md#amendment-phase-2-task-008) amendment, ADR 0001, architecture overview, [AI](../architecture/ai.md), security, running, limitations.
+- **Delivered:**
+  - **Boundary:** `ide-ai` defines `AiHost` (scope, sharing check, context as data); `ide-core` implements it from its documents, trust and permission epoch. No reverse or UI dependency.
+  - **Registry:** validated provider and model ids, per-purpose routes (chat, inline, edit, agent), model limits, lazy clients, a generation that makes old previews stale, and no fallback. Global `[ai]` settings with several providers and routes; the single-provider form still works.
+  - **Switch:** View → AI Enabled, saved globally. Off cancels jobs and refuses new requests before any network use. Nothing connects at startup.
+  - **Grants:** bound to folder and epoch, route, endpoint, operation, path scope and expiry. Send is a single-use grant. Debugger state, tool execution and file writes cannot be granted. Scoped grants for a future automatic-completion opt-in exist.
+  - **Revalidation:** send re-checks switch, generation, sharing and scope; polling cancels on any sharing, trust or folder change.
+  - **Endpoints and secrets:** HTTPS for remote hosts, HTTP only for loopback; credentials, queries and fragments in URLs are refused; redirects are not followed. Keys are redacted in `Debug`, scrubbed from errors and absent from the bounded audit log.
+  - **Scheduler:** interactive and background limits, bounded queue, total deadline, bounded events and output, one retry with backoff only before any output.
+  - **Transport stop:** one HTTP agent per request; cancel shuts it down, ending blocked reads at once.
+  - **Desktop:** Explain Selection now goes through `AiService` with the same exact preview.
+- **Tests:**
+  - **`ide-ai` service (8, fast):** lazy client creation; model switch invalidates previews, no fallback; switch cancels and refuses; revoked sharing and new epoch cancel and block delivery; grant scope, expiry and non-grantable operations; model output cannot create grants and audit holds no content; scheduler queue bound and total deadline; retries only before output.
+  - **`ide-ai` transport (5, fast), local HTTP servers:** cancel closes a stalled stream at once; cancel stops a server that never answers; a silent server hits the bounded response timeout; redirects are refused so the key never moves; secrets are scrubbed. Disabling the cancel hook made both cancellation tests fail, so they detect the regression.
+  - **Endpoint (3 unit), settings (2 new unit):** HTTPS/loopback rules, refused credentials without echo, redaction; multi-provider routes with no implicit fallback; unsafe endpoints and bad routes refused at load.
+  - **`ide-core` `ai.rs` (6, fast), real `Ide` host:** host answers from core state and closes when sharing is denied; no workspace shares nothing; revoking sharing cancels a running request and the provider sees the cancel; switching folder cancels running work and makes a prepared request stale; the switch cancels and blocks; editing continues while a request runs.
+- **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed. The `ide-ai` service and transport suites and `ide-core` `ai.rs` each passed 5× in a row. `selection.py check-tiers` passed. Docs build passed.
+- **Unverified / limits:** not run against hosted providers; keychain storage is task 017 and the automatic-completion opt-in UI and persistence are task 018. Desktop wiring was checked by build only. macOS/Windows not run for this task. The responsiveness test checks that edits apply while a request runs; it has no timing threshold.
 
 ## Final acceptance
 
