@@ -30,7 +30,7 @@ use crate::documents::{
 };
 use crate::profile::Profile;
 use crate::theme::{self, Theme, ThemeVariant};
-use crate::trust::{TrustState, TrustStore};
+use crate::trust::{Permission, Resolved, TrustStore};
 use crate::workspace::{Workspace, WorkspaceError};
 
 /// Time a keystroke may spend re-parsing before the work is deferred to
@@ -121,6 +121,15 @@ pub enum CommandOutcome {
     NotHandledByCore,
 }
 
+/// Proof that work needing a permission was allowed at dispatch. Re-check
+/// it with [`Ide::is_authorized`] before applying results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Authorization {
+    pub permission: Permission,
+    epoch: u64,
+    root: PathBuf,
+}
+
 /// Options for constructing an [`Ide`].
 pub struct IdeOptions {
     pub config: ConfigPaths,
@@ -170,7 +179,11 @@ pub struct Ide {
     next_document: u64,
     services: LanguageServiceManager,
     reported_failures: HashSet<ServiceKey>,
-    pending_definition: Option<(u64, DocumentId)>,
+    /// Tag, document and permission epoch of the outstanding request.
+    pending_definition: Option<(u64, DocumentId, u64)>,
+    /// Bumped whenever the workspace or any of its permissions changes, so
+    /// work authorised earlier can be recognised and dropped.
+    permission_epoch: u64,
     next_tag: u64,
     notices: Vec<Notice>,
     /// Largest file opened, reloaded or compared, in bytes.
@@ -221,10 +234,16 @@ impl Ide {
             });
         let trust = TrustStore::load(&paths.trust()).unwrap_or_else(|err| {
             notices.push(Notice::Error(format!(
-                "{err}; all workspaces are restricted"
+                "{err}; all workspaces are restricted and sharing is off"
             )));
-            TrustStore::empty(&paths.trust())
+            TrustStore::unavailable(&paths.trust(), err.to_string())
         });
+        if trust.is_migrated() {
+            notices.push(Notice::Info(
+                "Trust settings use an older format; they will be upgraded on the next change"
+                    .into(),
+            ));
+        }
 
         let mut base_languages = LanguageRegistry::with_builtins();
         for (language, server) in options.server_overrides {
@@ -265,6 +284,7 @@ impl Ide {
             next_document: 0,
             reported_failures: HashSet::new(),
             pending_definition: None,
+            permission_epoch: 0,
             next_tag: 0,
             notices,
         };
@@ -368,6 +388,8 @@ impl Ide {
         }
         self.services.shutdown_all(Duration::from_secs(2));
         self.reported_failures.clear();
+        self.pending_definition = None;
+        self.permission_epoch += 1;
         log::info!(
             "opened workspace {} ({:?})",
             workspace.root().display(),
@@ -377,25 +399,115 @@ impl Ide {
         Ok(())
     }
 
-    /// Grant or revoke trust for the current workspace.
+    /// How `permission` resolves for the open workspace (explicit,
+    /// inherited or default), for display.
+    pub fn workspace_permission(&self, permission: Permission) -> Option<Resolved> {
+        let workspace = self.workspace.as_ref()?;
+        Some(self.trust.resolve(workspace.root(), permission))
+    }
+
+    /// Why trust settings are unusable, if they are.
+    pub fn trust_unavailable_reason(&self) -> Option<&str> {
+        self.trust.unavailable_reason()
+    }
+
+    /// Authorise work that needs `permission` in the open workspace. Check
+    /// the returned token again with [`Ide::is_authorized`] before applying
+    /// results; a trust change or workspace switch invalidates it.
+    pub fn authorize(&self, permission: Permission) -> Result<Authorization, String> {
+        let workspace = self.workspace.as_ref().ok_or("no workspace is open")?;
+        let resolved = self.trust.resolve(workspace.root(), permission);
+        if !resolved.is_granted() {
+            return Err(match permission {
+                Permission::WorkspaceExecution => {
+                    "this folder is restricted; trust it to run its tools".into()
+                }
+                Permission::ExternalSharing => {
+                    "sharing this folder with external services is turned off".into()
+                }
+            });
+        }
+        Ok(Authorization {
+            permission,
+            epoch: self.permission_epoch,
+            root: workspace.root().to_path_buf(),
+        })
+    }
+
+    /// Whether an earlier authorisation still holds.
+    pub fn is_authorized(&self, authorization: &Authorization) -> bool {
+        authorization.epoch == self.permission_epoch
+            && self.workspace.as_ref().is_some_and(|w| {
+                w.root() == authorization.root
+                    && self
+                        .trust
+                        .resolve(w.root(), authorization.permission)
+                        .is_granted()
+            })
+    }
+
+    /// Grant or revoke trust (workspace execution) for the open folder.
+    ///
+    /// A grant is saved before it takes effect. A revocation takes effect
+    /// immediately, cancelling dependent work, even if saving it fails; the
+    /// error then says it will not survive a restart.
     pub fn set_workspace_trust(&mut self, trusted: bool) -> Result<(), String> {
-        let Some(workspace) = &mut self.workspace else {
+        self.set_workspace_permission(Permission::WorkspaceExecution, trusted)
+    }
+
+    /// Allow or deny sending this folder's content to external services.
+    pub fn set_workspace_sharing(&mut self, allowed: bool) -> Result<(), String> {
+        self.set_workspace_permission(Permission::ExternalSharing, allowed)
+    }
+
+    fn set_workspace_permission(
+        &mut self,
+        permission: Permission,
+        granted: bool,
+    ) -> Result<(), String> {
+        let Some(workspace) = &self.workspace else {
             return Err("no workspace is open".into());
         };
         let root = workspace.root().to_path_buf();
-        self.trust.set(&root, trusted).map_err(|e| e.to_string())?;
-        workspace.set_trust(if trusted {
-            TrustState::Trusted
+        let result = if granted {
+            self.trust.grant(&root, permission)
         } else {
-            TrustState::Restricted
+            self.trust.deny(&root, permission)
+        };
+        // Any change (even a failed revoke, which still applies) invalidates
+        // earlier authorisations.
+        self.permission_epoch += 1;
+        let persisted = result.map_err(|err| {
+            if granted {
+                format!("{err}; {} was not granted", permission.label())
+            } else {
+                format!(
+                    "{err}; {} is off for now but will be back after a restart unless the trust file is fixed",
+                    permission.label()
+                )
+            }
         });
+        if permission == Permission::WorkspaceExecution {
+            self.apply_execution_trust();
+        }
+        persisted
+    }
+
+    /// Bring running services in line with the current execution trust.
+    fn apply_execution_trust(&mut self) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let state = self.trust.state(workspace.root());
+        workspace.set_trust(state);
         let ids: Vec<_> = self.documents.keys().copied().collect();
-        if trusted {
+        if state.is_trusted() {
             self.reported_failures.clear();
             for id in ids {
                 self.attach_service(id);
             }
         } else {
+            self.pending_definition = None;
             let mut keys = BTreeSet::new();
             for id in ids {
                 if let Some(doc) = self.documents.get_mut(&id)
@@ -409,7 +521,6 @@ impl Ide {
                 self.services.stop(&key);
             }
         }
-        Ok(())
     }
 
     // ---- documents ------------------------------------------------------------
@@ -479,7 +590,7 @@ impl Ide {
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             self.services.close_document(key, uri);
         }
-        if self.pending_definition.is_some_and(|(_, d)| d == id) {
+        if self.pending_definition.is_some_and(|(_, d, _)| d == id) {
             self.pending_definition = None;
         }
         Ok(())
@@ -1034,7 +1145,7 @@ impl Ide {
         self.services
             .request_definition(&key, &uri, position, tag)
             .map_err(|err| err.to_string())?;
-        self.pending_definition = Some((tag, id));
+        self.pending_definition = Some((tag, id, self.permission_epoch));
         Ok(())
     }
 
@@ -1073,7 +1184,9 @@ impl Ide {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        if !workspace.trust().is_trusted() || !doc.path.starts_with(workspace.root()) {
+        if !doc.path.starts_with(workspace.root())
+            || self.authorize(Permission::WorkspaceExecution).is_err()
+        {
             return;
         }
         let Some(server) = self
@@ -1159,15 +1272,17 @@ impl Ide {
                     events.push(IdeEvent::Changed);
                 }
                 ManagerEvent::Diagnostics {
+                    key,
                     uri,
                     version,
                     diagnostics,
-                    ..
                 } => {
+                    // Late results from a service the document no longer
+                    // uses (for example after revoking trust) are dropped.
                     if let Some(doc) = self
                         .documents
                         .values_mut()
-                        .find(|d| d.uri.as_ref() == Some(&uri))
+                        .find(|d| d.uri.as_ref() == Some(&uri) && d.service.as_ref() == Some(&key))
                     {
                         if version.is_some_and(|v| v != doc.lsp_version()) {
                             continue; // stale: a newer publication will follow
@@ -1190,7 +1305,10 @@ impl Ide {
                     }
                 }
                 ManagerEvent::Definition { tag, result } => {
-                    if self.pending_definition.map(|(t, _)| t) != Some(tag) {
+                    // Drop results requested before a trust change.
+                    if self.pending_definition.map(|(t, _, e)| (t, e))
+                        != Some((tag, self.permission_epoch))
+                    {
                         continue;
                     }
                     self.pending_definition = None;
@@ -1314,6 +1432,8 @@ impl Ide {
             ids::TOGGLE_THEME => self.toggle_theme(),
             ids::TRUST_WORKSPACE => self.set_workspace_trust(true)?,
             ids::RESTRICT_WORKSPACE => self.set_workspace_trust(false)?,
+            ids::ALLOW_SHARING => self.set_workspace_sharing(true)?,
+            ids::DENY_SHARING => self.set_workspace_sharing(false)?,
             ids::GOTO_DEFINITION => self.goto_definition(need()?)?,
             ids::RESTART_SERVERS => self.restart_language_services(),
             _ => return Ok(CommandOutcome::NotHandledByCore),

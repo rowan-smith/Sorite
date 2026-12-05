@@ -17,6 +17,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | Task | Scope | Status |
 |---|---|---|
 | 001 | Safe persistence and external changes | Done |
+| 002 | Persistent trust and revocation | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -27,6 +28,14 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Commands (Linux x86_64, rustc/cargo 1.97.0, Node 22.23.5):** `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets --locked -- -D warnings` passed; `cargo test --workspace --locked` passed (ide-core 39 unit, session 18 passed and 1 pre-existing ignored, all other crates passing); `npm ci && npm run build` in `docs/` passed (one pre-existing CSS minifier warning).
 - **Cross-platform:** `fsio.rs` compiled and passed `clippy -D warnings` (including tests) for `x86_64-pc-windows-gnu`, `x86_64-apple-darwin` and `x86_64-unknown-freebsd` in an isolated crate; the full workspace cannot be cross-checked here because Tree-sitter needs a target C compiler. Windows and macOS behaviour is **not run**.
 - **Unverified:** tests run as root, so permission-denied reads and the fail-closed owner check were not exercised (inaccessible state was tested through a folder replaced by a file). Linux filesystems without `RENAME_EXCHANGE` (fallback path) not exercised. `cargo deny check` not run locally (not installed); CI runs it.
+### 002: Persistent trust and revocation
+
+- **Commit:** `phase2(002): persistent trust decisions and revocation`.
+- **Paths:** `crates/ide-core/src/trust.rs` (rewritten), `session.rs`, `commands.rs`, `lib.rs`; `crates/ide-core/tests/session.rs`; `apps/desktop/src/app.rs`; docs: security, lifecycle, AI, [ADR 0011](../adr/0011-trust-decisions-and-permission-epochs.md), ADR 0007 note.
+- **Delivered:** versioned (v2) per-folder grant/deny store with v1 migration; nearest explicit decision per permission; separate workspace-execution and external-sharing permissions; fail-closed unavailable store that refuses grants and never overwrites the broken file; persist-before-grant, apply-before-persist revoke with a visible error; permission epoch bumped on every change and workspace switch; `Ide::authorize`/`is_authorized`; language-service attach goes through authorisation; late diagnostics from a detached service and stale definition replies are dropped. Desktop: trust confirmation warning, status bar shows explicit/inherited/default/unavailable, Workspace menu and palette commands for sharing, AI preview and running jobs re-check sharing and cancel on revoke.
+- **Tests:** 7 trust unit tests (inheritance, child deny/sibling/regrant across reload, independent permissions, v1 migration, corrupt/newer/relative/unknown-field files, unavailable store, write failure); 6 new session tests with the fake language server (parent grant/child deny/restart/sibling/regrant with no process started in the restricted child, link alias, migration and corrupt fail-closed, failed grant vs failed revoke stopping the running server, late results dropped and authorisations invalidated on revoke/regrant/switch, sharing permission); desktop `trust_label` test.
+- **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked` passed (ide-core 44 unit, session 24 passed + 1 pre-existing ignored); docs `npm run build` passed.
+- **Unverified / limits:** late-result dropping relies on detaching the document from the service and the epoch; protocol-level per-process generations are task 003/004. The AI cancel path is checked per frame in the desktop and was exercised by type-checking and review, not by an automated UI test. Windows/macOS not run.
 
 ## Final acceptance
 

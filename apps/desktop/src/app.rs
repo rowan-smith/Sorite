@@ -18,7 +18,8 @@ use ide_core::languages::Capability;
 use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::text::Selection;
-use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, SemanticStatus};
+use ide_core::trust::{DecisionSource, Permission, Resolved};
+use ide_core::{Authorization, CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, SemanticStatus};
 
 use crate::editor::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
@@ -32,6 +33,29 @@ enum ConflictAction {
     Compare,
     Reload,
     SaveAs,
+}
+
+/// Status-bar label and hover detail for execution trust.
+fn trust_label(resolved: Option<Resolved>) -> (&'static str, String) {
+    let Some(resolved) = resolved else {
+        return ("restricted", String::new());
+    };
+    let label = if resolved.is_granted() {
+        "trusted"
+    } else {
+        "restricted"
+    };
+    let detail = match resolved.source {
+        DecisionSource::Explicit => format!("{label}: set for this folder"),
+        DecisionSource::Inherited(from) => {
+            format!("{label}: inherited from {}", from.display())
+        }
+        DecisionSource::Default => "restricted: folders are restricted until you trust them".into(),
+        DecisionSource::Unavailable => {
+            "restricted: trust settings could not be read, so everything is restricted".into()
+        }
+    };
+    (label, detail)
 }
 
 /// One line describing how the disk version differs from the buffer.
@@ -63,6 +87,7 @@ enum Dialog {
         external: Option<ExternalVersion>,
     },
     ConfirmReload(DocumentId),
+    ConfirmTrust,
     Compare {
         id: DocumentId,
         disk: String,
@@ -77,11 +102,13 @@ enum Dialog {
     AiPreview {
         request: AiRequest,
         provider: Arc<dyn AiProvider>,
+        authorization: Authorization,
     },
     Extensions,
 }
 
 struct AiPanel {
+    authorization: Authorization,
     title: String,
     sent_to: String,
     text: String,
@@ -287,6 +314,11 @@ impl AxiomApp {
                 })
             }
             ids::TOGGLE_PROBLEMS => self.show_problems = !self.show_problems,
+            ids::TRUST_WORKSPACE => {
+                if self.ide.workspace().is_some() {
+                    self.dialog = Some(Dialog::ConfirmTrust);
+                }
+            }
             ids::EXPLAIN_SELECTION => self.prepare_explain(),
             ids::MANAGE_EXTENSIONS => self.dialog = Some(Dialog::Extensions),
             _ => match self.ide.execute_command(id, self.active) {
@@ -307,6 +339,13 @@ impl AxiomApp {
     }
 
     fn prepare_explain(&mut self) {
+        let authorization = match self.ide.authorize(Permission::ExternalSharing) {
+            Ok(authorization) => authorization,
+            Err(reason) => {
+                self.notify(Notice::Info(format!("AI is unavailable here: {reason}")));
+                return;
+            }
+        };
         let Some(doc_id) = self.active else {
             self.notify(Notice::Info(
                 "Open a document and select code to explain".into(),
@@ -342,6 +381,7 @@ impl AxiomApp {
                 self.dialog = Some(Dialog::AiPreview {
                     request: AiRequest::new(AiAction::ExplainSelection, context),
                     provider: Arc::new(provider),
+                    authorization,
                 });
             }
             Err(err) => self.notify(Notice::Info(err.to_string())),
@@ -423,6 +463,16 @@ impl AxiomApp {
         // Language-service timers (idle eviction, restarts) without polling loops.
         if let Some(deadline) = self.ide.next_wakeup() {
             ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
+        }
+        if let Some(panel) = &mut self.ai
+            && let Some(job) = &panel.job
+            && !self.ide.is_authorized(&panel.authorization)
+        {
+            // Permission revoked or workspace switched: stop and drop
+            // anything that arrives later.
+            job.cancel();
+            panel.job = None;
+            panel.status = "Cancelled: sharing permission changed".into();
         }
         if let Some(panel) = &mut self.ai
             && let Some(job) = &panel.job
@@ -510,6 +560,8 @@ impl AxiomApp {
             ui.menu_button("Workspace", |ui| {
                 item(ui, ids::TRUST_WORKSPACE, "Trust This Folder");
                 item(ui, ids::RESTRICT_WORKSPACE, "Restrict This Folder");
+                item(ui, ids::ALLOW_SHARING, "Allow Sharing with AI");
+                item(ui, ids::DENY_SHARING, "Turn Off Sharing with AI");
                 item(ui, ids::RESTART_SERVERS, "Restart Language Servers");
                 if ui.button("Refresh Explorer").clicked() {
                     if let Some(ws) = self.ide.workspace_mut()
@@ -538,12 +590,18 @@ impl AxiomApp {
         ui.horizontal(|ui| {
             match self.ide.workspace() {
                 Some(ws) => {
-                    let trust = if ws.trust().is_trusted() {
-                        "trusted"
-                    } else {
-                        "restricted"
-                    };
-                    ui.label(format!("{} ({trust})", ws.name()));
+                    let name = ws.name().to_owned();
+                    let (label, detail) = trust_label(
+                        self.ide
+                            .workspace_permission(Permission::WorkspaceExecution),
+                    );
+                    let sharing_off = self
+                        .ide
+                        .workspace_permission(Permission::ExternalSharing)
+                        .is_some_and(|r| !r.is_granted());
+                    let sharing = if sharing_off { ", AI sharing off" } else { "" };
+                    ui.label(format!("{name} ({label}{sharing})"))
+                        .on_hover_text(detail);
                 }
                 None => {
                     ui.label("No folder open");
@@ -746,8 +804,8 @@ impl AxiomApp {
                     trust = ui.button("Trust this folder").clicked();
                 });
             });
-            if trust && let Err(err) = self.ide.set_workspace_trust(true) {
-                self.notify(Notice::Error(err));
+            if trust {
+                self.dialog = Some(Dialog::ConfirmTrust);
             }
         }
 
@@ -1015,6 +1073,36 @@ impl AxiomApp {
                     next = Some(Dialog::SaveConflict { id, external });
                 }
             }
+            Dialog::ConfirmTrust => {
+                let root = self
+                    .ide
+                    .workspace()
+                    .map(|w| w.root().display().to_string())
+                    .unwrap_or_default();
+                modal.show(ctx, |ui| {
+                    ui.heading("Trust this folder?");
+                    ui.label(root.as_str());
+                    ui.label(
+                        "Trusting lets language servers and build tools run code from this folder, \
+                         such as build scripts and procedural macros, with your user's permissions. \
+                         Trust is not a sandbox. Only trust code you would run yourself.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Trust and run tools").clicked() {
+                            keep_open = false;
+                            if let Err(err) = self.ide.set_workspace_trust(true) {
+                                self.notify(Notice::Error(err));
+                            }
+                        }
+                        if ui.button("Stay restricted").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if keep_open && !escape {
+                    next = Some(Dialog::ConfirmTrust);
+                }
+            }
             Dialog::ConfirmReload(id) => {
                 let name = self
                     .ide
@@ -1151,7 +1239,11 @@ impl AxiomApp {
                     next = Some(Dialog::Palette { query });
                 }
             }
-            Dialog::AiPreview { request, provider } => {
+            Dialog::AiPreview {
+                request,
+                provider,
+                authorization,
+            } => {
                 let description = provider.describe();
                 let warnings = request.context.sensitive_content_warnings();
                 let mut send = false;
@@ -1175,10 +1267,16 @@ impl AxiomApp {
                         }
                     });
                 });
-                if send {
+                if send && !self.ide.is_authorized(&authorization) {
+                    // Sharing was turned off or the workspace changed.
+                    self.notify(Notice::Info(
+                        "Not sent: sharing permission changed while the preview was open".into(),
+                    ));
+                } else if send {
                     let ctx2 = ctx.clone();
                     let job = AiJob::spawn(provider, &request, move || ctx2.request_repaint());
                     self.ai = Some(AiPanel {
+                        authorization,
                         title: request.action.title().into(),
                         sent_to: format!("{} · {}", description.endpoint, description.model),
                         text: String::new(),
@@ -1186,7 +1284,11 @@ impl AxiomApp {
                         status: "Receiving…".into(),
                     });
                 } else if keep_open && !escape {
-                    next = Some(Dialog::AiPreview { request, provider });
+                    next = Some(Dialog::AiPreview {
+                        request,
+                        provider,
+                        authorization,
+                    });
                 }
             }
             Dialog::Extensions => {
@@ -1555,7 +1657,28 @@ impl eframe::App for AxiomApp {
 
 #[cfg(test)]
 mod tests {
-    use super::compare_summary;
+    use super::{DecisionSource, Resolved, compare_summary, trust_label};
+    use ide_core::trust::Decision;
+
+    #[test]
+    fn trust_label_distinguishes_inherited_and_explicit() {
+        let inherited = Resolved {
+            decision: Decision::Granted,
+            source: DecisionSource::Inherited("/work".into()),
+        };
+        let (label, detail) = trust_label(Some(inherited));
+        assert_eq!(label, "trusted");
+        assert!(detail.contains("inherited from /work"), "{detail}");
+        let explicit = Resolved {
+            decision: Decision::Denied,
+            source: DecisionSource::Explicit,
+        };
+        assert_eq!(
+            trust_label(Some(explicit)),
+            ("restricted", "restricted: set for this folder".to_owned())
+        );
+        assert_eq!(trust_label(None).0, "restricted");
+    }
 
     #[test]
     fn compare_summary_reports_the_first_differing_line() {

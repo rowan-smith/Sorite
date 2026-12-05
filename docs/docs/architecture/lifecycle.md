@@ -20,7 +20,7 @@ A workspace is identified by its canonical root path. Opening one:
 - hides `.git`, `.hg`, `.svn`, `node_modules`, `__pycache__`, `.venv` plus profile additions such as `target`;
 - lists directory symlinks but does not follow one that resolves to its own ancestor;
 - records unreadable directories as errors on their node;
-- sets the [trust state](./security.md) from the user's trust store;
+- sets the [trust state](./security.md) from the user's trust store and starts a new permission epoch, so work authorised for the previous folder is dropped;
 - refuses to replace the current workspace while documents have unsaved changes.
 
 ## Documents

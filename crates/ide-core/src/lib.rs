@@ -19,8 +19,8 @@ pub mod trust;
 pub mod workspace;
 
 pub use session::{
-    BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions, LanguageStatus,
-    Notice, OpenWorkspaceError, SemanticStatus,
+    Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
+    LanguageStatus, Notice, OpenWorkspaceError, SemanticStatus,
 };
 
 pub use ide_extensions as extensions;

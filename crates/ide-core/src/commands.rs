@@ -19,6 +19,8 @@ pub mod ids {
     pub const TOGGLE_PROBLEMS: &str = "view.toggleProblems";
     pub const TRUST_WORKSPACE: &str = "workspace.trust";
     pub const RESTRICT_WORKSPACE: &str = "workspace.restrict";
+    pub const ALLOW_SHARING: &str = "workspace.allowSharing";
+    pub const DENY_SHARING: &str = "workspace.denySharing";
     pub const GOTO_DEFINITION: &str = "language.gotoDefinition";
     pub const RESTART_SERVERS: &str = "language.restartServers";
     pub const EXPLAIN_SELECTION: &str = "ai.explainSelection";
@@ -55,7 +57,7 @@ pub struct CommandRegistry {
 
 impl CommandRegistry {
     pub fn with_builtins() -> Self {
-        let builtins: [(&str, &str, Option<&'static str>); 17] = [
+        let builtins: [(&str, &str, Option<&'static str>); 19] = [
             (ids::OPEN_FOLDER, "Open Folder…", Some("Ctrl+O")),
             (ids::SAVE, "Save", Some("Ctrl+S")),
             (ids::SAVE_ALL, "Save All", Some("Ctrl+Alt+S")),
@@ -77,6 +79,16 @@ impl CommandRegistry {
             ),
             (ids::TRUST_WORKSPACE, "Trust This Workspace", None),
             (ids::RESTRICT_WORKSPACE, "Restrict This Workspace", None),
+            (
+                ids::ALLOW_SHARING,
+                "Allow Sharing This Folder with AI",
+                None,
+            ),
+            (
+                ids::DENY_SHARING,
+                "Turn Off Sharing This Folder with AI",
+                None,
+            ),
             (ids::GOTO_DEFINITION, "Go to Definition", Some("F12")),
             (ids::RESTART_SERVERS, "Restart Language Servers", None),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection", None),

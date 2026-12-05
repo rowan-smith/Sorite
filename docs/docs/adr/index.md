@@ -27,6 +27,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0008](./0008-ai-boundary.md) | Separate AI crate, previewed user-initiated requests | Proposed |
 | [0009](./0009-syntax-budgets.md) | 1 MiB syntax limit and per-keystroke parse budget | Proposed |
 | [0010](./0010-safe-document-persistence.md) | Pinned targets, bounded reads and content-checked atomic saves | Proposed |
+| [0011](./0011-trust-decisions-and-permission-epochs.md) | Nearest explicit trust decision, separate sharing permission, permission epochs | Proposed |
 
 ## Template
 

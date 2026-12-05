@@ -15,10 +15,48 @@ Opening a folder must never run its code. Many developer tools do: rust-analyzer
 | Language servers | **No** | Yes, per profile |
 | Workspace tasks, workspace extensions | Not implemented | Not implemented |
 
-- Trust is granted per folder by the user (banner or **Workspace** menu) and stored in `<config>/trust.toml`, never in the folder. Subfolders of a trusted folder are trusted.
-- Revoking trust stops the folder's language services immediately and clears their diagnostics.
+### Permissions
+
+Each folder has two independent permissions:
+
+| Permission | Covers | Default |
+|---|---|---|
+| **Workspace execution** (trust) | Language servers, and later build scripts, tasks, debug adapters and terminals | Denied |
+| **External sharing** | Sending folder content to AI providers; every request is still previewed | Allowed |
+
+- Decisions are made by the user (banner, **Workspace** menu or palette) and stored in `<config>/trust.toml`, never in the folder. Trusting shows a warning that trusted tools run with your permissions.
+- For each permission, the **nearest folder with an explicit decision wins**. A restricted child overrides a trusted parent; siblings are unaffected; a child under a restricted parent is trusted only by trusting that child. The status bar shows whether the state is explicit, inherited or the default.
+- Folders are identified by their canonical path. Opening a folder through a link uses the real folder's decision; if the path cannot be resolved the folder does not open.
+- A grant is saved before it takes effect: if saving fails, nothing is trusted. A revocation takes effect at once even if saving fails, and the error says it will not survive a restart.
+- An unreadable, corrupt or newer-format trust file means every folder is restricted and sharing is off. Grants are refused and the file is left untouched for the user to inspect. Version 1 files (`trusted = [...]`) are read and upgraded on the next change.
+
+### Authorisation and revocation
+
+Work that needs a permission asks the core for an authorisation when it starts and checks it again before applying results. Any permission change or workspace switch increases a *permission epoch*, which invalidates every earlier authorisation.
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant C as Core
+  participant S as Language server / AI job
+  C->>C: authorize(permission) at dispatch
+  C->>S: start work
+  U->>C: restrict folder
+  C->>C: epoch + 1, stop services, cancel requests
+  S-->>C: late result
+  C->>C: dropped (stale epoch or detached service)
+```
+
+- Revoking execution stops the folder's language services, clears their diagnostics and drops outstanding requests and late results.
+- Turning sharing off cancels a running AI request and blocks sending a preview that was already open.
+
+:::note[Process clean-up]
+
+Revocation stops services immediately, but full process-tree termination and per-process generations come with process supervision (Phase 2 task 003).
+
+:::
+
 - Files outside the open folder never start language servers.
-- An unreadable or corrupt trust file means every folder is restricted.
 
 ## Threat model
 

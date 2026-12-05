@@ -32,6 +32,7 @@ Providers implement the `AiProvider` trait (`describe`, `stream` with a cancel t
 ## Rules for future AI features
 
 - Workspace-wide context requires explicit permission per request and a trusted workspace.
+- Sending anything requires the folder's **external sharing** permission ([security](./security.md#permissions)). Turning it off cancels a running request.
 - Tool use and file changes go through reviewable diffs applied as normal undoable edits.
 - Requests stay cancellable and bounded in size, time and concurrency.
 - Repository content and model output are untrusted data, never instructions.

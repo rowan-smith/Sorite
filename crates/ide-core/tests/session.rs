@@ -10,6 +10,7 @@ use ide_core::documents::{DiskState, DocumentId, SaveError};
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
 use ide_core::languages::{Capability, HighlightClass, LanguageId};
 use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
+use ide_core::trust::{DecisionSource, Permission};
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, OpenWorkspaceError, SemanticStatus};
 
 /// Path of the fake language server, building it if this test run did not.
@@ -759,4 +760,206 @@ fn files_opened_through_a_link_save_to_the_pinned_target() {
     type_text(&mut ide, doc, "more");
     assert!(matches!(ide.save(doc), Err(SaveError::Unsafe { .. })));
     assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
+}
+
+/// A parent folder holding the fixture project and a sibling project.
+fn nested_fixture() -> (Fixture, PathBuf, PathBuf) {
+    let f = fixture();
+    let parent = f.root.parent().unwrap().join("work");
+    let child = parent.join("vendor");
+    let sibling = parent.join("app");
+    for dir in [&child, &sibling] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    }
+    (f, child, sibling)
+}
+
+fn ws_trusted(ide: &Ide) -> bool {
+    ide.workspace().unwrap().trust().is_trusted()
+}
+
+#[test]
+fn child_restriction_overrides_parent_trust_across_restarts() {
+    let (f, child, sibling) = nested_fixture();
+    let parent = child.parent().unwrap().to_path_buf();
+    let mut ide = ide(&f);
+    ide.open_workspace(&parent).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.open_workspace(&child).unwrap();
+    assert!(ws_trusted(&ide), "inherited");
+    assert!(matches!(
+        ide.workspace_permission(Permission::WorkspaceExecution)
+            .unwrap()
+            .source,
+        DecisionSource::Inherited(_)
+    ));
+    ide.set_workspace_trust(false).unwrap();
+    assert!(!ws_trusted(&ide));
+
+    // Restart: a new session reads the stored decisions.
+    let mut ide = self::ide(&f);
+    ide.open_workspace(&child).unwrap();
+    assert!(!ws_trusted(&ide), "child stays restricted");
+    let main = ide.open_file(&child.join("src/main.rs")).unwrap();
+    assert_eq!(ide.services_spawned(), 0, "no process in restricted child");
+    assert!(matches!(
+        ide.language_status(main).semantic,
+        SemanticStatus::RestrictedWorkspace { .. }
+    ));
+    ide.open_workspace(&sibling).unwrap();
+    assert!(ws_trusted(&ide), "sibling unaffected");
+
+    // Deliberate regrant of the child.
+    ide.open_workspace(&child).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    assert_eq!(
+        ide.workspace_permission(Permission::WorkspaceExecution)
+            .unwrap()
+            .source,
+        DecisionSource::Explicit
+    );
+    let mut ide = self::ide(&f);
+    ide.open_workspace(&child).unwrap();
+    assert!(ws_trusted(&ide));
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_follows_the_canonical_folder_not_a_link_alias() {
+    let f = fixture();
+    let alias = f.root.parent().unwrap().join("alias");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&alias).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.open_workspace(&f.root).unwrap();
+    assert!(ws_trusted(&ide), "same folder through its real path");
+    // The link's own lexical path is not a trust root.
+    let text = fs::read_to_string(f.config.join("trust.toml")).unwrap();
+    assert!(!text.contains("alias"), "{text}");
+}
+
+#[test]
+fn old_trust_files_are_migrated_and_corrupt_ones_fail_closed() {
+    let f = fixture();
+    fs::create_dir_all(&f.config).unwrap();
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
+    let v1 = format!("trusted = [{:?}]\n", root.display().to_string());
+    fs::write(f.config.join("trust.toml"), v1).unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    assert!(ws_trusted(&ide), "version 1 grant honoured");
+
+    fs::write(f.config.join("trust.toml"), "version = 99\n").unwrap();
+    let mut ide = self::ide(&f);
+    assert!(ide.trust_unavailable_reason().is_some());
+    ide.open_workspace(&f.root).unwrap();
+    assert!(!ws_trusted(&ide));
+    assert!(ide.set_workspace_trust(true).is_err(), "grant refused");
+    assert!(!ws_trusted(&ide));
+    assert!(ide.authorize(Permission::ExternalSharing).is_err());
+    assert_eq!(
+        fs::read_to_string(f.config.join("trust.toml")).unwrap(),
+        "version = 99\n",
+        "broken file left for the user to inspect"
+    );
+}
+
+#[test]
+fn failed_grant_is_not_trusted_but_failed_revoke_still_stops_servers() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    poll_until(&mut ide, |ide, _| !ide.service_pids().is_empty());
+    let auth = ide.authorize(Permission::WorkspaceExecution).unwrap();
+
+    // Make the trust file unwritable by replacing its folder with a file.
+    fs::remove_dir_all(&f.config).unwrap();
+    fs::write(&f.config, "").unwrap();
+    let err = ide.set_workspace_trust(false).unwrap_err();
+    assert!(err.contains("restart"), "{err}");
+    assert!(!ws_trusted(&ide), "revocation applied");
+    assert!(!ide.is_authorized(&auth), "earlier authorisation invalid");
+    assert!(ide.document(main).unwrap().diagnostics.is_empty());
+    poll_until(&mut ide, |ide, _| ide.service_pids().is_empty());
+
+    assert!(ide.set_workspace_trust(true).is_err());
+    assert!(!ws_trusted(&ide), "unsaved grant is not trust");
+    assert_eq!(ide.service_pids().len(), 0);
+}
+
+#[test]
+fn revocation_drops_late_results_and_invalidates_authorisations() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    poll_until(&mut ide, |ide, _| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    let auth = ide.authorize(Permission::WorkspaceExecution).unwrap();
+    assert!(ide.is_authorized(&auth));
+    // Ask for something, then revoke before the answer is applied.
+    type_text(&mut ide, main, "ERROR ");
+    ide.goto_definition(main).unwrap();
+    ide.set_workspace_trust(false).unwrap();
+    assert!(!ide.is_authorized(&auth));
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        for event in ide.poll(Instant::now()) {
+            assert!(
+                !matches!(event, IdeEvent::Navigate(_)),
+                "late definition applied"
+            );
+        }
+        assert!(
+            ide.document(main).unwrap().diagnostics.is_empty(),
+            "late diagnostics applied"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    poll_until(&mut ide, |ide, _| ide.service_pids().is_empty());
+
+    // Regrant: a fresh authorisation, not the old one.
+    ide.set_workspace_trust(true).unwrap();
+    assert!(!ide.is_authorized(&auth));
+    assert!(ide.authorize(Permission::WorkspaceExecution).is_ok());
+
+    // Switching workspace also invalidates.
+    let auth = ide.authorize(Permission::WorkspaceExecution).unwrap();
+    ide.close_document(main, true).unwrap();
+    ide.open_workspace(f.root.join("src").as_path()).unwrap();
+    assert!(!ide.is_authorized(&auth));
+}
+
+#[test]
+fn sharing_is_a_separate_permission() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    let auth = ide.authorize(Permission::ExternalSharing).unwrap();
+    assert!(
+        ide.authorize(Permission::WorkspaceExecution).is_err(),
+        "restricted by default"
+    );
+    ide.set_workspace_sharing(false).unwrap();
+    assert!(!ide.is_authorized(&auth));
+    assert!(ide.authorize(Permission::ExternalSharing).is_err());
+    assert!(!ws_trusted(&ide), "execution unchanged");
+    let mut ide = plain_ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    assert!(
+        ide.authorize(Permission::ExternalSharing).is_err(),
+        "persisted"
+    );
 }
