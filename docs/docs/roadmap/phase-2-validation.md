@@ -25,7 +25,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 006 | Tiered CI | Done (first Actions run: see entry) |
 | 007 | Versioned language architecture | Done |
 | 008 | AI host boundary and permissions | Done |
-| — | Cross-platform fixes found by the first extended CI runs | Done (pending re-run) |
+| — | Cross-platform fixes found by the first extended CI runs | Done (second re-run pending) |
 
 ### 001: Safe persistence and external changes
 
@@ -146,7 +146,10 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - **macOS:** the `async_core` fixture now uses canonical paths (`/var` → `/private/var`).
   - **CI:** macOS and Windows tests run with `--no-fail-fast`, so one failure no longer hides the rest.
 - **Tests:** new `same_size_edit_with_restored_timestamp_right_after_reading_is_detected` and `settled_files_are_polled_by_metadata_only`. With ctime disabled to imitate Windows, the first test fails without the racy check and passes with it. One probe test now expects `Deleted` on Windows, where a path under a replaced folder is "not found" rather than unreachable; Unix still expects `Inaccessible`.
-- **Commands (Linux):** fmt, clippy and `cargo test --workspace --offline` passed; `python3 -m unittest discover -s tools/ci` passed (26). The extended macOS/Windows re-run is recorded here once observed.
+- **Commands (Linux):** fmt, clippy and `cargo test --workspace --offline` passed; `python3 -m unittest discover -s tools/ci` passed (26).
+- **Re-run 47534570340 (extended):** Linux, docs, licences and real toolchains passed. With `--no-fail-fast` each other platform showed one remaining failure. All earlier ones were gone.
+  - **Windows:** `deleted_and_inaccessible_files_are_distinguished` hit the same "not found" semantics. The test now expects `DeletedOnDisk` there.
+  - **macOS:** `the_scheduler_queues_bounds_and_enforces_the_total_deadline` exposed a real race. A user's cancel could be reported as "took too long" when the deadline passed before the job reported back. `AiService::cancel` now clears the job's deadline. The new test `a_cancel_is_reported_as_cancelled_even_after_the_deadline` fails without the fix and passes with it.
 
 ## Final acceptance
 

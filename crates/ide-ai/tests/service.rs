@@ -588,6 +588,47 @@ fn the_scheduler_queues_bounds_and_enforces_the_total_deadline() {
 }
 
 #[test]
+fn a_cancel_is_reported_as_cancelled_even_after_the_deadline() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let host = Host::new();
+    let limits = SchedulerLimits {
+        total_deadline: Duration::from_millis(10),
+        ..SchedulerLimits::default()
+    };
+    let mut s = setup(
+        Script {
+            block_until_cancel: true,
+            ..Script::default()
+        },
+        limits,
+    );
+    let prepared = s
+        .service
+        .prepare(&host, Purpose::Chat, AiAction::ExplainSelection, &selection())
+        .unwrap();
+    let job = s.service.send(&host, prepared, Instant::now()).unwrap();
+    s.service.cancel(job);
+    // Poll as if long after the deadline: the cancel still wins.
+    let late = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let events: Vec<_> = s
+            .service
+            .poll(&host, late)
+            .into_iter()
+            .filter(|(id, _)| *id == job)
+            .map(|(_, e)| e)
+            .collect();
+        if let Some(last) = events.last() {
+            assert_eq!(last, &AiEvent::Cancelled, "{events:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "no terminal event");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn only_failures_before_output_are_retried() {
     let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let host = Host::new();

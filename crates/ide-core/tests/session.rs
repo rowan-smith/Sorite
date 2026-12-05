@@ -658,10 +658,14 @@ fn deleted_and_inaccessible_files_are_distinguished() {
         ide.document(ts).unwrap().disk_state,
         DiskState::DeletedOnDisk
     );
-    assert_eq!(
-        ide.document(lib).unwrap().disk_state,
+    // Windows reports a path under a file as "not found", so there it is
+    // treated as deleted; Unix reports it as unreachable (ENOTDIR).
+    let expected = if cfg!(windows) {
+        DiskState::DeletedOnDisk
+    } else {
         DiskState::Inaccessible
-    );
+    };
+    assert_eq!(ide.document(lib).unwrap().disk_state, expected);
     // Reported once.
     assert!(ide.check_external_changes().is_empty());
     // Recreating a deleted file is allowed.

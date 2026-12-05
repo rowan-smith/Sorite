@@ -383,6 +383,9 @@ impl AiService {
     /// [`poll`](Self::poll).
     pub fn cancel(&mut self, id: AiJobId) {
         if let Some(running) = self.jobs.get_mut(&id) {
+            // The user's cancel decides the outcome, even if the deadline
+            // passes before the job reports back.
+            running.deadline = None;
             match &running.job {
                 Some(job) => job.cancel(),
                 None => running.pending = None,
