@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ide-text",
+    "crates/ide-languages",
+    "crates/ide-extensions",
+    "crates/ide-ai",
+    "crates/ide-core",
+    "apps/desktop",
+    "tools/perf",
+]
+default-members = [
+    "crates/ide-text",
+    "crates/ide-languages",
+    "crates/ide-extensions",
+    "crates/ide-ai",
+    "crates/ide-core",
+    "apps/desktop",
+    "tools/perf",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/legendary-rotary-phone"
+publish = false
+
+[workspace.dependencies]
+ide-text = { path = "crates/ide-text" }
+ide-languages = { path = "crates/ide-languages" }
+ide-extensions = { path = "crates/ide-extensions" }
+ide-ai = { path = "crates/ide-ai" }
+ide-core = { path = "crates/ide-core" }
+
+ropey = "1.6.1"
+tree-sitter = "0.27.2"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-javascript = "0.25.0"
+lsp-types = "0.97.0"
+lsp-server = "0.10.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "1.2"
+semver = "1.0"
+crossbeam-channel = "0.5"
+regex = "1.13"
+thiserror = "2.0"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+dirs = "7.0"
+ureq = "3.5"
+tempfile = "3.27"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
