@@ -133,7 +133,7 @@ jobs:
       # have a passing history; ready PRs build only.
       - name: Test
         if: needs.plan.outputs.other_os_tests == 'true'
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
   real-toolchains:
     name: Real toolchains (opt-in tests)

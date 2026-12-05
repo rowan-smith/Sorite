@@ -149,6 +149,22 @@ pub struct TrustStore {
     migrated: bool,
 }
 
+/// Whether the nearest existing ancestor of `path` is something other
+/// than a folder, so the file can never be created there.
+fn parent_is_blocked(path: &Path) -> bool {
+    for ancestor in path.ancestors().skip(1) {
+        if ancestor.as_os_str().is_empty() {
+            return false;
+        }
+        match fs::metadata(ancestor) {
+            Ok(meta) => return !meta.is_dir(),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
 impl TrustStore {
     /// Load the store. A missing file means no decisions; an unreadable,
     /// invalid or newer-format file is an error, and callers should use
@@ -156,7 +172,10 @@ impl TrustStore {
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            // Missing is a fresh start, unless a parent is not a folder
+            // (Windows reports that as "not found"; Unix as ENOTDIR): then
+            // the location is unusable and must fail closed.
+            Err(err) if err.kind() == io::ErrorKind::NotFound && !parent_is_blocked(path) => {
                 return Ok(Self::with(path, BTreeMap::new(), false));
             }
             Err(source) => {

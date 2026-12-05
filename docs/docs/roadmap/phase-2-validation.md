@@ -25,6 +25,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 006 | Tiered CI | Done (first Actions run: see entry) |
 | 007 | Versioned language architecture | Done |
 | 008 | AI host boundary and permissions | Done |
+| — | Cross-platform fixes found by the first extended CI runs | Done (pending re-run) |
 
 ### 001: Safe persistence and external changes
 
@@ -90,7 +91,8 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Delivered:** one workflow with a Plan job, tier jobs and an always-running **CI result** job to make required. Branch pushes run fast checks on affected packages. Draft PRs from this repository add nothing; fork drafts run the fast tier. Ready PRs and merge queues run the deep tier on the merge result, with desktop smoke, a macOS/Windows build and the dependency audit. `main` runs affected fast tests and the desktop smoke. The weekly or manual extended tier adds repeated timing-sensitive suites, full macOS/Windows suites and opt-in real rust-analyzer tests. Packages are selected through transitive path dependencies (including dev, build and target-specific). Shared configuration, workflows, CI tooling and unknown paths select everything, as does an unknown diff range. Integration test files are classified by target in `test-tiers.toml`, and planning fails on an unclassified file. Other properties: cancellation of superseded non-main runs, per-job timeouts, `--locked`, read-only permissions, no secrets, no path filter on `ci.yml`, no performance job.
 - **Tests:** 26 rule tests covering branch push, same-repo and fork drafts, ready PR, merge queue, main, schedule, manual (including a refused `none`), unknown event, shared-dependency and member-manifest changes, workflow and selector changes, unknown and force-pushed ranges, docs-only, inert files, mixed code and docs, transitive and dev-dependency dependants, unclassified targets and the exact commands for each tier. The CI result logic was run locally against all-skipped, passing, failed, cancelled and failed-plan inputs.
 - **Commands (Linux x86_64, Python 3.13, rustc 1.97.0):** `python3 -m unittest discover -s tools/ci` passed (26). `selection.py test --tier fast` on every package passed in about 8 s, against about 20 s for the whole workspace suite. The workflow parsed as YAML, and a script checked that every job dependency and plan output it references exists and that every job has a timeout. Docs build passed.
-- **Unverified / limits:** actionlint was not run, because running a downloaded binary was not permitted in this environment. Branch protection was not changed; a maintainer should require **CI result**. The scheduled tier only starts once the workflow is on `main`. macOS/Windows suites run only in the extended tier until they pass there. The first real Actions run is recorded below once observed.
+- **Unverified / limits:** actionlint was not run, because running a downloaded binary was not permitted in this environment. Branch protection was not changed; a maintainer should require **CI result**. The scheduled tier only starts once the workflow is on `main`. macOS/Windows suites run only in the extended tier until they pass there.
+- **First Actions runs:** branch push run 47531045698 passed the fast tier. Manual extended runs 47531632956 and 47532750827 passed on Linux, docs, licences and real toolchains, and failed on macOS and Windows. They exposed real portability bugs, fixed in the commits and the entry below: the macOS `/var` link in test fixtures, a Windows socket reset in an HTTP fixture, Windows directory and same-tick detection, and trust-file loading under a blocked folder.
 
 ### 007: Versioned language architecture
 
@@ -132,6 +134,19 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - **`ide-core` `ai.rs` (6, fast), real `Ide` host:** host answers from core state and closes when sharing is denied; no workspace shares nothing; revoking sharing cancels a running request and the provider sees the cancel; switching folder cancels running work and makes a prepared request stale; the switch cancels and blocks; editing continues while a request runs.
 - **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed. The `ide-ai` service and transport suites and `ide-core` `ai.rs` each passed 5× in a row. `selection.py check-tiers` passed. Docs build passed.
 - **Unverified / limits:** not run against hosted providers; keychain storage is task 017 and the automatic-completion opt-in UI and persistence are task 018. Desktop wiring was checked by build only. macOS/Windows not run for this task. The responsiveness test checks that edits apply while a request runs; it has no timing threshold.
+
+### Cross-platform fixes from extended CI
+
+- **Commit:** `phase2: fix Windows and macOS failures found by extended CI`.
+- **Paths:** `crates/ide-core/src/{fsio,trust}.rs`, `tests/async_core.rs`; `.github/workflows/ci.yml`.
+- **Fixed:**
+  - **Windows, directories:** opening a folder as a file fails with "access denied" there. It is now reported as a folder, as on Unix.
+  - **Windows, quick same-size edits:** an edit could share the previous write's timestamp. The poller now re-checks content for 2 s after a modification instead of trusting the metadata ("racily clean"). Settled files are still polled by metadata only.
+  - **Windows, trust file:** a trust file under a path whose parent is a file loaded as empty instead of failing closed. It now fails closed.
+  - **macOS:** the `async_core` fixture now uses canonical paths (`/var` → `/private/var`).
+  - **CI:** macOS and Windows tests run with `--no-fail-fast`, so one failure no longer hides the rest.
+- **Tests:** new `same_size_edit_with_restored_timestamp_right_after_reading_is_detected` and `settled_files_are_polled_by_metadata_only`. With ctime disabled to imitate Windows, the first test fails without the racy check and passes with it. One probe test now expects `Deleted` on Windows, where a path under a replaced folder is "not found" rather than unreachable; Unix still expects `Inaccessible`.
+- **Commands (Linux):** fmt, clippy and `cargo test --workspace --offline` passed; `python3 -m unittest discover -s tools/ci` passed (26). The extended macOS/Windows re-run is recorded here once observed.
 
 ## Final acceptance
 

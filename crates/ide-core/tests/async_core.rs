@@ -36,7 +36,11 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("project");
+    // The workspace stores canonical paths; on macOS the temporary folder
+    // is reached through the `/var` → `/private/var` link.
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.rs"), "fn main() {\n    helper();\n}\n").unwrap();
     fs::write(root.join("src/lib.rs"), "pub fn helper() {}\n").unwrap();

@@ -36,7 +36,16 @@ pub struct Fingerprint {
     /// Device and inode (Unix only).
     identity: Option<(u64, u64)>,
     content: u64,
+    /// When this version was read. A file modified shortly before can be
+    /// changed again within the same timestamp tick, so metadata alone
+    /// cannot prove it unchanged ("racily clean").
+    observed: SystemTime,
 }
+
+/// How long after a modification metadata is not trusted on its own.
+/// Covers coarse timestamp granularity (FAT: 2 s; NTFS updates are often
+/// clock-tick based).
+const RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Fingerprint {
     fn from_metadata(meta: &Metadata, bytes: &[u8]) -> Self {
@@ -46,6 +55,19 @@ impl Fingerprint {
             changed: status_changed(meta),
             identity: identity(meta),
             content: content_hash(bytes),
+            observed: SystemTime::now(),
+        }
+    }
+
+    /// Whether this version was read so soon after its last modification
+    /// that a further same-size write could share its timestamp.
+    fn racy(&self) -> bool {
+        match self.modified {
+            Some(modified) => self
+                .observed
+                .duration_since(modified)
+                .map_or(true, |age| age < RACY_WINDOW),
+            None => true,
         }
     }
 
@@ -189,11 +211,19 @@ pub(crate) fn probe(path: &Path, known: &Fingerprint, limit: usize) -> Probe {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Probe::Deleted,
         Err(err) => return Probe::Inaccessible(describe(&err)),
         Ok(meta) if !meta.is_file() => return Probe::Replaced,
-        Ok(meta) if known.same_metadata(&meta) => return Probe::Unchanged,
+        Ok(meta) if known.same_metadata(&meta) && !known.racy() => return Probe::Unchanged,
         Ok(_) => {}
     }
     match read_bounded(path, limit) {
-        Ok((_, current)) if current.same_content(known) => Probe::Refreshed(current),
+        // Equal content: record the newer metadata, unless it is itself
+        // too recent to rely on (then keep checking content).
+        Ok((_, current)) if current.same_content(known) => {
+            if current.racy() && known.racy() {
+                Probe::Unchanged
+            } else {
+                Probe::Refreshed(current)
+            }
+        }
         Ok((_, current)) => Probe::Modified(Some(current)),
         Err(ReadError::NotFound) => Probe::Deleted,
         Err(ReadError::Symlink | ReadError::NotRegular(_)) => Probe::Replaced,
@@ -456,10 +486,19 @@ fn open_no_follow(path: &Path) -> Result<File, ReadError> {
 fn open_no_follow(path: &Path) -> Result<File, ReadError> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let file = fs::OpenOptions::new()
+    let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
+        .open(path)
+    {
+        Ok(file) => file,
+        // Windows refuses to open a directory as a file ("access denied").
+        // Report what the path is rather than a permission problem.
+        Err(err) => match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => return Err(ReadError::NotRegular("directory")),
+            _ => return Err(err.into()),
+        },
+    };
     if file.metadata()?.file_type().is_symlink() {
         return Err(ReadError::Symlink);
     }
@@ -697,11 +736,61 @@ mod tests {
             Probe::Modified(Some(_))
         ));
         fs::write(&path, "one").unwrap();
-        assert!(matches!(probe(&path, &known, LIMIT), Probe::Refreshed(_)));
+        // Same content again: never reported as a change. Where the
+        // timestamps differ the newer metadata is recorded; within one
+        // timestamp tick (common on Windows) nothing changed at all.
+        assert!(
+            matches!(
+                probe(&path, &known, LIMIT),
+                Probe::Refreshed(_) | Probe::Unchanged
+            ),
+            "{:?}",
+            probe(&path, &known, LIMIT)
+        );
         fs::remove_file(&path).unwrap();
         assert_eq!(probe(&path, &known, LIMIT), Probe::Deleted);
         fs::create_dir(&path).unwrap();
         assert_eq!(probe(&path, &known, LIMIT), Probe::Replaced);
+    }
+
+    #[test]
+    fn same_size_edit_with_restored_timestamp_right_after_reading_is_detected() {
+        // Simulates a coarse clock: the second write keeps the first
+        // write's modification time. Unix still sees ctime change, other
+        // platforms rely on the racy-clean content check.
+        let dir = canonical_tempdir();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "one").unwrap();
+        let (_, known) = read_bounded(&path, LIMIT).unwrap();
+        let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, "two").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        assert!(matches!(
+            probe(&path, &known, LIMIT),
+            Probe::Modified(Some(_))
+        ));
+    }
+
+    #[test]
+    fn settled_files_are_polled_by_metadata_only() {
+        let dir = canonical_tempdir();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "one").unwrap();
+        let old = SystemTime::now() - RACY_WINDOW * 5;
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let (_, known) = read_bounded(&path, LIMIT).unwrap();
+        assert!(!known.racy());
+        assert_eq!(probe(&path, &known, LIMIT), Probe::Unchanged);
     }
 
     #[test]
@@ -712,14 +801,17 @@ mod tests {
         let path = sub.join("a.txt");
         fs::write(&path, "one").unwrap();
         let (_, known) = read_bounded(&path, LIMIT).unwrap();
-        // The folder is replaced by a file: the path is not missing, it is
-        // unreachable (ENOTDIR).
+        // The folder is replaced by a file. Unix reports the path as
+        // unreachable (ENOTDIR), not missing. Windows reports it as not
+        // found, so it is treated as deleted there.
         fs::remove_dir_all(&sub).unwrap();
         fs::write(&sub, "not a folder").unwrap();
-        assert!(matches!(
-            probe(&path, &known, LIMIT),
-            Probe::Inaccessible(_)
-        ));
+        let result = probe(&path, &known, LIMIT);
+        if cfg!(windows) {
+            assert_eq!(result, Probe::Deleted);
+        } else {
+            assert!(matches!(result, Probe::Inaccessible(_)), "{result:?}");
+        }
     }
 
     #[cfg(unix)]
