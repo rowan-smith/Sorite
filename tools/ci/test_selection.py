@@ -10,6 +10,7 @@ import selection as ci
 WS = ci.load_workspace()
 EVERY = sorted(WS)
 TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-text"]
+AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core"]
 
 
 def plan(event, changed, **kw):
@@ -36,7 +37,8 @@ class Events(unittest.TestCase):
     def test_ready_pull_request_is_deep_with_smoke_os_matrix_and_audit(self):
         p = plan("pull_request", ["crates/ide-ai/src/lib.rs"])
         self.assertEqual(p["tier"], "deep")
-        self.assertEqual(p["packages"].split(), ["axiom-desktop", "ide-ai"])
+        # ide-core hosts AI (ADR 0008), so its dependants are affected too.
+        self.assertEqual(p["packages"].split(), AI_DEPENDANTS)
         self.assertTrue(p["desktop_smoke"] and p["other_os"] and p["dependencies"])
         self.assertFalse(p["other_os_tests"])
         self.assertFalse(p["docs"], "the docs workflow builds docs on pull requests")
@@ -80,7 +82,8 @@ class Impact(unittest.TestCase):
     def test_member_manifest_change_audits_dependencies(self):
         p = plan("push", ["crates/ide-ai/Cargo.toml"], ref="refs/heads/x")
         self.assertTrue(p["dependencies"])
-        self.assertEqual(p["packages"].split(), ["axiom-desktop", "ide-ai"])
+        # ide-core hosts AI (ADR 0008), so its dependants are affected too.
+        self.assertEqual(p["packages"].split(), AI_DEPENDANTS)
 
     def test_workflow_or_selector_change_tests_everything(self):
         for path in [".github/workflows/ci.yml", "tools/ci/selection.py", "extensions/x/a.toml", "new-top-level.rs"]:
