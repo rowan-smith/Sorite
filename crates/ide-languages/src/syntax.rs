@@ -38,15 +38,17 @@ pub enum GrammarId {
     Tsx,
     JavaScript,
     CSharp,
+    Python,
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 5] = [
+    pub const ALL: [GrammarId; 6] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
         GrammarId::CSharp,
+        GrammarId::Python,
     ];
 
     /// Parse a grammar reference used in extension manifests.
@@ -57,6 +59,7 @@ impl GrammarId {
             "tsx" => Some(GrammarId::Tsx),
             "javascript" => Some(GrammarId::JavaScript),
             "c_sharp" => Some(GrammarId::CSharp),
+            "python" => Some(GrammarId::Python),
             _ => None,
         }
     }
@@ -68,6 +71,7 @@ impl GrammarId {
             GrammarId::Tsx => "tsx",
             GrammarId::JavaScript => "javascript",
             GrammarId::CSharp => "c_sharp",
+            GrammarId::Python => "python",
         }
     }
 
@@ -104,20 +108,37 @@ impl GrammarId {
                     tree_sitter_javascript::HIGHLIGHT_QUERY
                 ),
             ),
-            // The C# query opens with a catch-all `(identifier) @variable`
+            // These queries open with a catch-all `(identifier) @variable`
             // for editors where later patterns win; here the first match
             // wins, so the catch-all moves to the end.
-            GrammarId::CSharp => {
-                let query = tree_sitter_c_sharp::HIGHLIGHTS_QUERY;
-                let catch_all = "(identifier) @variable\n";
-                let source = match query.strip_prefix(catch_all) {
-                    Some(rest) => format!("{rest}\n{catch_all}"),
-                    None => query.to_owned(),
-                };
-                (tree_sitter_c_sharp::LANGUAGE.into(), source)
-            }
+            GrammarId::CSharp => (
+                tree_sitter_c_sharp::LANGUAGE.into(),
+                catch_all_last(tree_sitter_c_sharp::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::Python => (
+                tree_sitter_python::LANGUAGE.into(),
+                catch_all_last(tree_sitter_python::HIGHLIGHTS_QUERY),
+            ),
         }
     }
+}
+
+/// Move a query's `(identifier) @variable` catch-all line to the end.
+fn catch_all_last(query: &str) -> String {
+    const CATCH_ALL: &str = "(identifier) @variable";
+    let mut moved = false;
+    let mut out: Vec<&str> = query
+        .lines()
+        .filter(|line| {
+            let hit = !moved && line.trim() == CATCH_ALL;
+            moved |= hit;
+            !hit
+        })
+        .collect();
+    if moved {
+        out.push(CATCH_ALL);
+    }
+    out.join("\n")
 }
 
 /// Theme-independent syntax classes. Themes map classes to colours.
@@ -669,6 +690,36 @@ mod tests {
             vec![HighlightClass::Comment]
         );
         assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+    }
+
+    #[test]
+    fn highlights_python() {
+        let doc = Document::from_text(
+            "import os\n\ndef total(items):\n    \"\"\"Sum.\"\"\"\n    return len(items) + 42  # n\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Python).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "def"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "len"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "# n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+        assert_eq!(
+            classes_for(&tree, &doc, "\"\"\"Sum.\"\"\""),
+            vec![HighlightClass::String]
+        );
     }
 
     #[test]

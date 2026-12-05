@@ -907,12 +907,52 @@ impl Ide {
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         let config = DebugConfig {
+            toolchain: project.toolchain.clone(),
             name: artifact.target.clone(),
             project: Some(project.id.clone()),
             request: DebugRequest::Launch {
                 program: artifact.executable.clone(),
                 args,
             },
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
+    /// A debugger launch plan for a source program in the workspace (for
+    /// languages that run sources directly, such as a Python script), with
+    /// the project's selected toolchain. Needs workspace execution trust.
+    pub fn debug_launch_plan_for_program(
+        &self,
+        project: &str,
+        program: &Path,
+        args: Vec<String>,
+    ) -> Result<LaunchPlan, String> {
+        let authorization = self.authorize(Permission::WorkspaceExecution)?;
+        let program = inside(&authorization.root, &authorization.root, program)
+            .filter(|p| p.is_file())
+            .ok_or("the program must be a file inside the open folder")?;
+        let ProjectsState::Ready(report) = &self.projects else {
+            return Err("projects have not been discovered yet".into());
+        };
+        let project = report
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        let config = DebugConfig {
+            toolchain: project.toolchain.clone(),
+            name: program
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Launch { program, args },
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }

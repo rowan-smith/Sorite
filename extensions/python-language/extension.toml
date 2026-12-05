@@ -1,20 +1,23 @@
-# Bundled Python support. Data only: project and interpreter discovery are
-# compiled into the IDE. Semantics, tasks and debugging arrive with the
-# Python integration.
+# Bundled Python support. Data only: the providers named here are compiled
+# into the IDE; Python, Pyright and debugpy are programs the user installs.
 manifest_version = 2
 id = "axiom.python"
 name = "Python"
-version = "0.1.0"
+version = "0.2.0"
 engine = "^0.1"
 publisher = "axiom"
-description = "Python files, project discovery and interpreter detection."
+description = "Python files, Tree-sitter highlighting, project and package discovery, interpreter selection, pytest and unittest tasks, Pyright and debugpy launch plans."
 
 [[contributes.languages]]
 id = "python"
 name = "Python"
 extensions = ["py", "pyi", "pyw"]
-provider_contract = 1
+grammar = "python"
+provider_contract = 2
 
 [contributes.languages.providers]
 project = "axiom.python/project"
 toolchain = "axiom.python/toolchain"
+semantic = "axiom.python/pyright"
+tasks = "axiom.python/tasks"
+debug = "axiom.python/debugpy"

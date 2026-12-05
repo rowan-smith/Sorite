@@ -22,6 +22,7 @@ tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-c-sharp.workspace = true
+tree-sitter-python.workspace = true
 roxmltree.workspace = true
 lsp-types.workspace = true
 lsp-server.workspace = true

@@ -63,6 +63,7 @@ fn ide(fixture: &Fixture) -> Ide {
             id: "rust-analyzer".into(),
             command: fake_server(),
             args: Vec::new(),
+            settings: None,
         }),
     )];
     Ide::new(options)
@@ -300,6 +301,7 @@ fn missing_language_server_degrades_gracefully() {
             id: "rust-analyzer".into(),
             command: PathBuf::from("no-such-language-server-xyz"),
             args: Vec::new(),
+            settings: None,
         }),
     )];
     let mut ide = Ide::new(options);

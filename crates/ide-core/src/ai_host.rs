@@ -99,6 +99,14 @@ impl Ide {
                 .filter(|p| !p.is_empty())
                 .unwrap_or_else(|| ".".into())
         };
+        // A chosen toolchain may live outside the workspace (a home folder,
+        // a system path); only paths inside it are shared.
+        let scoped = |path: &std::path::Path| -> String {
+            root.as_deref()
+                .and_then(|r| path.strip_prefix(r).ok())
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "(a path outside the workspace)".into())
+        };
         let mut out = String::new();
         for project in &report.projects {
             let _ = writeln!(
@@ -141,11 +149,23 @@ impl Ide {
                             name,
                             guidance,
                         }) => {
-                            format!("{name} missing: {guidance}")
+                            // Guidance may name the chosen path; it is shared
+                            // only in its workspace-relative form.
+                            match &project.toolchain {
+                                Some(chosen) => format!(
+                                    "{name} missing: {}",
+                                    guidance
+                                        .replace(&chosen.display().to_string(), &scoped(chosen))
+                                ),
+                                None => format!("{name} missing: {guidance}"),
+                            }
                         }
                         Err(err) => format!("unknown ({err})"),
                     }
                 );
+            }
+            if let Some(chosen) = &project.toolchain {
+                let _ = writeln!(out, "  selected toolchain: {}", scoped(chosen));
             }
             for task in self
                 .task_configs()

@@ -1,22 +1,18 @@
 //! Providers compiled into the IDE.
 //!
-//! These read file names and small manifest files only. They never run a
-//! build tool, interpreter or project script. Fuller metadata, toolchain
-//! versions, tasks and debugging arrive with the Rust, .NET and Python
-//! integrations (tasks 012 to 015).
+//! The generic workspace-root marker, the list of bundled providers, and
+//! small helpers. Each language's providers live in its own module
+//! (`rust`, `dotnet`, `python`); none of them runs a build tool,
+//! interpreter or project script to discover anything.
 
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    CancelToken, LanguageProvider, ProjectDescriptor, ProjectTarget, ProviderError, ProviderId,
-    ProviderRole, RootMarker, SemanticConfig, TargetKind, ToolchainRequest, ToolchainStatus,
-    WorkspaceSnapshot,
+    LanguageProvider, ProviderError, ProviderId, ProviderRole, RootMarker, SemanticConfig,
 };
 use crate::capability::{Capability, CapabilitySet};
-use crate::language::LanguageId;
 use crate::lsp::ServerConfig;
 
 /// Largest manifest file read to name a target.
@@ -44,17 +40,11 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
             "axiom.csharp/csharp-ls",
             ServerConfig::csharp_ls(),
         )),
-        Arc::new(Projects::new(
-            "axiom.python/project",
-            "python",
-            PYTHON_MARKERS,
-            python_target,
-        )),
-        Arc::new(Toolchain::new(
-            "axiom.python/toolchain",
-            &["python3", "python"],
-            "Install Python 3 (https://www.python.org/downloads/) or select an interpreter, then reopen the workspace.",
-        )),
+        Arc::new(super::python::PythonProjects::new()),
+        Arc::new(super::python::PythonToolchain::new()),
+        Arc::new(super::python::PyrightSemantic::new()),
+        Arc::new(super::python::PythonTasks::new()),
+        Arc::new(super::python::PythonDebug::new()),
     ]
 }
 
@@ -63,11 +53,6 @@ const GENERIC_MARKERS: &[RootMarker] = &[
     RootMarker::File("package.json"),
     RootMarker::File("tsconfig.json"),
     RootMarker::File("go.mod"),
-];
-const PYTHON_MARKERS: &[RootMarker] = &[
-    RootMarker::File("pyproject.toml"),
-    RootMarker::File("setup.py"),
-    RootMarker::File("setup.cfg"),
 ];
 
 fn id(text: &str) -> ProviderId {
@@ -102,146 +87,12 @@ impl LanguageProvider for MarkerOnly {
     }
 }
 
-type TargetFn = fn(&Path, &str) -> Option<ProjectTarget>;
-
-/// Finds projects by marker files in a snapshot; one project per folder.
-#[derive(Debug)]
-struct Projects {
-    id: ProviderId,
-    language: LanguageId,
-    markers: &'static [RootMarker],
-    target: TargetFn,
-}
-
-impl Projects {
-    fn new(text: &str, language: &str, markers: &'static [RootMarker], target: TargetFn) -> Self {
-        Self {
-            id: id(text),
-            language: LanguageId::new(language),
-            markers,
-            target,
-        }
-    }
-}
-
-impl LanguageProvider for Projects {
-    fn id(&self) -> &ProviderId {
-        &self.id
-    }
-    fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Project]
-    }
-    fn root_markers(&self) -> &[RootMarker] {
-        self.markers
-    }
-    fn discover_projects(
-        &self,
-        snapshot: &WorkspaceSnapshot,
-        cancel: &CancelToken,
-    ) -> Result<Vec<ProjectDescriptor>, ProviderError> {
-        let mut by_folder: BTreeMap<&str, Vec<ProjectTarget>> = BTreeMap::new();
-        for entry in snapshot.files() {
-            cancel.check()?;
-            if self.markers.iter().any(|m| m.matches(entry.file_name())) {
-                let targets = by_folder.entry(entry.folder()).or_default();
-                if let Some(target) =
-                    (self.target)(&snapshot.absolute(&entry.path), entry.file_name())
-                {
-                    targets.push(target);
-                }
-            }
-        }
-        Ok(by_folder
-            .into_iter()
-            .map(|(folder, mut targets)| {
-                targets.sort_by(|a, b| a.name.cmp(&b.name));
-                targets.dedup();
-                ProjectDescriptor {
-                    id: format!(
-                        "{}#{}",
-                        self.id,
-                        if folder.is_empty() { "." } else { folder }
-                    ),
-                    provider: self.id.clone(),
-                    root: snapshot.absolute(folder),
-                    language: self.language.clone(),
-                    targets,
-                }
-            })
-            .collect())
-    }
-}
-
 pub(crate) fn read_small_toml(path: &Path) -> Option<toml::Table> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_MANIFEST_READ {
         return None;
     }
     std::fs::read_to_string(path).ok()?.parse().ok()
-}
-
-fn package_target(table: &toml::Table, section: &str) -> Option<ProjectTarget> {
-    let name = table.get(section)?.get("name")?.as_str()?;
-    Some(ProjectTarget {
-        name: name.to_owned(),
-        kind: TargetKind::Package,
-        package: None,
-        ..Default::default()
-    })
-}
-
-fn python_target(path: &Path, file: &str) -> Option<ProjectTarget> {
-    (file == "pyproject.toml")
-        .then(|| read_small_toml(path))
-        .flatten()
-        .and_then(|t| package_target(&t, "project"))
-}
-
-/// Looks for a program on `PATH` without running it.
-#[derive(Debug)]
-struct Toolchain {
-    id: ProviderId,
-    programs: &'static [&'static str],
-    guidance: &'static str,
-}
-
-impl Toolchain {
-    fn new(text: &str, programs: &'static [&'static str], guidance: &'static str) -> Self {
-        Self {
-            id: id(text),
-            programs,
-            guidance,
-        }
-    }
-}
-
-impl LanguageProvider for Toolchain {
-    fn id(&self) -> &ProviderId {
-        &self.id
-    }
-    fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Toolchain]
-    }
-    fn discover_toolchain(
-        &self,
-        request: &ToolchainRequest,
-        cancel: &CancelToken,
-    ) -> Result<ToolchainStatus, ProviderError> {
-        for program in self.programs {
-            cancel.check()?;
-            if let Some(path) = find_on_path(program, request.path_var.as_deref()) {
-                return Ok(ToolchainStatus::Found {
-                    name: (*program).to_owned(),
-                    path,
-                    version: None,
-                });
-            }
-        }
-        Ok(ToolchainStatus::Missing {
-            name: self.programs[0].to_owned(),
-            guidance: self.guidance.to_owned(),
-        })
-    }
 }
 
 /// Find `program` in the absolute entries of a `PATH` value. Relative

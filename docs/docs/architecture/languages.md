@@ -29,11 +29,11 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 
 | Role | Interface | Bundled providers |
 |---|---|---|
-| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (solutions, see [C#](#c-and-net)), `axiom.python/project` (`pyproject.toml`, `setup.py`, `setup.cfg`) |
-| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance) | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `python3`/`python` on `PATH`, without running them |
-| Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls` |
-| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`; Python in task 014 |
-| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg` (plans only; the adapter protocol is task 015) |
+| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (solutions, see [C#](#c-and-net)), `axiom.python/project` (packages and tests, see [Python](#python)) |
+| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance); optionally candidates the user can choose from, validation of a choice, and language-server settings for it | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `axiom.python/toolchain` (the interpreter chosen per project), without running them |
+| Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls`, `axiom.python/pyright` |
+| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`, `axiom.python/tasks` |
+| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg`, `axiom.python/debugpy` (plans only; the adapter protocol is task 015) |
 | Prediction, AI context | ids reserved | none yet (tasks 016, 008/019) |
 
 Rules every provider follows:
@@ -87,6 +87,29 @@ MSBuild is never evaluated. A property set under a `Condition`, built from anoth
 
 :::info Tested versions
 .NET SDK 10.0.115 (Ubuntu package) and csharp-ls 0.28.0, on Linux. csharp-ls 0.29.0 could not be installed with that SDK ("DotnetToolSettings.xml was not found"). CI installs .NET 10 and csharp-ls 0.28.0 for the real-toolchain tests.
+:::
+
+## Python
+
+Python 3 projects with `pyproject.toml`, `setup.py` or `setup.cfg`. Nothing runs when a folder opens: Axiom does not run the interpreter, create environments or install packages.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter Python grammar (`tree-sitter-python` 0.25, MIT) for `.py`, `.pyi` and `.pyw` | Nothing |
+| Projects | Static read: the distribution from `[project]` (name, `requires-python`), import packages (flat or `src` layout), runnable packages (`__main__.py`) and a `tests` or `test` folder. Dynamic metadata, `setup.py` and `setup.cfg` are shown as unresolved | Nothing (works before trust) |
+| Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders, and `python3`/`python` on `PATH`. A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
+| Tasks | `python -m <package>` per runnable package, `pytest` (results from its JUnit report) and `unittest discover` (results from its verbose output) for the tests folder, all with the chosen interpreter. Tracebacks become problems | Trust, the interpreter; pytest installed in it for the pytest task |
+| Semantic | [Pyright](https://github.com/microsoft/pyright) (MIT): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md), with the chosen interpreter's packages | Trust, `pyright-langserver` (Node.js) |
+| Debug | Launch plan for a `.py` file with debugpy's adapter, run by the chosen interpreter | Trust, `debugpy` in the environment; debugging itself arrives in task 015 |
+
+Set up: install Python 3, create an environment yourself (`python3 -m venv .venv`, then install what the project needs), and install Pyright (`npm install --global pyright` or `pipx install pyright`). Open the Tasks panel, pick a Python task and choose the environment under **Use:**. Changing it restarts only the Python server of that project; other servers keep running.
+
+The choice is saved in your configuration folder (`toolchains.toml`), per folder and project, never in the workspace. Tasks set `PYTHONDONTWRITEBYTECODE` and turn off pytest's cache, so running tests leaves no files in the project; the `src` folder is put on `PYTHONPATH` for the `src` layout.
+
+Python is dynamic: Pyright cannot see attributes created at run time, and imports that depend on `sys.path` changes or editable installs it does not know about can show as unresolved.
+
+:::info Tested versions
+Python 3.13 (with `venv` and pytest 9.1.1) and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1 and Pyright 1.1.414 for the real-toolchain tests.
 :::
 
 ## The capability contract

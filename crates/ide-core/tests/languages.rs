@@ -49,6 +49,7 @@ impl LanguageProvider for FakeSemantic {
                 id: "fake-lsp".into(),
                 command: fake_server(),
                 args: Vec::new(),
+                settings: None,
             },
             capabilities: CapabilitySet::empty(),
         })
@@ -125,6 +126,7 @@ fn ide_with(f: &Fixture, extra: Vec<String>, providers: Vec<Arc<dyn LanguageProv
             id: "rust-analyzer".into(),
             command: fake_server(),
             args: Vec::new(),
+            settings: None,
         }),
     )];
     options.extra_extensions = extra;

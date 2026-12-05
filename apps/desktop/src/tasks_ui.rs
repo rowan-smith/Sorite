@@ -34,9 +34,26 @@ pub struct TasksPanel {
     /// The run whose results are shown.
     pub run: Option<RunId>,
     pub tab: TaskTab,
-    /// The selected task's toolchain line: (project, when read, text).
-    /// Re-read every few seconds; reading it touches the disk.
-    toolchain: Option<(String, std::time::Instant, String)>,
+    /// The selected task's toolchain line and the toolchains its project
+    /// can use. Re-read every few seconds; reading them touches the disk
+    /// (nothing is run).
+    toolchain: Option<ToolchainLine>,
+}
+
+#[derive(Debug)]
+struct ToolchainLine {
+    project: String,
+    read_at: std::time::Instant,
+    text: String,
+    candidates: Vec<ide_core::languages::provider::ToolchainCandidate>,
+    selected: Option<PathBuf>,
+}
+
+impl TasksPanel {
+    /// Re-read the toolchain line on the next frame.
+    pub fn refresh_toolchain(&mut self) {
+        self.toolchain = None;
+    }
 }
 
 /// What the tasks panel asks the app to do.
@@ -48,6 +65,8 @@ pub enum TasksAction {
     NewCustom,
     OpenProblem(RunId, usize),
     OpenTest(RunId, usize),
+    /// Use this toolchain for the project (`None`: forget the choice).
+    SelectToolchain(String, Option<PathBuf>),
     Close,
 }
 
@@ -133,8 +152,8 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
         .and_then(|id| ide.task_config(id))
         .and_then(|c| c.project.clone());
     if let Some(project) = project {
-        let stale = panel.toolchain.as_ref().is_none_or(|(p, at, _)| {
-            *p != project || at.elapsed() > std::time::Duration::from_secs(5)
+        let stale = panel.toolchain.as_ref().is_none_or(|line| {
+            line.project != project || line.read_at.elapsed() > std::time::Duration::from_secs(5)
         });
         if stale {
             use ide_core::languages::provider::ToolchainStatus;
@@ -148,12 +167,64 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
                 Some(Err(err)) => format!("Toolchain unknown: {err}"),
                 None => String::new(),
             };
-            panel.toolchain = Some((project, std::time::Instant::now(), text));
+            panel.toolchain = Some(ToolchainLine {
+                candidates: ide.toolchain_candidates(&project),
+                selected: ide.selected_toolchain(&project).map(PathBuf::from),
+                project,
+                read_at: std::time::Instant::now(),
+                text,
+            });
         }
-        if let Some((_, _, text)) = &panel.toolchain
-            && !text.is_empty()
-        {
-            ui.weak(text);
+        if let Some(line) = &panel.toolchain {
+            ui.horizontal(|ui| {
+                if !line.text.is_empty() {
+                    ui.weak(&line.text);
+                }
+                if line.candidates.is_empty() && line.selected.is_none() {
+                    return;
+                }
+                let current = line.selected.as_ref().map_or_else(
+                    || "Default".to_owned(),
+                    |path| {
+                        line.candidates
+                            .iter()
+                            .find(|c| &c.path == path)
+                            .map_or_else(|| path.display().to_string(), |c| c.label.clone())
+                    },
+                );
+                let label = ui.label("Use:");
+                egui::ComboBox::from_id_salt("toolchain-select")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(line.selected.is_none(), "Default (from PATH)")
+                            .clicked()
+                        {
+                            actions.push(TasksAction::SelectToolchain(line.project.clone(), None));
+                        }
+                        for candidate in &line.candidates {
+                            let chosen = line.selected.as_ref() == Some(&candidate.path);
+                            let response = ui
+                                .add_enabled(
+                                    candidate.problem.is_none(),
+                                    egui::Button::selectable(chosen, &candidate.label),
+                                )
+                                .on_hover_text(candidate.path.display().to_string());
+                            let response = match &candidate.problem {
+                                Some(problem) => response.on_disabled_hover_text(problem),
+                                None => response,
+                            };
+                            if response.clicked() {
+                                actions.push(TasksAction::SelectToolchain(
+                                    line.project.clone(),
+                                    Some(candidate.path.clone()),
+                                ));
+                            }
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
         }
     }
     if configs.is_empty() {

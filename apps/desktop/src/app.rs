@@ -1194,6 +1194,12 @@ impl AxiomApp {
                     let events = self.ide.open_task_test(run, i);
                     self.handle_ide_events(events);
                 }
+                TasksAction::SelectToolchain(project, path) => {
+                    if let Err(err) = self.ide.select_toolchain(&project, path.as_deref()) {
+                        self.notify(Notice::Warning(err));
+                    }
+                    self.tasks.refresh_toolchain();
+                }
                 TasksAction::Close => self.tasks.open = false,
             }
         }

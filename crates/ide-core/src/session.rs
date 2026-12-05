@@ -70,6 +70,9 @@ pub mod tasks;
 #[path = "terminals.rs"]
 pub mod terminals;
 
+#[path = "toolchains.rs"]
+mod toolchains;
+
 use semantics::SemanticState;
 
 /// Extensions compiled into the application. They go through the same
@@ -364,6 +367,8 @@ pub struct Ide {
     workspace_epoch: u64,
     next_tag: u64,
     notices: Vec<Notice>,
+    /// Saved toolchain choices per (workspace, project).
+    selections: toolchains::Selections,
     /// Largest file opened, reloaded or compared, in bytes.
     max_document_bytes: usize,
     /// Applied edit transactions, for multi-file undo.
@@ -455,9 +460,16 @@ impl Ide {
             )));
         }
 
+        let (selections, selections_error) = toolchains::load(&paths.toolchain_selections());
+        if let Some(err) = selections_error {
+            notices.push(Notice::Warning(format!(
+                "Saved toolchain choices were ignored: {err}"
+            )));
+        }
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
         let mut ide = Self {
+            selections,
             services: LanguageServiceManager::new(profile.resources.policy(), move || {
                 manager_waker()
             }),
@@ -1929,6 +1941,7 @@ impl Ide {
                 }
             }
         };
+        let server = self.server_config_for(&server, &language, &root);
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
@@ -2118,6 +2131,7 @@ impl Ide {
                         Err(ProviderError::Cancelled) => ProjectsState::NotRequested,
                         Err(err) => ProjectsState::Failed(err.to_string()),
                     };
+                    self.apply_toolchain_selections();
                     self.sync_provider_tasks();
                     self.attach_unattached();
                     events.push(IdeEvent::Changed);

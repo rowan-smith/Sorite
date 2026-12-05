@@ -59,6 +59,7 @@ fn ide_with(f: &Fixture, args: &[&str], background: BackgroundLimits) -> Ide {
             id: "rust-analyzer".into(),
             command: fake_server(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+            settings: None,
         }),
     )];
     options.background = background;

@@ -16,7 +16,9 @@
 //!   a response to an unknown id and a `workspace/applyEdit` request;
 //!   `stop-reading` stops reading stdin; `stop-reading-once:<file>` does so
 //!   only if `<file>` does not exist yet (creating it), so a restarted
-//!   server behaves normally;
+//!   server behaves normally; `ask-configuration:<section>` sends a
+//!   `workspace/configuration` request for that section (the answer is
+//!   recorded with `--record`);
 //! - `--never-answer-definition` ignores definition requests;
 //! - `--record <file>` appends every message received from the client;
 //! - `--position-encoding <kind>` announces that position encoding;
@@ -276,6 +278,15 @@ fn misbehave(action: &str, stdout: &mut io::Stdout, reader: &mut impl io::BufRea
         "truncated" => {
             raw(stdout, b"Content-Length: 50\r\n\r\n{\"jsonrpc\"");
             std::process::exit(0);
+        }
+        ask if ask.starts_with("ask-configuration:") => {
+            let section = &ask["ask-configuration:".len()..];
+            let _ = Message::Request(lsp_server::Request::new(
+                "config-1".to_owned().into(),
+                "workspace/configuration".into(),
+                json!({ "items": [{ "section": section }] }),
+            ))
+            .write(stdout);
         }
         "unknown" => {
             let _ = Message::Response(Response::new_ok(999.into(), Value::Null)).write(stdout);

@@ -30,6 +30,10 @@ pub struct ServerConfig {
     pub id: String,
     pub command: PathBuf,
     pub args: Vec<String>,
+    /// Answers to the server's `workspace/configuration` requests, by
+    /// dotted section (`python` answers both `python` and
+    /// `python.analysis`). `None`: every section is `null`.
+    pub settings: Option<serde_json::Value>,
 }
 
 impl ServerConfig {
@@ -38,6 +42,18 @@ impl ServerConfig {
             id: "rust-analyzer".into(),
             command: PathBuf::from("rust-analyzer"),
             args: Vec::new(),
+            settings: None,
+        }
+    }
+
+    /// Pyright's language server (MIT), installed by the user with npm or
+    /// pip; it needs Node.js.
+    pub fn pyright() -> Self {
+        Self {
+            id: "pyright".into(),
+            command: PathBuf::from("pyright-langserver"),
+            args: vec!["--stdio".into()],
+            settings: None,
         }
     }
 
@@ -48,6 +64,7 @@ impl ServerConfig {
             id: "csharp-ls".into(),
             command: PathBuf::from("csharp-ls"),
             args: Vec::new(),
+            settings: None,
         }
     }
 }

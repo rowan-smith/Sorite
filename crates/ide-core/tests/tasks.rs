@@ -465,6 +465,7 @@ impl LanguageProvider for FakeTasks {
                 provider: self.id.clone(),
                 root: snapshot.absolute(e.folder()),
                 language: LanguageId::new("fakelang"),
+                toolchain: None,
                 targets: vec![ProjectTarget {
                     name: "app".into(),
                     kind: TargetKind::Package,

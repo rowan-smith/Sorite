@@ -325,6 +325,7 @@ impl LspClient {
         let slot = Arc::clone(&process);
         let supervisor = supervisor.clone();
         let reader_name = name.clone();
+        let settings = config.settings.clone();
         thread::Builder::new()
             .name(format!("lsp-write-{name}"))
             .spawn(move || {
@@ -385,6 +386,7 @@ impl LspClient {
                             &reader_pending,
                             &reply,
                             &reader_inbox,
+                            settings.as_ref(),
                         );
                         if let Some(error) = &error {
                             log::warn!("closing language server connection: {error}");
@@ -591,6 +593,7 @@ fn read_loop(
     pending: &Pending,
     reply: &Outbound,
     inbox: &Arc<Inbox>,
+    settings: Option<&Value>,
 ) -> Option<String> {
     loop {
         let length = match read_frame_header(reader, limits) {
@@ -650,7 +653,9 @@ fn read_loop(
             }
             Message::Notification(notification) => Some(TransportEvent::Notification(notification)),
             Message::Request(request) => {
-                if let Err(err) = reply.send(&Message::Response(answer_server_request(&request))) {
+                if let Err(err) = reply.send(&Message::Response(answer_server_request(
+                    &request, settings,
+                ))) {
                     return Some(format!("could not answer a server request: {err}"));
                 }
                 None
@@ -665,18 +670,45 @@ fn read_loop(
     }
 }
 
-/// Answer requests the server sends to the client. The IDE offers no
-/// workspace configuration yet, so configuration items resolve to `null`
+/// Answer requests the server sends to the client. Configuration items
+/// resolve from the server's settings by dotted section, else to `null`
 /// (server defaults).
-fn answer_server_request(request: &Request) -> Response {
+/// `settings` at a dotted `section` (`None`: all of it).
+fn configuration_section(settings: Option<&Value>, section: Option<&str>) -> Value {
+    let Some(mut value) = settings else {
+        return Value::Null;
+    };
+    for part in section
+        .into_iter()
+        .flat_map(|s| s.split('.'))
+        .filter(|p| !p.is_empty())
+    {
+        match value.get(part) {
+            Some(next) => value = next,
+            None => return Value::Null,
+        }
+    }
+    value.clone()
+}
+
+pub(crate) fn answer_server_request(request: &Request, settings: Option<&Value>) -> Response {
     match request.method.as_str() {
         "workspace/configuration" => {
-            let items = request
+            let answers: Vec<Value> = request
                 .params
                 .get("items")
                 .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            Response::new_ok(request.id.clone(), vec![Value::Null; items])
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|item| {
+                            let section = item.get("section").and_then(Value::as_str);
+                            configuration_section(settings, section)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Response::new_ok(request.id.clone(), answers)
         }
         "client/registerCapability"
         | "client/unregisterCapability"
@@ -693,5 +725,45 @@ fn answer_server_request(request: &Request) -> Response {
                 request.method
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_carry_the_json_rpc_version() {
+        let message = Message::Notification(Notification::new("initialized".into(), Value::Null));
+        let body: Value = serde_json::from_slice(&to_json_rpc(&message).unwrap()).unwrap();
+        assert_eq!(body["jsonrpc"], "2.0");
+        assert_eq!(body["method"], "initialized");
+    }
+
+    #[test]
+    fn configuration_answers_come_from_settings_by_section() {
+        let settings = serde_json::json!({
+            "python": { "pythonPath": "/venv/bin/python", "analysis": { "typeCheckingMode": "basic" } }
+        });
+        let request = Request::new(
+            RequestId::from(7),
+            "workspace/configuration".into(),
+            serde_json::json!({ "items": [
+                { "section": "python" },
+                { "section": "python.analysis" },
+                { "section": "python.missing" },
+                { "scopeUri": "file:///w" }
+            ]}),
+        );
+        let answer = answer_server_request(&request, Some(&settings));
+        let result = answer.response_result.unwrap();
+        assert_eq!(result[0]["pythonPath"], "/venv/bin/python");
+        assert_eq!(result[1]["typeCheckingMode"], "basic");
+        assert_eq!(result[2], Value::Null);
+        assert_eq!(result[3], settings, "no section: everything");
+        let none = answer_server_request(&request, None)
+            .response_result
+            .unwrap();
+        assert_eq!(none, Value::Array(vec![Value::Null; 4]));
     }
 }

@@ -91,7 +91,7 @@ Unknown fields are rejected, so a manifest written for a future runtime (for exa
 | `axiom.solarized` | Solarized light and dark editor themes. |
 | `axiom.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |
 | `axiom.csharp` | C# files, solution and project discovery, `dotnet` detection. |
-| `axiom.python` | Python files, project discovery, interpreter detection. |
+| `axiom.python` | Python files, project discovery, interpreter choice, Pyright, tasks and debugpy plans. |
 
 ## Code-executing extensions (proposed)
 

@@ -30,7 +30,7 @@ sequenceDiagram
 
 The server process is started on the connection thread, which then becomes the writer, so a slow start never blocks the UI; a missing binary is reported as a failed state through `poll` and not retried. Each server is started by the [process supervisor](./process-supervision.md), which owns its process tree, passes only a minimal environment and keeps the last 40 stderr lines (redacted) for crash reports. The client adds a writer thread (owns stdin) and a reader thread (owns stdout). Requests return immediately; responses and notifications are queued and delivered when the UI calls `poll`. The only blocking call is the bounded shutdown on exit.
 
-Requests the server sends to the client are answered by the reader thread so the server never waits on the UI: `workspace/configuration` returns defaults, registration and progress requests are acknowledged, unknown methods get `MethodNotFound`.
+Requests the server sends to the client are answered by the reader thread so the server never waits on the UI: `workspace/configuration` is answered from the settings the language's semantic provider gives for the project, by dotted section (Pyright reads `python` for the chosen interpreter), and with `null` when there are none, registration and progress requests are acknowledged, unknown methods get `MethodNotFound`.
 
 ## Protocol details
 

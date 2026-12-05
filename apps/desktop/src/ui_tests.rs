@@ -364,6 +364,7 @@ fn semantic_features_through_the_real_ui() {
                 id: "fake-lsp".into(),
                 command: fake_server(),
                 args: vec!["--semantic".into()],
+                settings: None,
             }),
         )],
         ..Args::default()
@@ -533,6 +534,68 @@ fn the_tasks_panel_shows_provider_tasks_and_their_toolchain() {
     // `cargo` runs these tests, so it is on PATH; nothing is run to find it.
     h.get_by_label_contains("Toolchain: cargo");
     h.get_by_label("Start");
+}
+
+#[test]
+fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
+    let f = fixture();
+    fs::write(
+        f.root.join("pyproject.toml"),
+        "[project]\nname = \"demo\"\nversion = \"1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("tests")).unwrap();
+    fs::write(
+        f.root.join("tests/test_demo.py"),
+        "def test_ok():\n    pass\n",
+    )
+    .unwrap();
+    // An environment laid out as `python -m venv` makes it; never run here.
+    let venv = f.root.join(".venv");
+    let base = f.config.parent().unwrap().join("base-python");
+    fs::create_dir_all(&base).unwrap();
+    fs::create_dir_all(&venv).unwrap();
+    fs::write(
+        venv.join("pyvenv.cfg"),
+        format!("home = {}\nversion = 3.13.1\n", base.display()),
+    )
+    .unwrap();
+    let python = if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    };
+    fs::create_dir_all(python.parent().unwrap()).unwrap();
+    fs::write(&python, "").unwrap();
+
+    let mut h = launch(&f);
+    h.state_mut().ide.request_projects().unwrap();
+    wait_until(&mut h, "Python tasks", |app| {
+        app.ide
+            .task_configs()
+            .iter()
+            .any(|c| c.id.0.ends_with("#test:pytest"))
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
+    frames(&mut h, 2);
+    h.get_by_label_contains("A .venv environment is in the project");
+    h.get_by_label("Use:").click();
+    frames(&mut h, 2);
+    h.get_by_label(".venv (Python 3.13.1)").click();
+    frames(&mut h, 3);
+    let project = "axiom.python/project#.";
+    assert_eq!(
+        h.state().ide.selected_toolchain(project),
+        Some(python.as_path())
+    );
+    h.get_by_label_contains("Toolchain: python 3.13.1 (selected environment)");
+
+    // Back to the interpreter on PATH.
+    h.get_by_label("Use:").click();
+    frames(&mut h, 2);
+    h.get_by_label("Default (from PATH)").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.selected_toolchain(project), None);
 }
 
 #[test]

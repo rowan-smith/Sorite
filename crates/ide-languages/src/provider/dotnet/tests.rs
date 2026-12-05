@@ -307,6 +307,7 @@ fn status(project_dir: &Path, path: std::ffi::OsString, tfm: &str) -> ToolchainS
         provider: id("axiom.csharp/project"),
         root: project_dir.to_path_buf(),
         language: LanguageId::new("csharp"),
+        toolchain: None,
         targets: vec![ProjectTarget {
             name: "App".into(),
             kind: TargetKind::Binary,
@@ -492,6 +493,16 @@ fn several_frameworks_get_a_task_each() {
     );
 }
 
+/// `/w/...` as an absolute path on this platform (`C:/w/...` on Windows,
+/// where a path without a drive is not absolute).
+fn w(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace("/w/", "C:/w/")
+    } else {
+        text.to_owned()
+    }
+}
+
 #[test]
 fn msbuild_lines_become_problems_and_artifacts() {
     let mut parser = DotnetParser {
@@ -509,7 +520,7 @@ fn msbuild_lines_become_problems_and_artifacts() {
         "  Restored /w/src/App/App.csproj (in 120 ms).",
         "  Determining projects to restore...",
     ] {
-        parser.line(OutputStream::Stdout, line, &mut out);
+        parser.line(OutputStream::Stdout, &w(line), &mut out);
     }
     let diagnostics: Vec<&TaskDiagnostic> = out
         .iter()
@@ -519,7 +530,10 @@ fn msbuild_lines_become_problems_and_artifacts() {
         })
         .collect();
     assert_eq!(diagnostics.len(), 3, "duplicates are dropped: {out:?}");
-    assert_eq!(diagnostics[0].path, PathBuf::from("/w/src/App/Program.cs"));
+    assert_eq!(
+        diagnostics[0].path,
+        PathBuf::from(w("/w/src/App/Program.cs"))
+    );
     assert_eq!((diagnostics[0].line, diagnostics[0].column), (3, Some(17)));
     assert_eq!(
         diagnostics[0].message,
@@ -530,7 +544,7 @@ fn msbuild_lines_become_problems_and_artifacts() {
     assert_eq!(diagnostics[2].line, 0, "no position");
     assert!(out.iter().any(|i| matches!(
         i,
-        ParsedItem::Artifact(a) if a.target == "App" && a.executable == Path::new("/w/src/App/bin/Debug/net10.0/App.dll")
+        ParsedItem::Artifact(a) if a.target == "App" && a.executable == Path::new(&w("/w/src/App/bin/Debug/net10.0/App.dll"))
     )));
 }
 
@@ -555,7 +569,7 @@ Actual:   2</Message>
 
 #[test]
 fn trx_results_are_read_and_their_folder_removed() {
-    let results = parse_trx(TRX).unwrap();
+    let results = parse_trx(&w(TRX)).unwrap();
     assert_eq!(results.len(), 3);
     assert_eq!(results[0].outcome, TestOutcome::Passed);
     assert_eq!(results[1].outcome, TestOutcome::Failed);
@@ -568,7 +582,7 @@ fn trx_results_are_read_and_their_folder_removed() {
     );
     assert_eq!(
         results[1].location,
-        Some((PathBuf::from("/w/tests/Shop.Tests/CartTests.cs"), 14))
+        Some((PathBuf::from(w("/w/tests/Shop.Tests/CartTests.cs")), 14))
     );
     assert_eq!(results[2].outcome, TestOutcome::Skipped);
 
@@ -606,6 +620,7 @@ fn trx_results_are_read_and_their_folder_removed() {
 fn debug_plans_need_a_built_assembly() {
     let dir = tempfile::tempdir().unwrap();
     let missing = DebugConfig {
+        toolchain: None,
         name: "App".into(),
         project: None,
         request: DebugRequest::Launch {

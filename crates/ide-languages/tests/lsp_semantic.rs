@@ -23,6 +23,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         id: "fake".into(),
         command: PathBuf::from(env!("CARGO_BIN_EXE_ide-fake-lsp")),
         args: args.iter().map(|a| (*a).to_owned()).collect(),
+        settings: None,
     }
 }
 

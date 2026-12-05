@@ -33,16 +33,17 @@ title: Known limitations
 
 ## Languages
 
-- Semantic features are verified against real rust-analyzer and csharp-ls (Linux) and the fake server; a real Python server is task 014. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
+- Semantic features are verified against real rust-analyzer, csharp-ls and Pyright (Linux) and the fake server. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
 - Completion uses insert mode only and has no snippet tabstop navigation; range formatting, format on save, code lenses, inlay hints and semantic tokens are not implemented.
-- Only rust-analyzer is configured; TypeScript has syntax highlighting but no server.
+- TypeScript has syntax highlighting but no server.
 - The initial parse of a large file (up to 1 MiB) runs on the UI thread (~0.1 s at 900 KB).
 
 ## Tasks and terminal
 
-- Rust and .NET provide tasks so far (Python in task 014). Custom commands get raw output only.
+- Rust, .NET and Python provide tasks. Custom commands get raw output only.
 - Rust discovery is static: targets that only `cargo metadata` knows (from build scripts) are missed, and `members` globs other than `*` are not matched. `cargo metadata` is never run.
-- Rust and .NET debug launch plans need a user-installed `lldb-dap` or `netcoredbg`; the adapter protocol itself is task 015.
+- Rust, .NET and Python debug launch plans need a user-installed `lldb-dap`, `netcoredbg` or debugpy; the adapter protocol itself is task 015.
+- Python interpreters are offered from conventional environment folders and `PATH` only; conda, pyenv and Poetry environments elsewhere are not listed. Project metadata from `setup.py` or a build backend is not read. pytest results need its JUnit report; unittest results come from its verbose output.
 - .NET discovery never evaluates MSBuild: conditional or computed properties are shown as unresolved, `global.json` `paths` (SDK 10) is not read, and csharp-ls picks the solution in its root folder itself (several solutions in one folder are not chosen between). `dotnet test` results need the VSTest TRX logger; projects that switch to Microsoft.Testing.Platform get problems and raw output only.
 - Task settings last for the session; they are not saved.
 - The terminal draws plain text (no colours yet), has no mouse selection, and background jobs can outlive it.

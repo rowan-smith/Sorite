@@ -72,6 +72,7 @@ fn absent_capabilities_are_explicit() {
         provider: project.id().clone(),
         root: PathBuf::from("/w"),
         language: LanguageId::new("rust"),
+        toolchain: None,
         targets: Vec::new(),
     };
     assert!(matches!(
@@ -86,6 +87,7 @@ fn absent_capabilities_are_explicit() {
         })
     ));
     let config = DebugConfig {
+        toolchain: None,
         name: "run".into(),
         project: None,
         request: DebugRequest::Attach { process_id: 1 },

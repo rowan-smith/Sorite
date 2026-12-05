@@ -1,0 +1,281 @@
+//! Per-project toolchain choice: candidates are listed without running
+//! anything, a choice is validated, saved in the user's configuration and
+//! restored, and changing it restarts only the language service of that
+//! project (the Rust service in the same folder keeps running).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::languages::LanguageId;
+use ide_core::languages::lsp::{ServerConfig, ServiceState};
+use ide_core::{Ide, IdeOptions, ProjectsState, SemanticStatus};
+
+fn fake_server() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn venv_python(venv: &Path) -> PathBuf {
+    if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    }
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // The workspace's own canonical form (macOS temp folders are links).
+        let root = ide_core::workspace::canonicalize(dir.path())
+            .unwrap()
+            .join("mixed");
+        write(
+            &root,
+            "Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(&root, "src/main.rs", "fn main() {}\n");
+        write(
+            &root,
+            "py/pyproject.toml",
+            "[project]\nname = \"app\"\nversion = \"1.0\"\n",
+        );
+        write(&root, "py/app/__init__.py", "VALUE = 1\n");
+        // A virtual environment as `python -m venv` lays it out; the
+        // interpreter is a plain file and is never run by these tests.
+        let base = dir.path().join("base-python");
+        fs::create_dir_all(&base).unwrap();
+        write(
+            &root,
+            "py/.venv/pyvenv.cfg",
+            &format!("home = {}\nversion = 3.13.1\n", base.display()),
+        );
+        let python = venv_python(&root.join("py/.venv"));
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        Fixture { dir, root }
+    }
+
+    fn log(&self, name: &str) -> PathBuf {
+        self.dir.path().join(format!("{name}.log"))
+    }
+
+    fn ide(&self) -> Ide {
+        let mut options = IdeOptions::new(ConfigPaths::at(self.dir.path().join("config")));
+        let server = |id: &str, log: PathBuf, section: &str| ServerConfig {
+            id: id.into(),
+            command: fake_server(),
+            args: vec![
+                "--record".into(),
+                log.to_string_lossy().into_owned(),
+                "--after-init".into(),
+                format!("ask-configuration:{section}"),
+            ],
+            settings: None,
+        };
+        options.server_overrides = vec![
+            (
+                LanguageId::new("rust"),
+                Some(server("fake-rust", self.log("rust"), "rust-analyzer")),
+            ),
+            (
+                LanguageId::new("python"),
+                Some(server("fake-python", self.log("python"), "python")),
+            ),
+        ];
+        let mut ide = Ide::new(options);
+        ide.open_workspace(&self.root).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        ide.request_projects().unwrap();
+        poll_until(&mut ide, "projects", |ide| {
+            matches!(ide.projects(), ProjectsState::Ready(_))
+        });
+        ide
+    }
+}
+
+fn poll_until(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        ide.poll(Instant::now());
+        if done(ide) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    panic!(
+        "timed out waiting for {what}; services: {:?}",
+        ide.service_statuses()
+    );
+}
+
+fn running(ide: &Ide, id: ide_core::documents::DocumentId) -> bool {
+    matches!(
+        ide.language_status(id).semantic,
+        SemanticStatus::Service {
+            state: ServiceState::Running,
+            ..
+        }
+    )
+}
+
+/// The recorded client messages of one server.
+fn messages(log: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn initializations(log: &Path) -> usize {
+    messages(log)
+        .iter()
+        .filter(|m| m["method"] == "initialize")
+        .count()
+}
+
+/// The answers the client gave to the server's configuration requests.
+fn configuration_answers(log: &Path) -> Vec<serde_json::Value> {
+    messages(log)
+        .into_iter()
+        .filter(|m| m["id"] == "config-1" && m.get("result").is_some())
+        .map(|m| m["result"][0].clone())
+        .collect()
+}
+
+const PROJECT: &str = "axiom.python/project#py";
+
+#[test]
+fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
+    let f = Fixture::new();
+    let mut ide = f.ide();
+    let rust = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let python = ide.open_file(&f.root.join("py/app/__init__.py")).unwrap();
+    poll_until(&mut ide, "both servers", |ide| {
+        running(ide, rust)
+            && running(ide, python)
+            && configuration_answers(&f.log("python")).len() == 1
+    });
+    assert_eq!(
+        ide.service_root_of(python),
+        Some(f.root.join("py").as_path())
+    );
+    let before = configuration_answers(&f.log("python"));
+    assert!(before[0]["analysis"].is_object(), "{before:?}");
+    assert!(before[0].get("pythonPath").is_none(), "nothing chosen yet");
+
+    // Candidates come from the file system; the environment is found.
+    let venv = venv_python(&f.root.join("py/.venv"));
+    let candidates = ide.toolchain_candidates(PROJECT);
+    let found = candidates
+        .iter()
+        .find(|c| c.path == venv)
+        .unwrap_or_else(|| panic!("{candidates:?}"));
+    assert_eq!(found.label, ".venv (Python 3.13.1)");
+    assert!(found.problem.is_none());
+
+    // Something that is not an interpreter is refused and nothing changes.
+    let err = ide
+        .select_toolchain(PROJECT, Some(&f.root.join("py/pyproject.toml")))
+        .unwrap_err();
+    assert!(
+        err.contains("does not look like a Python interpreter"),
+        "{err}"
+    );
+    assert_eq!(ide.selected_toolchain(PROJECT), None);
+
+    ide.select_toolchain(PROJECT, Some(&venv)).unwrap();
+    assert_eq!(ide.selected_toolchain(PROJECT), Some(venv.as_path()));
+    poll_until(&mut ide, "the Python server to restart", |ide| {
+        running(ide, python) && configuration_answers(&f.log("python")).len() == 2
+    });
+    let after = configuration_answers(&f.log("python"));
+    assert_eq!(
+        after[1]["pythonPath"],
+        serde_json::Value::from(venv.to_string_lossy().into_owned())
+    );
+    assert_eq!(initializations(&f.log("python")), 2);
+    assert_eq!(initializations(&f.log("rust")), 1, "Rust is untouched");
+    assert!(running(&ide, rust));
+
+    // The AI project graph names the choice relative to the workspace.
+    {
+        use ide_core::ai::host::{AiHost, ContextRequest};
+        ide.set_workspace_sharing(true).unwrap();
+        let graph = ide.ai_context(&ContextRequest::Projects).unwrap().text;
+        assert!(
+            graph.contains(&format!(
+                "selected toolchain: {}",
+                venv.strip_prefix(&f.root).unwrap().display()
+            )),
+            "{graph}"
+        );
+        assert!(
+            graph.contains("python 3.13.1 (selected environment)"),
+            "{graph}"
+        );
+        assert!(!graph.contains(&f.root.display().to_string()), "{graph}");
+    }
+
+    // Choosing the same interpreter again restarts nothing.
+    ide.select_toolchain(PROJECT, Some(&venv)).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    ide.poll(Instant::now());
+    assert_eq!(initializations(&f.log("python")), 2);
+
+    // The choice is the user's, kept outside the workspace and restored.
+    let paths = ConfigPaths::at(f.dir.path().join("config"));
+    let saved = fs::read_to_string(paths.toolchain_selections()).unwrap();
+    assert!(saved.contains(PROJECT), "{saved}");
+    assert!(!paths.toolchain_selections().starts_with(&f.root));
+    drop(ide);
+    let mut ide = f.ide();
+    assert_eq!(ide.selected_toolchain(PROJECT), Some(venv.as_path()));
+
+    // Forgetting it is saved too.
+    ide.select_toolchain(PROJECT, None).unwrap();
+    assert_eq!(ide.selected_toolchain(PROJECT), None);
+    drop(ide);
+    let ide = f.ide();
+    assert_eq!(ide.selected_toolchain(PROJECT), None);
+}
+
+#[test]
+fn a_broken_environment_is_shown_and_cannot_be_chosen() {
+    let f = Fixture::new();
+    // The base interpreter the environment was made from is gone.
+    fs::remove_dir(f.dir.path().join("base-python")).unwrap();
+    let mut ide = f.ide();
+    let venv = venv_python(&f.root.join("py/.venv"));
+    let candidates = ide.toolchain_candidates(PROJECT);
+    let found = candidates.iter().find(|c| c.path == venv).unwrap();
+    assert!(found.problem.is_some(), "{found:?}");
+    let err = ide.select_toolchain(PROJECT, Some(&venv)).unwrap_err();
+    assert!(err.contains("the environment is broken"), "{err}");
+    assert_eq!(ide.selected_toolchain(PROJECT), None);
+}

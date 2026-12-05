@@ -14,6 +14,7 @@
 
 mod bundled;
 mod dotnet;
+mod python;
 mod rust;
 mod snapshot;
 pub mod task;
@@ -205,6 +206,10 @@ pub struct ProjectDescriptor {
     pub root: PathBuf,
     pub language: LanguageId,
     pub targets: Vec<ProjectTarget>,
+    /// The toolchain the user selected for this project (for example a
+    /// Python interpreter), set by the host from saved choices; never
+    /// set by discovery.
+    pub toolchain: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -234,6 +239,16 @@ pub enum TargetKind {
     Binary,
     Test,
     Example,
+}
+
+/// A toolchain the user could select, found without running anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolchainCandidate {
+    pub path: PathBuf,
+    /// e.g. `.venv (Python 3.13.1)` or `python3 on PATH`.
+    pub label: String,
+    /// Why it cannot be used (broken environment), if it cannot.
+    pub problem: Option<String>,
 }
 
 /// What a toolchain query found. Never installs anything.
@@ -296,6 +311,9 @@ pub struct DebugConfig {
     pub name: String,
     pub project: Option<String>,
     pub request: DebugRequest,
+    /// The project's selected toolchain (for example the interpreter that
+    /// runs the program and the adapter).
+    pub toolchain: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,11 +363,39 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         ))
     }
 
+    /// Toolchains the user can select for `project`: conventional
+    /// environments and programs on `path_var`. Lists files; runs nothing.
+    fn toolchain_candidates(
+        &self,
+        _project: &ProjectDescriptor,
+        _path_var: Option<&std::ffi::OsStr>,
+    ) -> Vec<ToolchainCandidate> {
+        Vec::new()
+    }
+
+    /// Check a toolchain the user picked and return the path to store.
+    fn validate_toolchain(
+        &self,
+        _project: &ProjectDescriptor,
+        _path: &Path,
+    ) -> Result<PathBuf, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Toolchain,
+        ))
+    }
+
     fn semantic(&self) -> Result<SemanticConfig, ProviderError> {
         Err(ProviderError::unsupported(
             self.id(),
             ProviderRole::Semantic,
         ))
+    }
+
+    /// Answers to the language server's `workspace/configuration`
+    /// requests for `project` (for example its selected interpreter).
+    fn server_settings(&self, _project: &ProjectDescriptor) -> Option<serde_json::Value> {
+        None
     }
 
     fn tasks(&self, _project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {

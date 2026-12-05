@@ -62,6 +62,11 @@ impl ConfigPaths {
         self.dir.join("profiles")
     }
 
+    /// Toolchain choices per project (such as a Python interpreter).
+    pub fn toolchain_selections(&self) -> PathBuf {
+        self.dir.join("toolchains.toml")
+    }
+
     /// Snapshots of unsaved changes (private to the user).
     pub fn recovery(&self) -> PathBuf {
         self.dir.join("recovery")

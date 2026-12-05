@@ -370,6 +370,38 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - `netcoredbg` is not installed here; the plan test checks the refusal. Real debugging is task 015.
   - Real-tool tests run on Linux only. The Roslyn language server was evaluated from its documentation and package feed, not run.
   - MSBuild is not evaluated, `global.json` `paths` is not read, and Microsoft.Testing.Platform projects get no structured test results.
+  - Extended run [47547704905](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47547704905) on this commit: Linux, macOS, licences and docs passed; `rust_real`, `session` and 3 of 4 `dotnet_real` tests passed in CI, including csharp-ls. Two failures:
+    - Windows: two `ide-languages` unit tests used `/w/...` paths, which are not absolute on Windows, so assemblies and stack-trace locations were (correctly) refused. The tests now use `C:/w/...` there; fixed in task 014's commit.
+    - Real toolchains: `dotnet build` (SDK 10.0.404 on the runner; 10.0.115 here) exited with code 1 right after restore and printed nothing else. It is not reproduced here, and installing that SDK locally was not permitted. The test now adds the SDK version and the same build run directly with normal verbosity to its failure message, so the next extended run shows the cause. **Open.**
+
+### 014 Python vertical slice
+
+- **Delivered:**
+  - **Syntax:** `tree-sitter-python` 0.25.0 (MIT) for `.py`, `.pyi` and `.pyw`. Its query also starts with a catch-all identifier pattern, moved to the end as for C#.
+  - **Discovery** (`provider/python.rs`): the distribution from `[project]` (name, `requires-python` as a framework), import packages in flat and `src` layouts, runnable packages (`__main__.py`) and the `tests`/`test` folder. Dynamic metadata, `setup.py` and `setup.cfg` are unresolved; nothing runs.
+  - **Interpreter choice (generic):** providers can list `ToolchainCandidate`s, validate a choice and give language-server settings. `Ide::toolchain_candidates`, `select_toolchain` and `selected_toolchain`; choices are saved in `toolchains.toml` in the configuration folder and restored after discovery. Choosing restarts only the language service rooted at that project, and only if its settings changed. Python offers `.venv`/`venv`/`env` (project and two parents, read from `pyvenv.cfg`) and `python3`/`python` on `PATH`; validation checks the file, its name and the environment's base interpreter without running anything. The Tasks panel has a **Use:** picker; broken environments are shown disabled with the reason.
+  - **Pyright:** `axiom.python/pyright` runs `pyright-langserver --stdio`. The LSP client now answers `workspace/configuration` from `ServerConfig::settings` by section (`python.pythonPath`, `python.analysis`).
+  - **Tasks:** `python -m <package>`, `pytest` with a JUnit report in the temporary folder (read without DTDs, then removed), and `unittest discover -v`, all with the chosen interpreter, `PYTHONDONTWRITEBYTECODE`, no pytest cache, and `src` on `PYTHONPATH` for the `src` layout. Tracebacks become problems at the innermost frame; a missing pytest gets guidance.
+  - **Debug:** `axiom.python/debugpy` plans `python -m debugpy.adapter` for a `.py` file with the chosen interpreter, refused when debugpy is not in the environment. `Ide::debug_launch_plan_for_program` (trust; the file must be in the workspace).
+  - **AI context:** the project graph adds the chosen toolchain relative to the workspace; paths outside it are not shared.
+  - Manifest: provider contract 2 with toolchain, semantic, tasks and debug providers; ADR [0021](../adr/0021-python-vertical-slice.md); Python section in [languages](../architecture/languages.md).
+- **Tests:**
+  - `ide-languages` unit (10 new): discovery of flat/`src` layouts, setup.py-only projects and tests; environments read from `pyvenv.cfg` and broken ones reported; candidates and validation without running anything; Pyright settings with and without a choice; task argv and refused ids; tracebacks, unittest and JUnit results; a missing pytest; debug plan refusals. Python highlighting. Client unit tests for the `jsonrpc` field and configuration answers.
+  - `toolchains.rs` (2, fast): in a folder with a Cargo package and a Python project on fake servers, a refused non-interpreter, choosing `.venv` (the Python server restarts and receives `pythonPath`; the Rust server is not restarted), no restart for the same choice, the saved file restored by a new session, forgetting the choice, the AI graph's relative path, and a broken environment refused. The fake server gains `--after-init ask-configuration:<section>`.
+  - `python_real.rs` (3, opt-in; CI real-toolchains job). Each test makes its environment with `python3 -m venv` plus a marker module only that environment has:
+    - static targets; without a choice the program fails on the marker import, reported as a problem at line 1 of `__main__.py`; with `.venv` chosen it prints `total=12.0 env=.venv`; pytest and unittest report passed and skipped tests, then a failing test with message, file and line;
+    - untrusted refusal; pytest missing from the environment gives guidance and no invented results; nothing installed; the debug plan names debugpy as missing;
+    - Pyright: the marker import unresolved with the `PATH` interpreter, resolved after choosing the environment (only that server restarted), plus a type error, hover docs, completion after `pricing.` and definition into `pricing.py`.
+  - Desktop UI: choosing and clearing the interpreter in the Tasks panel.
+- **Commands (Linux x86_64; rustc 1.97.0, Python 3.13.18, pytest 9.1.1, Pyright 1.1.414 on Node.js 22, .NET SDK 10.0.115, csharp-ls 0.28.0):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 358 tests, 13 ignored (opt-in real-tool tests).
+  - `python_real` (3) passed 5 times; `rust_real` (5), `dotnet_real` (4) and the session real test passed.
+  - `toolchains`, `languages`, `semantics`, `session`, `tasks`, `lsp_semantic`, `lsp_lifecycle`, the `ide-languages` unit tests and the desktop tests ran 20 times each (10 pinned to one CPU) with no failure.
+  - `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` and the docs build passed.
+- **Found while validating:** `unittest discover -t .` refuses a tests folder without `__init__.py` ("Start directory is not importable"), which pytest allows; the folder is now its own top level unless it is a package. A discovery bug joined the package prefix with a double slash for nested projects.
+- **Unverified / limits:**
+  - debugpy is not installed here; the plan test checks the refusal. Real debugging is task 015.
+  - Real-tool tests run on Linux only. Conda, pyenv and Poetry environments outside the project are not listed (they can still be found on `PATH`).
 
 ## Final acceptance
 

@@ -52,6 +52,7 @@ fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
             id: "fake".into(),
             command: fake_server(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+            settings: None,
         }),
     )];
     let mut ide = Ide::new(options);

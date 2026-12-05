@@ -653,6 +653,24 @@ impl LanguageServiceManager {
         }
     }
 
+    /// Use `config` for the service at `key` from now on. A running service
+    /// whose configuration changed (for example the interpreter its
+    /// settings name) is restarted; other services are untouched.
+    pub fn reconfigure(
+        &mut self,
+        key: &ServiceKey,
+        config: &ServerConfig,
+    ) -> Result<(), ServiceError> {
+        let Some(service) = self.services.get_mut(key) else {
+            return Ok(());
+        };
+        if &service.config == config {
+            return Ok(());
+        }
+        service.config = config.clone();
+        self.restart(key)
+    }
+
     /// Restart a failed or crashed service on explicit user request.
     pub fn restart(&mut self, key: &ServiceKey) -> Result<(), ServiceError> {
         let Some(service) = self.services.get_mut(key) else {

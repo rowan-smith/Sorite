@@ -304,6 +304,7 @@ impl LanguageProvider for CargoProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&w.dir),
                 language: LanguageId::new("rust"),
+                toolchain: None,
                 targets: w.packages.into_iter().flat_map(|p| p.targets).collect(),
             })
             .collect())
@@ -967,6 +968,7 @@ mod tests {
                         provider: id("axiom.rust/project"),
                         root: dir.path().to_path_buf(),
                         language: LanguageId::new("rust"),
+                        toolchain: None,
                         targets: Vec::new(),
                     }),
                     path_var: Some("".into()),
@@ -1088,6 +1090,7 @@ mod tests {
     #[test]
     fn debug_plans_need_a_real_artifact() {
         let plan = RustDebug::new().debug_plan(&DebugConfig {
+            toolchain: None,
             name: "x".into(),
             project: None,
             request: DebugRequest::Launch {

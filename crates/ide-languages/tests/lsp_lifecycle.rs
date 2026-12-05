@@ -35,6 +35,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         id: "fake".into(),
         command: PathBuf::from(env!("CARGO_BIN_EXE_ide-fake-lsp")),
         args: args.iter().map(|a| (*a).to_owned()).collect(),
+        settings: None,
     }
 }
 
@@ -256,6 +257,7 @@ fn missing_server_is_reported_once_and_not_retried() {
         id: "fake".into(),
         command: PathBuf::from("definitely-not-an-installed-language-server"),
         args: Vec::new(),
+        settings: None,
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");

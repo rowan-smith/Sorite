@@ -245,6 +245,34 @@ fn solutions_are_discovered_statically_in_both_formats() {
     }
 }
 
+/// Diagnostics for a failed build: the SDK version and the tail of the
+/// same build run outside Axiom with normal verbosity.
+fn direct_build(f: &Fixture) -> String {
+    let run = |args: &[&str]| {
+        std::process::Command::new("dotnet")
+            .args(args)
+            .current_dir(&f.root)
+            .env("MSBUILDTERMINALLOGGER", "off")
+            .output()
+            .map(|o| {
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                );
+                let lines: Vec<&str> = text.lines().collect();
+                let tail = lines[lines.len().saturating_sub(80)..].join("\n");
+                format!("({}) {tail}", o.status)
+            })
+            .unwrap_or_else(|e| e.to_string())
+    };
+    format!(
+        "dotnet --version: {}\ndotnet build: {}",
+        run(&["--version"]),
+        run(&["build", "Shop.slnx", "-nologo", "-v:n"])
+    )
+}
+
 #[test]
 #[ignore = "requires the .NET SDK on PATH and nuget.org"]
 fn dotnet_tasks_build_run_and_test_with_structured_results() {
@@ -253,7 +281,12 @@ fn dotnet_tasks_build_run_and_test_with_structured_results() {
     discover(&mut ide);
 
     let (build, state) = run(&mut ide, "build");
-    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, build));
+    assert!(
+        succeeded(&state),
+        "{state:?}\n{}\n--- the same build, run directly with normal verbosity:\n{}",
+        output(&ide, build),
+        direct_build(&f)
+    );
     let view = ide.task_run(build).unwrap();
     assert!(
         view.problems

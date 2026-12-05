@@ -10,7 +10,7 @@ Axiom runs build, check, restore, run and test commands as **tasks**, and opens 
 
 | Source | Command | Output parsing |
 |---|---|---|
-| Language provider (Rust's Cargo and .NET's `dotnet` tasks; Python in task 014) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
+| Language provider (Rust's Cargo, .NET's `dotnet` and Python's interpreter tasks) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
 | Custom command (Tasks panel, **+ Command…**) | A program (a name on `PATH` or a path) and arguments, one per line | None: raw output only |
 
 The user can adjust either kind: extra arguments (provider tasks), the working folder (relative to the workspace) and environment variables. Values marked **secret** are hidden in the editor and never logged, shown or shared. Task settings last for the session.
