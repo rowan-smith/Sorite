@@ -62,21 +62,25 @@ pub enum SourceMatch {
 }
 
 #[derive(Debug, Default)]
-struct Evidence {
+pub(crate) struct Evidence {
     /// Content hashes at launch, filled by a background thread.
-    hashes: HashMap<PathBuf, u64>,
-    done: bool,
+    pub(crate) hashes: HashMap<PathBuf, u64>,
+    pub(crate) done: bool,
 }
 
 #[derive(Debug)]
-struct Active {
-    id: u64,
+pub(crate) struct Active {
+    pub(crate) id: u64,
     label: String,
-    session: DebugSession,
+    pub(crate) session: DebugSession,
     authorization: Authorization,
     /// Modification time of a built program at launch.
-    built: Option<SystemTime>,
-    evidence: Arc<Mutex<Evidence>>,
+    pub(crate) built: Option<SystemTime>,
+    pub(crate) evidence: Arc<Mutex<Evidence>>,
+    /// The plan's `adapterID`, which says how values are rendered.
+    pub(crate) adapter_id: String,
+    /// The provider says listing locals runs no program code.
+    pub(crate) locals_without_side_effects: bool,
 }
 
 /// The core's debugger state.
@@ -85,7 +89,7 @@ pub(crate) struct DebugState {
     supervisor: Supervisor,
     limits: DebugLimits,
     breakpoints: BTreeMap<PathBuf, BTreeSet<u32>>,
-    active: Option<Active>,
+    pub(crate) active: Option<Active>,
     next_id: u64,
     /// The selected frame's position (path, 1-based line).
     position: Option<(PathBuf, u32)>,
@@ -118,14 +122,19 @@ impl DebugState {
     }
 }
 
-fn content_hash(bytes: &[u8]) -> u64 {
+pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
 }
 
 /// Hash the project's source files (by extension) in the background.
-fn record_sources(root: PathBuf, extensions: Vec<String>, evidence: Arc<Mutex<Evidence>>) {
+fn record_sources(
+    root: PathBuf,
+    extensions: Vec<String>,
+    evidence: Arc<Mutex<Evidence>>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+) {
     let spawned = std::thread::Builder::new()
         .name("debug-sources".into())
         .spawn(move || {
@@ -159,9 +168,13 @@ fn record_sources(root: PathBuf, extensions: Vec<String>, evidence: Arc<Mutex<Ev
                     }
                 }
             }
-            let mut evidence = evidence.lock().unwrap_or_else(|p| p.into_inner());
-            evidence.hashes = hashes;
-            evidence.done = true;
+            {
+                let mut evidence = evidence.lock().unwrap_or_else(|p| p.into_inner());
+                evidence.hashes = hashes;
+                evidence.done = true;
+            }
+            // Prediction waits for this.
+            waker();
         });
     if let Err(err) = spawned {
         log::warn!("could not record debug sources: {err}");
@@ -305,7 +318,12 @@ impl Ide {
             .get(&language)
             .map(|l| l.extensions.clone())
             .unwrap_or_default();
-        record_sources(root, extensions, Arc::clone(&evidence));
+        record_sources(
+            root,
+            extensions,
+            Arc::clone(&evidence),
+            Arc::clone(&self.waker),
+        );
         self.debug.active = Some(Active {
             id,
             label: label.to_owned(),
@@ -317,7 +335,11 @@ impl Ide {
                     .is_some_and(|e| ["py", "pyw"].iter().any(|x| e.eq_ignore_ascii_case(x)))
             }),
             evidence,
+            adapter_id: plan.adapter_id.clone(),
+            locals_without_side_effects: plan.locals_without_side_effects,
         });
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
         Ok(id)
     }
 
@@ -374,21 +396,29 @@ impl Ide {
     pub fn debug_continue(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::continue_)?;
         self.debug.position = None;
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_step_over(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::step_over)?;
         self.debug.position = None;
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_step_in(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::step_in)?;
         self.debug.position = None;
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_step_out(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::step_out)?;
         self.debug.position = None;
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_pause(&mut self) -> Result<(), String> {
@@ -423,6 +453,8 @@ impl Ide {
         let session_events = self.with_session(|s| s.select_frame(frame))?;
         let mut events = Vec::new();
         self.debug_events(session_events, &mut events);
+        // Another frame is another context: never show the old one's.
+        self.prediction_tick();
         Ok(events)
     }
 
@@ -431,6 +463,8 @@ impl Ide {
         if let Some(active) = &mut self.debug.active {
             active.session.stop();
         }
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
     }
 
     /// Kill the session at once (trust revoked, folder closed).
@@ -443,6 +477,8 @@ impl Ide {
                 .push(Notice::Warning(format!("Debugging stopped: {why}")));
         }
         self.debug.position = None;
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
     }
 
     /// Whether the selected frame's source is what was running.
@@ -496,11 +532,13 @@ impl Ide {
     // ---- polling ----------------------------------------------------------
 
     pub(crate) fn debug_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
-        let Some(active) = &mut self.debug.active else {
-            return;
-        };
-        let session_events = active.session.poll(now);
-        self.debug_events(session_events, events);
+        if let Some(active) = &mut self.debug.active {
+            let session_events = active.session.poll(now);
+            self.debug_events(session_events, events);
+        }
+        if self.prediction_tick() && !events.contains(&IdeEvent::Changed) {
+            events.push(IdeEvent::Changed);
+        }
     }
 
     fn debug_events(&mut self, session_events: Vec<SessionEvent>, events: &mut Vec<IdeEvent>) {

@@ -300,3 +300,357 @@ fn netcoredbg_stops_inspects_steps_and_ends() {
     assert_eq!(local(&mut f.ide, "result"), "6");
     step_resume_and_end(&mut f.ide, &program, 5, 6);
 }
+
+// ---- prediction against real adapters -----------------------------------
+
+use ide_core::languages::predict::{PredictEnd, PredictKind, PredictResult};
+use ide_core::prediction::PredictionView;
+
+/// Where each program's interesting lines are (1-based).
+struct Lines {
+    /// A statement in the caller that calls a function.
+    main: u32,
+    /// `c = a * 2 - b` in `classify`.
+    classify: u32,
+    /// The `if c > 10` line.
+    condition: u32,
+    /// `return c / 3` (or `// 3`).
+    ret: u32,
+    /// `d = c % 4`: never runs for these inputs.
+    not_run: u32,
+    /// Last line of `classify`.
+    classify_end: u32,
+    /// `a / b` in `divide`, called with `b == 0`.
+    divide: u32,
+}
+
+fn predicted(ide: &mut Ide, line: u32) -> std::sync::Arc<PredictResult> {
+    wait(ide, "a prediction", Duration::from_secs(30), |ide| {
+        matches!(ide.prediction(), PredictionView::Ready { result, .. } if result.path.first() == Some(&line))
+            || matches!(ide.prediction(), PredictionView::Ready { result, .. } if matches!(result.end, PredictEnd::Unknown { line: l, .. } if l == line) && result.path.is_empty())
+            || matches!(ide.prediction(), PredictionView::Unavailable(why) if !why.contains("Open Locals"))
+    });
+    match ide.prediction() {
+        PredictionView::Ready { result, .. } => std::sync::Arc::clone(result),
+        other => panic!("no prediction at line {line}: {other:?}"),
+    }
+}
+
+/// Open the frame's Locals as a user would (for adapters whose listing
+/// may run program code, prediction waits for this).
+fn open_locals(ide: &mut Ide) {
+    let reference = ide.debug_session().unwrap().scopes()[0].reference;
+    if ide.debug_session().unwrap().children(reference).is_none() {
+        ide.debug_expand(reference).unwrap();
+    }
+}
+
+/// Predict at each stop, then compare with what actually happens.
+fn predict_then_run(f: &mut Fixture, source: &Path, lines: &Lines, open: bool, failure: &str) {
+    // 1. A call: the prediction stops there and says why.
+    wait(&mut f.ide, "main", Duration::from_secs(120), |ide| {
+        paused_at(ide, source, lines.main)
+    });
+    if open {
+        open_locals(&mut f.ide);
+    }
+    let result = predicted(&mut f.ide, lines.main);
+    assert!(
+        matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == lines.main && reason.contains("calls")),
+        "{result:?}"
+    );
+    assert!(
+        result
+            .items
+            .iter()
+            .any(|i| matches!(&i.kind, PredictKind::Unknown(_)))
+    );
+
+    // 2. Assignment, branch and return, predicted before anything runs.
+    f.ide.debug_continue().unwrap();
+    assert!(
+        !matches!(f.ide.prediction(), PredictionView::Ready { .. }),
+        "hidden on resume"
+    );
+    wait(&mut f.ide, "classify", Duration::from_secs(60), |ide| {
+        paused_at(ide, source, lines.classify)
+    });
+    if open {
+        open_locals(&mut f.ide);
+    }
+    let result = predicted(&mut f.ide, lines.classify);
+    let assigned: Vec<_> = result
+        .items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            PredictKind::Assigned { name, value } => Some((name.as_str(), value.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assigned, [("c", "16")], "{result:?}");
+    assert!(
+        result
+            .items
+            .iter()
+            .any(|i| i.line == lines.condition && i.kind == PredictKind::Condition(true))
+    );
+    assert_eq!(
+        result.path,
+        [lines.classify, lines.condition, lines.ret],
+        "{result:?}"
+    );
+    assert!(
+        matches!(&result.end, PredictEnd::Returns { line, value: Some(v) } if *line == lines.ret && v == "5"),
+        "{result:?}"
+    );
+    assert!(
+        result
+            .evidence
+            .iter()
+            .any(|e| e.starts_with("a = 9 (observed")),
+        "{result:?}"
+    );
+    // Predicting moved nothing: same stop, same place, same values.
+    let session = f.ide.debug_session().unwrap();
+    let suspend = session.suspend_generation();
+    assert_eq!(*session.state(), SessionState::Stopped);
+    assert!(paused_at(&f.ide, source, lines.classify));
+    let (snapshot, _) = f.ide.debug_snapshot().unwrap();
+    assert!(
+        snapshot
+            .values
+            .iter()
+            .any(|v| v.name == "a" && v.value == "9")
+    );
+    assert_eq!(snapshot.suspend, suspend);
+
+    // Now step for real: the lines run are the predicted ones, and the
+    // `d` line never runs.
+    let mut visited = vec![lines.classify];
+    for _ in 0..8 {
+        f.ide.debug_step_over().unwrap();
+        wait(&mut f.ide, "a step", Duration::from_secs(60), |ide| {
+            ide.debug_session().is_some_and(|s| {
+                *s.state() == SessionState::Stopped && s.suspend_generation() > suspend
+            }) && ide.debug_position().is_some()
+        });
+        let (path, line) = f.ide.debug_position().unwrap();
+        if path != source || !(lines.classify..=lines.classify_end).contains(&line) {
+            break;
+        }
+        visited.push(line);
+    }
+    let mut expected = result.path.iter().peekable();
+    for line in &visited {
+        if expected.peek() == Some(&line) {
+            expected.next();
+        }
+    }
+    assert!(
+        expected.next().is_none(),
+        "predicted {:?}, ran {visited:?}",
+        result.path
+    );
+    assert!(!visited.contains(&lines.not_run), "ran {visited:?}");
+
+    // 3. A certain failure, predicted, then observed.
+    f.ide.debug_continue().unwrap();
+    wait(&mut f.ide, "divide", Duration::from_secs(60), |ide| {
+        paused_at(ide, source, lines.divide)
+    });
+    if open {
+        open_locals(&mut f.ide);
+    }
+    let result = predicted(&mut f.ide, lines.divide);
+    assert!(
+        matches!(&result.end, PredictEnd::Fails { line, message } if *line == lines.divide && message.contains(failure)),
+        "{result:?}"
+    );
+    for (file, set) in f.ide.breakpoints().clone() {
+        for line in set {
+            f.ide.toggle_breakpoint(&file, line).unwrap();
+        }
+    }
+    f.ide.debug_continue().unwrap();
+    wait(&mut f.ide, "the failure", Duration::from_secs(60), |ide| {
+        ide.debug_session().is_some_and(|s| {
+            !s.state().is_live()
+                || (*s.state() == SessionState::Stopped
+                    && s.stop_info().is_some_and(|i| i.reason == "exception"))
+        })
+    });
+    let session = f.ide.debug_session().unwrap();
+    let mut seen: Vec<String> = session.console().map(|l| l.text.clone()).collect();
+    if let Some(e) = session.exception() {
+        seen.push(format!(
+            "{} {}",
+            e.id,
+            e.description.clone().unwrap_or_default()
+        ));
+    }
+    if let Some(stop) = session.stop_info() {
+        seen.extend(stop.text.clone());
+        seen.extend(stop.description.clone());
+    }
+    let text = seen.join("\n");
+    assert!(text.contains("r=5"), "{text}");
+    assert!(text.contains(failure), "{text}");
+    assert!(!text.contains("s="), "{text}");
+    f.ide.debug_stop();
+    wait(&mut f.ide, "the end", Duration::from_secs(30), |ide| {
+        ide.debug_session().is_some_and(|s| !s.state().is_live())
+    });
+    assert_eq!(*f.ide.prediction(), PredictionView::Hidden);
+}
+
+const RUST_PREDICT: &str = "fn classify(a: i32, b: i32) -> i32 {
+    let c = a * 2 - b;
+    if c > 10 {
+        return c / 3;
+    }
+    let d = c % 4;
+    d
+}
+
+fn divide(a: i32, b: i32) -> i32 {
+    let q = a / b;
+    q
+}
+
+fn main() {
+    let r = classify(9, 2);
+    println!(\"r={r}\");
+    let s = divide(r, r - 5);
+    println!(\"s={s}\");
+}
+";
+
+#[test]
+#[ignore = "requires cargo and lldb-dap"]
+fn lldb_dap_predictions_match_the_run() {
+    let mut f = fixture(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/main.rs", RUST_PREDICT),
+    ]);
+    let build = run_task(&mut f.ide, "build");
+    let main = f.root.join("src/main.rs");
+    let lines = Lines {
+        main: 16,
+        classify: 2,
+        condition: 3,
+        ret: 4,
+        not_run: 6,
+        classify_end: 8,
+        divide: 11,
+    };
+    for line in [lines.main, lines.classify, lines.divide] {
+        f.ide.toggle_breakpoint(&main, line).unwrap();
+    }
+    f.ide.debug_artifact(build, "calc").unwrap();
+    // lldb-dap lists locals without running program code, so prediction
+    // lists them itself.
+    predict_then_run(&mut f, &main, &lines, false, "attempt to divide by zero");
+}
+
+const PYTHON_PREDICT: &str = "def classify(a, b):
+    c = a * 2 - b
+    if c > 10:
+        return c // 3
+    d = c % 4
+    return d
+
+
+def divide(a, b):
+    return a // b
+
+
+r = classify(9, 2)
+print(f\"r={r}\")
+s = divide(r, r - 5)
+print(f\"s={s}\")
+";
+
+#[test]
+#[ignore = "requires python3 with debugpy"]
+fn debugpy_predictions_match_the_run() {
+    let mut f = fixture(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"calc\"\nversion = \"1.0\"\n",
+        ),
+        ("main.py", PYTHON_PREDICT),
+    ]);
+    let main = f.root.join("main.py");
+    let lines = Lines {
+        main: 13,
+        classify: 2,
+        condition: 3,
+        ret: 4,
+        not_run: 5,
+        classify_end: 6,
+        divide: 10,
+    };
+    for line in [lines.main, lines.classify, lines.divide] {
+        f.ide.toggle_breakpoint(&main, line).unwrap();
+    }
+    f.ide
+        .debug_program("axiom.python/project#.", &main)
+        .unwrap();
+    // debugpy shows values with repr(), which can run program code, so
+    // prediction uses locals only once the user opened them.
+    wait(&mut f.ide, "main", Duration::from_secs(60), |ide| {
+        paused_at(ide, &main, lines.main)
+    });
+    wait(
+        &mut f.ide,
+        "the request to open Locals",
+        Duration::from_secs(30),
+        |ide| matches!(ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals")),
+    );
+    predict_then_run(&mut f, &main, &lines, true, "ZeroDivisionError");
+}
+
+const CSHARP_PREDICT: &str = "static int Classify(int a, int b)
+{
+    var c = a * 2 - b;
+    if (c > 10)
+        return c / 3;
+    var d = c % 4;
+    return d;
+}
+
+static int Divide(int a, int b)
+{
+    return a / b;
+}
+
+var r = Classify(9, 2);
+System.Console.WriteLine($\"r={r}\");
+var s = Divide(r, r - 5);
+System.Console.WriteLine($\"s={s}\");
+";
+
+#[test]
+#[ignore = "requires the .NET SDK, netcoredbg and nuget.org"]
+fn netcoredbg_predictions_match_the_run() {
+    let mut f = fixture(&[("Calc.csproj", CSPROJ), ("Program.cs", CSHARP_PREDICT)]);
+    let build = run_task(&mut f.ide, "build");
+    let program = f.root.join("Program.cs");
+    let lines = Lines {
+        main: 15,
+        classify: 3,
+        condition: 4,
+        ret: 5,
+        not_run: 6,
+        classify_end: 8,
+        divide: 12,
+    };
+    for line in [lines.main, lines.classify, lines.divide] {
+        f.ide.toggle_breakpoint(&program, line).unwrap();
+    }
+    f.ide.debug_artifact(build, "Calc").unwrap();
+    predict_then_run(&mut f, &program, &lines, true, "DivideByZeroException");
+}

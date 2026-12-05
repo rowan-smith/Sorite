@@ -75,6 +75,8 @@ mod toolchains;
 
 #[path = "debug.rs"]
 pub mod debug;
+#[path = "prediction.rs"]
+pub mod prediction;
 
 use semantics::SemanticState;
 
@@ -225,6 +227,8 @@ pub struct IdeOptions {
     pub tasks: tasks::TaskLimits,
     /// Bounds of debug sessions.
     pub debug: debug::DebugLimits,
+    /// Bounds of one debugger prediction.
+    pub prediction: ide_languages::predict::PredictLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -248,6 +252,7 @@ impl IdeOptions {
             recovery: recovery::RecoveryLimits::default(),
             tasks: tasks::TaskLimits::default(),
             debug: debug::DebugLimits::default(),
+            prediction: ide_languages::predict::PredictLimits::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -359,6 +364,7 @@ pub struct Ide {
     tasks: tasks::TaskState,
     terminals: terminals::TerminalState,
     debug: debug::DebugState,
+    prediction: prediction::PredictionState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -486,6 +492,7 @@ impl Ide {
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
             debug: debug::DebugState::new(options.debug),
+            prediction: prediction::PredictionState::new(options.prediction),
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
@@ -2810,6 +2817,7 @@ impl Ide {
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
         self.debug.shutdown();
+        self.prediction.shutdown();
         self.close_all_terminals();
         self.shutdown_tasks(Duration::from_secs(2));
         self.services.shutdown_all(Duration::from_secs(2));
@@ -2835,6 +2843,7 @@ impl Ide {
 impl Drop for Ide {
     fn drop(&mut self) {
         self.debug.shutdown();
+        self.prediction.shutdown();
         self.shutdown_tasks(Duration::from_millis(500));
         self.services.shutdown_all(Duration::from_millis(500));
     }

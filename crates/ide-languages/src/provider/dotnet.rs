@@ -1247,6 +1247,8 @@ impl LanguageProvider for DotnetDebug {
             arguments,
             request: config.request.clone(),
             cwd,
+            // netcoredbg may call property getters to show a value.
+            locals_without_side_effects: false,
         })
     }
 }

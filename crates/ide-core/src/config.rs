@@ -213,6 +213,8 @@ pub struct Settings {
     /// Shortcut overrides: command id → key chord such as `"Ctrl+Shift+F"`.
     /// An empty string removes the default shortcut.
     pub keybindings: BTreeMap<String, String>,
+    /// Predictive debugging (`[prediction]`).
+    pub prediction: crate::prediction::PredictionSettings,
 }
 
 /// Typing conveniences; both default to on.
@@ -259,6 +261,7 @@ impl Default for Settings {
             ai: None,
             editor: EditorSettings::default(),
             keybindings: BTreeMap::new(),
+            prediction: crate::prediction::PredictionSettings::default(),
         }
     }
 }

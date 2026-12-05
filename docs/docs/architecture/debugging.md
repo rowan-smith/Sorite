@@ -52,7 +52,8 @@ sequenceDiagram
 - **Nothing the adapter asks is run.** Axiom does not offer `runInTerminal` or `startDebugging`; if an adapter sends them anyway, they are refused.
 - **Ending:** stop asks `terminate` (when supported), then `disconnect` with the program, then kills the adapter's process tree after a grace period. Revoking trust or opening another folder kills it at once.
 - **Providers decide the adapter.** `LaunchPlan` carries the adapter's argv, its `adapterID` and its own launch arguments, so the core and the panel have no adapter-specific code.
-- **Snapshots:** `Ide::debug_snapshot` gives a read-only copy of a stop: frames and the values already fetched, each with where it came from (generation, thread, frame, scope, path) and whether it was read without running program code. Watch results are never in it. Later features (prediction, AI tools) use only this.
+- **Snapshots:** `Ide::debug_snapshot` gives a read-only copy of a stop: frames and the values already fetched, each with where it came from (generation, thread, frame, scope, path) and whether it was read without running program code. Watch results are never in it. [Predictive debugging](./prediction.md) and the AI tools use only this.
+- **Locals are listed when you open them.** The one exception is prediction: when the debug provider says listing locals runs no program code (`LaunchPlan::locals_without_side_effects`, true for lldb-dap only), the core lists the paused frame's locals itself.
 
 ## Limits
 

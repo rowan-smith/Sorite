@@ -3,17 +3,17 @@
 manifest_version = 2
 id = "axiom.python"
 name = "Python"
-version = "0.2.0"
+version = "0.3.0"
 engine = "^0.1"
 publisher = "axiom"
-description = "Python files, Tree-sitter highlighting, project and package discovery, interpreter selection, pytest and unittest tasks, Pyright and debugpy launch plans."
+description = "Python files, Tree-sitter highlighting, project and package discovery, interpreter selection, pytest and unittest tasks, Pyright and debugpy launch plans, debugger prediction."
 
 [[contributes.languages]]
 id = "python"
 name = "Python"
 extensions = ["py", "pyi", "pyw"]
 grammar = "python"
-provider_contract = 2
+provider_contract = 3
 
 [contributes.languages.providers]
 project = "axiom.python/project"
@@ -21,3 +21,4 @@ toolchain = "axiom.python/toolchain"
 semantic = "axiom.python/pyright"
 tasks = "axiom.python/tasks"
 debug = "axiom.python/debugpy"
+prediction = "axiom.python/predict"

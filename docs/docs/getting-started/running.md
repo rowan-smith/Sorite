@@ -97,6 +97,10 @@ auto_close_brackets = true  # pair (), [], {} and ""
 auto_completion = true      # suggestions while typing (Ctrl+Space always works)
 completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
 
+[prediction]
+enabled = true              # predict the next steps while paused
+languages = { python = false }  # per-language override
+
 [keybindings]
 "search.findInFiles" = "Ctrl+Alt+F"
 "go.toLine" = ""            # remove the shortcut

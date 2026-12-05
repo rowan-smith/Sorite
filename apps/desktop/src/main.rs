@@ -8,6 +8,7 @@ mod app;
 mod debug_ui;
 mod editor;
 mod explorer;
+mod prediction_ui;
 mod style;
 mod tasks_ui;
 mod workflows;

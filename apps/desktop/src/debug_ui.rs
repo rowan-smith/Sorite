@@ -61,6 +61,11 @@ pub enum DebugAction {
     AddWatch(String),
     EvaluateWatch(u64),
     RemoveWatch(u64),
+    /// Prediction on or off for every language without an override.
+    SetPrediction(bool),
+    /// Override prediction for one language (`None` follows the global
+    /// setting).
+    SetPredictionFor(ide_core::languages::LanguageId, Option<bool>),
     Close,
 }
 
@@ -218,6 +223,44 @@ pub fn debug_panel(
             ui.visuals().warn_fg_color,
             format!("The source shown may not be the code that runs: {why}."),
         );
+    }
+
+    // Prediction of the next steps, from the source and observed values.
+    ui.horizontal(|ui| {
+        let mut on = ide.prediction_settings().enabled;
+        if ui
+            .checkbox(&mut on, "Predict next steps")
+            .on_hover_text(
+                "While paused, show what the next statements will do, worked out from the \
+                 source and the values shown, without running anything.",
+            )
+            .changed()
+        {
+            actions.push(DebugAction::SetPrediction(on));
+        }
+        if let Some((path, _)) = ide.debug_position() {
+            let language = ide.languages().detect(path);
+            let id = language.id.clone();
+            let overridden = ide
+                .prediction_settings()
+                .languages
+                .get(id.as_str())
+                .copied();
+            let mut for_language = overridden.unwrap_or(on);
+            if ui
+                .checkbox(&mut for_language, format!("for {}", language.name))
+                .changed()
+            {
+                let value = (for_language != on).then_some(for_language);
+                actions.push(DebugAction::SetPredictionFor(id, value));
+            }
+        }
+    });
+    if let Some(status) = crate::prediction_ui::status(ide.prediction()) {
+        let response = ui.label(status);
+        if let ide_core::prediction::PredictionView::Ready { result, .. } = ide.prediction() {
+            response.on_hover_text(crate::prediction_ui::explanation(result));
+        }
     }
 
     ui.columns(3, |columns| {

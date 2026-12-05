@@ -1033,6 +1033,8 @@ impl LanguageProvider for PythonDebug {
             request: config.request.clone(),
             arguments,
             cwd,
+            // debugpy shows values with repr(), which can run program code.
+            locals_without_side_effects: false,
         })
     }
 }

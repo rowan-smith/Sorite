@@ -814,6 +814,9 @@ impl LanguageProvider for RustDebug {
             arguments,
             request: config.request.clone(),
             cwd,
+            // lldb-dap reads locals from memory and debug information; its
+            // formatters run in the debugger, never in the program.
+            locals_without_side_effects: true,
         })
     }
 }

@@ -27,6 +27,7 @@ module.exports = {
         'architecture/process-supervision',
         'architecture/tasks',
         'architecture/debugging',
+        'architecture/prediction',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

@@ -1314,6 +1314,14 @@ impl AxiomApp {
                 self.ide.debug_remove_watch(id);
                 Ok(())
             }
+            DebugAction::SetPrediction(on) => {
+                self.ide.set_prediction_enabled(on);
+                Ok(())
+            }
+            DebugAction::SetPredictionFor(language, value) => {
+                self.ide.set_prediction_for_language(&language, value);
+                Ok(())
+            }
             DebugAction::Close => {
                 self.debug.open = false;
                 Ok(())

@@ -653,6 +653,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
         },
         arguments: serde_json::json!({ "program": program }),
         cwd: f.root.clone(),
+        locals_without_side_effects: false,
     };
     h.state_mut().ide.start_debugging(plan, "notes").unwrap();
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D);
@@ -705,6 +706,75 @@ fn debugging_through_the_debug_panel_and_gutter() {
     frames(&mut h, 2);
     h.get_by_label_contains("exit code 0");
     h.get_by_label("Start Debugging");
+}
+
+#[test]
+fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
+    use ide_core::languages::provider::{DebugRequest, Invocation, LaunchPlan};
+    use ide_core::prediction::PredictionView;
+    let f = fixture();
+    let program = f.root.join("main.py");
+    fs::write(
+        &program,
+        "x = 1\ny = line * 10\nif y > 20:\n    z = y // 0\nelse:\n    z = y\nprint(z)\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().open_path(&program);
+    wait_until(&mut h, "the file", |app| app.active.is_some());
+    h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
+    // The fake adapter reports one local, `line`, as debugpy would.
+    let plan = LaunchPlan {
+        adapter: Invocation {
+            program: fake_adapter(),
+            args: Vec::new(),
+            cwd: f.root.clone(),
+            env: Default::default(),
+        },
+        adapter_id: "debugpy".into(),
+        request: DebugRequest::Launch {
+            program: program.clone(),
+            args: Vec::new(),
+        },
+        arguments: serde_json::json!({ "program": program }),
+        cwd: f.root.clone(),
+        locals_without_side_effects: true,
+    };
+    h.state_mut().ide.start_debugging(plan, "main").unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D);
+    wait_until(&mut h, "the prediction", |app| {
+        matches!(app.ide.prediction(), PredictionView::Ready { .. })
+    });
+    // Drawn in the editor (notes, struck-through branch, gutter marks)
+    // and summarised in the panel.
+    frames(&mut h, 3);
+    h.get_by_label("Prediction: next line 3; prediction stops at line 7: calls are not followed.");
+    // Turning it off hides it.
+    h.get_by_label("Predict next steps").click();
+    frames(&mut h, 3);
+    h.get_by_label("Prediction is off.");
+    assert_eq!(*h.state().ide.prediction(), PredictionView::Off);
+    h.get_by_label("Predict next steps").click();
+    wait_until(&mut h, "the prediction again", |app| {
+        matches!(app.ide.prediction(), PredictionView::Ready { .. })
+    });
+    // Stepping hides it before the next stop is predicted.
+    h.key_press(Key::F10);
+    frames(&mut h, 1);
+    assert!(!matches!(
+        h.state().ide.prediction(),
+        PredictionView::Ready { result, .. } if result.path.first() == Some(&2)
+    ));
+    wait_until(
+        &mut h,
+        "the next prediction",
+        |app| matches!(app.ide.prediction(), PredictionView::Ready { result, .. } if result.path.first() == Some(&3)),
+    );
+    frames(&mut h, 2);
+    h.get_by_label_contains("prediction stops at line 3");
+    h.get_by_label("Stop").click();
+    frames(&mut h, 2);
 }
 
 #[test]

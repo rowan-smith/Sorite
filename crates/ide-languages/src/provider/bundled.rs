@@ -28,6 +28,7 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(super::rust::RustToolchain::new()),
         Arc::new(super::rust::CargoTasks::new()),
         Arc::new(super::rust::RustDebug::new()),
+        Arc::new(super::rust_predict::RustPrediction::new()),
         Arc::new(Semantic::new(
             "axiom.rust/rust-analyzer",
             ServerConfig::rust_analyzer(),
@@ -36,6 +37,7 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(super::dotnet::DotnetToolchain::new()),
         Arc::new(super::dotnet::DotnetTasks::new()),
         Arc::new(super::dotnet::DotnetDebug::new()),
+        Arc::new(super::csharp_predict::CSharpPrediction::new()),
         Arc::new(Semantic::new(
             "axiom.csharp/csharp-ls",
             ServerConfig::csharp_ls(),
@@ -45,6 +47,7 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(super::python::PyrightSemantic::new()),
         Arc::new(super::python::PythonTasks::new()),
         Arc::new(super::python::PythonDebug::new()),
+        Arc::new(super::python_predict::PythonPrediction::new()),
     ]
 }
 
@@ -57,6 +60,10 @@ const GENERIC_MARKERS: &[RootMarker] = &[
 
 fn id(text: &str) -> ProviderId {
     ProviderId::parse(text).expect("bundled provider ids are valid")
+}
+
+pub(crate) fn bundled_id(text: &str) -> ProviderId {
+    id(text)
 }
 
 /// Contributes root markers only (no projects).

@@ -13,9 +13,12 @@
 //! treat [`ProviderError::Unsupported`] as an explicit "not available".
 
 mod bundled;
+mod csharp_predict;
 mod dotnet;
 mod python;
+mod python_predict;
 mod rust;
+mod rust_predict;
 mod snapshot;
 pub mod task;
 
@@ -28,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::capability::CapabilitySet;
 use crate::language::LanguageId;
 use crate::lsp::ServerConfig;
+use crate::predict::{PredictInput, PredictResult, Value};
 
 pub use bundled::{bundled_providers, find_on_path, find_versioned_on_path};
 pub use snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
@@ -39,8 +43,9 @@ pub use task::{
 /// Version of the provider contract implemented by this build. A language
 /// contribution declares the version it was written for and is refused if
 /// it is newer.
-/// Version 2 added task actions and output parsers ([`TaskPlan`]).
-pub const PROVIDER_CONTRACT_VERSION: u32 = 2;
+/// Version 2 added task actions and output parsers ([`TaskPlan`]);
+/// version 3 added prediction ([`LanguageProvider::predict`]).
+pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `axiom.rust/project`.
@@ -96,7 +101,7 @@ pub enum ProviderRole {
     Semantic,
     Tasks,
     Debug,
-    /// Predictive debugging (task 016). No methods yet.
+    /// Predictive debugging from a paused frame.
     Prediction,
     /// AI context and tools (tasks 008 and 019). No methods yet.
     AiContext,
@@ -333,6 +338,11 @@ pub struct LaunchPlan {
     /// The adapter's own `launch` (or `attach`) arguments.
     pub arguments: serde_json::Value,
     pub cwd: PathBuf,
+    /// Listing the paused frame's locals runs no program code with this
+    /// adapter (so the host may list them for prediction without being
+    /// asked). `false` when the adapter may call user code to show a
+    /// value (for example `__repr__` or a property getter).
+    pub locals_without_side_effects: bool,
 }
 
 /// Trusted, compiled-in provider code. Methods default to
@@ -419,6 +429,33 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
 
     fn debug_plan(&self, _config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Debug))
+    }
+
+    /// Read a local the debug adapter `adapter_id` reported (its type name
+    /// and display text) as an exact primitive value, or say why it cannot
+    /// be. Display text alone is never enough: the type must be one whose
+    /// text this adapter is known to render exactly.
+    fn prediction_value(
+        &self,
+        _adapter_id: &str,
+        _type_name: Option<&str>,
+        _value: &str,
+    ) -> Result<Value, String> {
+        Err("this language has no prediction".into())
+    }
+
+    /// Predict what the paused function does next, from its source and
+    /// observed locals only. Runs nothing and asks the debugger nothing;
+    /// bounded by [`PredictInput::limits`] and `cancel`.
+    fn predict(
+        &self,
+        _input: &PredictInput,
+        _cancel: &CancelToken,
+    ) -> Result<PredictResult, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Prediction,
+        ))
     }
 }
 

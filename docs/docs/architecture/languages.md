@@ -34,7 +34,8 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 | Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls`, `axiom.python/pyright` |
 | Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`, `axiom.python/tasks` |
 | Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg`, `axiom.python/debugpy` ([debugging](./debugging.md)) |
-| Prediction, AI context | ids reserved | none yet (tasks 016, 008/019) |
+| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `axiom.rust/predict`, `axiom.csharp/predict`, `axiom.python/predict` ([predictive debugging](./prediction.md)) |
+| AI context | id reserved | none yet (tasks 008/019) |
 
 Rules every provider follows:
 

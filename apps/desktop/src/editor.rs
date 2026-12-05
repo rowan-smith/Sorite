@@ -306,6 +306,80 @@ pub fn show(
                 }
             }
 
+            // The debugger's prediction for this file (current stop only).
+            let prediction = ide.prediction().for_path(&doc.path);
+            if let Some(result) = prediction {
+                let muted = color(editor_theme.background).gamma_multiply(0.6);
+                let strike = Stroke::new(1.0, color(editor_theme.gutter_foreground));
+                for range in crate::prediction_ui::unreachable(result) {
+                    for v in visible
+                        .iter()
+                        .filter(|v| range.contains(&(v.line as u32 + 1)))
+                    {
+                        let y = line_top(v.line);
+                        let width = v.galley.size().x;
+                        if width > 0.0 {
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(text_x, y),
+                                    Vec2::new(width, line_height),
+                                ),
+                                CornerRadius::ZERO,
+                                muted,
+                            );
+                            painter.line_segment(
+                                [
+                                    Pos2::new(text_x, y + line_height * 0.5),
+                                    Pos2::new(text_x + width, y + line_height * 0.5),
+                                ],
+                                strike,
+                            );
+                        }
+                    }
+                }
+                let notes = crate::prediction_ui::notes(result);
+                let explanation = crate::prediction_ui::explanation(result);
+                for v in &visible {
+                    let Some(line_notes) = notes.get(&(v.line as u32 + 1)) else {
+                        continue;
+                    };
+                    let text = line_notes
+                        .iter()
+                        .map(|n| n.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let failure = line_notes
+                        .iter()
+                        .any(|n| n.kind == crate::prediction_ui::NoteKind::Failure);
+                    let colour = if failure {
+                        editor_theme.error
+                    } else {
+                        editor_theme.gutter_foreground
+                    };
+                    let rect = painter.text(
+                        Pos2::new(
+                            text_x + v.galley.size().x + char_width * 2.0,
+                            line_top(v.line),
+                        ),
+                        Align2::LEFT_TOP,
+                        text,
+                        font_id.clone(),
+                        color(colour),
+                    );
+                    ui.interact(
+                        rect,
+                        response.id.with(("prediction", v.line)),
+                        egui::Sense::hover(),
+                    )
+                    .on_hover_text(explanation.clone());
+                }
+            }
+            let predicted_next = prediction.and_then(|r| r.next_line());
+            let predicted_failure = prediction.and_then(|r| match &r.end {
+                ide_core::languages::predict::PredictEnd::Fails { line, .. } => Some(*line),
+                _ => None,
+            });
+
             // Caret.
             let caret_rect = visible.iter().find(|v| v.line == caret_line).map(|v| {
                 let x = text_x + v.x_of(selection.head - v.start_char);
@@ -387,6 +461,26 @@ pub fn show(
                     } else {
                         painter.circle_filled(center, radius, red);
                     }
+                }
+                // Predicted next statement and failure: shapes, not only colour.
+                let marker_x = gutter.min.x + TEXT_MARGIN * 1.6;
+                if predicted_next == Some(v.line as u32 + 1) && paused_line != Some(v.line + 1) {
+                    painter.text(
+                        Pos2::new(marker_x, line_top(v.line)),
+                        Align2::CENTER_TOP,
+                        "›",
+                        font_id.clone(),
+                        color(editor_theme.warning),
+                    );
+                }
+                if predicted_failure == Some(v.line as u32 + 1) {
+                    painter.text(
+                        Pos2::new(marker_x, line_top(v.line)),
+                        Align2::CENTER_TOP,
+                        "×",
+                        font_id.clone(),
+                        color(editor_theme.error),
+                    );
                 }
                 if paused_line == Some(v.line + 1) {
                     let tip = Pos2::new(gutter.min.x + TEXT_MARGIN * 1.6, center.y);
