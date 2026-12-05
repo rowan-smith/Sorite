@@ -283,7 +283,9 @@ fn a_session_runs_to_breakpoints_steps_and_ends_cleanly() {
     );
     let pid = session.adapter_pid();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while alive(pid) && Instant::now() < deadline {
+    // The supervisor reaps on its own thread, so on Windows the process can
+    // be gone a moment before its registry entry is.
+    while (alive(pid) || !f.supervisor.live().is_empty()) && Instant::now() < deadline {
         session.poll(Instant::now());
         std::thread::sleep(Duration::from_millis(10));
     }

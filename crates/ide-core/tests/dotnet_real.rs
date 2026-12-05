@@ -245,13 +245,15 @@ fn solutions_are_discovered_statically_in_both_formats() {
     }
 }
 
-/// Diagnostics for a failed build: the SDK version and the tail of the
-/// same build run outside Axiom with normal verbosity.
+/// Diagnostics for a failed build: the installed SDKs, a cold build of a
+/// fresh copy of the fixture outside Axiom (does a first build fail on its
+/// own?), and the same build again in the fixture itself, all with normal
+/// verbosity.
 fn direct_build(f: &Fixture) -> String {
-    let run = |args: &[&str]| {
+    let run = |cwd: &std::path::Path, args: &[&str]| {
         std::process::Command::new("dotnet")
             .args(args)
-            .current_dir(&f.root)
+            .current_dir(cwd)
             .env("MSBUILDTERMINALLOGGER", "off")
             .output()
             .map(|o| {
@@ -266,11 +268,32 @@ fn direct_build(f: &Fixture) -> String {
             })
             .unwrap_or_else(|e| e.to_string())
     };
+    let fresh = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, fresh.path());
     format!(
-        "dotnet --version: {}\ndotnet build: {}",
-        run(&["--version"]),
-        run(&["build", "Shop.slnx", "-nologo", "-v:n"])
+        "dotnet --version: {}\ndotnet --list-sdks: {}\ncold build of a fresh copy: {}\ndotnet build again in the fixture: {}",
+        run(&f.root, &["--version"]),
+        run(&f.root, &["--list-sdks"]),
+        run(fresh.path(), &["build", "Shop.slnx", "-nologo", "-v:n"]),
+        run(&f.root, &["build", "Shop.slnx", "-nologo", "-v:n"])
     )
+}
+
+/// Copy a source tree without build output.
+fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let name = entry.file_name();
+        if name == "bin" || name == "obj" {
+            continue;
+        }
+        let target = to.join(&name);
+        if entry.file_type().unwrap().is_dir() {
+            fs::create_dir_all(&target).unwrap();
+            copy_sources(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
 }
 
 #[test]

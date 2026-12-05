@@ -173,15 +173,23 @@ jobs:
       - name: Opt-in tests that need real language servers
         run: cargo test --locked -p ide-core --test session -- --ignored
       - name: Rust vertical slice against real Cargo and rust-analyzer
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
       - name: .NET vertical slice against the real SDK and csharp-ls
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
       - name: Python vertical slice against a real interpreter and Pyright
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test python_real -- --ignored
       - name: Debugging with real adapters (lldb-dap, debugpy, netcoredbg)
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
