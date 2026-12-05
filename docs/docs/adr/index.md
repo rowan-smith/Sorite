@@ -1,3 +1,43 @@
+---
+title: Decision records
+sidebar_position: 0
+---
+
 # Architecture decision records
 
-Record context, options, decision, status, consequences and evidence. Use numbered files such as `0001-example.md`. Proposed decisions are not accepted until explicitly reviewed. No accepted ADRs yet.
+Each ADR records one significant decision: context, decision, alternatives, consequences and status.
+
+| Status | Meaning |
+|---|---|
+| Proposed | Written and (where noted) implemented, awaiting the project owner's review |
+| Accepted | Approved by the owner |
+| Superseded | Replaced by a later ADR, which links back |
+
+No ADR is accepted yet. The MVP implements the proposed decisions so they can be evaluated against working code; changing one means writing a new ADR that supersedes it, not editing history.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](./0001-rust-workspace-boundaries.md) | Rust workspace with five library crates | Proposed |
+| [0002](./0002-ui-framework.md) | egui/eframe with a custom editor widget | Proposed |
+| [0003](./0003-text-storage.md) | Rope text storage with char offsets as the canonical unit | Proposed |
+| [0004](./0004-language-service-integration.md) | Tree-sitter for syntax, LSP for semantics, threads without an async runtime | Proposed |
+| [0005](./0005-extension-execution-model.md) | Declarative extensions now; out-of-process code later | Proposed |
+| [0006](./0006-profiles-and-service-lifecycle.md) | Profiles as defaults; lazy shared services with idle grace | Proposed |
+| [0007](./0007-workspace-trust.md) | Per-folder trust gating code execution | Proposed |
+| [0008](./0008-ai-boundary.md) | Separate AI crate, previewed user-initiated requests | Proposed |
+| [0009](./0009-syntax-budgets.md) | 1 MiB syntax limit and per-keystroke parse budget | Proposed |
+
+## Template
+
+```md
+# NNNN: Title
+
+- Status: Proposed | Accepted | Superseded by NNNN
+- Date: YYYY-MM-DD
+
+## Context
+## Decision
+## Alternatives considered
+## Consequences
+## Validation
+```

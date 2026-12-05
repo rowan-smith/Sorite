@@ -4,18 +4,30 @@ title: Overview
 sidebar_position: 1
 ---
 
-# Documentation
+# Axiom documentation
 
-Welcome to the engineering documentation for the IDE platform. Axiom is the provisional public-facing name. Start with the vision, then explore the architecture and engineering constraints.
+Axiom is a modular, performance-focused IDE: a Rust core shared by every language, a native desktop front end, lazily started language services and a declarative extension system. Axiom is a provisional name.
 
-:::note[Project status]
+:::info[Project status]
 
-The project is in planning. These documents describe design goals and proposals, not shipped capabilities or measured results.
+An MVP is implemented and can be built from source. There are no installable releases. Pages say explicitly when something is planned rather than implemented; measured numbers come from the [performance baseline](./performance.md).
 
 :::
 
-- [Vision](./vision.md) — product goals and scope.
-- [Architecture](./architecture.md) — shared core, language services and extensions.
-- [Performance](./performance.md) — measurement and resource requirements.
-- [Decisions](./adr/index.md) — architectural decision records.
-- [Writing documentation](./documentation.md) — contributor guidance.
+## What works today
+
+- Open a folder, browse it in a lazily loaded explorer, and open, edit, save and close files in tabs.
+- Undo/redo, dirty markers, and protection against losing edits when files change on disk.
+- Tree-sitter highlighting for Rust, TypeScript, TSX and JavaScript; plain text for everything else.
+- rust-analyzer diagnostics and go-to-definition in trusted folders, started only when a Rust file opens.
+- Light and dark themes, two bundled example extensions, application profiles, and an opt-in "Explain selection" AI command.
+
+## Where to go next
+
+| I want to… | Read |
+|---|---|
+| Build and run it | [Prerequisites](./getting-started/prerequisites.md), [Building](./getting-started/building.md), [Running](./getting-started/running.md) |
+| Understand the design | [Architecture overview](./architecture.md) |
+| Contribute | [Contribution workflow](./development/workflow.md) and the [backlog](./roadmap/backlog.md) |
+| Check what is missing | [Known limitations](./roadmap/limitations.md) |
+| See why things are the way they are | [Decisions](./adr/index.md) |

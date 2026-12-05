@@ -1,17 +1,29 @@
-## Workload and baseline
+## Linked issue
 
-## Methodology and environment
+Closes #
 
-## Before/after results
+## Summary
 
-## Correctness and resource trade-offs
+Bottleneck addressed and how it was found (profile, benchmark).
 
-## Related issue
+## Measurements
 
-## Checks
+| Scenario | Before (median / p95) | After (median / p95) | Samples |
+|---|---|---|---|
 
-- [ ] Relevant validation performed and results recorded
-- [ ] Risks and limitations disclosed
-- [ ] Contribution rights and third-party licenses reviewed
+Environment: CPU, RAM, OS, renderer, build mode, warm/cold, language servers.
 
-CLA acceptance, if applicable, must be verified separately.
+## Correctness and trade-offs
+
+Behaviour, memory or complexity traded for speed.
+
+## Tests
+
+## Documentation
+
+Performance page or limitations updated.
+
+## Reviewer checklist
+
+- [ ] Before/after measured on the same machine; numbers not estimated
+- [ ] No correctness, security or stability regressions

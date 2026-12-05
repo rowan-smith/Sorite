@@ -1,15 +1,20 @@
-## Pages changed and reason
+<!-- Documentation, CI, dependency updates and other maintenance. Keep it short for trivial changes. -->
 
-## Accuracy and decision status
+## Linked issue
 
-## Docusaurus build and link validation
+Closes # (or n/a for trivial fixes)
 
-## Related issue
+## Summary and scope
 
 ## Checks
 
-- [ ] Relevant validation performed and results recorded
-- [ ] Risks and limitations disclosed
-- [ ] Contribution rights and third-party licenses reviewed
+- [ ] `npm run build` in `docs/` passes (for documentation changes)
+- [ ] CI / dependency changes explained; `cargo deny check` passes (for dependency changes)
+- [ ] Statements match the implementation; planned work is labelled as planned
 
-CLA acceptance, if applicable, must be verified separately.
+## Breaking changes
+
+## Reviewer checklist
+
+- [ ] Accurate, concise, linked from the right place
+- [ ] No secrets, local paths or generated output committed

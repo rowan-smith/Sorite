@@ -1,15 +1,21 @@
-## Context and proposed ADR
+## Linked issue or RFC
 
-## Alternatives and boundaries
+#
 
-## Migration, security and performance risks
+## Decision
 
-## Related issue
+The ADR added or superseded (link), and its status.
 
-## Checks
+## Summary of changes
 
-- [ ] Relevant validation performed and results recorded
-- [ ] Risks and limitations disclosed
-- [ ] Contribution rights and third-party licenses reviewed
+## Migration and compatibility
 
-CLA acceptance, if applicable, must be verified separately.
+Effects on crate APIs, settings, the extension manifest or stored data.
+
+## Tests, performance and security
+
+## Reviewer checklist
+
+- [ ] ADR records context, alternatives and consequences
+- [ ] Superseded ADRs link forward; history not rewritten
+- [ ] Documentation updated to match

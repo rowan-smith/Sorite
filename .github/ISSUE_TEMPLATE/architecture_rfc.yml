@@ -1,0 +1,36 @@
+name: Architecture / RFC
+description: Discuss a change to boundaries, contracts or an accepted decision before implementing it.
+labels: [architecture, rfc]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: The problem and constraints. Link affected ADRs and docs.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The decision you propose. Diagrams welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: true
+  - type: textarea
+    id: consequences
+    attributes:
+      label: Consequences
+      description: Effects on performance, memory, security, extension API compatibility, migration and maintenance.
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: How we will know it works
+      description: Tests, benchmarks or prototypes that would confirm the decision.

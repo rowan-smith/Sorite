@@ -1,3 +1,51 @@
-# Architecture
+---
+title: Architecture overview
+---
 
-Current design direction, not a finalized implementation: shared editing, rendering, workspace, indexing, search, Git, tasks, debugging and extension infrastructure; language modules supply semantic analysis, refactoring, testing and build intelligence. Prefer Rust for core components. Evaluate LSP, DAP, Tree-sitter and compiler integrations. Activate language services lazily with bounded resource lifetimes; preserve correctness across languages. Separate application UI theme, editor syntax theme and extension-provided decorations. Keep AI tools behind explicit permission and workspace trust boundaries. Rendering, process model, extension runtime and first language remain open decisions.
+# Architecture overview
+
+Axiom is one Rust process with a native UI, plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core; the desktop app paints core state and turns input into core calls.
+
+```mermaid
+flowchart TB
+  subgraph Process["axiom process"]
+    UI["apps/desktop<br/>egui/eframe UI"]
+    Core["ide-core<br/>session, workspace, documents,<br/>trust, profiles, themes, commands"]
+    Text["ide-text<br/>rope, edits, undo"]
+    Lang["ide-languages<br/>registry, Tree-sitter,<br/>LSP client + lifecycle"]
+    Ext["ide-extensions<br/>manifests, registry"]
+    AI["ide-ai<br/>request model, providers"]
+  end
+  LS["language server<br/>(e.g. rust-analyzer)"]
+  Model["AI provider<br/>(user-configured)"]
+  UI --> Core
+  UI --> AI
+  Core --> Text
+  Core --> Lang
+  Core --> Ext
+  Lang --> Text
+  Lang -- "JSON-RPC over stdio" --> LS
+  AI -- "HTTPS, on user request" --> Model
+```
+
+Arrows are compile-time dependencies (and, for the two external boxes, runtime communication). There are no cycles; the core does not depend on egui or on the AI crate.
+
+## Principles in practice
+
+| Principle | How the MVP applies it |
+|---|---|
+| Lazy resource use | Folders load one directory at a time; grammars compile on first use; language servers start when a document needs them and stop after an idle grace period. |
+| Bounded work | Syntax analysis is limited to files up to 1 MiB and 6 ms per keystroke; decorations are computed for visible lines only and capped per provider. |
+| No hidden cost | The status bar and `axiom-perf` report memory for the whole process tree, language servers included. |
+| No data loss | Saves refuse to overwrite files changed on disk; closing or quitting with unsaved changes asks first. |
+| Least privilege | Untrusted folders never start language servers; extensions are declarative; AI requests are previewed and user-initiated. |
+
+## Where to read more
+
+- [Components and crate dependencies](./architecture/components.md)
+- [Application, workspace and document lifecycle](./architecture/lifecycle.md)
+- [Text representation and coordinates](./architecture/text.md)
+- [Language capabilities and syntax](./architecture/languages.md), [LSP integration](./architecture/lsp.md), [lazy loading](./architecture/lazy-loading.md)
+- [Profiles](./architecture/profiles.md), [extensions](./architecture/extensions.md), [themes and decorations](./architecture/theming.md)
+- [AI boundary](./architecture/ai.md) and [security and trust](./architecture/security.md)
+- [Decision records](./adr/index.md)

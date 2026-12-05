@@ -1,0 +1,34 @@
+---
+title: Dependency management
+---
+
+# Dependency management
+
+The project is AGPL-3.0-or-later, and the draft [CLA](https://github.com/rowan-smith/legendary-rotary-phone/blob/main/CLA.md) would let the owner also license it commercially. Third-party code must therefore be licensed permissively, or under weak copyleft used unmodified. GPL-only or AGPL-only dependencies would block commercial licensing and are not accepted.
+
+`cargo deny check` (run in CI, configured in `deny.toml`) enforces:
+
+- **licences**: MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0, Unlicense, 0BSD, CDLA-Permissive-2.0, plus the bundled font licences OFL-1.1 and Ubuntu-font-1.0;
+- **advisories**: RustSec vulnerabilities fail the build; yanked crates are rejected;
+- **sources**: crates.io only.
+
+Current exceptions and notes:
+
+| Crate | Licence | Why it is acceptable |
+|---|---|---|
+| `option-ext` (via `dirs`) | MPL-2.0 | File-level copyleft, used unmodified. |
+| `epaint_default_fonts` | OFL-1.1, Ubuntu-font-1.0 | Fonts may be bundled; their notices must ship with binary releases (packaging ticket). |
+| `self_cell` | Apache-2.0 OR GPL-2.0-only | Used under Apache-2.0. |
+| `r-efi` | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Used under MIT/Apache-2.0. |
+
+Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
+
+## Adding or updating a dependency
+
+1. Check licence, maintenance activity, transitive dependencies and `unsafe` use.
+2. Add the version to `[workspace.dependencies]` in the root `Cargo.toml`.
+3. Commit `Cargo.lock` (and `docs/package-lock.json` for documentation dependencies).
+4. Run `cargo deny check` and the full test suite.
+5. Explain the choice in the pull request; significant ones get an ADR.
+
+Duplicate versions of transitive crates (mostly from the windowing stack) are reported as warnings, not errors.
