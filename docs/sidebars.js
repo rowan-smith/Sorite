@@ -25,6 +25,7 @@ module.exports = {
         'architecture/languages',
         'architecture/lsp',
         'architecture/process-supervision',
+        'architecture/tasks',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

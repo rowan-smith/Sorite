@@ -24,7 +24,7 @@ mod platform;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -71,6 +71,15 @@ pub enum OutputMode {
     },
 }
 
+/// Standard error of the child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorMode {
+    /// Kept as a bounded, redacted tail of lines ([`ProcessHandle::stderr_tail`]).
+    Tail,
+    /// Handed to the caller, who must drain it (e.g. a task output reader).
+    Piped,
+}
+
 /// Everything needed to launch one process.
 #[derive(Debug, Clone)]
 pub struct ProcessSpec {
@@ -82,7 +91,8 @@ pub struct ProcessSpec {
     pub env_policy: EnvPolicy,
     pub stdin: Input,
     pub stdout: OutputMode,
-    /// Lines of stderr kept for diagnostics.
+    pub stderr: ErrorMode,
+    /// Lines of stderr kept for diagnostics ([`ErrorMode::Tail`]).
     pub stderr_lines: usize,
     /// Longer lines are truncated (applies to stderr).
     pub max_line_bytes: usize,
@@ -101,6 +111,7 @@ impl ProcessSpec {
             env_policy: EnvPolicy::Minimal,
             stdin: Input::Null,
             stdout: OutputMode::Null,
+            stderr: ErrorMode::Tail,
             stderr_lines: 40,
             max_line_bytes: 4096,
             deadline: None,
@@ -304,7 +315,7 @@ impl Supervisor {
 
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take();
-        let stderr = child.stderr.take().expect("stderr is piped");
+        let mut stderr = child.stderr.take();
         let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
         let shared = Arc::new(Shared {
             pid: child.id(),
@@ -323,12 +334,15 @@ impl Supervisor {
 
         // Readers: always drain, never grow without bound.
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let mut readers = 1;
+        let mut readers = 0;
+        if spec.stderr == ErrorMode::Tail
+            && let Some(err) = stderr.take()
         {
+            readers += 1;
             let done = done_tx.clone();
             let (lines, max) = (spec.stderr_lines, spec.max_line_bytes);
             spawn_thread("proc-stderr", move || {
-                output::drain_lines(stderr, &stderr_tail, lines, max);
+                output::drain_lines(err, &stderr_tail, lines, max);
                 let _ = done.send(());
             });
         }
@@ -401,6 +415,7 @@ impl Supervisor {
             shared,
             stdin,
             stdout,
+            stderr,
         })
     }
 
@@ -494,6 +509,7 @@ pub struct ProcessHandle {
     shared: Arc<Shared>,
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
 }
 
 impl ProcessHandle {
@@ -511,6 +527,11 @@ impl ProcessHandle {
 
     pub fn take_stdout(&mut self) -> Option<ChildStdout> {
         self.stdout.take()
+    }
+
+    /// Standard error, when spawned with [`ErrorMode::Piped`].
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.stderr.take()
     }
 
     /// Kill the whole tree now. Does not wait.

@@ -491,3 +491,174 @@ fn semantic_features_through_the_real_ui() {
             .is_dirty()
     );
 }
+
+/// Path of the deterministic child process used for task tests.
+fn fake_proc() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-proc{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-process", "--bin", "ide-fake-proc"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+fn run_state(app: &AxiomApp) -> Option<ide_core::tasks::RunState> {
+    app.ide.task_runs().last().map(|r| r.state.clone())
+}
+
+#[test]
+fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
+    let f = fixture();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.step();
+
+    // Tasks panel: empty, with a way to add a command.
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
+    frames(&mut h, 2);
+    h.get_by_label_contains("No tasks yet");
+    h.get_by_label("+ Command…").click();
+    frames(&mut h, 2);
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let fill = |h: &mut Harness<'static, AxiomApp>, label: &str, role: Role, text: &str| {
+        h.get(by().label(label).role(role)).click();
+        frames(h, 2);
+        h.event(egui::Event::Text(text.into()));
+        frames(h, 1);
+    };
+    fill(&mut h, "Name:", Role::TextInput, "Say hello");
+    fill(
+        &mut h,
+        "Program:",
+        Role::TextInput,
+        &fake_proc().to_string_lossy(),
+    );
+    let args = "Arguments\n(one per line):";
+    fill(&mut h, args, Role::MultilineTextInput, "script");
+    for line in ["out:hello from task", "err:oops on stderr", "exit:2"] {
+        h.key_press(Key::Enter);
+        h.event(egui::Event::Text(line.into()));
+        h.step();
+    }
+    frames(&mut h, 2);
+    h.get_by_label("Save").click();
+    frames(&mut h, 2);
+    if let Some(Dialog::TaskEditor(d)) = &h.state().dialog {
+        panic!("not saved: {d:?}");
+    }
+    assert!(h.state().dialog.is_none(), "saved");
+    let config = h.state().ide.task_configs()[0].clone();
+    let ide_core::tasks::TaskCommand::Custom { args, .. } = &config.command else {
+        panic!()
+    };
+    assert_eq!(
+        args,
+        &[
+            "script",
+            "out:hello from task",
+            "err:oops on stderr",
+            "exit:2"
+        ]
+    );
+
+    // Run it from the command palette with the keyboard only.
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::P);
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("run task".into()));
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(Dialog::RunTask(_))));
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the task to finish", |app| {
+        run_state(app).is_some_and(|s| !s.is_active())
+    });
+    h.get_by_label_contains("Say hello: failed (exit code 2)");
+    h.get_by_label_contains("hello from task");
+    assert!(
+        h.query_by_label_contains("oops").is_none(),
+        "stderr is separate"
+    );
+    h.get_by_label("Errors").click();
+    frames(&mut h, 2);
+    h.get_by_label_contains("oops on stderr");
+    assert!(h.query_by_label_contains("hello from task").is_none());
+
+    // A long-running command can be cancelled from the panel.
+    h.get_by_label("Edit…").click();
+    frames(&mut h, 2);
+    let mut draft = match &h.state().dialog {
+        Some(Dialog::TaskEditor(d)) => (**d).clone(),
+        _ => panic!("editor"),
+    };
+    draft.args = "sleep".into();
+    h.state_mut().dialog = Some(Dialog::TaskEditor(Box::new(draft)));
+    frames(&mut h, 1);
+    h.get_by_label("Save").click();
+    frames(&mut h, 2);
+    h.get_by_label("Start").click();
+    wait_until(&mut h, "running", |app| {
+        run_state(app) == Some(ide_core::tasks::RunState::Running)
+    });
+    h.get_by_label("Cancel").click();
+    wait_until(&mut h, "cancelled", |app| {
+        run_state(app) == Some(ide_core::tasks::RunState::Cancelled)
+    });
+    h.get_by_label_contains("Say hello: cancelled");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_terminal_runs_the_shell_in_the_folder() {
+    let f = fixture();
+    let mut h = launch(&f);
+    // Restricted folders get no terminal.
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+    frames(&mut h, 2);
+    assert!(h.state().ide.terminals().is_empty());
+    assert!(
+        h.state()
+            .terminal
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("restricted")),
+        "{:?}",
+        h.state().terminal.error
+    );
+
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+    frames(&mut h, 2);
+    let (id, _) = h.state().ide.terminals()[0].clone();
+    h.get_by_label_contains("Terminal: ").click();
+    frames(&mut h, 2);
+    assert!(h.state().terminal.focused);
+    h.event(egui::Event::Text("pwd; echo ui''-term".into()));
+    h.key_press(Key::Enter);
+    let contents = |app: &AxiomApp| app.ide.terminal(id).unwrap().contents();
+    wait_until(&mut h, "the shell output", |app| {
+        contents(app).contains("ui-term")
+    });
+    assert!(contents(h.state()).contains(&f.root.display().to_string()));
+    // Ctrl+P goes to the shell, not to Quick Open, while it has focus.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+    // Ctrl+1 returns to the editor (none open: focus just leaves).
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
+    frames(&mut h, 2);
+    assert!(
+        h.state().tasks.open,
+        "shortcuts with Shift still reach the app"
+    );
+    // Revoking trust closes it.
+    h.state_mut().ide.set_workspace_trust(false).unwrap();
+    frames(&mut h, 2);
+    assert!(h.state().ide.terminals().is_empty());
+}

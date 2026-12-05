@@ -4,14 +4,14 @@ title: Process supervision
 
 # Process supervision
 
-Every external program the IDE runs for you (today language servers; later build tools, tasks and debug adapters) is started by the `ide-process` supervisor. It answers one question: **how** does a process run and stop safely? Whether it may run at all is decided by [workspace trust](./security.md#permissions) before the supervisor is called.
+Every external program the IDE runs for you (language servers and [tasks](./tasks.md); later debug adapters) is started by the `ide-process` supervisor. It answers one question: **how** does a process run and stop safely? Whether it may run at all is decided by [workspace trust](./security.md#permissions) before the supervisor is called.
 
 ## What the supervisor guarantees
 
 - **Typed launch.** Program, argument list, working folder and environment are explicit. Nothing goes through a shell, so file names and arguments are never interpreted.
 - **Minimal environment.** Only an allowlist reaches the child: `PATH`, home and temp folders, locale, proxy and certificate settings, and toolchain variables (`CARGO_*`, `RUSTUP_*`, `RUST*`, `DOTNET_*`, `NUGET_*`, Windows system folders). Any variable whose name looks like a secret (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `AUTH`, …) is dropped even if allowlisted. Callers add what a tool needs explicitly.
 - **Owned process tree.** Stopping a process stops everything it started.
-- **Bounded output.** stderr is always drained; only the last lines are kept, each truncated, with credential-looking values redacted. Captured stdout has a byte limit; the rest is drained and dropped, so a noisy child can neither fill memory nor block on a full pipe.
+- **Bounded output.** stderr is always drained: by default only the last lines are kept, each truncated, with credential-looking values redacted; a caller that wants the whole stream (the task runner) takes it as a pipe and must drain it within its own bounds. Captured stdout has a byte limit; the rest is drained and dropped, so a noisy child can neither fill memory nor block on a full pipe.
 - **Nothing blocks the UI.** `kill` and `terminate` only send signals. A monitor thread per process waits, removes leftovers and reaps; a watchdog enforces deadlines and the forced kill after a graceful stop.
 
 ```mermaid

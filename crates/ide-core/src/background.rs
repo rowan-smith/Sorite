@@ -77,6 +77,11 @@ pub(crate) enum Job {
         root: PathBuf,
         limits: ide_languages::provider::SnapshotLimits,
         providers: Vec<std::sync::Arc<dyn ide_languages::provider::LanguageProvider>>,
+        /// Task provider of each language, asked about its projects.
+        task_providers: Vec<(
+            ide_languages::LanguageId,
+            std::sync::Arc<dyn ide_languages::provider::LanguageProvider>,
+        )>,
         cancel: ide_languages::provider::CancelToken,
     },
     /// Create, rename or delete in the workspace (checked by the caller).
@@ -332,11 +337,17 @@ fn run(job: Job) -> Outcome {
             root,
             limits,
             providers,
+            task_providers,
             cancel,
         } => Outcome::Discovered(
-            ide_languages::provider::WorkspaceSnapshot::scan(&root, &limits, &cancel).and_then(
-                |snapshot| ide_languages::provider::discover_all(&providers, &snapshot, &cancel),
-            ),
+            ide_languages::provider::WorkspaceSnapshot::scan(&root, &limits, &cancel)
+                .and_then(|snapshot| {
+                    ide_languages::provider::discover_all(&providers, &snapshot, &cancel)
+                })
+                .and_then(|mut report| {
+                    ide_languages::provider::discover_tasks(&mut report, &task_providers, &cancel)?;
+                    Ok(report)
+                }),
         ),
         Job::Delay(duration) => {
             thread::sleep(duration);

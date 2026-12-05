@@ -1,0 +1,18 @@
+[package]
+name = "ide-terminal"
+description = "Interactive terminal sessions: a platform pseudo-terminal and a bounded terminal emulator, UI-free."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+portable-pty.workspace = true
+vt100.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

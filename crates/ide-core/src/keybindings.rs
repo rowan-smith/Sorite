@@ -34,6 +34,10 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("editor.triggerSuggest", "Ctrl+Space"),
     ("editor.signatureHelp", "Ctrl+Shift+Space"),
     ("editor.showHover", "Ctrl+K"),
+    ("tasks.build", "Ctrl+Shift+B"),
+    ("view.toggleTasks", "Ctrl+Shift+U"),
+    ("terminal.new", "Ctrl+Shift+Backtick"),
+    ("view.focusEditor", "Ctrl+1"),
     ("app.nextTab", "Ctrl+Tab"),
     ("app.previousTab", "Ctrl+Shift+Tab"),
 ];

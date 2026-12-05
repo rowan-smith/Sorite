@@ -239,7 +239,68 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - Only the fake server; real rust-analyzer, C# and Python behaviour is tasks 012 to 014 and 020.
   - Insert-mode completion only; no snippet tabstop navigation; no range formatting, code lenses, inlay hints or semantic tokens.
   - Server commands are never run, so actions needing them are unavailable.
-  - macOS/Windows: pending the extended run on this commit.
+  - macOS/Windows: extended run [47540991380](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47540991380) on `087c919` passed on Linux, macOS and Windows.
+
+### 011: Shared task execution and terminal
+
+- **Commit:** `phase2(011): supervised tasks and an interactive terminal`.
+- **Paths:**
+  - `ide-process`: `ErrorMode::Piped` and `take_stderr`; fake process modes `args`, `getenv`, `script` and `flood`.
+  - `ide-languages`: new `provider/task.rs` (`TaskAction`, `OutputParser`, `ParsedItem`, `TaskPlan`). `TaskDescriptor` gains `action` and `target`; `resolve_task` returns a `TaskPlan`; `discover_tasks`. Provider contract version 2.
+  - `ide-core`: new `tasks.rs` and `terminals.rs`; `session.rs` (trust, revoke, folder switch, shutdown, poll), `background.rs` (task discovery with projects), `ai_host.rs` (`ContextRequest::TaskResult`), commands and keybindings. New `tests/tasks.rs` (fast tier).
+  - New crate `ide-terminal` (`portable-pty`, `vt100`, both MIT) with `tests/pty.rs` (fast tier).
+  - Desktop: new `tasks_ui.rs` (Tasks panel, task editor, terminal panel); `app.rs` (Run menu, dialogs, shortcut routing), `editor.rs` (Focus Editor).
+  - Docs: new [tasks and terminal](../architecture/tasks.md) and [ADR 0018](../adr/0018-tasks-and-terminal.md); security, process supervision, languages, dependencies, running, limitations.
+- **Delivered:**
+  - **Task manager (UI-free):**
+    - Stable task ids for provider tasks (provider, project, task) and for custom commands.
+    - The five actions; extra arguments, folder and environment overrides with secret masking.
+    - States: queued, starting, running, cancelling, exited (code and status), cancelled, failed (reason).
+    - Limits: 2 running, 8 queued, 1 MiB per stream with a drop marker, 8 KiB parser lines, 2,000 results, 20 finished runs.
+  - **Host checks:**
+    - Trust when queued and again at start.
+    - The folder and any relative program must be inside the workspace; bare names come only from absolute `PATH` entries.
+    - Environment names and values are validated; argv only.
+    - Revoking trust or switching folder fails queued runs and kills running trees. Cancel is graceful, then kills.
+  - **Parsing:**
+    - The provider's parser on each line; unreadable lines are kept as such, and a parser panic is contained.
+    - Paths are checked against the workspace before they can be opened. Nothing is derived from the exit code.
+  - **AI:** `task_result_snapshot` / `ContextRequest::TaskResult` give a read-only, redacted summary with provenance, under the sharing permission. There are no arguments or environment values in it.
+  - **Terminal:**
+    - A real PTY (Unix PTY, Windows ConPTY) with the `vt100` emulator, the user's shell in the workspace folder.
+    - Bounds: 5,000 lines of scrollback, 64 KiB per input, 64 queued inputs.
+    - Resizing, xterm keys, bracketed paste and scrolling.
+    - Needs trust, at most 4, none at start-up. Killed on close, revoke, folder switch and exit. An unsupported PTY is reported as such.
+  - **Desktop:**
+    - **Run** menu, a Tasks panel (task picker, Start/Edit/Cancel, run history, output and error tabs, problems and tests that open the file) and a task editor.
+    - Commands: Run Task picker (palette), Ctrl+Shift+B build, Ctrl+Shift+U panel, Ctrl+Shift+` terminal, Ctrl+1 back to the editor.
+    - While the terminal has focus, plain Ctrl+letter goes to the shell.
+- **Tests:**
+  - **`tasks.rs` (10):**
+    - argv with spaces, `$HOME`, `;|&&`, backticks, `*`, quotes, `%PATH%` and an empty argument, all received exactly, in the configured folder;
+    - environment overrides, with secrets kept out of `Debug` and snapshots, and invalid names refused;
+    - restricted folders refuse, and revoking trust kills a running tree (grandchild checked on Linux);
+    - trust re-checked for a queued run;
+    - cancel kills the tree, and the queue limits hold;
+    - a 4 MB flood on both streams kept within 4 KiB with the marker;
+    - exit code 3 reported with no invented results;
+    - a missing program, a program outside the workspace and a folder outside the workspace;
+    - provider discovery, parsing, an unreadable line, a parser panic, problem navigation, an outside path, tests and the AI snapshot;
+    - terminals needing trust, bounded, and closed on revoke.
+  - **`pty.rs` (5) plus 2 unit tests:** a real `/bin/sh` (`cmd.exe` on Windows) running commands with an exit code; `stty size` after a resize; scrollback capped at 50 and oversized input refused; kill hanging up a foreground job; bracketed paste. Unit: xterm key encoding and size clamping.
+  - **Desktop UI (2 new):**
+    - Add a command in the editor by typing (arguments one per line). Run it from the palette with the keyboard. See separate output and error tabs and the failed exit status, then cancel a running task.
+    - Unix: no terminal while restricted. Open the shell, type a command and see its output in the workspace folder. Ctrl+P goes to the shell, Shift shortcuts still reach the app, and revoking closes it.
+- **Commands (Linux x86_64, rustc 1.97.0):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 322 tests, 1 ignored.
+  - `python3 -m unittest discover -s tools/ci` and `selection.py check-tiers` passed. Docs build passed.
+  - Every new crate's licence is on the `deny.toml` list. `cargo deny` itself runs in CI.
+  - `tasks`, `pty` and the desktop tests each ran 20 times (10 pinned to one CPU) with no failure. One test assumed a cancelled run was still "cancelling" when checked; on one CPU it had already ended, so it now accepts either state.
+- **Unverified / limits:**
+  - No provider supplies tasks or parsers yet. Real `cargo`, `dotnet` and Python commands come in tasks 012 to 014 and 020.
+  - Task settings are not saved. The terminal draws text without colours or mouse selection.
+  - Background jobs started in a terminal can outlive it.
+  - Windows ConPTY and macOS PTY: pending the extended run on this commit.
 
 ## Final acceptance
 

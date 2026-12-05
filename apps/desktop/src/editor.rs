@@ -30,6 +30,8 @@ pub struct ViewState {
     /// Widest line seen so far, in points; grows as the user scrolls.
     pub content_width: f32,
     pub scroll_to_caret: bool,
+    /// Take keyboard focus on the next frame (Focus Editor).
+    pub request_focus: bool,
     /// Screen position under the completed word (completion, hover at the
     /// caret) and above the caret line (signature help), from the last
     /// layout.
@@ -79,6 +81,9 @@ pub fn show(
         ui.fonts_mut(|f| (f.row_height(&font_id), f.glyph_width(&font_id, '0')));
     let widget_id = ui.scope_id().with(("editor", id));
     let view = views.entry(id).or_default();
+    if std::mem::take(&mut view.request_focus) {
+        ui.memory_mut(|m| m.request_focus(widget_id));
+    }
 
     let Some(doc) = ide.document(id) else {
         return output;

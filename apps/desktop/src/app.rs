@@ -24,6 +24,9 @@ use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, S
 
 use crate::editor::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
+use crate::tasks_ui::{
+    self, DraftAction, TaskDraft, TasksAction, TasksPanel, TerminalAction, TerminalPanel,
+};
 use crate::workflows::{
     self, FindAction, FindBar, Picked, Picker, Review, ReviewAction, SearchAction, SearchPanel,
 };
@@ -129,6 +132,8 @@ enum Dialog {
         prepared: Box<Prepared>,
     },
     Extensions,
+    RunTask(Picker),
+    TaskEditor(Box<TaskDraft>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +178,8 @@ pub struct AxiomApp {
     /// provider until the user sends a previewed request.
     ai_service: Option<AiService>,
     show_problems: bool,
+    tasks: TasksPanel,
+    terminal: TerminalPanel,
     find: FindBar,
     /// Match count for the find bar, recomputed only when it can change.
     find_count: Option<(
@@ -215,6 +222,8 @@ impl AxiomApp {
             ai: None,
             ai_service: None,
             show_problems: false,
+            tasks: TasksPanel::default(),
+            terminal: TerminalPanel::default(),
             find: FindBar::default(),
             find_count: None,
             search: SearchPanel::default(),
@@ -584,6 +593,52 @@ impl AxiomApp {
             },
             ids::NEXT_TAB | ids::PREVIOUS_TAB => self.cycle_tab(id == ids::NEXT_TAB),
             ids::TOGGLE_PROBLEMS => self.show_problems = !self.show_problems,
+            ids::TOGGLE_TASKS => {
+                self.tasks.open = !self.tasks.open;
+                if self.tasks.open {
+                    self.discover_tasks();
+                }
+            }
+            ids::RUN_TASK => {
+                self.discover_tasks();
+                if self.ide.task_configs().is_empty() {
+                    self.tasks.open = true;
+                    self.notify(Notice::Info(
+                        "No tasks yet; add a command in the Tasks panel".into(),
+                    ));
+                } else {
+                    self.dialog = Some(Dialog::RunTask(Picker::default()));
+                }
+            }
+            ids::BUILD_TASK | ids::TEST_TASK => {
+                self.discover_tasks();
+                let action = if id == ids::BUILD_TASK {
+                    ide_core::languages::provider::TaskAction::Build
+                } else {
+                    ide_core::languages::provider::TaskAction::Test
+                };
+                match self.ide.run_task_action(action) {
+                    Ok(run) => self.show_run(run),
+                    Err(err) => self.notify(Notice::Warning(err)),
+                }
+            }
+            ids::CONFIGURE_TASKS => {
+                self.discover_tasks();
+                self.tasks.open = true;
+                let draft = self
+                    .tasks
+                    .selected
+                    .as_ref()
+                    .and_then(|t| self.ide.task_config(t))
+                    .map_or_else(TaskDraft::new_custom, TaskDraft::from_config);
+                self.dialog = Some(Dialog::TaskEditor(Box::new(draft)));
+            }
+            ids::NEW_TERMINAL => self.new_terminal(),
+            ids::FOCUS_EDITOR => {
+                if let Some(doc) = self.active {
+                    self.views.entry(doc).or_default().request_focus = true;
+                }
+            }
             ids::TRUST_WORKSPACE => {
                 if self.ide.workspace().is_some() {
                     self.dialog = Some(Dialog::ConfirmTrust);
@@ -688,6 +743,13 @@ impl AxiomApp {
             .filter_map(|(command, chord)| Some((command.to_owned(), to_shortcut(chord)?)))
             .collect();
         for (command, shortcut) in bindings {
+            // A focused terminal gets plain Ctrl+letter (Ctrl+C, Ctrl+R, …).
+            if self.terminal.focused
+                && shortcut.modifiers == Modifiers::COMMAND
+                && shortcut.logical_key.name().len() == 1
+            {
+                continue;
+            }
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.run_command(&command, ctx);
             }
@@ -869,6 +931,15 @@ impl AxiomApp {
                     }
                     ui.close();
                 }
+            });
+            ui.menu_button("Run", |ui| {
+                item(ui, ids::RUN_TASK, "");
+                item(ui, ids::BUILD_TASK, "");
+                item(ui, ids::TEST_TASK, "");
+                item(ui, ids::CONFIGURE_TASKS, "");
+                item(ui, ids::TOGGLE_TASKS, "");
+                ui.separator();
+                item(ui, ids::NEW_TERMINAL, "");
             });
             ui.menu_button("Code", |ui| {
                 item(ui, ids::TRIGGER_SUGGEST, "");
@@ -1081,6 +1152,77 @@ impl AxiomApp {
     }
 
     /// Events returned directly by a core call (outside `poll`).
+    /// Ask providers for projects (and so tasks) if not done yet.
+    fn discover_tasks(&mut self) {
+        if let Err(err) = self.ide.request_projects() {
+            log::debug!("project discovery deferred: {err}");
+        }
+    }
+
+    fn show_run(&mut self, run: ide_core::tasks::RunId) {
+        self.tasks.open = true;
+        self.tasks.run = Some(run);
+        self.tasks.tab = tasks_ui::TaskTab::Output;
+    }
+
+    fn run_task(&mut self, task: &ide_core::tasks::TaskId) {
+        match self.ide.run_task(task) {
+            Ok(run) => self.show_run(run),
+            Err(err) => self.notify(Notice::Warning(err)),
+        }
+    }
+
+    fn tasks_panel(&mut self, ui: &mut egui::Ui) {
+        for action in tasks_ui::tasks_panel(ui, &self.ide, &mut self.tasks) {
+            match action {
+                TasksAction::Run(task) => self.run_task(&task),
+                TasksAction::Cancel(run) => self.ide.cancel_task(run),
+                TasksAction::Configure(task) => {
+                    let draft = task
+                        .and_then(|t| self.ide.task_config(&t).map(TaskDraft::from_config))
+                        .unwrap_or_else(TaskDraft::new_custom);
+                    self.dialog = Some(Dialog::TaskEditor(Box::new(draft)));
+                }
+                TasksAction::NewCustom => {
+                    self.dialog = Some(Dialog::TaskEditor(Box::new(TaskDraft::new_custom())));
+                }
+                TasksAction::OpenProblem(run, i) => {
+                    let events = self.ide.open_task_problem(run, i);
+                    self.handle_ide_events(events);
+                }
+                TasksAction::OpenTest(run, i) => {
+                    let events = self.ide.open_task_test(run, i);
+                    self.handle_ide_events(events);
+                }
+                TasksAction::Close => self.tasks.open = false,
+            }
+        }
+    }
+
+    fn new_terminal(&mut self) {
+        self.terminal.open = true;
+        match self.ide.open_terminal(24, 80) {
+            Ok(id) => {
+                self.terminal.active = Some(id);
+                self.terminal.error = None;
+            }
+            Err(err) => {
+                self.terminal.error = Some(err.clone());
+                self.notify(Notice::Warning(err));
+            }
+        }
+    }
+
+    fn terminal_panel(&mut self, ui: &mut egui::Ui) {
+        for action in tasks_ui::terminal_panel(ui, &self.ide, &mut self.terminal) {
+            match action {
+                TerminalAction::New => self.new_terminal(),
+                TerminalAction::Close(id) => self.ide.close_terminal(id),
+                TerminalAction::Hide => self.terminal.open = false,
+            }
+        }
+    }
+
     fn handle_ide_events(&mut self, events: Vec<IdeEvent>) {
         for event in events {
             match event {
@@ -1764,6 +1906,76 @@ impl AxiomApp {
                     Picked::Nothing => next = Some(Dialog::CodeActions(picker)),
                 }
             }
+            Dialog::RunTask(mut picker) => {
+                let configs: Vec<(ide_core::tasks::TaskId, String)> = self
+                    .ide
+                    .task_configs()
+                    .iter()
+                    .map(|c| (c.id.clone(), format!("{} ({})", c.label, c.action.label())))
+                    .collect();
+                let filtered: Vec<usize> = configs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, l))| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, l).is_some()
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                let shown: Vec<String> = filtered.iter().map(|&i| configs[i].1.clone()).collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(520.0);
+                    ui.strong("Run Task");
+                    picked = workflows::picker(ui, &mut picker, "Filter tasks", &shown);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        let task = configs[filtered[i]].0.clone();
+                        self.tasks.selected = Some(task.clone());
+                        self.run_task(&task);
+                    }
+                    Picked::Cancelled => {}
+                    Picked::Nothing => next = Some(Dialog::RunTask(picker)),
+                }
+            }
+            Dialog::TaskEditor(mut draft) => {
+                let mut action = DraftAction::None;
+                modal.show(ctx, |ui| {
+                    ui.set_width(560.0);
+                    action = tasks_ui::task_editor(ui, &mut draft);
+                });
+                match action {
+                    DraftAction::Save => {
+                        let base = draft
+                            .id
+                            .as_ref()
+                            .and_then(|id| self.ide.task_config(id))
+                            .cloned();
+                        let config = draft.to_config(base.as_ref());
+                        let result = match &draft.id {
+                            Some(_) => self.ide.update_task(config.clone()).map(|()| config.id),
+                            None => self.ide.add_custom_task(config),
+                        };
+                        match result {
+                            Ok(id) => self.tasks.selected = Some(id),
+                            Err(err) => {
+                                draft.error = Some(err);
+                                next = Some(Dialog::TaskEditor(draft));
+                            }
+                        }
+                    }
+                    DraftAction::Delete => {
+                        if let Some(id) = &draft.id
+                            && let Err(err) = self.ide.remove_custom_task(id)
+                        {
+                            self.notify(Notice::Warning(err));
+                        }
+                    }
+                    DraftAction::Cancel => {}
+                    DraftAction::None => next = Some(Dialog::TaskEditor(draft)),
+                }
+            }
             Dialog::Definitions(mut picker) => {
                 let root = self.ide.workspace().map(|w| w.root().to_path_buf());
                 let list = self.ide.locations().cloned();
@@ -2325,6 +2537,20 @@ impl eframe::App for AxiomApp {
                 .resizable(true)
                 .default_size(160.0)
                 .show(ui, |ui| self.problems_panel(ui));
+        }
+        if self.tasks.open {
+            egui::Panel::bottom("tasks")
+                .resizable(true)
+                .default_size(220.0)
+                .show(ui, |ui| self.tasks_panel(ui));
+        }
+        if self.terminal.open {
+            egui::Panel::bottom("terminal")
+                .resizable(true)
+                .default_size(260.0)
+                .show(ui, |ui| self.terminal_panel(ui));
+        } else {
+            self.terminal.focused = false;
         }
         if self.ide.locations().is_some_and(|l| l.references) {
             egui::Panel::bottom("references")

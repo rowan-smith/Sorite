@@ -48,6 +48,26 @@ impl AiHost for Ide {
                     revision: doc.revision().0,
                 })
             }
+            ContextRequest::TaskResult { run } => {
+                let snapshot = self
+                    .task_result_snapshot(crate::tasks::RunId(*run))
+                    .ok_or_else(|| HostError::Unavailable("that task run is gone".into()))?;
+                if self
+                    .workspace()
+                    .is_none_or(|w| w.root() != snapshot.workspace)
+                {
+                    return Err(HostError::Unavailable(
+                        "the task ran in another folder".into(),
+                    ));
+                }
+                Ok(ContextItem {
+                    file_name: Some(format!("task: {}", snapshot.task)),
+                    path: None,
+                    language: "task-result".into(),
+                    text: snapshot.to_text(),
+                    revision: *run,
+                })
+            }
         }
     }
 }

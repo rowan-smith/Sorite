@@ -8,6 +8,7 @@ mod app;
 mod editor;
 mod explorer;
 mod style;
+mod tasks_ui;
 mod workflows;
 
 use std::path::PathBuf;

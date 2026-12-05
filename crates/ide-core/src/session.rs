@@ -64,6 +64,12 @@ pub mod search;
 #[path = "semantics.rs"]
 pub mod semantics;
 
+#[path = "tasks.rs"]
+pub mod tasks;
+
+#[path = "terminals.rs"]
+pub mod terminals;
+
 use semantics::SemanticState;
 
 /// Extensions compiled into the application. They go through the same
@@ -209,6 +215,8 @@ pub struct IdeOptions {
     pub snapshot_limits: SnapshotLimits,
     /// Bounds of the unsaved-changes recovery store.
     pub recovery: recovery::RecoveryLimits,
+    /// Bounds of task execution.
+    pub tasks: tasks::TaskLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -230,6 +238,7 @@ impl IdeOptions {
             extra_extensions: Vec::new(),
             snapshot_limits: SnapshotLimits::default(),
             recovery: recovery::RecoveryLimits::default(),
+            tasks: tasks::TaskLimits::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -337,6 +346,11 @@ pub struct Ide {
     reported_failures: HashSet<ServiceKey>,
     /// Outstanding semantic requests, popups and the problems store.
     semantic: SemanticState,
+    /// Task configurations, runs and their queue.
+    tasks: tasks::TaskState,
+    terminals: terminals::TerminalState,
+    /// Wakes the UI from background threads.
+    waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
     background: Background,
     /// What each background job was for, to apply or drop its result.
@@ -448,7 +462,10 @@ impl Ide {
                 manager_waker()
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
-            background: Background::new(options.background, waker),
+            background: Background::new(options.background, Arc::clone(&waker)),
+            waker,
+            tasks: tasks::TaskState::new(options.tasks),
+            terminals: terminals::TerminalState::default(),
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
@@ -570,6 +587,7 @@ impl Ide {
             root: workspace.root().to_path_buf(),
             limits: self.snapshot_limits.clone(),
             providers: self.active_providers(ProviderRole::Project),
+            task_providers: self.task_providers(),
             cancel: cancel.clone(),
         };
         let id = self.background.submit(job)?;
@@ -614,6 +632,17 @@ impl Ide {
             .filter_map(|l| l.providers.get(role))
             .filter(|id| seen.insert((*id).clone()))
             .filter_map(|id| self.providers.get(id).cloned())
+            .collect()
+    }
+
+    /// The task provider of each active language.
+    pub(crate) fn task_providers(&self) -> Vec<(LanguageId, Arc<dyn LanguageProvider>)> {
+        self.languages
+            .iter()
+            .filter_map(|l| {
+                let id = l.providers.get(ProviderRole::Tasks)?;
+                Some((l.id.clone(), self.providers.get(id)?.clone()))
+            })
             .collect()
     }
 
@@ -689,6 +718,8 @@ impl Ide {
         // Listings and opens for the old folder no longer apply.
         self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
         self.cancel_discovery();
+        self.reset_tasks();
+        self.close_all_terminals();
         self.permission_epoch += 1;
         self.workspace_epoch += 1;
         log::info!(
@@ -812,6 +843,8 @@ impl Ide {
             }
         } else {
             self.reset_semantics();
+            self.cancel_all_tasks("trust was revoked");
+            self.close_all_terminals();
             let mut keys = BTreeSet::new();
             for id in ids {
                 if let Some(doc) = self.documents.get_mut(&id)
@@ -1872,6 +1905,7 @@ impl Ide {
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
         self.semantics_tick(now);
+        self.tasks_tick();
         if self.apply_syntax_updates() {
             events.push(IdeEvent::Changed);
         }
@@ -2022,6 +2056,7 @@ impl Ide {
                         Err(ProviderError::Cancelled) => ProjectsState::NotRequested,
                         Err(err) => ProjectsState::Failed(err.to_string()),
                     };
+                    self.sync_provider_tasks();
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Open { epoch, reveal }, Outcome::Opened(result)) => {
@@ -2682,6 +2717,8 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
+        self.close_all_terminals();
+        self.shutdown_tasks(Duration::from_secs(2));
         self.services.shutdown_all(Duration::from_secs(2));
     }
 
@@ -2704,6 +2741,7 @@ impl Ide {
 
 impl Drop for Ide {
     fn drop(&mut self) {
+        self.shutdown_tasks(Duration::from_millis(500));
         self.services.shutdown_all(Duration::from_millis(500));
     }
 }

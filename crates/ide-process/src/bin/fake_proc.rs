@@ -9,6 +9,12 @@
 //! - `ignore-stdin`: never read stdin; sleep until killed.
 //! - `exit <code>`: exit with `<code>`.
 //! - `env`: print the names of all environment variables, one per line.
+//! - `args <a>...`: print `cwd:<dir>` and then `arg:<a>` for each argument,
+//!   exactly as received.
+//! - `getenv <NAME>...`: print `<NAME>=<value>` (or `<NAME> unset`).
+//! - `script <step>...`: steps `out:<line>`, `err:<line>`, `sleep:<ms>` and
+//!   `exit:<code>`, in order.
+//! - `flood <bytes>`: write `<bytes>` of 80-byte lines to stdout and stderr.
 
 use std::io::Write;
 use std::time::Duration;
@@ -61,6 +67,51 @@ fn main() {
         "env" => {
             for (name, _) in std::env::vars_os() {
                 println!("{}", name.to_string_lossy());
+            }
+        }
+        "args" => {
+            let cwd = std::env::current_dir().expect("cwd");
+            println!("cwd:{}", cwd.display());
+            for arg in &args[1..] {
+                println!("arg:{arg}");
+            }
+        }
+        "getenv" => {
+            for name in &args[1..] {
+                match std::env::var(name) {
+                    Ok(value) => println!("{name}={value}"),
+                    Err(_) => println!("{name} unset"),
+                }
+            }
+        }
+        "script" => {
+            for step in &args[1..] {
+                let (kind, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
+                match kind {
+                    "out" => {
+                        println!("{rest}");
+                        let _ = std::io::stdout().flush();
+                    }
+                    "err" => eprintln!("{rest}"),
+                    "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(0))),
+                    "exit" => std::process::exit(rest.parse().unwrap_or(0)),
+                    _ => {}
+                }
+            }
+        }
+        "flood" => {
+            let bytes: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1 << 20);
+            let line = format!("{}\n", "y".repeat(79));
+            let mut out = std::io::stdout().lock();
+            let mut err = std::io::stderr().lock();
+            let mut left = bytes;
+            while left > 0 {
+                if out.write_all(line.as_bytes()).is_err()
+                    || err.write_all(line.as_bytes()).is_err()
+                {
+                    break;
+                }
+                left = left.saturating_sub(line.len());
             }
         }
         other => {

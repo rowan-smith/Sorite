@@ -277,7 +277,7 @@ fn invalid_references_and_conflicts_are_reported_and_isolated() {
         manifest(
             "test.contract",
             &format!(
-                "{}provider_contract = 2\n",
+                "{}provider_contract = 99\n",
                 language("bad-three", "b3", "project = \"axiom.rust/project\"")
             ),
         ),
@@ -296,7 +296,7 @@ fn invalid_references_and_conflicts_are_reported_and_isolated() {
     for expected in [
         "unknown project provider `axiom.go/project`",
         "does not offer semantic",
-        "needs provider contract 2",
+        "needs provider contract 99",
         "`.rs` is already mapped to `rust`",
     ] {
         assert!(

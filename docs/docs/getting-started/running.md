@@ -46,6 +46,9 @@ The status bar shows the language, the syntax provider (Tree-sitter) and the sem
 | Rename symbol | F2 | `language.renameSymbol` |
 | Format document | Shift+Alt+F | `language.formatDocument` |
 | Quick fix | Ctrl+. | `language.quickFix` |
+| Run build task / run a task | Ctrl+Shift+B / palette **Run Task…** | `tasks.build`, `tasks.runTask` |
+| Tasks panel | Ctrl+Shift+U | `view.toggleTasks` |
+| New terminal / back to the editor | Ctrl+Shift+` / Ctrl+1 | `terminal.new`, `view.focusEditor` |
 | Word movement / deletion | Ctrl+←/→, Ctrl+Backspace | |
 
 On macOS, Cmd replaces Ctrl. In the find bar, **Enter** and **Shift+Enter** go to the next and previous match and **Escape** closes it. Quick open and the command palette use the arrow keys, **Enter** and **Escape**. In the suggestion list, **Up**/**Down** and **PageUp**/**PageDown** move, **Enter** or **Tab** accepts and **Escape** closes; moving the caret also closes it. Suggestions appear by themselves 150 ms after you stop typing a word, and at once after a trigger character such as `.`; set `auto_completion = false` or `completion_delay_ms` under `[editor]` to change that.
@@ -58,6 +61,16 @@ Every shortcut can be changed in `settings.toml` (see below). An empty string re
 - **Open Folder** and **Save As** have a **Browse…** button for the system picker.
 - **Find in Files** shows results by file and line; click one to open it there. **Replace All…** opens a review where you choose files and single changes. Accepted changes go into the editors unsaved; **Edit → Undo Last Multi-File Change** reverts them while nothing else was edited.
 - If Axiom quits without saving (a crash, a power cut), unsaved changes are offered back the next time the folder opens. Recovery never overwrites a file; see [recovery](../architecture/lifecycle.md#unsaved-change-recovery).
+
+## Tasks and terminal
+
+These need a trusted folder.
+
+- **Run → Tasks Panel**: pick a task and press **Start**. Output and errors have separate tabs; problems and failed tests open the file at the reported line; **Cancel** stops the whole process tree.
+- **+ Command…** adds your own command: a program and its arguments, one per line, passed exactly as written (no shell). You can set a folder and environment variables; mark secrets so they are hidden.
+- **Run → New Terminal** opens your shell in the folder. Ctrl+C and other Ctrl+letter keys go to the shell while it has focus.
+
+See [tasks and terminal](../architecture/tasks.md) for the limits and safety rules.
 
 ## Configuration
 

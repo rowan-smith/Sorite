@@ -44,6 +44,13 @@ pub mod ids {
     pub const RENAME_SYMBOL: &str = "language.renameSymbol";
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
     pub const QUICK_FIX: &str = "language.quickFix";
+    pub const RUN_TASK: &str = "tasks.runTask";
+    pub const BUILD_TASK: &str = "tasks.build";
+    pub const TEST_TASK: &str = "tasks.test";
+    pub const CONFIGURE_TASKS: &str = "tasks.configure";
+    pub const TOGGLE_TASKS: &str = "view.toggleTasks";
+    pub const NEW_TERMINAL: &str = "terminal.new";
+    pub const FOCUS_EDITOR: &str = "view.focusEditor";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +121,13 @@ impl CommandRegistry {
             (ids::FORMAT_DOCUMENT, "Format Document"),
             (ids::QUICK_FIX, "Quick Fix…"),
             (ids::RESTART_SERVERS, "Restart Language Servers"),
+            (ids::RUN_TASK, "Run Task…"),
+            (ids::BUILD_TASK, "Run Build Task"),
+            (ids::TEST_TASK, "Run Test Task"),
+            (ids::CONFIGURE_TASKS, "Configure Tasks…"),
+            (ids::TOGGLE_TASKS, "Toggle Tasks Panel"),
+            (ids::NEW_TERMINAL, "New Terminal"),
+            (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::MANAGE_EXTENSIONS, "Manage Extensions"),
         ];

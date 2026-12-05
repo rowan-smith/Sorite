@@ -38,6 +38,12 @@ title: Known limitations
 - Only rust-analyzer is configured; TypeScript has syntax highlighting but no server.
 - The initial parse of a large file (up to 1 MiB) runs on the UI thread (~0.1 s at 900 KB).
 
+## Tasks and terminal
+
+- No language provides tasks yet (tasks 012 to 014), so only custom commands run; no problem or test parsing for them.
+- Task settings last for the session; they are not saved.
+- The terminal draws plain text (no colours yet), has no mouse selection, and background jobs can outlive it.
+
 ## Extensions, profiles, AI
 
 - Extensions are declarative only; no code-executing runtime, signing or marketplace.

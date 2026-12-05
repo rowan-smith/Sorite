@@ -14,6 +14,7 @@
 
 mod bundled;
 mod snapshot;
+pub mod task;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -27,11 +28,16 @@ use crate::lsp::ServerConfig;
 
 pub use bundled::{bundled_providers, find_on_path};
 pub use snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
+pub use task::{
+    OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction, TaskDiagnostic, TaskPlan,
+    TaskSeverity, TestOutcome, TestResult,
+};
 
 /// Version of the provider contract implemented by this build. A language
 /// contribution declares the version it was written for and is refused if
 /// it is newer.
-pub const PROVIDER_CONTRACT_VERSION: u32 = 1;
+/// Version 2 added task actions and output parsers ([`TaskPlan`]).
+pub const PROVIDER_CONTRACT_VERSION: u32 = 2;
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `axiom.rust/project`.
@@ -246,10 +252,15 @@ pub struct SemanticConfig {
 /// A task a project offers, before it is resolved to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskDescriptor {
+    /// Stable within the project, e.g. `build` or `test:unit`.
     pub id: String,
     pub label: String,
     pub provider: ProviderId,
+    /// [`ProjectDescriptor::id`].
     pub project: String,
+    /// A target within the project, when the provider knows targets.
+    pub target: Option<String>,
+    pub action: TaskAction,
 }
 
 /// A typed command: program and arguments are never joined into a shell
@@ -328,7 +339,13 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tasks))
     }
 
-    fn resolve_task(&self, _task: &TaskDescriptor) -> Result<Invocation, ProviderError> {
+    /// The command for `task` and the parser for its output. The host still
+    /// validates the command before running it.
+    fn resolve_task(
+        &self,
+        _project: &ProjectDescriptor,
+        _task: &TaskDescriptor,
+    ) -> Result<TaskPlan, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tasks))
     }
 
@@ -475,9 +492,51 @@ pub fn discover_all(
     Ok(report)
 }
 
+/// Ask each project's task provider (by the project's language) which
+/// tasks it offers. Failures are isolated per provider; `Unsupported` means
+/// the provider has none and is not a failure.
+pub fn discover_tasks(
+    report: &mut DiscoveryReport,
+    task_providers: &[(LanguageId, Arc<dyn LanguageProvider>)],
+    cancel: &CancelToken,
+) -> Result<(), ProviderError> {
+    let mut tasks = Vec::new();
+    for project in &report.projects {
+        cancel.check()?;
+        let Some((_, provider)) = task_providers
+            .iter()
+            .find(|(language, _)| *language == project.language)
+        else {
+            continue;
+        };
+        if !provider.roles().contains(&ProviderRole::Tasks) {
+            continue;
+        }
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.tasks(project)));
+        match result {
+            Ok(Ok(found)) => tasks.extend(found.into_iter().filter(|t| t.project == project.id)),
+            Ok(Err(ProviderError::Unsupported { .. })) => {}
+            Ok(Err(ProviderError::Cancelled)) => return Err(ProviderError::Cancelled),
+            Ok(Err(err)) => report
+                .failures
+                .push((provider.id().clone(), err.to_string())),
+            Err(_) => report
+                .failures
+                .push((provider.id().clone(), "provider panicked".into())),
+        }
+    }
+    tasks.sort_by(|a, b| (&a.project, &a.id).cmp(&(&b.project, &b.id)));
+    tasks.dedup_by(|a, b| a.project == b.project && a.id == b.id);
+    report.tasks = tasks;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiscoveryReport {
     pub projects: Vec<ProjectDescriptor>,
+    /// Tasks the projects offer ([`discover_tasks`]).
+    pub tasks: Vec<TaskDescriptor>,
     pub failures: Vec<(ProviderId, String)>,
     /// The snapshot hit a limit, so some projects may be missing.
     pub truncated: bool,

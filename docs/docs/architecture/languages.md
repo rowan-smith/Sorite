@@ -32,7 +32,7 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 | Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (`Cargo.toml`), `axiom.csharp/project` (`.sln`, `.slnx`, `.csproj`), `axiom.python/project` (`pyproject.toml`, `setup.py`, `setup.cfg`) |
 | Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance) | `cargo`, `dotnet`, `python3`/`python` on `PATH`, without running them, so version is unknown |
 | Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer` |
-| Tasks | Project → `TaskDescriptor` → typed `Invocation` (program, args, cwd, env) | none yet (task 011) |
+| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | none yet (tasks 012 to 014) |
 | Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | none yet (task 015) |
 | Prediction, AI context | ids reserved | none yet (tasks 016, 008/019) |
 

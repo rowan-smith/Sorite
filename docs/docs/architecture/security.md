@@ -13,7 +13,8 @@ Opening a folder must never run its code. Many developer tools do: rust-analyzer
 | Browse, open, edit, save | Yes | Yes |
 | Syntax highlighting, bundled/user extensions | Yes | Yes |
 | Language servers | **No** | Yes, per profile |
-| Workspace tasks, workspace extensions | Not implemented | Not implemented |
+| [Tasks and terminals](./tasks.md) | **No** | Yes, on request |
+| Workspace extensions | Not implemented | Not implemented |
 
 ### Permissions
 
@@ -21,7 +22,7 @@ Each folder has two independent permissions:
 
 | Permission | Covers | Default |
 |---|---|---|
-| **Workspace execution** (trust) | Language servers, and later build scripts, tasks, debug adapters and terminals | Denied |
+| **Workspace execution** (trust) | Language servers, tasks and terminals, and later debug adapters | Denied |
 | **External sharing** | Sending folder content to AI providers; every request is still previewed | Allowed |
 
 - Decisions are made by the user (banner, **Workspace** menu or palette) and stored in `<config>/trust.toml`, never in the folder. Trusting shows a warning that trusted tools run with your permissions.
@@ -47,7 +48,7 @@ sequenceDiagram
   C->>C: dropped (stale epoch or detached service)
 ```
 
-- Revoking execution stops the folder's language services, clears their diagnostics and drops outstanding requests and late results.
+- Revoking execution stops the folder's language services, clears their diagnostics and drops outstanding requests and late results. It also fails queued tasks, kills running task trees and closes terminals.
 - Turning sharing off, switching folder, or changing trust cancels a running AI request and makes an open preview stale. See [AI grants](./ai.md#permissions-and-grants).
 
 :::note[Process clean-up]
@@ -62,7 +63,7 @@ Revocation stops services immediately, but full process-tree termination and per
 
 | Threat | Mitigation in the MVP | Residual risk |
 |---|---|---|
-| Malicious repository runs code on open | Restricted by default; servers only after explicit trust; no task runner. | A trusted repository can run arbitrary code through its tooling, as in any IDE. |
+| Malicious repository runs code on open | Restricted by default; servers, tasks and terminals only after explicit trust, and tasks only when the user runs them; trust re-checked when a task starts. | A trusted repository can run arbitrary code through its tooling, as in any IDE. |
 | Repository changes IDE settings or extensions | Settings, profiles, trust and extensions come only from the user config directory. | Anyone who can write the user config directory controls the IDE. |
 | Malicious extension | Format 1 is declarative; regexes are linear time and size-limited; themes cannot restyle chrome. | Misleading command titles; no signing or marketplace review yet. |
 | Child processes leaking secrets or outliving the IDE | Minimal allowlisted environment with secret-named variables dropped; whole process trees owned and reaped ([process supervision](./process-supervision.md)); redacted stderr. | Daemons that leave their tree; allowlisted proxy URLs may embed credentials. |
@@ -70,6 +71,7 @@ Revocation stops services immediately, but full process-tree termination and per
 | Data loss | Content-checked atomic saves; overwrite only of an acknowledged external version; confirmation before reload, close or quit discards work. | Outside Linux, a writer racing the final rename can lose its change. |
 | Leaking code or secrets to AI providers | User-initiated requests, exact preview, single-use scoped grants, secret-pattern warnings, file name only. HTTPS for remote endpoints, no redirects, keys redacted. | Warnings are heuristics; the user decides. |
 | Credential exposure | Keys only via environment variables; redacted from debug output; no logging of request bodies. | Environment variables are visible to other processes of the same user. |
+| Command injection through task settings | Tasks are argv, never shell strings; programs come from absolute `PATH` entries or paths inside the workspace; folders must be inside the workspace. | A trusted project's own build scripts can do anything. |
 | Path tricks | Paths resolved and pinned at open; saves refuse targets or folders that became links; exclusive random temp files; reads refuse links, pipes and devices; symlink cycles not followed. | Hard links are split by a save. |
 | Dependencies | `cargo deny` checks advisories, licences and sources in CI. | Advisory databases lag new issues. |
 

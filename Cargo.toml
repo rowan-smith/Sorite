@@ -6,6 +6,7 @@ members = [
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
+    "crates/ide-terminal",
     "crates/ide-core",
     "apps/desktop",
     "tools/perf",
@@ -16,6 +17,7 @@ default-members = [
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
+    "crates/ide-terminal",
     "crates/ide-core",
     "apps/desktop",
     "tools/perf",
@@ -36,6 +38,7 @@ ide-languages = { path = "crates/ide-languages" }
 ide-extensions = { path = "crates/ide-extensions" }
 ide-ai = { path = "crates/ide-ai" }
 ide-core = { path = "crates/ide-core" }
+ide-terminal = { path = "crates/ide-terminal" }
 
 ropey = "1.6.1"
 unicode-segmentation = "1.13"
@@ -59,6 +62,8 @@ ureq = "3.5"
 tempfile = "3.27"
 rustix = { version = "1.1", features = ["fs", "std"] }
 win32job = "2.1"
+portable-pty = "0.9"
+vt100 = "0.18"
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "system_fonts"] }
