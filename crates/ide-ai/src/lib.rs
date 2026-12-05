@@ -1,8 +1,9 @@
 //! AI integration boundary.
 //!
 //! Rules this crate enforces:
-//! - Requests are built only from an explicit [`AiContext`] that the UI shows
-//!   to the user before sending ([`AiRequest::preview`]).
+//! - Requests are built only from context the user asked to share, through
+//!   the [`context`] engine, and the exact body is shown before sending
+//!   ([`service::Prepared::preview`]).
 //! - Providers are constructed on demand; nothing contacts a provider at
 //!   startup.
 //! - Responses are text delivered to the UI. This crate has no access to
@@ -11,12 +12,19 @@
 //!
 //! The editor core does not depend on this crate; the desktop app wires them.
 
+mod anthropic;
+pub mod catalog;
+pub mod context;
+pub mod conversation;
 mod endpoint;
 pub mod host;
+mod http;
+pub mod model;
 mod openai;
 pub mod permission;
 pub mod registry;
 pub mod service;
+pub mod wire;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,7 +34,13 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, RecvTimeoutError, SendTimeoutError, bounded};
 use serde::Serialize;
 
+pub use anthropic::{AnthropicProvider, DEFAULT_API_VERSION};
 pub use endpoint::{Endpoint, Secret, SecretSource, process_env};
+pub use http::{MAX_EVENT_LINE_BYTES, MAX_STREAM_BYTES};
+pub use model::{
+    Count, ModelCapabilities, ModelRequest, Pricing, StopReason, StreamEvent, ToolCall, ToolSpec,
+    Usage,
+};
 pub use openai::{OpenAiCompatibleConfig, OpenAiCompatibleProvider, Timeouts};
 
 /// Selections longer than this are truncated before sending.
@@ -241,6 +255,16 @@ pub enum AiError {
     Cancelled,
     #[error("network error: {0}")]
     Network(String),
+    #[error("the provider rejected the credentials: {0}")]
+    Auth(String),
+    #[error("the provider is rate limiting requests: {0}")]
+    RateLimited(String),
+    #[error("the model is not available: {0}")]
+    ModelUnavailable(String),
+    #[error("the provider did not answer in time: {0}")]
+    Timeout(String),
+    #[error("the provider is unavailable or overloaded: {0}")]
+    Unavailable(String),
     #[error("provider returned HTTP {status}: {message}")]
     Http { status: u16, message: String },
     #[error("unexpected provider response: {0}")]
@@ -255,24 +279,90 @@ pub struct ProviderDescription {
     pub model: String,
 }
 
-/// A model provider. Implementations stream text chunks to `on_chunk` and
-/// must check `cancel` between chunks.
+impl AiError {
+    /// Failures worth one more bounded attempt, but only before any
+    /// output reached the user.
+    pub fn is_retryable(&self) -> bool {
+        matches!(
+            self,
+            AiError::Network(_)
+                | AiError::Timeout(_)
+                | AiError::RateLimited(_)
+                | AiError::Unavailable(_)
+                | AiError::Http {
+                    status: 429 | 500..=599,
+                    ..
+                }
+        )
+    }
+}
+
+/// A model provider. Implementations must check `cancel` between events
+/// and abort blocked I/O when it fires.
 pub trait AiProvider: Send + Sync {
     fn describe(&self) -> ProviderDescription;
+
+    /// Text-only streaming of a chat message list.
     fn stream(
         &self,
         messages: &[ChatMessage],
         cancel: &CancelToken,
         on_chunk: &mut dyn FnMut(&str),
     ) -> Result<(), AiError>;
+
+    /// Typed streaming of a full request. Providers that only stream text
+    /// keep this default, which reports no usage event; consumers treat
+    /// that as unknown usage, never as zero.
+    fn stream_events(
+        &self,
+        request: &ModelRequest,
+        cancel: &CancelToken,
+        on_event: &mut dyn FnMut(StreamEvent),
+    ) -> Result<(), AiError> {
+        if !request.tools.is_empty() {
+            return Err(AiError::NotConfigured(
+                "this provider does not support tool calls".into(),
+            ));
+        }
+        self.stream(&request.chat_messages(), cancel, &mut |chunk| {
+            on_event(StreamEvent::Text(chunk.to_owned()))
+        })
+    }
+
+    /// The exact body [`stream_events`](Self::stream_events) would send.
+    /// The default is the rendered message list.
+    fn request_body(&self, request: &ModelRequest) -> Result<String, AiError> {
+        Ok(request
+            .chat_messages()
+            .iter()
+            .map(|m| format!("[{}]\n{}", m.role, m.content))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AiEvent {
     Chunk(String),
+    /// A complete, validated tool call. Nothing runs it in this phase.
+    ToolCall(ToolCall),
+    /// Token usage: actual when the provider reported it, otherwise unknown.
+    Usage(Usage),
+    /// Why generation stopped (before the terminal event).
+    Stopped(StopReason),
     Finished,
     Failed(String),
     Cancelled,
+}
+
+impl AiEvent {
+    /// Finished, failed or cancelled: nothing follows.
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            AiEvent::Finished | AiEvent::Failed(_) | AiEvent::Cancelled
+        )
+    }
 }
 
 /// Resource limits for AI requests. Functional bounds, not performance
@@ -346,6 +436,21 @@ impl AiJob {
         limits: AiLimits,
         waker: impl Fn() + Send + 'static,
     ) -> Self {
+        Self::spawn_model(
+            provider,
+            ModelRequest::from_messages(request.messages()),
+            limits,
+            waker,
+        )
+    }
+
+    /// Run a full model request on a background thread.
+    pub fn spawn_model(
+        provider: Arc<dyn AiProvider>,
+        request: ModelRequest,
+        limits: AiLimits,
+        waker: impl Fn() + Send + 'static,
+    ) -> Self {
         let (tx, events) = bounded(limits.max_queued_events.max(1));
         let cancel = CancelToken::new();
         let outcome = Arc::new(Mutex::new(None));
@@ -367,7 +472,6 @@ impl AiJob {
         }
         let guard = RunningGuard;
         let token = cancel;
-        let messages = request.messages();
         // Shared with the spawn-failure path below.
         let finish = Arc::new(finish);
         let finish_thread = Arc::clone(&finish);
@@ -379,17 +483,25 @@ impl AiJob {
                 let mut overflow = false;
                 let mut attempt = 0;
                 let result = loop {
-                    let result = provider.stream(&messages, &token, &mut |chunk| {
+                    let result = provider.stream_events(&request, &token, &mut |event| {
                         if token.is_cancelled() {
                             return;
                         }
-                        produced = produced.saturating_add(chunk.len());
+                        let (size, mut event) = match event {
+                            StreamEvent::Text(chunk) => (chunk.len(), AiEvent::Chunk(chunk)),
+                            StreamEvent::ToolCall(call) => (
+                                call.arguments.to_string().len() + call.name.len(),
+                                AiEvent::ToolCall(call),
+                            ),
+                            StreamEvent::Usage(usage) => (0, AiEvent::Usage(usage)),
+                            StreamEvent::Stop(reason) => (0, AiEvent::Stopped(reason)),
+                        };
+                        produced = produced.saturating_add(size.max(1));
                         if produced > limits.max_output_bytes {
                             overflow = true;
                             token.cancel(); // stops the provider
                             return;
                         }
-                        let mut event = AiEvent::Chunk(chunk.to_owned());
                         loop {
                             match tx.send_timeout(event, Duration::from_millis(20)) {
                                 Ok(()) => break,
@@ -409,14 +521,7 @@ impl AiJob {
                     });
                     // Retry only a failure before any output, never after the
                     // user has seen part of an answer.
-                    let retryable = matches!(
-                        &result,
-                        Err(AiError::Network(_))
-                            | Err(AiError::Http {
-                                status: 429 | 500..=599,
-                                ..
-                            })
-                    );
+                    let retryable = result.as_ref().is_err_and(AiError::is_retryable);
                     if retryable
                         && produced == 0
                         && attempt < limits.max_retries
@@ -569,7 +674,7 @@ mod tests {
     fn collect(job: &AiJob) -> Vec<AiEvent> {
         let mut events = Vec::new();
         while let Some(event) = job.next_timeout(Duration::from_secs(5)) {
-            let terminal = !matches!(event, AiEvent::Chunk(_));
+            let terminal = event.is_terminal();
             events.push(event);
             if terminal {
                 break;

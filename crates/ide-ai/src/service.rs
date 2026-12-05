@@ -14,10 +14,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::catalog::{self, Catalog};
+use crate::context::{ContextBudget, ContextBundle, ContextEngine, Retrieved, UNTRUSTED_NOTE};
 use crate::host::{AiHost, ContextRequest};
+use crate::model::{Count, ModelRequest};
 use crate::permission::{Denied, GrantId, Grants, Need, Operation, PathScope, WorkspaceScope};
-use crate::registry::{AiRegistry, Purpose, ResolvedRoute};
-use crate::{AiAction, AiContext, AiError, AiEvent, AiJob, AiLimits, AiProvider, AiRequest};
+use crate::registry::{AiProviderId, AiRegistry, Purpose, ResolvedRoute};
+use crate::{
+    AiAction, AiError, AiEvent, AiJob, AiLimits, AiProvider, CancelToken, ChatMessage, Timeouts,
+    wire,
+};
 
 /// Interactive requests are ones the user is waiting for; background ones
 /// (future automatic completion) run with lower limits.
@@ -62,21 +68,73 @@ impl Default for SchedulerLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AiJobId(u64);
 
-/// A request ready for the user's approval. Its preview is exactly what is
-/// sent.
+/// What the user asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Instruction {
+    /// Explain the shared code.
+    Explain,
+    /// A question in the user's words.
+    Ask(String),
+}
+
+impl Instruction {
+    pub fn title(&self) -> &str {
+        match self {
+            Instruction::Explain => AiAction::ExplainSelection.title(),
+            Instruction::Ask(_) => "Ask AI",
+        }
+    }
+}
+
+/// A request ready for the user's approval. [`Prepared::body`] is exactly
+/// what is sent.
 #[derive(Debug, Clone)]
 pub struct Prepared {
-    pub request: AiRequest,
+    pub title: String,
+    pub request: ModelRequest,
+    /// The serialized request body, byte for byte as sent.
+    pub body: String,
+    pub bundle: ContextBundle,
     pub route: ResolvedRoute,
     pub scope: WorkspaceScope,
-    pub operation: Operation,
+    /// Sharing code, plus debugger state when that was asked for.
+    pub operations: Vec<Operation>,
     paths: Vec<PathBuf>,
+    sources: Vec<Retrieved>,
     pub kind: JobKind,
+    /// Locally estimated input size, labelled as an estimate.
+    pub estimated_input: Count,
 }
 
 impl Prepared {
+    /// Provider, endpoint and model, as the preview shows them.
+    pub fn destination(&self) -> String {
+        format!(
+            "{} at {}, model {}",
+            self.route.kind.label(),
+            self.route.endpoint,
+            self.route.route.model
+        )
+    }
+
+    /// Everything the user approves: destination, what was left out or
+    /// redacted, and the exact body.
     pub fn preview(&self) -> String {
-        self.request.preview()
+        let mut text = format!("Sent to {}\n", self.destination());
+        for line in self.bundle.explanation() {
+            text.push_str(&format!("- {line}\n"));
+        }
+        text.push_str(&format!(
+            "- input size: {}\n\nRequest body:\n",
+            self.estimated_input.label()
+        ));
+        text.push_str(&wire::pretty(&self.body));
+        text
+    }
+
+    /// The operation this request is approved as (sharing code).
+    pub fn operation(&self) -> Operation {
+        self.operations[0]
     }
 }
 
@@ -95,7 +153,7 @@ pub struct AuditRecord {
 
 struct Running {
     job: Option<AiJob>,
-    pending: Option<(Arc<dyn AiProvider>, AiRequest, AiLimits)>,
+    pending: Option<(Arc<dyn AiProvider>, ModelRequest, AiLimits)>,
     kind: JobKind,
     scope: WorkspaceScope,
     deadline: Option<Instant>,
@@ -179,32 +237,178 @@ impl AiService {
         action: AiAction,
         context: &ContextRequest,
     ) -> Result<Prepared, AiError> {
+        let AiAction::ExplainSelection = action;
+        self.prepare_with(
+            host,
+            purpose,
+            Instruction::Explain,
+            std::slice::from_ref(context),
+            &[],
+            ContextBudget::default(),
+        )
+    }
+
+    /// Build a request from an instruction, context requests and earlier
+    /// conversation turns, through the context engine. No network.
+    pub fn prepare_with(
+        &self,
+        host: &dyn AiHost,
+        purpose: Purpose,
+        instruction: Instruction,
+        context: &[ContextRequest],
+        history: &[ChatMessage],
+        budget: ContextBudget,
+    ) -> Result<Prepared, AiError> {
         let route = self.registry.route(purpose)?;
         host.sharing_allowed()
             .map_err(|e| AiError::Denied(e.to_string()))?;
         let scope = host
             .ai_scope()
             .ok_or_else(|| AiError::Denied("no workspace is open".into()))?;
-        let item = host
-            .ai_context(context)
-            .map_err(|e| AiError::Denied(e.to_string()))?;
-        let context =
-            AiContext::for_selection(item.file_name.as_deref(), &item.language, &item.text)
-                .map_err(|e| AiError::NotConfigured(e.to_string()))?;
-        if context.selection.chars().count() > route.limits.max_context_chars {
+        let mut operations = vec![Operation::ShareSelection];
+        if context.contains(&ContextRequest::DebugSnapshot) {
+            // Separate consent: checked here so the preview is not offered
+            // without it, and again at send.
+            self.debugger_consent(&scope, &route, Instant::now())?;
+            operations.push(Operation::ShareDebuggerState);
+        }
+        let engine = ContextEngine::new(budget.for_window(route.capabilities.context_tokens));
+        let (bundle, sources) = engine.assemble(host, &scope, context, &CancelToken::new())?;
+        if bundle.pieces.is_empty() && matches!(instruction, Instruction::Explain) {
+            let why = bundle
+                .omitted
+                .iter()
+                .map(|o| format!("{} ({})", o.what, o.reason))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(AiError::NotConfigured(if why.is_empty() {
+                "select some text first".into()
+            } else {
+                format!("nothing can be shared: {why}")
+            }));
+        }
+        let rendered = bundle.render();
+        if rendered.chars().count() > route.limits.max_context_chars {
             return Err(AiError::NotConfigured(format!(
-                "the selection is larger than {} allows",
+                "the context is larger than {} allows",
                 route.route
             )));
         }
+        let system = match instruction {
+            Instruction::Explain => {
+                "You explain source code to a software developer. Be concise and accurate. \
+                 Do not propose file modifications unless asked."
+            }
+            Instruction::Ask(_) => {
+                "You are a coding assistant inside a code editor. Be concise and accurate. \
+                 Do not propose file modifications unless asked."
+            }
+        };
+        let question = match &instruction {
+            Instruction::Explain => "Explain this code.".to_owned(),
+            Instruction::Ask(question) => question.trim().to_owned(),
+        };
+        if question.is_empty() {
+            return Err(AiError::NotConfigured("type a question first".into()));
+        }
+        let mut messages = history.to_vec();
+        messages.push(ChatMessage {
+            role: "user",
+            content: if rendered.is_empty() {
+                question
+            } else {
+                format!("{question}\n\n{rendered}")
+            },
+        });
+        let request = ModelRequest {
+            system: Some(format!("{system}\n\n{UNTRUSTED_NOTE}")),
+            messages,
+            tools: Vec::new(),
+            max_output_tokens: route.capabilities.output_tokens,
+        };
+        let body = wire::body(
+            route.kind,
+            route.route.model.as_str(),
+            &route.capabilities,
+            &request,
+        )?;
+        let estimated_input = Count::Estimated(crate::context::estimate_tokens(&body));
         Ok(Prepared {
-            request: AiRequest::new(action, context),
+            title: instruction.title().to_owned(),
+            paths: sources.iter().filter_map(|s| s.path.clone()).collect(),
+            request,
+            body,
+            bundle,
             route,
             scope,
-            operation: Operation::ShareSelection,
-            paths: item.path.into_iter().collect(),
+            operations,
+            sources,
             kind: JobKind::Interactive,
+            estimated_input,
         })
+    }
+
+    /// A live grant to share debugger state for this workspace and route.
+    fn debugger_consent(
+        &self,
+        scope: &WorkspaceScope,
+        route: &ResolvedRoute,
+        now: Instant,
+    ) -> Result<(), AiError> {
+        let covered = self.grants.has(
+            scope,
+            &route.route,
+            route.endpoint.as_str(),
+            Operation::ShareDebuggerState,
+            now,
+        );
+        if covered {
+            Ok(())
+        } else {
+            Err(AiError::Denied(
+                "sharing debugger state needs its own permission; allow it for this session first"
+                    .into(),
+            ))
+        }
+    }
+
+    /// Re-read every source; refuse if any changed after the preview.
+    fn check_sources(&self, host: &dyn AiHost, prepared: &Prepared) -> Result<(), AiError> {
+        for source in &prepared.sources {
+            let item = host.ai_context(&source.request).map_err(|e| {
+                AiError::Stale(format!(
+                    "{} is no longer available: {e}",
+                    source.request.describe()
+                ))
+            })?;
+            if item.revision != source.revision
+                || crate::context::fingerprint(&item.text) != source.fingerprint
+            {
+                return Err(AiError::Stale(format!(
+                    "{} changed after the preview; prepare the request again",
+                    source.request.describe()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// List the models a configured provider offers. Explicit user action
+    /// only; blocking, so call it off the UI thread. Changes nothing.
+    pub fn discover_models(
+        &self,
+        provider: &AiProviderId,
+        cancel: &CancelToken,
+    ) -> Result<Catalog, AiError> {
+        if !self.registry.is_enabled() {
+            return Err(AiError::Disabled);
+        }
+        let config = self
+            .registry
+            .provider(provider)
+            .ok_or_else(|| AiError::NotConfigured(format!("unknown provider `{provider}`")))?;
+        let secret = self.registry.provider_secret(config)?;
+        catalog::list_models(config, secret.as_ref(), Timeouts::default(), cancel)
     }
 
     /// Send a prepared request: the user approved its preview. Every
@@ -230,6 +434,10 @@ impl AiService {
                 "the workspace or its permissions changed after the preview".into(),
             ));
         }
+        self.check_sources(host, &prepared)?;
+        if prepared.operations.contains(&Operation::ShareDebuggerState) {
+            self.debugger_consent(&prepared.scope, &prepared.route, now)?;
+        }
         let endpoint = prepared.route.endpoint.as_str().to_owned();
         // The click on Send is a grant for exactly this request.
         self.grants
@@ -237,7 +445,7 @@ impl AiService {
                 prepared.scope.clone(),
                 prepared.route.route.clone(),
                 &endpoint,
-                prepared.operation,
+                prepared.operation(),
                 PathScope::Files(prepared.paths.clone()),
                 now + Duration::from_secs(60),
                 true,
@@ -264,6 +472,7 @@ impl AiService {
                 "the workspace or its permissions changed".into(),
             ));
         }
+        self.check_sources(host, &prepared)?;
         self.dispatch(prepared, now)
     }
 
@@ -298,17 +507,25 @@ impl AiService {
             return Err(AiError::Stale("the AI provider or model changed".into()));
         }
         let endpoint = prepared.route.endpoint.as_str().to_owned();
-        let need = Need {
-            scope: &prepared.scope,
-            route: &prepared.route.route,
-            endpoint: &endpoint,
-            operation: prepared.operation,
-            paths: &prepared.paths,
-        };
-        let grant = self
-            .grants
-            .take(&need, now)
-            .map_err(|e| AiError::Denied(e.to_string()))?;
+        let mut grant = None;
+        for operation in &prepared.operations {
+            let need = Need {
+                scope: &prepared.scope,
+                route: &prepared.route.route,
+                endpoint: &endpoint,
+                operation: *operation,
+                paths: if *operation == Operation::ShareDebuggerState {
+                    &[]
+                } else {
+                    &prepared.paths
+                },
+            };
+            let taken = self
+                .grants
+                .take(&need, now)
+                .map_err(|e| AiError::Denied(e.to_string()))?;
+            grant.get_or_insert(taken);
+        }
         let running_of_kind = |kind| {
             self.jobs
                 .values()
@@ -326,15 +543,15 @@ impl AiService {
         let client = self.registry.client(&prepared.route)?;
         self.next_job += 1;
         let id = AiJobId(self.next_job);
-        let bytes_sent = prepared.request.preview().len();
+        let bytes_sent = prepared.body.len();
         self.push_audit(AuditRecord {
             job: id,
             at: now,
-            operation: prepared.operation,
+            operation: prepared.operation(),
             route: prepared.route.route.to_string(),
             endpoint,
             bytes_sent,
-            grant: Some(grant),
+            grant,
             outcome: if start_now {
                 "sent".into()
             } else {
@@ -369,12 +586,7 @@ impl AiService {
     fn start(&self, running: &mut Running, now: Instant) {
         if let Some((client, request, limits)) = running.pending.take() {
             let waker = Arc::clone(&self.waker);
-            running.job = Some(AiJob::spawn_with_limits(
-                client,
-                &request,
-                limits,
-                move || waker(),
-            ));
+            running.job = Some(AiJob::spawn_model(client, request, limits, move || waker()));
             running.deadline = Some(now + self.limits.total_deadline);
         }
     }
@@ -437,7 +649,7 @@ impl AiService {
                 continue;
             }
             while let Some(event) = job.try_next() {
-                let terminal = !matches!(event, AiEvent::Chunk(_));
+                let terminal = event.is_terminal();
                 if terminal {
                     finished.push((*id, outcome_label(&event)));
                 }
@@ -519,6 +731,8 @@ fn outcome_label(event: &AiEvent) -> String {
         AiEvent::Cancelled => "cancelled".into(),
         // Error text comes from the adapter, which scrubs secrets.
         AiEvent::Failed(message) => format!("failed: {message}"),
-        AiEvent::Chunk(_) => "running".into(),
+        AiEvent::Chunk(_) | AiEvent::ToolCall(_) | AiEvent::Usage(_) | AiEvent::Stopped(_) => {
+            "running".into()
+        }
     }
 }

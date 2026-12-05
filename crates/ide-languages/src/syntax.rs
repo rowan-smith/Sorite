@@ -75,6 +75,44 @@ impl GrammarId {
         }
     }
 
+    /// The tree-sitter language of this grammar.
+    pub fn language(self) -> Language {
+        self.load().0
+    }
+
+    /// Node kinds that name a definition (function, method, type), for
+    /// finding the code that encloses a line.
+    fn definition_kinds(self) -> &'static [&'static str] {
+        match self {
+            GrammarId::Rust => &[
+                "function_item",
+                "impl_item",
+                "trait_item",
+                "struct_item",
+                "enum_item",
+                "mod_item",
+            ],
+            GrammarId::Python => &["function_definition", "class_definition"],
+            GrammarId::CSharp => &[
+                "method_declaration",
+                "constructor_declaration",
+                "local_function_statement",
+                "property_declaration",
+                "class_declaration",
+                "struct_declaration",
+                "record_declaration",
+                "interface_declaration",
+            ],
+            GrammarId::TypeScript | GrammarId::Tsx | GrammarId::JavaScript => &[
+                "function_declaration",
+                "generator_function_declaration",
+                "method_definition",
+                "class_declaration",
+                "interface_declaration",
+            ],
+        }
+    }
+
     fn load(self) -> (Language, String) {
         match self {
             GrammarId::Rust => (
@@ -863,5 +901,70 @@ mod tests {
             Some(HighlightClass::String)
         );
         assert_eq!(HighlightClass::from_capture_name("nonsense"), None);
+    }
+}
+
+/// The 1-based inclusive line range of the innermost definition (function,
+/// method, class or similar) enclosing `line`, found with a one-off parse.
+/// `None` for sources over `max_bytes`, unparsable sources and lines
+/// outside any definition.
+pub fn enclosing_definition(
+    grammar: GrammarId,
+    source: &str,
+    line: u32,
+    max_bytes: usize,
+) -> Option<(u32, u32)> {
+    if source.len() > max_bytes {
+        return None;
+    }
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&grammar.language()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let row = usize::try_from(line.checked_sub(1)?).ok()?;
+    let text = source.lines().nth(row)?;
+    let column = text.len() - text.trim_start().len();
+    let point = tree_sitter::Point { row, column };
+    let mut node = tree.root_node().descendant_for_point_range(point, point)?;
+    let kinds = grammar.definition_kinds();
+    loop {
+        if kinds.contains(&node.kind()) {
+            let start = u32::try_from(node.start_position().row + 1).ok()?;
+            let end = u32::try_from(node.end_position().row + 1).ok()?;
+            return Some((start, end));
+        }
+        node = node.parent()?;
+    }
+}
+
+#[cfg(test)]
+mod definition_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_enclosing_function_in_each_grammar() {
+        let rust = "struct A;\n\nfn outer() {\n    let x = 1;\n    x + 1;\n}\n";
+        assert_eq!(
+            enclosing_definition(GrammarId::Rust, rust, 4, 1 << 20),
+            Some((3, 6))
+        );
+        assert_eq!(
+            enclosing_definition(GrammarId::Rust, rust, 2, 1 << 20),
+            None
+        );
+        let python = "class C:\n    def m(self):\n        return 1\n";
+        assert_eq!(
+            enclosing_definition(GrammarId::Python, python, 3, 1 << 20),
+            Some((2, 3))
+        );
+        let csharp = "class P {\n  int M() {\n    return 1;\n  }\n}\n";
+        assert_eq!(
+            enclosing_definition(GrammarId::CSharp, csharp, 3, 1 << 20),
+            Some((2, 4))
+        );
+        assert_eq!(
+            enclosing_definition(GrammarId::Rust, rust, 4, 10),
+            None,
+            "bounded"
+        );
     }
 }

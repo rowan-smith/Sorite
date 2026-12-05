@@ -11,9 +11,10 @@ AI is optional. Editing, files and language features never depend on it, and not
 ```mermaid
 flowchart LR
   UI["desktop UI"] --> Svc["AiService<br/>(ide-ai)"]
-  Svc -- "AiHost: scope, sharing,<br/>selection as data" --> Core["ide-core"]
+  Svc --> Ctx["context engine<br/>rank, budget, dedup, redact"]
+  Ctx -- "AiHost: typed context calls<br/>(plain data)" --> Core["ide-core"]
   Svc --> Reg["AiRegistry<br/>routes, lazy clients"]
-  Reg -- "HTTPS / loopback HTTP" --> P["provider"]
+  Reg -- "HTTPS / loopback HTTP" --> P["OpenAI · Anthropic ·<br/>compatible · local"]
 ```
 
 The core depends on `ide-ai`, never the reverse. Providers never see file or process handles ([ADR 0008](../adr/0008-ai-boundary.md)).
@@ -22,10 +23,10 @@ The core depends on `ide-ai`, never the reverse. Providers never see file or pro
 
 1. Select code and run **AI: Explain Selection…** (Code menu or command palette).
 2. If no provider is configured, the IDE says so and how to configure one. It never shows a fake response.
-3. A preview shows the exact messages, the endpoint and the model, plus warnings if the selection looks like it contains secrets. Nothing is sent until you press **Send**.
-4. The response streams into a read-only side panel with **Cancel**, **Copy** and **Close**. Files are never modified.
+3. A preview shows the provider kind, endpoint and model, what was shortened, left out or redacted, an **estimated** input size, and the exact request body. Nothing is sent until you press **Send**.
+4. The response streams into a read-only side panel with **Cancel**, **Copy** and **Close**, and token usage when the provider reports it. Files are never modified.
 
-What is sent: the selected text (truncated at 16 000 chars), the language name and the file **name** (no directory). Nothing else from the workspace.
+What is sent: the selected text as one context item (with its workspace-relative path and line range), after redaction. Nothing else from the workspace.
 
 ## Turning AI off
 
@@ -43,26 +44,44 @@ model = "model-name"
 api_key_env = "MY_PROVIDER_KEY"           # optional; name of an environment variable
 ```
 
-Several providers, with one route per purpose (`chat`, `inline`, `edit`, `agent`):
+Several providers, each with a `kind`, and one route per purpose (`chat`, `inline`, `edit`, `agent`):
 
 ```toml
 [[ai.providers]]
-id = "local"
+id = "ollama"
+kind = "local"                       # loopback only; Axiom never starts it
 base_url = "http://127.0.0.1:11434/v1"
 models = ["small"]
 
 [[ai.providers]]
-id = "hosted"
-base_url = "https://api.example.com/v1"
-api_key_env = "EXAMPLE_KEY"
-models = ["pro"]
+id = "claude"
+kind = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+api_key_env = "ANTHROPIC_API_KEY"
+# api_version = "2026-10-21"         # optional; the anthropic-version header
+models = ["model-name"]
+
+[ai.providers.model_options."model-name"]
+max_output_tokens = 4096             # required for anthropic
+context_tokens = 200000              # sizes the context budget
+tools = true
+input_price_per_mtok = 3.0           # cost is shown only when both prices are set
+output_price_per_mtok = 15.0
 
 [ai.routes]
-chat = "hosted/pro"
-inline = "local/small"
+chat = "claude/model-name"
+inline = "ollama/small"
 ```
 
-- A purpose without a route is unavailable. There is no fallback to another provider.
+| `kind` | API | Auth | Notes |
+|---|---|---|---|
+| `openai` | Chat Completions streaming | `Authorization: Bearer` (key required) | Sends `max_completion_tokens` and, with `usage = true`, `stream_options.include_usage` |
+| `anthropic` | Messages streaming | `x-api-key` plus `anthropic-version` | `max_tokens` required; no sampling parameters (version 2026-10-21 rejects them) |
+| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` is set | Any compatible server; sends `max_tokens` |
+| `local` | Chat Completions streaming | none needed | Ollama, LM Studio; the URL must be loopback |
+
+- Model names come only from configuration. Nothing is assumed from a name: capabilities (`tools`, `structured_output`, `usage`, `context_tokens`, `max_output_tokens`) are configured per model, and a request that needs one the model lacks is refused before sending. The `agent` route requires `tools`.
+- A purpose without a route is unavailable. There is no fallback to another provider or model, also when a model is missing or rate limited.
 - Clients are created on first use. Changing providers or routes makes an open preview stale, so it must be prepared again.
 - AI settings are global only. A workspace cannot configure or enable AI for itself.
 
@@ -78,7 +97,24 @@ inline = "local/small"
 
 Errors never repeat a key, and keys are scrubbed from provider error text.
 
-The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `stream: true` and reads Server-Sent Events (`choices[0].delta.content`, terminated by `[DONE]`). This shape is served by OpenAI and by local servers such as Ollama and LM Studio. API keys are read from the environment at request time, sent only as an `Authorization: Bearer` header, redacted from debug output and never written to configuration. Settings files reject unknown keys, so a raw `api_key` entry is an error rather than a silently stored secret.
+API keys are read from the environment at request time, sent only in the provider's own header, redacted from debug output and never written to configuration. Settings files reject unknown keys, so a raw `api_key` entry is an error rather than a silently stored secret.
+
+### Streams and errors
+
+Both stream formats are normalized into typed events: text, a complete tool call, usage, and a stop reason (end, output limit, tool use, content filter, refusal). The adapters were written against the providers' current documentation; their SSE and tool schemas are not treated as interchangeable.
+
+- **Tool calls** arrive in fragments (OpenAI by `index`, Anthropic as `input_json_delta`). They are assembled with bounds (16 calls, 256 KiB of arguments each) and checked strictly: an id, a name the request offered, and arguments that parse to a JSON object. Anything else fails the request instead of passing on a partial call. Nothing runs tool calls in this phase.
+- **Usage** is *actual* only when the provider reports it, otherwise *unknown*; local estimates are always labelled `~N (estimate)`. Cost is computed only from actual usage and prices you configured.
+- **Errors** are classified: rejected credentials (401/403), rate limiting (429), model unavailable (404), timeout, provider outage or overload (5xx, 529, Anthropic `overloaded_error`), malformed stream. Rate limits, timeouts, outages and network failures are retried once, only before any output.
+- Anthropic `ping` events and event types the adapter does not know are skipped; an `error` event ends the request. Thinking blocks are not shown.
+
+### Model catalog
+
+`AiService::discover_models` lists what a configured provider offers (`GET {base_url}/models`; Anthropic pages with `after_id`), only when you ask, with bounded pages and size. It never changes the configuration and never runs at startup. The model picker that uses it is part of the chat panel.
+
+### Gemini
+
+Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false`; it is not tested here.
 
 ### Limits
 
@@ -93,8 +129,40 @@ The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `str
 | One SSE line | 64 KiB | Protocol error, connection dropped |
 | Whole SSE stream | 8 MiB | Protocol error, connection dropped |
 | HTTP error body | 16 KiB | Truncated |
+| Model list | 10 pages, 1000 models, 2 MiB per page | Marked as truncated |
 
-The final outcome (finished, cancelled or failed) is kept outside the event queue, so the UI always sees it, even when the queue is full. A failed network call or an HTTP 429/5xx is retried once after a short pause, but only if no text was shown yet. Limits are injected through `SchedulerLimits` and `AiLimits`; tests use small values.
+The final outcome (finished, cancelled or failed) is kept outside the event queue, so the UI always sees it, even when the queue is full. Limits are injected through `SchedulerLimits` and `AiLimits`; tests use small values.
+
+## Context engine
+
+`ide-ai` owns one context engine for every AI feature. It asks the core for each item through a typed call, using what the core already has. There is no separate index and no vector store.
+
+| Request | Source | Tier |
+|---|---|---|
+| `File` | an attached file, resolved inside the folder | 1 attachments |
+| `Selection`, `Document` | the selection, or lines around a line of an open document | 2 nearby |
+| `SymbolAt` | the function, method or class around a line (syntax tree) | 3 related |
+| `Diagnostics`, `Projects`, `TaskResult`, `DebugSnapshot` | problems, project graph, a task result, the paused debugger | 3 related |
+| `SearchResults` | the last Find in Files results | 4 search |
+| `GitChanges` | not available: there is no version-control integration yet | — |
+
+- **Ranking** is fixed: by tier, then in the order asked. **Retrieval is lazy**: once a budget is spent, the rest is not even read.
+- **Budgets** (defaults): 16 items, 64 KiB, 24 000 estimated tokens, 500 ms. With a configured context window, the token budget shrinks to leave 4 096 tokens for the answer.
+- **Deduplication** by path, revision and line range, and by identical content.
+- **Provenance**: each item carries its kind, workspace-relative path, revision and line range; the preview lists everything shortened or left out and why.
+- **Token estimates** are conservative (one token per three bytes) and always labelled as estimates.
+
+### Context safety
+
+- **Never shared**: version-control, build and dependency folders (`.git`, `target`, `node_modules`, `bin`, `obj`, `.venv`, …) and files that typically hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials*`, `secrets.*`, …). Attached files are resolved to canonical paths; a file outside the folder, or a link that leads outside, is refused. A link is also checked by the name it resolves to.
+- **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys become `[REDACTED]`. This is a heuristic; the preview says how many values were replaced.
+- **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. A closing tag inside the content is escaped.
+- **Debugger state** needs its own grant (`ShareDebuggerState`), separate from sharing code, checked when preparing and again when sending. Only values read without running debuggee code are included. Environment variables are never part of context.
+- **No time-of-check gap**: when you press **Send**, every item is read again; if any revision or content changed, the request is refused as stale and must be prepared again.
+
+### Conversation history
+
+Earlier turns can be sent with a follow-up question. History is bounded (turns and bytes) and redacted before it is stored. It is kept in memory unless `[ai] keep_history = true`, which writes it to `ai-history.json` in the configuration folder, readable only by you. Clearing history deletes the file. Context items are never stored.
 
 ## Permissions and grants
 
@@ -104,10 +172,10 @@ Every request needs the folder's **external sharing** permission and a grant:
 - Pressing **Send** on a preview grants exactly that request, once.
 - Sending checks everything again: AI switched on, the route unchanged, sharing allowed, the same folder and epoch.
 - While a response arrives, a sharing change, trust change or folder switch cancels it.
-- Sharing debugger state, running tools and writing files cannot be granted yet.
+- Sharing debugger state needs its own grant. Running tools and writing files cannot be granted yet.
 - Each request leaves an audit record (route, endpoint, operation, outcome) without content or keys.
 
-Providers implement the `AiProvider` trait (`describe`, `stream` with a cancel token). A deterministic `MockProvider` backs the tests; a local test HTTP server verifies the real adapter's request and streaming parser, including endless lines, endless streams, malformed events and cancellation mid-stream.
+Providers implement the `AiProvider` trait (`describe`, `stream_events` with a cancel token, and `request_body`, the exact bytes the preview shows). A deterministic `MockProvider` backs the service tests. Local HTTP fixtures verify each real adapter's headers, body, event parsing, tool-call fragments, usage, error classification, retry, timeout, redirects and cancellation; no paid API is contacted in CI.
 
 ## Rules for future AI features
 

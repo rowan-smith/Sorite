@@ -3,13 +3,21 @@
 //! Events whose `data:` lines carry `choices[0].delta.content`, terminated
 //! by `data: [DONE]`). Hosted services and local servers such as Ollama or
 //! LM Studio expose this shape.
+//!
+//! Beyond text, the stream carries tool-call fragments
+//! (`choices[0].delta.tool_calls[]`, keyed by `index`), a `finish_reason`
+//! and, when `stream_options.include_usage` was sent, a final chunk with
+//! `usage` and empty `choices`. All are normalized into [`StreamEvent`]s.
 
-use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
-use serde_json::{Value, json};
-
 use crate::endpoint::{Endpoint, Secret, SecretSource, process_env};
+use crate::http;
+use crate::model::{
+    Count, ModelCapabilities, ModelRequest, StopReason, StreamEvent, ToolAssembler, Usage,
+};
+use crate::registry::ProviderKind;
+use crate::wire;
 use crate::{AiError, AiProvider, CancelToken, ChatMessage, ProviderDescription};
 
 /// User configuration. The API key is never stored in configuration; only
@@ -45,12 +53,16 @@ impl Default for Timeouts {
     }
 }
 
+/// Which OpenAI-shaped server this is. The wire format is the same Chat
+/// Completions stream; the differences are recorded in [`crate::wire`].
 #[derive(Debug)]
 pub struct OpenAiCompatibleProvider {
     endpoint: Endpoint,
     model: String,
     secret: Option<Secret>,
     timeouts: Timeouts,
+    kind: ProviderKind,
+    capabilities: ModelCapabilities,
 }
 
 impl OpenAiCompatibleProvider {
@@ -65,7 +77,40 @@ impl OpenAiCompatibleProvider {
             model: model.to_owned(),
             secret,
             timeouts: Timeouts::default(),
+            kind: ProviderKind::OpenAiCompatible,
+            capabilities: ModelCapabilities::default(),
         })
+    }
+
+    /// The official OpenAI API, an OpenAI-compatible server or a local
+    /// (loopback) server, with the model's configured capabilities.
+    pub fn with_kind(
+        mut self,
+        kind: ProviderKind,
+        capabilities: ModelCapabilities,
+    ) -> Result<Self, AiError> {
+        match kind {
+            ProviderKind::Anthropic => {
+                return Err(AiError::NotConfigured(
+                    "an Anthropic provider needs the Anthropic adapter".into(),
+                ));
+            }
+            ProviderKind::Local if !self.endpoint.is_loopback() => {
+                return Err(AiError::NotConfigured(
+                    "a local provider must use a loopback address (localhost, 127.0.0.1 or ::1)"
+                        .into(),
+                ));
+            }
+            ProviderKind::OpenAi if self.secret.is_none() => {
+                return Err(AiError::NotConfigured(
+                    "the OpenAI API needs an API key (api_key_env)".into(),
+                ));
+            }
+            _ => {}
+        }
+        self.kind = kind;
+        self.capabilities = capabilities;
+        Ok(self)
     }
 
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
@@ -88,24 +133,11 @@ impl OpenAiCompatibleProvider {
         self.endpoint.join("chat/completions")
     }
 
-    /// One agent per request, so cancelling can shut down exactly this
-    /// request's connection. Redirects are never followed.
-    fn agent(&self) -> ureq::Agent {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .https_only(!self.endpoint.is_loopback())
-            .timeout_connect(Some(self.timeouts.connect))
-            .timeout_recv_response(Some(self.timeouts.response))
-            .timeout_per_read(Some(self.timeouts.per_read))
-            .build()
-            .new_agent()
-    }
-
-    fn scrub(&self, text: String) -> String {
-        match &self.secret {
-            Some(secret) => secret.scrub(&text),
-            None => text,
+    fn name(&self) -> &'static str {
+        match self.kind {
+            ProviderKind::OpenAi => "OpenAI",
+            ProviderKind::Local => "Local server",
+            _ => "OpenAI-compatible",
         }
     }
 }
@@ -113,7 +145,7 @@ impl OpenAiCompatibleProvider {
 impl AiProvider for OpenAiCompatibleProvider {
     fn describe(&self) -> ProviderDescription {
         ProviderDescription {
-            name: "OpenAI-compatible".into(),
+            name: self.name().into(),
             endpoint: self.url(),
             model: self.model.clone(),
         }
@@ -125,113 +157,129 @@ impl AiProvider for OpenAiCompatibleProvider {
         cancel: &CancelToken,
         on_chunk: &mut dyn FnMut(&str),
     ) -> Result<(), AiError> {
+        let request = ModelRequest::from_messages(messages.to_vec());
+        self.stream_events(&request, cancel, &mut |event| {
+            if let StreamEvent::Text(text) = event {
+                on_chunk(&text);
+            }
+        })
+    }
+
+    fn request_body(&self, request: &ModelRequest) -> Result<String, AiError> {
+        wire::body(self.kind, &self.model, &self.capabilities, request)
+    }
+
+    fn stream_events(
+        &self,
+        request: &ModelRequest,
+        cancel: &CancelToken,
+        on_event: &mut dyn FnMut(StreamEvent),
+    ) -> Result<(), AiError> {
         if cancel.is_cancelled() {
             return Err(AiError::Cancelled);
         }
-        let body = json!({ "model": self.model, "messages": messages, "stream": true });
-        let agent = self.agent();
-        // Cancelling closes the socket, so a blocked connect, header wait or
-        // body read returns at once instead of waiting for a timeout.
-        let shutdown = agent.clone();
-        cancel.on_cancel(move || shutdown.shutdown());
-        let mut request = agent.post(self.url()).header("Accept", "text/event-stream");
-        if let Some(secret) = &self.secret {
-            request = request.header("Authorization", format!("Bearer {}", secret.expose()));
+        let body = self.request_body(request)?;
+        let secret = self.secret.as_ref();
+        let agent = http::agent(&self.endpoint, self.timeouts);
+        http::close_on_cancel(&agent, cancel);
+        let mut call = agent
+            .post(self.url())
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json");
+        if let Some(secret) = secret {
+            call = call.header("Authorization", format!("Bearer {}", secret.expose()));
         }
-        let network = |err: &dyn std::fmt::Display| {
-            if cancel.is_cancelled() {
-                AiError::Cancelled
-            } else {
-                AiError::Network(self.scrub(err.to_string()))
-            }
-        };
-        let response = request.send_json(body).map_err(|err| network(&err))?;
+        let response = call
+            .send(body.as_bytes())
+            .map_err(|err| http::network_error(&err, cancel, secret))?;
         let status = response.status().as_u16();
-        if (300..400).contains(&status) {
-            return Err(AiError::Http {
-                status,
-                message: "the provider redirected the request; redirects are not followed".into(),
-            });
-        }
-        let mut reader = BufReader::new(response.into_body().into_reader());
+        let mut reader = response.into_body().into_reader();
         if !(200..300).contains(&status) {
-            let mut text = String::new();
-            let _ = std::io::Read::read_to_string(&mut reader.take_limited(), &mut text);
-            let message = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| text.chars().take(200).collect());
-            return Err(AiError::Http {
-                status,
-                message: self.scrub(message),
-            });
+            let text = http::read_error_body(&mut reader);
+            return Err(http::status_error(status, &text, secret));
         }
 
-        let mut line = String::new();
-        let mut total = 0usize;
+        let mut sse = http::SseReader::new(reader);
+        let mut tools = ToolAssembler::new(&request.tools);
+        let mut usage: Option<Usage> = None;
+        let mut stop: Option<StopReason> = None;
         loop {
-            if cancel.is_cancelled() {
-                return Err(AiError::Cancelled);
-            }
-            line.clear();
-            // Bounded: a server that never sends a newline cannot make us
-            // buffer without limit.
-            let read = std::io::Read::take(&mut reader, MAX_EVENT_LINE_BYTES as u64 + 1)
-                .read_line(&mut line)
-                .map_err(|err| network(&err))?;
-            if read == 0 {
+            let Some(line) = sse.next_line(cancel, secret)? else {
                 return Err(AiError::Protocol("stream ended without [DONE]".into()));
-            }
-            if read > MAX_EVENT_LINE_BYTES
-                || (read == MAX_EVENT_LINE_BYTES && !line.ends_with('\n'))
-            {
-                return Err(AiError::Protocol(format!(
-                    "event line too long (over {MAX_EVENT_LINE_BYTES} bytes)"
-                )));
-            }
-            total = total.saturating_add(read);
-            if total > MAX_STREAM_BYTES {
-                return Err(AiError::Protocol(format!(
-                    "response stream exceeded {MAX_STREAM_BYTES} bytes"
-                )));
-            }
-            let Some(data) = line.trim_end().strip_prefix("data:") else {
+            };
+            let http::SseLine::Data(data) = line else {
                 continue; // comments, event names, blank separators
             };
-            let data = data.trim();
             if data == "[DONE]" {
+                for call in tools.finish_all()? {
+                    on_event(StreamEvent::ToolCall(call));
+                }
+                on_event(StreamEvent::Usage(usage.unwrap_or_default()));
+                if let Some(stop) = stop {
+                    on_event(StreamEvent::Stop(stop));
+                }
                 return Ok(());
             }
-            let value: Value = serde_json::from_str(data)
-                .map_err(|err| AiError::Protocol(format!("invalid event: {err}")))?;
+            let value = http::parse_event(data)?;
             if let Some(message) = value["error"]["message"].as_str() {
-                return Err(AiError::Protocol(self.scrub(message.to_owned())));
+                let kind = value["error"]["type"].as_str().unwrap_or_default();
+                let message = http::scrub(secret, message.to_owned());
+                return Err(match http::classify(0, kind, message) {
+                    AiError::Http { message, .. } => AiError::Protocol(message),
+                    other => other,
+                });
             }
-            if let Some(content) = value["choices"][0]["delta"]["content"].as_str()
+            if let Some(reported) = value.get("usage").filter(|u| u.is_object()) {
+                let count =
+                    |key: &str| reported[key].as_u64().map_or(Count::Unknown, Count::Actual);
+                usage = Some(Usage {
+                    input: count("prompt_tokens"),
+                    output: count("completion_tokens"),
+                });
+            }
+            let choice = &value["choices"][0];
+            let delta = &choice["delta"];
+            if let Some(content) = delta["content"].as_str()
                 && !content.is_empty()
             {
-                on_chunk(content);
+                on_event(StreamEvent::Text(content.to_owned()));
+            }
+            if let Some(refusal) = delta["refusal"].as_str()
+                && !refusal.is_empty()
+            {
+                on_event(StreamEvent::Text(refusal.to_owned()));
+                stop = Some(StopReason::Refusal);
+            }
+            if let Some(calls) = delta["tool_calls"].as_array() {
+                for call in calls {
+                    let index = call["index"].as_u64().ok_or_else(|| {
+                        AiError::Protocol("a tool call fragment has no index".into())
+                    })?;
+                    tools.fragment(
+                        index,
+                        call["id"].as_str(),
+                        call["function"]["name"].as_str(),
+                        call["function"]["arguments"].as_str().unwrap_or_default(),
+                    )?;
+                }
+            }
+            if let Some(reason) = choice["finish_reason"].as_str() {
+                for call in tools.finish_all()? {
+                    on_event(StreamEvent::ToolCall(call));
+                }
+                if stop != Some(StopReason::Refusal) {
+                    stop = Some(StopReason::from_openai(reason));
+                }
             }
         }
     }
 }
-
-/// Longest single server-sent-events line accepted.
-pub const MAX_EVENT_LINE_BYTES: usize = 64 * 1024;
-/// Total bytes accepted from one streaming response, including framing.
-pub const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
-
-trait TakeLimited: std::io::Read + Sized {
-    fn take_limited(self) -> std::io::Take<Self> {
-        self.take(16 * 1024)
-    }
-}
-
-impl<R: std::io::Read> TakeLimited for R {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::MAX_STREAM_BYTES;
+    use serde_json::Value;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -461,13 +509,7 @@ mod tests {
         let err = provider
             .stream(&messages(), &CancelToken::new(), &mut |_| {})
             .unwrap_err();
-        assert_eq!(
-            err,
-            AiError::Http {
-                status: 401,
-                message: "bad key given".into()
-            }
-        );
+        assert_eq!(err, AiError::Auth("bad key given".into()));
     }
 
     #[test]

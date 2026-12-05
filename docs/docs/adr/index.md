@@ -40,6 +40,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0021](./0021-python-vertical-slice.md) | Python interpreters chosen by the user, Pyright, pytest JUnit results | Proposed |
 | [0022](./0022-debug-adapter-client.md) | A UI-free DAP client crate with suspend generations | Proposed |
 | [0023](./0023-predictive-debugging.md) | Deterministic predictive debugging per language provider | Proposed |
+| [0024](./0024-ai-adapters-and-context-engine.md) | Provider adapters, typed streams and a shared context engine | Proposed |
 
 ## Template
 

@@ -5,12 +5,21 @@
 //! process handle, and every answer reflects the workspace trust and
 //! sharing permission at the moment it is asked.
 
+use std::path::{Path, PathBuf};
+
+use ide_ai::context::{fingerprint, ignored_reason};
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
 use ide_ai::permission::WorkspaceScope;
 
 use crate::Ide;
 use crate::documents::DocumentId;
 use crate::trust::Permission;
+
+/// Bounds on what one context call returns.
+const MAX_FILE_BYTES: u64 = 256 * 1024;
+const DOCUMENT_WINDOW_LINES: u32 = 40;
+const MAX_LISTED: usize = 200;
+const SYNTAX_LIMIT_BYTES: usize = 1024 * 1024;
 
 impl AiHost for Ide {
     fn ai_scope(&self) -> Option<WorkspaceScope> {
@@ -40,14 +49,83 @@ impl AiHost for Ide {
                 let text = self
                     .selected_text(id)
                     .ok_or_else(|| HostError::Unavailable("select some text first".into()))?;
+                let range = doc.selection.range();
+                let first = doc.text.char_to_line(range.start);
+                let last = doc
+                    .text
+                    .char_to_line(range.end.saturating_sub(1).max(range.start));
                 Ok(ContextItem {
                     file_name: Some(doc.file_name()),
                     path: Some(doc.path.clone()),
                     language: self.language_status(id).language,
                     text,
                     revision: doc.revision().0,
+                    lines: Some((line_number(first), line_number(last))),
                 })
             }
+            ContextRequest::Document {
+                document,
+                around_line,
+            } => {
+                let id = DocumentId(*document);
+                let doc = self
+                    .document(id)
+                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                let total = u32::try_from(doc.text.len_lines())
+                    .unwrap_or(u32::MAX)
+                    .max(1);
+                let center = around_line.unwrap_or_else(|| {
+                    line_number(doc.text.char_to_line(doc.selection.range().start))
+                });
+                let first = center.saturating_sub(DOCUMENT_WINDOW_LINES).max(1);
+                let last = center.saturating_add(DOCUMENT_WINDOW_LINES).min(total);
+                Ok(ContextItem {
+                    file_name: Some(doc.file_name()),
+                    path: Some(doc.path.clone()),
+                    language: self.language_status(id).language,
+                    text: lines_of(&doc.text.text(), first, last),
+                    revision: doc.revision().0,
+                    lines: Some((first, last)),
+                })
+            }
+            ContextRequest::SymbolAt { document, line } => {
+                let id = DocumentId(*document);
+                let doc = self
+                    .document(id)
+                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                let status = self.language_status(id);
+                // The language's grammar, whether or not the background
+                // highlighter has parsed the document yet.
+                let grammar = status
+                    .grammar
+                    .or_else(|| self.languages().detect(&doc.path).grammar)
+                    .ok_or_else(|| {
+                        HostError::Unavailable("this language has no syntax tree".into())
+                    })?;
+                let text = doc.text.text();
+                let (first, last) = ide_languages::syntax::enclosing_definition(
+                    grammar,
+                    &text,
+                    *line,
+                    SYNTAX_LIMIT_BYTES,
+                )
+                .ok_or_else(|| HostError::Unavailable("no definition encloses that line".into()))?;
+                Ok(ContextItem {
+                    file_name: Some(doc.file_name()),
+                    path: Some(doc.path.clone()),
+                    language: status.language,
+                    text: lines_of(&text, first, last),
+                    revision: doc.revision().0,
+                    lines: Some((first, last)),
+                })
+            }
+            ContextRequest::File { path } => self.file_context(path),
+            ContextRequest::Diagnostics { document } => self.diagnostics_context(*document),
+            ContextRequest::SearchResults => self.search_context(),
+            ContextRequest::DebugSnapshot => self.debugger_context(),
+            ContextRequest::GitChanges => Err(HostError::Unavailable(
+                "this version has no version-control integration".into(),
+            )),
             ContextRequest::TaskResult { run } => {
                 let snapshot = self
                     .task_result_snapshot(crate::tasks::RunId(*run))
@@ -66,6 +144,7 @@ impl AiHost for Ide {
                     language: "task-result".into(),
                     text: snapshot.to_text(),
                     revision: *run,
+                    lines: None,
                 })
             }
             ContextRequest::Projects => {
@@ -80,13 +159,294 @@ impl AiHost for Ide {
                     language: "project-graph".into(),
                     text: self.project_graph_text(report),
                     revision: self.permission_epoch(),
+                    lines: None,
                 })
             }
         }
     }
 }
 
+fn line_number(zero_based: usize) -> u32 {
+    u32::try_from(zero_based + 1).unwrap_or(u32::MAX)
+}
+
+/// Lines `first..=last` (1-based) of `text`.
+fn lines_of(text: &str, first: u32, last: u32) -> String {
+    let skip = usize::try_from(first.saturating_sub(1)).unwrap_or(usize::MAX);
+    let take = usize::try_from(last.saturating_sub(first) + 1).unwrap_or(usize::MAX);
+    text.split_inclusive('\n').skip(skip).take(take).collect()
+}
+
 impl Ide {
+    fn workspace_root(&self) -> Result<PathBuf, HostError> {
+        self.workspace()
+            .map(|w| w.root().to_path_buf())
+            .ok_or(HostError::NoWorkspace)
+    }
+
+    /// Workspace-relative display form of a path, if inside the folder.
+    fn relative_display(&self, path: &Path) -> Option<String> {
+        let root = self.workspace()?.root();
+        let relative = path.strip_prefix(root).ok()?;
+        Some(
+            relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+        )
+    }
+
+    /// An attached file: resolved to its canonical path, which must stay
+    /// inside the canonical workspace root (a link that leads outside is
+    /// refused); ignored and secret files are refused before reading.
+    fn file_context(&self, path: &Path) -> Result<ContextItem, HostError> {
+        let root = self.workspace_root()?;
+        let canonical_root = std::fs::canonicalize(&root)
+            .map_err(|e| HostError::Unavailable(format!("the folder cannot be read: {e}")))?;
+        let requested = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        };
+        let canonical = std::fs::canonicalize(&requested)
+            .map_err(|_| HostError::Unavailable("the file does not exist".into()))?;
+        let relative = canonical.strip_prefix(&canonical_root).map_err(|_| {
+            HostError::Unavailable("outside the workspace (or a link that leads outside it)".into())
+        })?;
+        let shown = relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        // Both the name asked for and the file it resolves to are checked.
+        let asked = requested
+            .strip_prefix(&root)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"));
+        if let Some(reason) =
+            ignored_reason(&shown).or_else(|| asked.as_deref().and_then(ignored_reason))
+        {
+            return Err(HostError::Unavailable(reason.into()));
+        }
+        let inside = root.join(relative);
+        // An open document is shared as edited, with its revision.
+        if let Some(doc) = self
+            .documents()
+            .find(|d| std::fs::canonicalize(&d.path).ok().as_deref() == Some(canonical.as_path()))
+        {
+            return Ok(ContextItem {
+                file_name: Some(doc.file_name()),
+                path: Some(inside),
+                language: self.language_status(doc.id).language,
+                text: doc.text.text(),
+                revision: doc.revision().0,
+                lines: None,
+            });
+        }
+        let metadata = std::fs::metadata(&canonical)
+            .map_err(|e| HostError::Unavailable(format!("cannot read the file: {e}")))?;
+        if !metadata.is_file() {
+            return Err(HostError::Unavailable("not a file".into()));
+        }
+        if metadata.len() > MAX_FILE_BYTES {
+            return Err(HostError::Unavailable(format!(
+                "larger than {} KiB",
+                MAX_FILE_BYTES / 1024
+            )));
+        }
+        let bytes = std::fs::read(&canonical)
+            .map_err(|e| HostError::Unavailable(format!("cannot read the file: {e}")))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| HostError::Unavailable("not a text file".into()))?;
+        Ok(ContextItem {
+            file_name: canonical
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned()),
+            path: Some(inside),
+            language: self.languages().detect(&canonical).id.as_str().to_owned(),
+            revision: fingerprint(&text),
+            text,
+            lines: None,
+        })
+    }
+
+    fn diagnostics_context(&self, document: Option<u64>) -> Result<ContextItem, HostError> {
+        use std::fmt::Write as _;
+        let target = document.map(DocumentId);
+        if let Some(id) = target
+            && self.document(id).is_none()
+        {
+            return Err(HostError::Unavailable("the document is closed".into()));
+        }
+        let mut text = String::new();
+        let mut listed = 0usize;
+        let mut skipped = 0usize;
+        for file in self.problems() {
+            if target.is_some() && file.open != target {
+                continue;
+            }
+            let Some(shown) = self.relative_display(&file.path) else {
+                continue;
+            };
+            if ignored_reason(&shown).is_some() {
+                continue;
+            }
+            for problem in &file.problems {
+                if listed >= MAX_LISTED {
+                    skipped += 1;
+                    continue;
+                }
+                listed += 1;
+                let _ = writeln!(
+                    text,
+                    "{shown}:{}:{} {:?}: {}{}",
+                    problem.position.line + 1,
+                    problem.position.character + 1,
+                    problem.severity,
+                    problem.message,
+                    problem
+                        .source
+                        .as_deref()
+                        .map(|s| format!(" ({s})"))
+                        .unwrap_or_default()
+                );
+            }
+        }
+        if listed == 0 {
+            return Err(HostError::Unavailable(
+                "there are no problems to share".into(),
+            ));
+        }
+        if skipped > 0 {
+            let _ = writeln!(text, "({skipped} more problems not listed)");
+        }
+        let name = match target.and_then(|id| self.document(id)) {
+            Some(doc) => format!("problems in {}", doc.file_name()),
+            None => "problems".into(),
+        };
+        Ok(ContextItem {
+            file_name: Some(name),
+            path: None,
+            language: "diagnostics".into(),
+            revision: fingerprint(&text),
+            text,
+            lines: None,
+        })
+    }
+
+    fn search_context(&self) -> Result<ContextItem, HostError> {
+        use std::fmt::Write as _;
+        let crate::search::SearchState::Done(results) = self.search_state() else {
+            return Err(HostError::Unavailable(
+                "there are no Find in Files results".into(),
+            ));
+        };
+        let mut text = String::new();
+        let mut listed = 0usize;
+        for hit in &results.hits {
+            let Some(shown) = self.relative_display(&hit.path) else {
+                continue;
+            };
+            if ignored_reason(&shown).is_some() || listed >= MAX_LISTED {
+                continue;
+            }
+            listed += 1;
+            let _ = writeln!(text, "{shown}:{}: {}", hit.line + 1, hit.preview.trim());
+        }
+        if listed == 0 {
+            return Err(HostError::Unavailable(
+                "the search found nothing to share".into(),
+            ));
+        }
+        if results.hits.len() > listed {
+            let _ = writeln!(
+                text,
+                "({} more matches not listed)",
+                results.hits.len() - listed
+            );
+        }
+        Ok(ContextItem {
+            file_name: Some("search results".into()),
+            path: None,
+            language: "search-results".into(),
+            revision: fingerprint(&text),
+            text,
+            lines: None,
+        })
+    }
+
+    /// The paused debugger's frames and the values read without running
+    /// debuggee code. The service only asks after the user allowed
+    /// sharing debugger state.
+    fn debugger_context(&self) -> Result<ContextItem, HostError> {
+        use std::fmt::Write as _;
+        let (snapshot, _) = self
+            .debug_snapshot()
+            .ok_or_else(|| HostError::Unavailable("the debugger is not paused".into()))?;
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "Stopped: {}{}",
+            snapshot.stop.reason,
+            snapshot
+                .stop
+                .description
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default()
+        );
+        for frame in snapshot.frames.iter().take(MAX_LISTED) {
+            let place = match frame.path.as_deref() {
+                Some(path) => self
+                    .relative_display(path)
+                    .unwrap_or_else(|| "(outside the workspace)".into()),
+                None => frame
+                    .source_name
+                    .clone()
+                    .unwrap_or_else(|| "(no source)".into()),
+            };
+            let selected = if Some(frame.id) == snapshot.selected_frame {
+                " <- selected"
+            } else {
+                ""
+            };
+            let _ = writeln!(text, "  at {} {place}:{}{selected}", frame.name, frame.line);
+        }
+        let mut hidden = 0;
+        for value in &snapshot.values {
+            if !value.safe_inspection {
+                hidden += 1;
+                continue;
+            }
+            let _ = writeln!(
+                text,
+                "  {}{} = {}",
+                value.name,
+                value
+                    .type_name
+                    .as_deref()
+                    .map(|t| format!(": {t}"))
+                    .unwrap_or_default(),
+                value.value
+            );
+        }
+        if hidden > 0 {
+            let _ = writeln!(
+                text,
+                "  ({hidden} values that may run code are not included)"
+            );
+        }
+        Ok(ContextItem {
+            file_name: Some("debugger".into()),
+            path: None,
+            language: "debug-snapshot".into(),
+            text,
+            revision: snapshot.suspend,
+            lines: None,
+        })
+    }
+
     /// Plain-text project graph for a model prompt. Paths are relative to
     /// the workspace root.
     fn project_graph_text(&self, report: &ide_languages::provider::DiscoveryReport) -> String {

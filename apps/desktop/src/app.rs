@@ -150,6 +150,9 @@ struct AiPanel {
     text: String,
     job: Option<AiJobId>,
     status: String,
+    /// Reported usage (actual or unknown) and configured prices.
+    usage: Option<ide_ai::Usage>,
+    pricing: Option<ide_ai::Pricing>,
 }
 
 struct Perf {
@@ -847,6 +850,13 @@ impl AxiomApp {
                 }
                 match event {
                     AiEvent::Chunk(text) => panel.text.push_str(&text),
+                    AiEvent::Usage(usage) => panel.usage = Some(usage),
+                    // Not requested in this phase; the adapter validated it.
+                    AiEvent::ToolCall(_) => {}
+                    AiEvent::Stopped(ide_ai::StopReason::EndTurn) => {}
+                    AiEvent::Stopped(reason) => {
+                        panel.text.push_str(&format!("\n\n({})", reason.label()));
+                    }
                     AiEvent::Finished => panel.status = "Done".into(),
                     AiEvent::Cancelled => panel.status = "Cancelled".into(),
                     AiEvent::Failed(message) => panel.status = format!("Failed: {message}"),
@@ -1446,6 +1456,13 @@ impl AxiomApp {
         });
         ui.label(RichText::new(&panel.sent_to).small().weak());
         ui.label(RichText::new(&panel.status).small());
+        if let Some(usage) = &panel.usage {
+            ui.label(
+                RichText::new(usage.summary(panel.pricing.as_ref()))
+                    .small()
+                    .weak(),
+            );
+        }
         ui.separator();
         egui::ScrollArea::vertical()
             .id_salt("ai-response")
@@ -2314,18 +2331,22 @@ impl AxiomApp {
                 }
             }
             Dialog::AiPreview { prepared } => {
-                let warnings = prepared.request.context.sensitive_content_warnings();
                 let route = prepared.route.route.to_string();
                 let endpoint = prepared.route.endpoint.to_string();
+                let destination = prepared.destination();
+                let redactions = prepared.bundle.redactions();
                 let mut send = false;
                 modal.show(ctx, |ui| {
                     ui.set_width(620.0);
-                    ui.heading("Explain selection");
+                    ui.heading(prepared.title.as_str());
                     ui.label(format!(
-                        "The text below will be sent to {endpoint}, model {route}. Nothing else from your workspace is sent, and no file will be changed."
+                        "The request below is sent to {destination}, exactly as shown. Nothing else from your workspace is sent, and no file will be changed."
                     ));
-                    for warning in warnings {
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("Warning: the selection {warning}."));
+                    if redactions > 0 {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("{redactions} secret-looking value(s) were replaced with [REDACTED] before sending."),
+                        );
                     }
                     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                         ui.add(egui::Label::new(RichText::new(prepared.preview()).monospace()).selectable(true).wrap());
@@ -2338,7 +2359,8 @@ impl AxiomApp {
                     });
                 });
                 if send {
-                    let title = prepared.request.action.title().to_owned();
+                    let title = prepared.title.clone();
+                    let pricing = prepared.route.pricing.clone();
                     let result = match &mut self.ai_service {
                         Some(service) => service.send(&self.ide, *prepared, Instant::now()),
                         None => Err(AiError::Disabled),
@@ -2351,6 +2373,8 @@ impl AxiomApp {
                                 text: String::new(),
                                 job: Some(job),
                                 status: "Receiving…".into(),
+                                usage: None,
+                                pricing,
                             });
                         }
                         // Sharing turned off, workspace switched, settings

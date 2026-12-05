@@ -60,6 +60,7 @@ impl AiHost for Host {
             language: "rust".into(),
             text: "fn main() {}".into(),
             revision: 3,
+            lines: None,
         })
     }
 }
@@ -129,11 +130,14 @@ fn config(models: &[&str]) -> AiConfig {
             kind: ProviderKind::OpenAiCompatible,
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
+            api_version: None,
             models: models
                 .iter()
                 .map(|m| ModelConfig {
                     id: ModelId::new(m).unwrap(),
                     limits: ModelLimits::default(),
+                    capabilities: ide_ai::ModelCapabilities::default(),
+                    pricing: None,
                 })
                 .collect(),
         }],
@@ -407,11 +411,7 @@ fn grants_are_scoped_expire_and_dangerous_operations_cannot_be_granted() {
     let mut s = setup(Script::default(), SchedulerLimits::default());
     let route = s.service.registry().route(Purpose::Chat).unwrap();
     let far = Instant::now() + Duration::from_secs(600);
-    for operation in [
-        Operation::ShareDebuggerState,
-        Operation::ExecuteTool,
-        Operation::WriteFiles,
-    ] {
+    for operation in [Operation::ExecuteTool, Operation::WriteFiles] {
         assert!(
             s.service
                 .grant(

@@ -8,7 +8,7 @@
 # deep: spawns many processes or relies on timing; runs on ready PRs.
 
 [fast]
-ide-ai = ["service", "transport"]
+ide-ai = ["adapters", "context", "service", "transport"]
 ide-debug = ["sessions"]
 ide-core = ["ai", "debugger", "files", "languages", "prediction", "search", "semantics", "session", "tasks", "toolchains", "transactions"]
 ide-languages = ["lsp_semantic"]

@@ -19,8 +19,9 @@ pub struct WorkspaceScope {
     pub epoch: u64,
 }
 
-/// What a grant allows. Debugger state, execution and writes exist so they
-/// can be refused explicitly; nothing in this phase grants them.
+/// What a grant allows. Execution and writes exist so they can be refused
+/// explicitly; nothing in this phase grants them. Sharing debugger state
+/// needs a grant of its own, separate from sharing code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Operation {
     /// Send text the user selected and previewed.
@@ -101,8 +102,8 @@ pub struct Grants {
 }
 
 impl Grants {
-    /// Record a user decision. Debugger, execution and write grants are
-    /// refused until the features that need them exist.
+    /// Record a user decision. Execution and write grants are refused
+    /// until the features that need them exist.
     #[allow(clippy::too_many_arguments)]
     pub fn grant(
         &mut self,
@@ -114,10 +115,7 @@ impl Grants {
         expires_at: Instant,
         single_use: bool,
     ) -> Result<GrantId, Denied> {
-        if matches!(
-            operation,
-            Operation::ShareDebuggerState | Operation::ExecuteTool | Operation::WriteFiles
-        ) {
+        if matches!(operation, Operation::ExecuteTool | Operation::WriteFiles) {
             return Err(Denied::NotGrantable(operation.label()));
         }
         self.next += 1;
@@ -154,6 +152,24 @@ impl Grants {
             self.grants.remove(index);
         }
         Ok(id)
+    }
+
+    /// Whether a live grant for `operation` exists, without consuming it.
+    pub fn has(
+        &self,
+        scope: &WorkspaceScope,
+        route: &Route,
+        endpoint: &str,
+        operation: Operation,
+        now: Instant,
+    ) -> bool {
+        self.grants.iter().any(|g| {
+            g.expires_at > now
+                && g.scope == *scope
+                && g.route == *route
+                && g.endpoint == endpoint
+                && g.operation == operation
+        })
     }
 
     /// Drop grants for other workspaces or older epochs.

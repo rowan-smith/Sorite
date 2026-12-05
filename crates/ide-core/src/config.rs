@@ -67,6 +67,11 @@ impl ConfigPaths {
         self.dir.join("toolchains.toml")
     }
 
+    /// Conversation history, only when `[ai] keep_history` is on.
+    pub fn ai_history(&self) -> PathBuf {
+        self.dir.join("ai-history.json")
+    }
+
     /// Snapshots of unsaved changes (private to the user).
     pub fn recovery(&self) -> PathBuf {
         self.dir.join("recovery")
@@ -77,10 +82,11 @@ impl ConfigPaths {
 /// keys are never stored: only the names of environment variables.
 ///
 /// The short form (`base_url`, `model`, `api_key_env`) configures one
-/// provider used for chat. The long form lists `[[ai.providers]]` and
-/// routes each purpose (`chat`, `inline`, `edit`, `agent`) to
-/// `"provider/model"` under `[ai.routes]`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// OpenAI-compatible provider used for chat. The long form lists
+/// `[[ai.providers]]` (each with a `kind`) and routes each purpose
+/// (`chat`, `inline`, `edit`, `agent`) to `"provider/model"` under
+/// `[ai.routes]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiSettings {
     /// The global switch.
@@ -96,20 +102,53 @@ pub struct AiSettings {
     pub providers: Vec<AiProviderSettings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub routes: BTreeMap<String, String>,
+    /// Keep conversation history in a private file in the configuration
+    /// folder. Off by default; history is in memory only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_history: bool,
 }
 
 fn enabled_by_default() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiProviderSettings {
     pub id: String,
+    /// `openai`, `anthropic`, `openai-compatible` (the default) or
+    /// `local` (a loopback server such as Ollama or LM Studio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub base_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// Anthropic only: the `anthropic-version` header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
     pub models: Vec<String>,
+    /// Per-model capabilities, limits and prices, keyed by model name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_options: BTreeMap<String, AiModelSettings>,
+}
+
+/// What a model supports. Nothing is inferred from a model's name; an
+/// option left out is treated as unsupported or unknown.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiModelSettings {
+    /// Output limit sent with each request (required for Anthropic).
+    pub max_output_tokens: Option<u32>,
+    /// Context window, used to size the context budget.
+    pub context_tokens: Option<u64>,
+    pub tools: bool,
+    pub structured_output: bool,
+    /// Ask an OpenAI-shaped server to report usage in the stream.
+    pub usage: bool,
+    /// Prices per million tokens; cost is shown only when both are set.
+    pub input_price_per_mtok: Option<f64>,
+    pub output_price_per_mtok: Option<f64>,
+    pub currency: Option<String>,
 }
 
 impl AiSettings {
@@ -122,6 +161,7 @@ impl AiSettings {
             api_key_env: api_key_env.map(str::to_owned),
             providers: Vec::new(),
             routes: BTreeMap::new(),
+            keep_history: false,
         }
     }
 
@@ -131,21 +171,65 @@ impl AiSettings {
             AiConfig, AiProviderId, ModelConfig, ModelId, ModelLimits, ProviderConfig,
             ProviderKind, Purpose, Route,
         };
-        use ide_ai::{AiError, Endpoint, SecretSource};
+        use ide_ai::{AiError, Endpoint, ModelCapabilities, Pricing, SecretSource};
         let mut providers = Vec::new();
         let mut routes = BTreeMap::new();
-        let provider = |id: &str, url: &str, key: &Option<String>, models: &[String]| {
+        let provider = |settings: &AiProviderSettings| {
+            let kind = match settings.kind.as_deref() {
+                None => ProviderKind::OpenAiCompatible,
+                Some(label) => ProviderKind::from_label(label).ok_or_else(|| {
+                    AiError::NotConfigured(format!(
+                        "provider `{}`: unknown kind `{label}` (use openai, anthropic, openai-compatible or local)",
+                        settings.id
+                    ))
+                })?,
+            };
+            if let Some(name) = settings
+                .model_options
+                .keys()
+                .find(|m| !settings.models.contains(m))
+            {
+                return Err(AiError::NotConfigured(format!(
+                    "provider `{}`: model_options names `{name}`, which models does not list",
+                    settings.id
+                )));
+            }
             Ok::<_, AiError>(ProviderConfig {
-                id: AiProviderId::new(id)?,
-                kind: ProviderKind::OpenAiCompatible,
-                endpoint: Endpoint::parse(url)?,
-                secret: key.clone().map(SecretSource::Env),
-                models: models
+                id: AiProviderId::new(&settings.id)?,
+                kind,
+                endpoint: Endpoint::parse(&settings.base_url)?,
+                secret: settings.api_key_env.clone().map(SecretSource::Env),
+                api_version: settings.api_version.clone(),
+                models: settings
+                    .models
                     .iter()
                     .map(|m| {
+                        let options = settings.model_options.get(m).cloned().unwrap_or_default();
+                        let pricing =
+                            match (options.input_price_per_mtok, options.output_price_per_mtok) {
+                                (Some(input), Some(output)) => Some(Pricing::per_million(
+                                    input,
+                                    output,
+                                    options.currency.as_deref().unwrap_or("USD"),
+                                )?),
+                                (None, None) => None,
+                                _ => {
+                                    return Err(AiError::NotConfigured(format!(
+                                        "model `{m}`: set both input and output prices, or neither"
+                                    )));
+                                }
+                            };
                         Ok(ModelConfig {
                             id: ModelId::new(m)?,
                             limits: ModelLimits::default(),
+                            capabilities: ModelCapabilities {
+                                tools: options.tools,
+                                structured_output: options.structured_output,
+                                usage: options.usage,
+                                context_tokens: options.context_tokens,
+                                output_tokens: options.max_output_tokens,
+                            },
+                            pricing,
                         })
                     })
                     .collect::<Result<_, AiError>>()?,
@@ -153,12 +237,15 @@ impl AiSettings {
         };
         match (&self.base_url, &self.model) {
             (Some(url), Some(model)) => {
-                providers.push(provider(
-                    "default",
-                    url,
-                    &self.api_key_env,
-                    std::slice::from_ref(model),
-                )?);
+                providers.push(provider(&AiProviderSettings {
+                    id: "default".into(),
+                    kind: None,
+                    base_url: url.clone(),
+                    api_key_env: self.api_key_env.clone(),
+                    api_version: None,
+                    models: vec![model.clone()],
+                    model_options: BTreeMap::new(),
+                })?);
                 routes.insert(
                     Purpose::Chat,
                     Route {
@@ -175,7 +262,7 @@ impl AiSettings {
             }
         }
         for p in &self.providers {
-            providers.push(provider(&p.id, &p.base_url, &p.api_key_env, &p.models)?);
+            providers.push(provider(p)?);
         }
         for (purpose, target) in &self.routes {
             let purpose = Purpose::from_label(purpose)
@@ -291,6 +378,40 @@ impl Settings {
     }
 }
 
+/// Bounds on stored conversation history.
+pub const AI_HISTORY_TURNS: usize = 50;
+pub const AI_HISTORY_BYTES: usize = 256 * 1024;
+
+/// Load stored conversation history; a missing or unreadable file gives an
+/// empty history.
+pub fn load_ai_history(paths: &ConfigPaths) -> ide_ai::conversation::Conversation {
+    let text = crate::fsio::read_bounded(&paths.ai_history(), AI_HISTORY_BYTES * 2)
+        .ok()
+        .map(|(bytes, _)| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    ide_ai::conversation::Conversation::from_json(&text, AI_HISTORY_TURNS, AI_HISTORY_BYTES)
+}
+
+/// Write history to a file only the user can read.
+pub fn save_ai_history(
+    paths: &ConfigPaths,
+    conversation: &ide_ai::conversation::Conversation,
+) -> Result<(), ConfigError> {
+    write_config_file(&paths.ai_history(), &conversation.to_json())
+}
+
+/// Delete stored history.
+pub fn clear_ai_history(paths: &ConfigPaths) -> Result<(), ConfigError> {
+    match fs::remove_file(paths.ai_history()) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(ConfigError::Write {
+            path: paths.ai_history(),
+            source,
+        }),
+    }
+}
+
 pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigError> {
     crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|source| ConfigError::Write {
         path: path.to_path_buf(),
@@ -317,6 +438,108 @@ mod tests {
         ));
         settings.save(&paths.settings()).unwrap();
         assert_eq!(Settings::load(&paths.settings()).unwrap(), settings);
+    }
+
+    #[test]
+    fn ai_history_is_private_bounded_and_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ConfigPaths::at(dir.path().join("cfg"));
+        assert!(load_ai_history(&paths).is_empty());
+        let mut history =
+            ide_ai::conversation::Conversation::new(AI_HISTORY_TURNS, AI_HISTORY_BYTES);
+        history.push("what is token=abcdefghijklmnop", "an answer");
+        save_ai_history(&paths, &history).unwrap();
+        let stored = fs::read_to_string(paths.ai_history()).unwrap();
+        assert!(
+            !stored.contains("abcdefghijklmnop"),
+            "redacted before storing"
+        );
+        assert_eq!(load_ai_history(&paths), history);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(paths.ai_history())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "only the user can read it");
+        }
+        clear_ai_history(&paths).unwrap();
+        assert!(!paths.ai_history().exists());
+        clear_ai_history(&paths).unwrap();
+    }
+
+    #[test]
+    fn ai_provider_kinds_capabilities_and_prices_are_configured() {
+        let settings: Settings = toml::from_str(
+            r#"
+[[ai.providers]]
+id = "claude"
+kind = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+api_key_env = "ANTHROPIC_API_KEY"
+models = ["model-a"]
+
+[ai.providers.model_options."model-a"]
+max_output_tokens = 4096
+context_tokens = 200000
+tools = true
+input_price_per_mtok = 3.0
+output_price_per_mtok = 15.0
+
+[[ai.providers]]
+id = "ollama"
+kind = "local"
+base_url = "http://localhost:11434/v1"
+models = ["llama"]
+
+[ai.routes]
+chat = "claude/model-a"
+inline = "ollama/llama"
+"#,
+        )
+        .unwrap();
+        let config = settings.ai.unwrap().to_config().unwrap();
+        let claude = &config.providers[0];
+        assert_eq!(claude.kind, ide_ai::registry::ProviderKind::Anthropic);
+        let model = &claude.models[0];
+        assert_eq!(model.capabilities.output_tokens, Some(4096));
+        assert!(model.capabilities.tools && !model.capabilities.usage);
+        assert_eq!(
+            model.pricing.as_ref().unwrap().input_micros_per_mtok,
+            3_000_000
+        );
+        assert_eq!(
+            config.providers[1].kind,
+            ide_ai::registry::ProviderKind::Local
+        );
+        // Validation happens when the registry is built.
+        let registry = ide_ai::registry::AiRegistry::new(
+            config,
+            ide_ai::registry::default_factory(),
+            std::sync::Arc::new(|_| None),
+        );
+        assert!(registry.is_ok());
+
+        let bad = |text: &str| {
+            toml::from_str::<Settings>(text)
+                .map_err(|e| e.to_string())
+                .and_then(|s| s.ai.unwrap().to_config().map_err(|e| e.to_string()))
+                .and_then(|c| {
+                    ide_ai::registry::AiRegistry::new(
+                        c,
+                        ide_ai::registry::default_factory(),
+                        std::sync::Arc::new(|_| None),
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+                })
+                .unwrap_err()
+        };
+        assert!(bad("[[ai.providers]]\nid = \"x\"\nkind = \"gemini\"\nbase_url = \"https://a.example/v1\"\nmodels = [\"m\"]\n").contains("unknown kind"));
+        assert!(bad("[[ai.providers]]\nid = \"x\"\nkind = \"local\"\nbase_url = \"https://a.example/v1\"\nmodels = [\"m\"]\n").contains("loopback"));
+        assert!(bad("[[ai.providers]]\nid = \"x\"\nkind = \"anthropic\"\nbase_url = \"https://a.example/v1\"\napi_key_env = \"K\"\nmodels = [\"m\"]\n").contains("max_output_tokens"));
+        assert!(bad("[[ai.providers]]\nid = \"x\"\nkind = \"openai\"\nbase_url = \"https://a.example/v1\"\nmodels = [\"m\"]\n").contains("api_key_env"));
     }
 
     #[test]

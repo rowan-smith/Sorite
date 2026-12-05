@@ -135,7 +135,9 @@ fn a_silent_server_hits_the_bounded_response_timeout() {
             &mut |_| {},
         )
         .unwrap_err();
-    assert!(matches!(err, AiError::Network(_)), "{err:?}");
+    // A timeout is classified as such (and is retryable before output).
+    assert!(matches!(err, AiError::Timeout(_)), "{err:?}");
+    assert!(err.is_retryable());
     assert!(start.elapsed() < Duration::from_secs(3));
 }
 
@@ -210,8 +212,9 @@ fn secrets_are_scrubbed_from_errors_and_never_printed() {
         )
         .unwrap_err();
     let text = format!("{err} {err:?}");
+    // 401 is reported as a credentials failure, with the key scrubbed.
     assert!(
-        text.contains("401") && text.contains("<redacted>"),
+        matches!(err, AiError::Auth(_)) && text.contains("<redacted>"),
         "{text}"
     );
     assert!(!text.contains("sk-test-1234567890"), "{text}");

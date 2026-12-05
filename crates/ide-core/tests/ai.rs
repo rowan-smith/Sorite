@@ -105,9 +105,12 @@ fn setup() -> Setup {
             kind: ProviderKind::OpenAiCompatible,
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
+            api_version: None,
             models: vec![ModelConfig {
                 id: ModelId::new("m").unwrap(),
                 limits: ModelLimits::default(),
+                capabilities: ide_core::ai::ModelCapabilities::default(),
+                pricing: None,
             }],
         }],
         routes: BTreeMap::from([(
@@ -171,7 +174,7 @@ fn terminal(s: &mut Setup, ide: &Ide, job: AiJobId) -> AiEvent {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         for (id, event) in s.service.poll(ide, Instant::now()) {
-            if id == job && !matches!(event, AiEvent::Chunk(_)) {
+            if id == job && event.is_terminal() {
                 return event;
             }
         }
@@ -349,4 +352,121 @@ fn editing_continues_while_a_request_is_running() {
 
     s.service.cancel(job);
     assert_eq!(terminal(&mut s, &ide, job), AiEvent::Cancelled);
+}
+
+#[test]
+fn attached_files_stay_inside_the_workspace_and_secret_files_are_refused() {
+    let f = fixture();
+    fs::write(f.root.join("src/lib.rs"), "pub fn lib() {}\n").unwrap();
+    fs::write(f.root.join(".env"), "API_KEY=abcdefghijklmnop\n").unwrap();
+    fs::create_dir_all(f.root.join("target/debug")).unwrap();
+    fs::write(f.root.join("target/debug/out.txt"), "build output").unwrap();
+    fs::write(f.other.join("private.rs"), "outside").unwrap();
+    fs::write(f.root.join("big.txt"), "x".repeat(300 * 1024)).unwrap();
+    let ide = ide(&f);
+    let file = |path: PathBuf| ContextRequest::File { path };
+
+    let item = ide.ai_context(&file(f.root.join("src/lib.rs"))).unwrap();
+    assert_eq!(item.text, "pub fn lib() {}\n");
+    assert!(item.path.unwrap().starts_with(&f.root));
+    assert_eq!(item.language, "rust");
+
+    let refused = |path: PathBuf| match ide.ai_context(&file(path)) {
+        Err(HostError::Unavailable(reason)) => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(refused(f.root.join(".env")).contains("secrets"));
+    assert!(refused(f.root.join("target/debug/out.txt")).contains("build"));
+    assert!(refused(f.other.join("private.rs")).contains("outside"));
+    assert!(refused(f.root.join("src/../../other/private.rs")).contains("outside"));
+    assert!(refused(f.root.join("big.txt")).contains("larger than"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(f.other.join("private.rs"), f.root.join("src/link.rs")).unwrap();
+        assert!(refused(f.root.join("src/link.rs")).contains("link that leads outside"));
+        // A link to a secret file is refused by the name it resolves to.
+        std::os::unix::fs::symlink(f.root.join(".env"), f.root.join("src/config.txt")).unwrap();
+        assert!(refused(f.root.join("src/config.txt")).contains("secrets"));
+    }
+}
+
+#[test]
+fn symbols_windows_and_other_sources_come_from_core_state() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let doc = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+
+    let symbol = ide
+        .ai_context(&ContextRequest::SymbolAt {
+            document: doc.as_u64(),
+            line: 2,
+        })
+        .unwrap();
+    assert_eq!(symbol.lines, Some((1, 3)));
+    assert_eq!(symbol.text, "fn main() {\n    helper();\n}\n");
+
+    let window = ide
+        .ai_context(&ContextRequest::Document {
+            document: doc.as_u64(),
+            around_line: Some(2),
+        })
+        .unwrap();
+    assert_eq!(window.lines, Some((1, 4)));
+
+    for (request, why) in [
+        (
+            ContextRequest::Diagnostics { document: None },
+            "no problems",
+        ),
+        (ContextRequest::SearchResults, "Find in Files"),
+        (ContextRequest::DebugSnapshot, "not paused"),
+        (ContextRequest::GitChanges, "version-control"),
+    ] {
+        assert!(
+            matches!(ide.ai_context(&request), Err(HostError::Unavailable(m)) if m.contains(why)),
+            "{request:?}"
+        );
+    }
+
+    // Find in Files results are shared as workspace-relative lines.
+    ide.search_workspace(
+        &ide_core::search::SearchQuery::literal("helper"),
+        ide_core::search::SearchLimits::default(),
+    )
+    .unwrap();
+    wait(
+        || {
+            ide.poll(Instant::now());
+            matches!(ide.search_state(), ide_core::search::SearchState::Done(_))
+        },
+        "the search",
+    );
+    let results = ide.ai_context(&ContextRequest::SearchResults).unwrap();
+    assert_eq!(results.text, "src/main.rs:2: helper();\n");
+}
+
+#[test]
+fn an_edit_after_the_preview_stops_the_send() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let mut s = setup();
+    let doc = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    ide.select_all(doc);
+    let prepared = s
+        .service
+        .prepare(
+            &ide,
+            Purpose::Chat,
+            AiAction::ExplainSelection,
+            &ContextRequest::Selection {
+                document: doc.as_u64(),
+            },
+        )
+        .unwrap();
+    assert!(prepared.preview().contains("helper();"));
+    ide.edit(doc, EditCommand::Type("x".into()));
+    ide.select_all(doc);
+    let err = s.service.send(&ide, prepared, Instant::now()).unwrap_err();
+    assert!(matches!(err, AiError::Stale(_)), "{err:?}");
+    assert_eq!(s.started.load(Ordering::SeqCst), 0, "nothing was sent");
 }
