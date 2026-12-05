@@ -150,6 +150,9 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Re-run 47534570340 (extended):** Linux, docs, licences and real toolchains passed. With `--no-fail-fast` each other platform showed one remaining failure. All earlier ones were gone.
   - **Windows:** `deleted_and_inaccessible_files_are_distinguished` hit the same "not found" semantics. The test now expects `DeletedOnDisk` there.
   - **macOS:** `the_scheduler_queues_bounds_and_enforces_the_total_deadline` exposed a real race. A user's cancel could be reported as "took too long" when the deadline passed before the job reported back. `AiService::cancel` now clears the job's deadline. The new test `a_cancel_is_reported_as_cancelled_even_after_the_deadline` fails without the fix and passes with it.
+- **Second extended run 47536264087 (at `270ec66`):** Linux, macOS, docs, licences and real toolchains passed. Windows had one failure: `inbound_memory_is_bounded_across_services_and_fully_released` timed out waiting for 3,000 flooded messages.
+  - **Cause (test, not product):** reproduced locally by pinning the test to one CPU (`taskset -c 0`), where it failed 28 of 30 times. At the timeout 2,994 messages had arrived, the shared budget was back to 0 and nothing was queued. The 6 missing ones had been delivered while the helper waited for the second server to start, and the helper discarded them uncounted.
+  - **Fix:** `poll_until_ready` now returns the flood messages it saw and the test counts them. The memory bound and full-release assertions are unchanged. After the fix: 0 of 30 single-CPU runs and 0 of 20 full-suite runs failed.
 
 ## Final acceptance
 

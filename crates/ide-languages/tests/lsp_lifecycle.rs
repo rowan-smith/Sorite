@@ -952,7 +952,7 @@ fn byte_limited_policy() -> ResourcePolicy {
 fn inbound_memory_is_bounded_across_services_and_fully_released() {
     let (mut manager, services) = two_floods(byte_limited_policy(), 1500);
     // Start both, then stop polling while they flood.
-    poll_until_ready(&mut manager, &services);
+    let early = poll_until_ready(&mut manager, &services);
     let budget = std::sync::Arc::clone(manager.inbound_budget());
     std::thread::sleep(Duration::from_millis(300));
     let used = budget.used();
@@ -962,7 +962,8 @@ fn inbound_memory_is_bounded_across_services_and_fully_released() {
         "both connections hold memory, so the shared limit is what binds: {used}"
     );
     // Draining delivers everything (no deadlock) and releases everything.
-    let mut delivered = 0;
+    // Messages polled while waiting for the second server count too.
+    let mut delivered = early;
     wait_until(|| {
         delivered += flood_diagnostics(&manager.poll(Instant::now()));
         assert!(budget.used() <= 8 * 1024);
@@ -975,16 +976,21 @@ fn inbound_memory_is_bounded_across_services_and_fully_released() {
 fn poll_until_ready(
     manager: &mut LanguageServiceManager,
     services: &[(tempfile::TempDir, ServiceKey)],
-) {
+) -> usize {
     let mut ready = 0;
+    // The first server may start flooding before the second is ready;
+    // return how many flood messages were delivered meanwhile.
+    let mut flooded = 0;
     wait_until(|| {
-        for event in manager.poll(Instant::now()) {
-            if matches!(event, ManagerEvent::Ready { .. }) {
-                ready += 1;
-            }
-        }
+        let events = manager.poll(Instant::now());
+        flooded += flood_diagnostics(&events);
+        ready += events
+            .iter()
+            .filter(|e| matches!(e, ManagerEvent::Ready { .. }))
+            .count();
         ready == services.len()
     });
+    flooded
 }
 
 #[cfg(unix)]
