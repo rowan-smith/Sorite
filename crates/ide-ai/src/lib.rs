@@ -13,11 +13,12 @@
 
 mod openai;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
-use crossbeam_channel::{Receiver, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, SendTimeoutError, bounded};
 use serde::Serialize;
 
 pub use openai::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
@@ -226,49 +227,184 @@ pub enum AiEvent {
     Cancelled,
 }
 
+/// Resource limits for AI requests. Functional bounds, not performance
+/// targets; tests use tiny values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiLimits {
+    /// Chunks waiting for the UI. When full, the request waits
+    /// (back-pressure) while still reacting to cancellation.
+    pub max_queued_events: usize,
+    /// Total response text per request; more fails the request.
+    pub max_output_bytes: usize,
+    /// Requests running at the same time across the application.
+    pub max_concurrent_jobs: usize,
+}
+
+impl Default for AiLimits {
+    fn default() -> Self {
+        Self {
+            max_queued_events: 64,
+            max_output_bytes: 1024 * 1024,
+            max_concurrent_jobs: 2,
+        }
+    }
+}
+
+static RUNNING_JOBS: AtomicUsize = AtomicUsize::new(0);
+
+/// Decrements the running-job count when the request thread ends.
+struct RunningGuard;
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        RUNNING_JOBS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// A running request. Dropping the handle cancels it.
+///
+/// Chunks arrive through a bounded queue; the terminal event (finished,
+/// failed or cancelled) is kept in a separate slot, so it is always
+/// delivered, after every chunk, even when the queue was full.
 #[derive(Debug)]
 pub struct AiJob {
-    pub events: Receiver<AiEvent>,
+    events: Receiver<AiEvent>,
+    outcome: Arc<Mutex<Option<AiEvent>>>,
     cancel: CancelToken,
 }
 
 impl AiJob {
-    /// Run `request` on a background thread. `waker` is called after each
-    /// event so the UI can repaint.
+    /// Run `request` on a background thread with default limits. `waker` is
+    /// called after each event so the UI can repaint.
     pub fn spawn(
         provider: Arc<dyn AiProvider>,
         request: &AiRequest,
         waker: impl Fn() + Send + 'static,
     ) -> Self {
-        let (tx, events) = unbounded();
+        Self::spawn_with_limits(provider, request, AiLimits::default(), waker)
+    }
+
+    pub fn spawn_with_limits(
+        provider: Arc<dyn AiProvider>,
+        request: &AiRequest,
+        limits: AiLimits,
+        waker: impl Fn() + Send + 'static,
+    ) -> Self {
+        let (tx, events) = bounded(limits.max_queued_events.max(1));
         let cancel = CancelToken::new();
-        let token = cancel.clone();
+        let outcome = Arc::new(Mutex::new(None));
+        let job = Self {
+            events,
+            outcome: Arc::clone(&outcome),
+            cancel: cancel.clone(),
+        };
+        let finish = move |event: AiEvent| {
+            *outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(event);
+        };
+        if RUNNING_JOBS.fetch_add(1, Ordering::SeqCst) >= limits.max_concurrent_jobs {
+            RUNNING_JOBS.fetch_sub(1, Ordering::SeqCst);
+            finish(AiEvent::Failed(format!(
+                "{} AI requests are already running; wait for one to finish",
+                limits.max_concurrent_jobs
+            )));
+            return job;
+        }
+        let guard = RunningGuard;
+        let token = cancel;
         let messages = request.messages();
+        // Shared with the spawn-failure path below.
+        let finish = Arc::new(finish);
+        let finish_thread = Arc::clone(&finish);
         let spawned = thread::Builder::new()
             .name("ai-request".into())
             .spawn(move || {
+                let _guard = guard;
+                let mut produced = 0usize;
+                let mut overflow = false;
                 let result = provider.stream(&messages, &token, &mut |chunk| {
-                    if !token.is_cancelled() {
-                        let _ = tx.send(AiEvent::Chunk(chunk.to_owned()));
-                        waker();
+                    if token.is_cancelled() {
+                        return;
                     }
+                    produced = produced.saturating_add(chunk.len());
+                    if produced > limits.max_output_bytes {
+                        overflow = true;
+                        token.cancel(); // stops the provider
+                        return;
+                    }
+                    let mut event = AiEvent::Chunk(chunk.to_owned());
+                    loop {
+                        match tx.send_timeout(event, Duration::from_millis(20)) {
+                            Ok(()) => break,
+                            Err(SendTimeoutError::Timeout(back)) => {
+                                if token.is_cancelled() {
+                                    return;
+                                }
+                                event = back;
+                            }
+                            Err(SendTimeoutError::Disconnected(_)) => {
+                                token.cancel();
+                                return;
+                            }
+                        }
+                    }
+                    waker();
                 });
                 let event = match result {
+                    _ if overflow => AiEvent::Failed(format!(
+                        "the response exceeded {} bytes and was stopped",
+                        limits.max_output_bytes
+                    )),
                     _ if token.is_cancelled() => AiEvent::Cancelled,
                     Ok(()) => AiEvent::Finished,
                     Err(AiError::Cancelled) => AiEvent::Cancelled,
                     Err(err) => AiEvent::Failed(err.to_string()),
                 };
-                let _ = tx.send(event);
+                finish_thread(event);
                 waker();
             });
         if let Err(err) = spawned {
-            let (tx, rx) = unbounded();
-            let _ = tx.send(AiEvent::Failed(format!("could not start request: {err}")));
-            return Self { events: rx, cancel };
+            finish(AiEvent::Failed(format!("could not start request: {err}")));
         }
-        Self { events, cancel }
+        job
+    }
+
+    /// The next event, if one is ready. After the terminal event, returns
+    /// `None`.
+    pub fn try_next(&self) -> Option<AiEvent> {
+        if let Ok(event) = self.events.try_recv() {
+            return Some(event);
+        }
+        let mut outcome = self.outcome.lock().unwrap_or_else(|p| p.into_inner());
+        if outcome.is_some() {
+            // Every chunk was queued before the outcome was set.
+            if let Ok(event) = self.events.try_recv() {
+                return Some(event);
+            }
+            return outcome.take();
+        }
+        None
+    }
+
+    /// Wait up to `timeout` for the next event (tests and tools; the UI
+    /// uses [`try_next`](Self::try_next)).
+    pub fn next_timeout(&self, timeout: Duration) -> Option<AiEvent> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if let Some(event) = self.try_next() {
+                return Some(event);
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            match self
+                .events
+                .recv_timeout(left.min(Duration::from_millis(10)))
+            {
+                Ok(event) => return Some(event),
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+            }
+        }
     }
 
     pub fn cancel(&self) {
@@ -342,11 +478,13 @@ impl AiProvider for MockProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
+    /// Tests that count running jobs must not overlap.
+    static SERIAL: Mutex<()> = Mutex::new(());
 
     fn collect(job: &AiJob) -> Vec<AiEvent> {
         let mut events = Vec::new();
-        while let Ok(event) = job.events.recv_timeout(Duration::from_secs(5)) {
+        while let Some(event) = job.next_timeout(Duration::from_secs(5)) {
             let terminal = !matches!(event, AiEvent::Chunk(_));
             events.push(event);
             if terminal {
@@ -358,6 +496,7 @@ mod tests {
 
     #[test]
     fn context_requires_selection_and_truncates() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         assert_eq!(
             AiContext::for_selection(None, "rust", "  \n"),
             Err(ContextError::EmptySelection)
@@ -372,6 +511,7 @@ mod tests {
 
     #[test]
     fn preview_matches_what_the_provider_receives() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         let context = AiContext::for_selection(Some("lib.rs"), "rust", "fn a() {}").unwrap();
         let request = AiRequest::new(AiAction::ExplainSelection, context);
         let provider = MockProvider::new(&["It ", "defines a."]);
@@ -393,14 +533,15 @@ mod tests {
 
     #[test]
     fn cancellation_and_failure_are_reported() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         let context = AiContext::for_selection(None, "rust", "x").unwrap();
         let request = AiRequest::new(AiAction::ExplainSelection, context);
         let mut provider = MockProvider::new(&["partial"]);
         provider.wait_for_cancel = true;
         let job = AiJob::spawn(Arc::new(provider), &request, || {});
         assert_eq!(
-            job.events.recv_timeout(Duration::from_secs(5)),
-            Ok(AiEvent::Chunk("partial".into()))
+            job.next_timeout(Duration::from_secs(5)),
+            Some(AiEvent::Chunk("partial".into()))
         );
         job.cancel();
         assert_eq!(collect(&job), vec![AiEvent::Cancelled]);
@@ -414,8 +555,120 @@ mod tests {
         );
     }
 
+    fn request() -> AiRequest {
+        AiRequest::new(
+            AiAction::ExplainSelection,
+            AiContext::for_selection(None, "rust", "x").unwrap(),
+        )
+    }
+
+    #[test]
+    fn slow_consumers_apply_back_pressure_and_still_get_everything() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let chunks: Vec<String> = (0..200).map(|i| format!("{i};")).collect();
+        let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+        let limits = AiLimits {
+            max_queued_events: 4,
+            ..AiLimits::default()
+        };
+        let job = AiJob::spawn_with_limits(
+            Arc::new(MockProvider::new(&refs)),
+            &request(),
+            limits,
+            || {},
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(job.events.len() <= 4, "queue stayed bounded");
+        let events = collect(&job);
+        assert_eq!(events.last(), Some(&AiEvent::Finished));
+        let text: String = events
+            .iter()
+            .filter_map(|e| match e {
+                AiEvent::Chunk(c) => Some(c.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, chunks.concat(), "all chunks, in order");
+    }
+
+    #[test]
+    fn cancelling_a_blocked_producer_still_reports_the_outcome() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let many: Vec<&str> = vec!["chunk"; 1000];
+        let limits = AiLimits {
+            max_queued_events: 2,
+            ..AiLimits::default()
+        };
+        let job = AiJob::spawn_with_limits(
+            Arc::new(MockProvider::new(&many)),
+            &request(),
+            limits,
+            || {},
+        );
+        std::thread::sleep(Duration::from_millis(50)); // producer blocked on a full queue
+        job.cancel();
+        let events = collect(&job);
+        assert_eq!(events.last(), Some(&AiEvent::Cancelled), "{events:?}");
+        // At most the two queued chunks, one chunk already being handed over
+        // when the cancel landed, and the terminal event.
+        assert!(
+            events.len() <= 4,
+            "nothing produced after cancel: {}",
+            events.len()
+        );
+    }
+
+    #[test]
+    fn output_and_concurrency_are_bounded() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let limits = AiLimits {
+            max_output_bytes: 10,
+            ..AiLimits::default()
+        };
+        let job = AiJob::spawn_with_limits(
+            Arc::new(MockProvider::new(&["12345", "67890", "abcde"])),
+            &request(),
+            limits,
+            || {},
+        );
+        let events = collect(&job);
+        assert!(
+            matches!(events.last(), Some(AiEvent::Failed(m)) if m.contains("exceeded 10 bytes")),
+            "{events:?}"
+        );
+
+        let mut waiting = MockProvider::new(&[]);
+        waiting.wait_for_cancel = true;
+        let waiting = Arc::new(waiting);
+        let limits = AiLimits {
+            max_concurrent_jobs: 1,
+            ..AiLimits::default()
+        };
+        let first = AiJob::spawn_with_limits(waiting.clone(), &request(), limits, || {});
+        let second = AiJob::spawn_with_limits(waiting.clone(), &request(), limits, || {});
+        assert!(matches!(
+            second.next_timeout(Duration::from_secs(5)),
+            Some(AiEvent::Failed(m)) if m.contains("already running")
+        ));
+        first.cancel();
+        assert_eq!(collect(&first), vec![AiEvent::Cancelled]);
+        // The slot is released once the thread ends.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while RUNNING_JOBS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let third = AiJob::spawn_with_limits(
+            Arc::new(MockProvider::new(&["ok"])),
+            &request(),
+            limits,
+            || {},
+        );
+        assert_eq!(collect(&third).last(), Some(&AiEvent::Finished));
+    }
+
     #[test]
     fn warns_about_credentials_without_redacting() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         let context =
             AiContext::for_selection(None, "text", "let api_key = \"AKIAABCDEFGHIJKLMNOP\";")
                 .unwrap();

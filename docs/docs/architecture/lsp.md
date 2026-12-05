@@ -40,10 +40,44 @@ Requests the server sends to the client are answered by the reader thread so the
 | Document sync | Incremental when the server supports it, otherwise full text; `didSave` is sent so rust-analyzer runs `cargo check`. |
 | Versions | Derived from the document revision; diagnostics for an older version are dropped. |
 | Definition | `textDocument/definition`; `Location`, `Location[]` and `LocationLink[]` are accepted; the first result is opened. |
-| Timeouts | Initialisation 60 s, requests 10 s (then `$/cancelRequest`). |
+| Timeouts | Initialisation 60 s, requests 10 s; an expired request is completed once and `$/cancelRequest` is sent. |
+| Unknown responses | Responses with an unknown or already-expired ID are ignored. |
 | Crashes | Reported with the first stderr line; restarted with backoff while documents need the server, up to 3 times unless it had run stably for 2 minutes. |
 | Missing server | Reported once per workspace; syntax features keep working. |
 
+## Protocol and resource limits
+
+Every queue between a server and the UI is bounded, so a misbehaving server can slow only itself. Framing is done by `ide_process::framing` (shared with future debug adapters), which checks limits **before** allocating. Defaults live in `TransportLimits` and `ResourcePolicy`; tests use smaller values.
+
+| Limit | Default | When exceeded |
+|---|---|---|
+| Header block | 4 KiB, 8 headers | Connection closed with a framing error |
+| Message body | 32 MiB, one valid `Content-Length` | Connection closed with a framing error |
+| Malformed frame (bad, duplicate or negative length, truncated body, invalid JSON) | n/a | Connection closed; crash handling restarts the server |
+| Outbound queue | 1024 messages, 64 MiB | Document sync marked lost; server restarted and documents reopened from the current snapshot |
+| Pending requests | 64 | New request refused with `Overloaded` |
+| Events waiting for the UI | 1024 per server | Reader pauses (back-pressure on that server only) |
+| Events handled per frame | 256, within 4 ms | Remainder handled next frame; a repaint is requested |
+| stderr tail | 40 lines, bounded bytes per line | Older lines dropped |
+
+```mermaid
+flowchart LR
+  S[Server stdout] -->|framing limits| R[Reader thread]
+  R -->|bounded queue, blocks when full| Q[(Per-server events)]
+  Q -->|round-robin, count and time budget| P[poll on UI thread]
+  UI -->|bounded outbound queue| W[Writer thread] --> SI[Server stdin]
+```
+
+The manager polls servers round-robin, so a flooding server cannot starve another. Process control (stop, kill, exit status) goes through the [process supervisor](./process-supervision.md), not through these queues, so it still works when a queue is full. The connection-closed event is queued after earlier events, so ordering is kept.
+
+:::warning[No silent edit loss]
+
+If an edit cannot be queued, the client never skips it. It marks synchronisation lost, and the manager restarts that server with a new generation and reopens each document from its current text. Events from the old generation are discarded.
+
+:::
+
+These are functional safety bounds, not performance targets.
+
 ## Testing without a real server
 
-`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. A real rust-analyzer test exists but is opt-in.
+`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. For protocol tests it can misbehave after initialisation (`--after-init oversized|bad-json|bad-header|truncated|unknown|stop-reading|flood:N`), never answer definitions, and record what it receives (`--record`). A real rust-analyzer test exists but is opt-in.

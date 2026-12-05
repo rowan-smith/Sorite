@@ -17,6 +17,7 @@
 //! The supervisor does not decide *whether* something may run: callers
 //! check workspace trust before calling [`Supervisor::spawn`].
 
+pub mod framing;
 mod output;
 mod platform;
 

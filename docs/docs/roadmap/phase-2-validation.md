@@ -19,6 +19,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 001 | Safe persistence and external changes | Done |
 | 002 | Persistent trust and revocation | Done |
 | 003 | Owned process lifecycle | Done |
+| 004 | Bounded LSP and AI transport | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -46,6 +47,16 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Tests:** `ide-process`: 4 unit (environment filter, redaction, bounded line tail without newlines, bounded capture) and 11 integration (child and grandchild killed with an unrelated process untouched, drop kills without blocking, SIGTERM then SIGKILL for a TERM-ignoring child, deadline, exit code and waker, 3 MB noisy output, child that never reads stdin, environment, missing program, shutdown of 3 trees and refusal afterwards, portable kill). `ide-languages`: 2 new lifecycle tests (shutdown and stop leave no descendants, including a server that ignores `shutdown`, and no restart after stop; hard limit refuses when every service is in use and evicts only idle ones). `ide-core`: workspace switch returns within 200 ms and the old server is reaped.
 - **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` passed; supervisor suite 30× and lifecycle suite 10× without failure after the fix; `cargo clippy -p ide-process --all-targets --target {x86_64-pc-windows-gnu, x86_64-apple-darwin, x86_64-unknown-freebsd} -- -D warnings` passed; docs build passed.
 - **Unverified / limits:** Windows job objects and macOS/FreeBSD process groups are type-checked only, not run. Descendants that start a new session or break away from the job are not tracked. `cargo deny check` not run locally (new `win32job`/`windows` crates are MIT OR Apache-2.0).
+
+### 004: Bounded LSP and AI transport
+
+- **Commit:** `phase2(004): bounded LSP and AI transport`.
+- **Paths:** new `crates/ide-process/src/framing.rs`; `crates/ide-languages/src/lsp/{client,manager,mod}.rs`, `src/bin/fake_lsp.rs`, `tests/lsp_lifecycle.rs`; `crates/ide-ai/src/{lib,openai}.rs`; `apps/desktop/src/app.rs`; docs: LSP and AI architecture pages, [ADR 0013](../adr/0013-bounded-transports.md).
+- **Delivered:** shared Content-Length framing that bounds header bytes/count and body size before allocating and rejects missing, duplicate, negative, overflowing or truncated lengths and invalid JSON (connection closed with a structured error). LSP: bounded outbound queue (messages and bytes), bounded pending requests (`Overloaded`), per-server bounded event queue with back-pressure, expired requests completed once with `$/cancelRequest`, unknown response IDs ignored, server requests answered without executing anything, fair round-robin `poll` with a count and 4 ms budget plus repaint when backlog remains. A refused outbound message marks sync lost; the manager restarts the server under a new generation and reopens documents from current text. AI: bounded event queue with a cancel-aware producer, response byte limit, global concurrency limit, terminal outcome stored outside the queue; SSE line (64 KiB) and stream (8 MiB) limits; error body already capped at 16 KiB.
+- **Tests:** `ide-process` framing: 3 (CRLF and extra headers in order, every malformed case, deterministic 5,000-input fuzz loop that must not panic or over-allocate). `ide-languages` lifecycle: 5 new (malformed/oversized/truncated/bad-header frames each end the connection and restart; unknown IDs and server requests; flood from one server does not starve another and keeps order; timeout cancels once and pending is bounded; full outbound queue restarts and resynchronises). `ide-ai`: 3 job tests (slow consumer gets everything in order with queue ≤ 4; cancelling a blocked producer; output and concurrency limits) and 3 local-HTTP SSE tests (endless line, endless stream, malformed event and mid-stream cancel).
+- **Found while testing:** AI tests share the global running-job counter, so they now run serially within the crate; the cancel test allows one chunk already being handed over when cancel lands.
+- **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` passed; LSP lifecycle suite 10× and `ide-ai` suite 10× without failure; docs build passed.
+- **Unverified / limits:** real network abort of a blocked HTTP read is left to tasks 008/017 (cancel takes effect at the next chunk or read timeout). Desktop UI flood behaviour is covered through the manager, not an end-to-end GUI test.
 
 ## Final acceptance
 

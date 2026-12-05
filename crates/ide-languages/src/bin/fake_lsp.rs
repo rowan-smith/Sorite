@@ -9,7 +9,14 @@
 //! - `--spawn-child <pid-file>` starts a long-sleeping child of its own and
 //!   writes the child's pid to `<pid-file>` (process-tree tests);
 //! - `--ignore-shutdown` never answers `shutdown` and ignores `exit`;
-//! - `--sleeper` just sleeps (used as the spawned child).
+//! - `--sleeper` just sleeps (used as the spawned child);
+//! - `--after-init <action>` misbehaves once the client sends `initialized`:
+//!   `oversized`, `bad-json`, `truncated` and `bad-header` write a broken
+//!   frame; `flood:<n>` sends `n` diagnostics notifications; `unknown` sends
+//!   a response to an unknown id and a `workspace/applyEdit` request;
+//!   `stop-reading` stops reading stdin;
+//! - `--never-answer-definition` ignores definition requests;
+//! - `--record <file>` appends every message received from the client.
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -43,6 +50,15 @@ fn main() {
         }
     }
     let ignore_shutdown = args.iter().any(|a| a == "--ignore-shutdown");
+    let never_answer_definition = args.iter().any(|a| a == "--never-answer-definition");
+    let value_of = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let after_init = value_of("--after-init");
+    let record = value_of("--record");
     let full_sync = args.iter().any(|a| a == "--full-sync");
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
@@ -50,6 +66,19 @@ fn main() {
     let mut documents: HashMap<String, Document> = HashMap::new();
 
     while let Ok(Some(message)) = Message::read(&mut reader) {
+        if let Some(path) = &record {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("record file");
+            let _ = writeln!(
+                file,
+                "{}",
+                serde_json::to_string(&message).unwrap_or_default()
+            );
+        }
         match message {
             Message::Request(request) => {
                 let result = match request.method.as_str() {
@@ -62,6 +91,7 @@ fn main() {
                     }),
                     "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
+                    "textDocument/definition" if never_answer_definition => continue,
                     "textDocument/definition" => definition(&documents, &request.params),
                     _ => {
                         let response = Response::new_err(
@@ -81,6 +111,11 @@ fn main() {
                 }
             }
             Message::Notification(notification) => match notification.method.as_str() {
+                "initialized" => {
+                    if let Some(action) = &after_init {
+                        misbehave(action, &mut stdout, &mut reader);
+                    }
+                }
                 "exit" if ignore_shutdown => {}
                 "exit" => return,
                 "textDocument/didOpen" => {
@@ -123,6 +158,55 @@ fn main() {
             },
             Message::Response(_) => {}
         }
+    }
+}
+
+/// Deliberate protocol violations for transport tests.
+fn misbehave(action: &str, stdout: &mut io::Stdout, reader: &mut impl io::BufRead) {
+    use std::io::Write as _;
+    let raw = |stdout: &mut io::Stdout, bytes: &[u8]| {
+        let _ = stdout.write_all(bytes);
+        let _ = stdout.flush();
+    };
+    match action {
+        "oversized" => raw(stdout, b"Content-Length: 999999999999\r\n\r\n{}"),
+        "bad-json" => raw(stdout, b"Content-Length: 9\r\n\r\n{not json"),
+        "bad-header" => raw(stdout, b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"),
+        "truncated" => {
+            raw(stdout, b"Content-Length: 50\r\n\r\n{\"jsonrpc\"");
+            std::process::exit(0);
+        }
+        "unknown" => {
+            let _ = Message::Response(Response::new_ok(999.into(), Value::Null)).write(stdout);
+            let _ = Message::Request(lsp_server::Request::new(
+                "server-1".to_owned().into(),
+                "workspace/applyEdit".into(),
+                json!({ "edit": { "changes": {} } }),
+            ))
+            .write(stdout);
+        }
+        "stop-reading" => {
+            let _ = reader;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        }
+        flood if flood.starts_with("flood:") => {
+            let n: usize = flood[6..].parse().unwrap_or(1000);
+            for i in 0..n {
+                let params = json!({ "uri": format!("file:///flood/{i}"), "diagnostics": [] });
+                if Message::Notification(Notification::new(
+                    "textDocument/publishDiagnostics".into(),
+                    params,
+                ))
+                .write(stdout)
+                .is_err()
+                {
+                    return;
+                }
+            }
+        }
+        _ => {}
     }
 }
 

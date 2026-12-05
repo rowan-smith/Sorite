@@ -118,16 +118,32 @@ impl AiProvider for OpenAiCompatibleProvider {
         }
 
         let mut line = String::new();
+        let mut total = 0usize;
         loop {
             if cancel.is_cancelled() {
                 return Err(AiError::Cancelled);
             }
             line.clear();
-            let read = reader
+            // Bounded: a server that never sends a newline cannot make us
+            // buffer without limit.
+            let read = std::io::Read::take(&mut reader, MAX_EVENT_LINE_BYTES as u64 + 1)
                 .read_line(&mut line)
                 .map_err(|err| AiError::Network(err.to_string()))?;
             if read == 0 {
                 return Err(AiError::Protocol("stream ended without [DONE]".into()));
+            }
+            if read > MAX_EVENT_LINE_BYTES
+                || (read == MAX_EVENT_LINE_BYTES && !line.ends_with('\n'))
+            {
+                return Err(AiError::Protocol(format!(
+                    "event line too long (over {MAX_EVENT_LINE_BYTES} bytes)"
+                )));
+            }
+            total = total.saturating_add(read);
+            if total > MAX_STREAM_BYTES {
+                return Err(AiError::Protocol(format!(
+                    "response stream exceeded {MAX_STREAM_BYTES} bytes"
+                )));
             }
             let Some(data) = line.trim_end().strip_prefix("data:") else {
                 continue; // comments, event names, blank separators
@@ -149,6 +165,11 @@ impl AiProvider for OpenAiCompatibleProvider {
         }
     }
 }
+
+/// Longest single server-sent-events line accepted.
+pub const MAX_EVENT_LINE_BYTES: usize = 64 * 1024;
+/// Total bytes accepted from one streaming response, including framing.
+pub const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 
 trait TakeLimited: std::io::Read + Sized {
     fn take_limited(self) -> std::io::Take<Self> {
@@ -238,6 +259,109 @@ mod tests {
         assert_eq!(body["model"], "test-model");
         assert_eq!(body["messages"][0]["content"], "hi");
         assert!(!request.to_ascii_lowercase().contains("authorization"));
+    }
+
+    fn provider(url: String) -> OpenAiCompatibleProvider {
+        OpenAiCompatibleProvider::from_config(OpenAiCompatibleConfig {
+            base_url: url,
+            model: "m".into(),
+            api_key_env: None,
+        })
+        .unwrap()
+    }
+
+    /// Serves a header, then `body` produced lazily (so huge streams are not
+    /// built in memory up front); ignores write errors once the client hangs up.
+    fn serve_stream(body: impl FnOnce(&mut dyn Write) + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 65536];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            );
+            body(&mut stream);
+        });
+        url
+    }
+
+    #[test]
+    fn rejects_an_event_line_without_end() {
+        let url = serve_stream(|out| {
+            let chunk = vec![b'x'; 8192];
+            for _ in 0..64 {
+                if out.write_all(&chunk).is_err() {
+                    return;
+                }
+            }
+        });
+        let err = provider(url)
+            .stream(&messages(), &CancelToken::new(), &mut |_| {})
+            .unwrap_err();
+        assert!(
+            matches!(&err, AiError::Protocol(m) if m.contains("event line too long")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn stops_an_endless_stream_at_the_byte_limit() {
+        let url = serve_stream(|out| {
+            let event = b"data: {\"choices\":[{\"delta\":{\"content\":\"spam\"}}]}\n\n";
+            loop {
+                if out.write_all(event).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut received = 0usize;
+        let err = provider(url)
+            .stream(&messages(), &CancelToken::new(), &mut |c| {
+                received += c.len()
+            })
+            .unwrap_err();
+        assert!(
+            matches!(&err, AiError::Protocol(m) if m.contains("exceeded")),
+            "{err:?}"
+        );
+        assert!(received > 0 && received < MAX_STREAM_BYTES);
+    }
+
+    #[test]
+    fn rejects_malformed_events_and_cancels_mid_stream() {
+        let url = serve_stream(|out| {
+            let _ = out.write_all(b"data: {not json\n\n");
+        });
+        let err = provider(url)
+            .stream(&messages(), &CancelToken::new(), &mut |_| {})
+            .unwrap_err();
+        assert!(
+            matches!(&err, AiError::Protocol(m) if m.contains("invalid event")),
+            "{err:?}"
+        );
+
+        let url = serve_stream(|out| {
+            let event = b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
+            for _ in 0..10_000 {
+                if out.write_all(event).is_err() {
+                    return;
+                }
+            }
+        });
+        let cancel = CancelToken::new();
+        let mut seen = 0;
+        let err = provider(url)
+            .stream(&messages(), &cancel.clone(), &mut |_| {
+                seen += 1;
+                if seen == 3 {
+                    cancel.cancel();
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err, AiError::Cancelled);
+        assert_eq!(seen, 3);
     }
 
     #[test]

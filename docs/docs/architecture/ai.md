@@ -27,7 +27,20 @@ api_key_env = "MY_PROVIDER_KEY"           # optional; name of an environment var
 
 The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `stream: true` and reads Server-Sent Events (`choices[0].delta.content`, terminated by `[DONE]`). This shape is served by OpenAI and by local servers such as Ollama and LM Studio. API keys are read from the environment at request time, sent only as an `Authorization: Bearer` header, redacted from debug output and never written to configuration. Settings files reject unknown keys, so a raw `api_key` entry is an error rather than a silently stored secret.
 
-Providers implement the `AiProvider` trait (`describe`, `stream` with a cancel token). A deterministic `MockProvider` backs the tests; a test HTTP server verifies the real adapter's request and streaming parser.
+### Limits
+
+| Limit | Default | When exceeded |
+|---|---|---|
+| Events queued for the UI | 64 | The provider thread waits (back-pressure); cancellation still stops it |
+| Response text | 1 MiB | Request stopped and reported as failed |
+| Concurrent requests | 2 | New request fails with a clear message |
+| One SSE line | 64 KiB | Protocol error, connection dropped |
+| Whole SSE stream | 8 MiB | Protocol error, connection dropped |
+| HTTP error body | 16 KiB | Truncated |
+
+The final outcome (finished, cancelled or failed) is kept outside the event queue, so the UI always sees it, even when the queue is full. Limits are set with `AiJob::spawn_with_limits`; tests use small values.
+
+Providers implement the `AiProvider` trait (`describe`, `stream` with a cancel token). A deterministic `MockProvider` backs the tests; a local test HTTP server verifies the real adapter's request and streaming parser, including endless lines, endless streams, malformed events and cancellation mid-stream.
 
 ## Rules for future AI features
 

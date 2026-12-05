@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, bounded};
 use ide_text::{AppliedChange, Utf16Position};
 use lsp_types::{
     ClientCapabilities, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
@@ -31,7 +31,7 @@ use serde_json::Value;
 
 use ide_process::Supervisor;
 
-use super::client::{ClientError, LspClient, PendingKind, TransportEvent};
+use super::client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 use super::{ServerConfig, path_to_uri};
 use crate::{Capability, CapabilitySet};
 
@@ -52,6 +52,13 @@ pub struct ResourcePolicy {
     pub init_timeout: Duration,
     pub request_timeout: Duration,
     pub shutdown_timeout: Duration,
+    /// Queue and message limits of each connection.
+    pub transport: TransportLimits,
+    /// Events handled per [`LanguageServiceManager::poll`], shared fairly
+    /// between services. Remaining events wait for the next frame.
+    pub max_events_per_poll: usize,
+    /// Time spent handling events per poll.
+    pub poll_budget: Duration,
 }
 
 impl Default for ResourcePolicy {
@@ -64,6 +71,9 @@ impl Default for ResourcePolicy {
             init_timeout: Duration::from_secs(60),
             request_timeout: Duration::from_secs(10),
             shutdown_timeout: Duration::from_secs(2),
+            transport: TransportLimits::default(),
+            max_events_per_poll: 256,
+            poll_budget: Duration::from_millis(4),
         }
     }
 }
@@ -175,6 +185,9 @@ struct Service {
     started_at: Instant,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
+    /// Events from this service's connection (bounded, per service so one
+    /// noisy server cannot starve another).
+    events: Receiver<(u64, TransportEvent)>,
 }
 
 impl Service {
@@ -233,9 +246,11 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 pub struct LanguageServiceManager {
     policy: ResourcePolicy,
     services: HashMap<ServiceKey, Service>,
-    events_tx: Sender<(ServiceKey, u64, TransportEvent)>,
-    events_rx: Receiver<(ServiceKey, u64, TransportEvent)>,
     waker: Waker,
+    /// Round-robin start position for fair polling.
+    poll_cursor: usize,
+    /// Events left in a queue after the last poll's budget ran out.
+    backlog: bool,
     next_generation: u64,
     spawn_count: u64,
     supervisor: Supervisor,
@@ -254,12 +269,11 @@ impl LanguageServiceManager {
     /// `waker` is invoked from transport threads whenever an event is queued,
     /// so a UI can schedule a `poll` without busy-waiting.
     pub fn new(policy: ResourcePolicy, waker: impl Fn() + Send + Sync + 'static) -> Self {
-        let (events_tx, events_rx) = unbounded();
         Self {
             policy,
             services: HashMap::new(),
-            events_tx,
-            events_rx,
+            poll_cursor: 0,
+            backlog: false,
             waker: Arc::new(waker),
             next_generation: 0,
             spawn_count: 0,
@@ -563,15 +577,54 @@ impl LanguageServiceManager {
     /// loop whenever the waker fires, and periodically for idle eviction.
     pub fn poll(&mut self, now: Instant) -> Vec<ManagerEvent> {
         let mut events = Vec::new();
-        while let Ok((key, generation, event)) = self.events_rx.try_recv() {
-            self.handle_transport(&key, generation, event, &mut events);
+        let started = Instant::now();
+        let mut keys: Vec<ServiceKey> = self.services.keys().cloned().collect();
+        keys.sort();
+        if !keys.is_empty() {
+            let rotation = self.poll_cursor % keys.len();
+            keys.rotate_left(rotation);
         }
+        self.poll_cursor = self.poll_cursor.wrapping_add(1);
+        let mut handled = 0;
+        'fair: loop {
+            let mut progressed = false;
+            for key in &keys {
+                if handled >= self.policy.max_events_per_poll
+                    || started.elapsed() >= self.policy.poll_budget
+                {
+                    break 'fair;
+                }
+                let next = self
+                    .services
+                    .get(key)
+                    .and_then(|s| s.events.try_recv().ok());
+                if let Some((generation, event)) = next {
+                    handled += 1;
+                    progressed = true;
+                    self.handle_transport(key, generation, event, &mut events);
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+        self.backlog = self.services.values().any(|s| !s.events.is_empty());
+        // Timers and control (timeouts, stop deadlines, restarts) run even
+        // when a service is flooding.
         self.tick(now, &mut events);
         events
     }
 
+    /// Whether events are still queued after the last poll's budget.
+    pub fn has_backlog(&self) -> bool {
+        self.backlog
+    }
+
     /// The earliest instant at which [`poll`](Self::poll) has timer work to do.
     pub fn next_deadline(&self) -> Option<Instant> {
+        if self.backlog {
+            return Some(Instant::now());
+        }
         self.services
             .values()
             .filter_map(|s| match &s.state {
@@ -606,24 +659,25 @@ impl LanguageServiceManager {
                 service.state = ServiceState::Stopping;
             }
         }
-        while waiting > 0 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            match self.events_rx.recv_timeout(remaining) {
-                Ok((
-                    key,
-                    _,
-                    TransportEvent::Response {
+        while waiting > 0 && Instant::now() < deadline {
+            let mut progressed = false;
+            for service in self.services.values() {
+                while let Ok((_, event)) = service.events.try_recv() {
+                    progressed = true;
+                    if let TransportEvent::Response {
                         kind: PendingKind::Shutdown,
                         ..
-                    },
-                )) => {
-                    if let Some(client) = self.services.get(&key).and_then(|s| s.client.as_ref()) {
-                        let _ = client.notify("exit", Value::Null);
+                    } = event
+                    {
+                        if let Some(client) = &service.client {
+                            let _ = client.notify("exit", Value::Null);
+                        }
+                        waiting -= 1;
                     }
-                    waiting -= 1;
                 }
-                Ok(_) => {}
-                Err(_) => break,
+            }
+            if !progressed {
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
         // Give servers that received `exit` a moment to terminate cleanly,
@@ -656,19 +710,22 @@ impl LanguageServiceManager {
     fn start(&mut self, key: &ServiceKey, config: &ServerConfig) -> Result<Service, ServiceError> {
         self.next_generation += 1;
         let generation = self.next_generation;
-        let tx = self.events_tx.clone();
+        let (tx, events) = bounded(self.policy.transport.max_queued_events.max(1));
         let waker = Arc::clone(&self.waker);
-        let sink_key = key.clone();
-        let mut client = match LspClient::spawn(
+        let spawned = LspClient::spawn(
             config,
             &key.root,
             &self.supervisor,
             generation,
+            self.policy.transport,
             move |event| {
-                let _ = tx.send((sink_key.clone(), generation, event));
                 waker();
+                // Blocks when the queue is full: back-pressure on this
+                // server's output only. Fails once the service is gone.
+                tx.send((generation, event)).is_ok()
             },
-        ) {
+        );
+        let mut client = match spawned {
             Ok(client) => client,
             Err(err) => {
                 let message = err.to_string();
@@ -689,6 +746,7 @@ impl LanguageServiceManager {
                         started_at: Instant::now(),
                         stop_deadline: None,
                         capabilities: None,
+                        events,
                     },
                 );
                 return Err(ServiceError::Unavailable(message));
@@ -718,6 +776,7 @@ impl LanguageServiceManager {
             started_at: Instant::now(),
             stop_deadline: None,
             capabilities: None,
+            events,
         })
     }
 
@@ -861,7 +920,10 @@ impl LanguageServiceManager {
                 }
                 _ => {}
             },
-            TransportEvent::Closed { status: exit } => {
+            TransportEvent::Closed {
+                status: exit,
+                error: protocol_error,
+            } => {
                 let stderr = service
                     .client
                     .as_ref()
@@ -883,7 +945,10 @@ impl LanguageServiceManager {
                     }
                     service.restarts += 1;
                     let status = exit.unwrap_or_else(|| "unknown status".to_owned());
-                    let mut message = format!("language server exited unexpectedly ({status})");
+                    let mut message = match &protocol_error {
+                        Some(error) => format!("language server connection closed: {error}"),
+                        None => format!("language server exited unexpectedly ({status})"),
+                    };
                     // The first meaningful stderr line usually names the cause
                     // (e.g. a missing toolchain component or a panic message).
                     if let Some(first) = stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
@@ -913,7 +978,42 @@ impl LanguageServiceManager {
         let mut to_stop = Vec::new();
         let mut to_restart = Vec::new();
         let mut to_remove = Vec::new();
+        let next_generation = &mut self.next_generation;
         for (key, service) in &mut self.services {
+            // A refused message broke ordered document sync: restart and
+            // reopen documents from current snapshots instead of letting
+            // the server work on text that silently diverged.
+            if matches!(
+                service.state,
+                ServiceState::Running | ServiceState::Starting
+            ) && service.client.as_ref().is_some_and(LspClient::sync_lost)
+            {
+                if let Some(client) = service.client.take() {
+                    client.kill();
+                }
+                for document in service.documents.values_mut() {
+                    document.opened_on_server = false;
+                }
+                service.restarts += 1;
+                let message =
+                    "language server fell behind; restarting it to resynchronise".to_owned();
+                let state =
+                    if service.restarts <= policy.max_restarts && !service.documents.is_empty() {
+                        service.restart_at = Some(now);
+                        ServiceState::Crashed { message }
+                    } else {
+                        ServiceState::Failed { message }
+                    };
+                service.state = state.clone();
+                // Late events of the old connection are ignored.
+                *next_generation += 1;
+                service.generation = *next_generation;
+                events.push(ManagerEvent::StateChanged {
+                    key: key.clone(),
+                    state,
+                });
+                continue;
+            }
             match &service.state {
                 ServiceState::Running if is_idle(service) => {
                     if service

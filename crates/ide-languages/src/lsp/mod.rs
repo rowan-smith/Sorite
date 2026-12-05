@@ -10,7 +10,7 @@ mod uri;
 
 use std::path::PathBuf;
 
-pub use client::{ClientError, LspClient, PendingKind, TransportEvent};
+pub use client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 pub use manager::{
     LanguageServiceManager, ManagerEvent, ResourcePolicy, ServiceError, ServiceKey, ServiceState,
     ServiceStatus,

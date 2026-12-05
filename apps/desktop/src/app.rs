@@ -477,7 +477,7 @@ impl AxiomApp {
         if let Some(panel) = &mut self.ai
             && let Some(job) = &panel.job
         {
-            while let Ok(event) = job.events.try_recv() {
+            while let Some(event) = job.try_next() {
                 match event {
                     AiEvent::Chunk(text) => panel.text.push_str(&text),
                     AiEvent::Finished => panel.status = "Done".into(),
