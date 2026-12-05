@@ -1,0 +1,75 @@
+/* Local, dependency-free visual theme. Use system fonts and Infima tokens. */
+:root {
+  --ifm-color-primary: #08796b;
+  --ifm-color-primary-dark: #076d60;
+  --ifm-color-primary-darker: #06665b;
+  --ifm-color-primary-darkest: #055449;
+  --ifm-color-primary-light: #098574;
+  --ifm-color-primary-lighter: #098b7a;
+  --ifm-color-primary-lightest: #0b9d8a;
+  --ifm-background-color: #fcfdfd;
+  --ifm-background-surface-color: #f5f8f7;
+  --ifm-font-color-base: #26343b;
+  --ifm-heading-color: #12252b;
+  --ifm-font-family-base: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ifm-font-family-monospace: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --ifm-line-height-base: 1.7;
+  --ifm-code-font-size: 90%;
+  --ifm-navbar-height: 4rem;
+  --ifm-navbar-shadow: none;
+  --ifm-global-radius: 0.65rem;
+  --ifm-toc-border-color: #dce5e3;
+  --ide-border: #dce5e3;
+  --ide-muted: #52636b;
+  --ide-panel: #f2f7f6;
+  --ide-hero: #e7f4f0;
+}
+[data-theme='dark'] {
+  --ifm-color-primary: #76e4ce;
+  --ifm-color-primary-dark: #5ddfc5;
+  --ifm-color-primary-darker: #4ddcc0;
+  --ifm-color-primary-darkest: #26c6a9;
+  --ifm-color-primary-light: #8fe9d7;
+  --ifm-color-primary-lighter: #9fecdd;
+  --ifm-color-primary-lightest: #c2f5eb;
+  --ifm-background-color: #10181f;
+  --ifm-background-surface-color: #151f27;
+  --ifm-font-color-base: #d0dce2;
+  --ifm-heading-color: #f0f6f8;
+  --ifm-toc-border-color: #2b3b43;
+  --ide-border: #2b3b43;
+  --ide-muted: #a4b6c1;
+  --ide-panel: #18252d;
+  --ide-hero: #15302f;
+}
+.navbar { border-bottom: 1px solid var(--ide-border); background: var(--ifm-background-color); }
+.navbar__brand { font-weight: 750; letter-spacing: -0.025em; }
+.navbar__logo { height: 2rem; }
+.menu { padding: 1rem 0.75rem; font-size: 0.9rem; }
+.menu__link { border-radius: 0.45rem; line-height: 1.45; }
+.menu__link--active:not(.menu__link--sublist) { font-weight: 650; background: var(--ide-panel); }
+.markdown { max-width: 78ch; overflow-wrap: break-word; }
+.markdown h1 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -0.045em; line-height: 1.12; }
+.markdown h2 { font-size: 1.65rem; letter-spacing: -0.025em; margin-top: 2.5rem; }
+.markdown h3 { letter-spacing: -0.015em; }
+.markdown p, .markdown li { line-height: 1.75; }
+.markdown pre { border: 1px solid var(--ide-border); border-radius: 0.65rem; }
+.markdown table { font-size: 0.92rem; }
+.markdown table th { background: var(--ide-panel); text-align: left; }
+.table-of-contents { font-size: 0.82rem; }
+.pagination-nav__link { border-color: var(--ide-border); }
+.footer--dark { --ifm-footer-background-color: #101b22; --ifm-footer-color: #c2d2da; --ifm-footer-link-color: #c2d2da; }
+:focus-visible { outline: 2px solid var(--ifm-color-primary); outline-offset: 3px; }
+
+/* Overview page: responsive, quiet and intentionally free of animation. */
+.ide-hero { padding: clamp(1.4rem, 4vw, 2.6rem); margin: 0 0 1.75rem; background: var(--ide-hero); border: 1px solid var(--ide-border); border-radius: 1rem; }
+.ide-eyebrow { color: var(--ifm-color-primary); font-size: 0.72rem; font-weight: 750; letter-spacing: 0.12em; text-transform: uppercase; }
+.ide-hero h1 { margin: 0.65rem 0 0.85rem; }
+.ide-hero p { color: var(--ide-muted); max-width: 58ch; }
+.ide-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.25rem; }
+.ide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; margin: 1rem 0 2rem; }
+.ide-card { display: block; min-width: 0; padding: 1.15rem; border: 1px solid var(--ide-border); border-radius: 0.7rem; background: var(--ifm-background-color); color: var(--ifm-font-color-base); text-decoration: none; }
+.ide-card:hover { border-color: var(--ifm-color-primary); color: var(--ifm-font-color-base); text-decoration: none; background: var(--ide-panel); }
+.ide-card strong { display: block; color: var(--ifm-heading-color); font-size: 1rem; margin-bottom: 0.35rem; }
+.ide-card span { display: block; color: var(--ide-muted); font-size: 0.88rem; line-height: 1.55; }
+@media (max-width: 600px) { .ide-grid { grid-template-columns: 1fr; } }
