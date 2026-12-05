@@ -10,19 +10,47 @@ fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/' | b':')
 }
 
+/// Remove the Windows verbatim prefix that `fs::canonicalize` adds
+/// (`\\?\C:\x` → `C:\x`, `\\?\UNC\server\share` → `\\server\share`).
+pub(crate) fn strip_verbatim_prefix(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}").into();
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path.into(),
+    }
+}
+
 /// Convert an absolute path to a `file://` URI. Returns `None` for relative
 /// paths or paths that are not valid Unicode on Windows.
 pub fn path_to_uri(path: &Path) -> Option<Uri> {
     if !path.is_absolute() {
         return None;
     }
-    let raw = path.to_str()?.replace('\\', "/");
+    let raw = strip_verbatim_prefix(path.to_str()?).replace('\\', "/");
+    Uri::from_str(&encode_file_uri(&raw)).ok()
+}
+
+/// Build a `file:` URI from a `/`-separated absolute path string.
+fn encode_file_uri(raw: &str) -> String {
     let mut encoded = String::with_capacity(raw.len() + 8);
+    if let Some(unc) = raw.strip_prefix("//") {
+        // UNC path: file://server/share/...
+        encoded.push_str("file://");
+        encode_into(&mut encoded, unc);
+        return encoded;
+    }
     encoded.push_str("file://");
     if !raw.starts_with('/') {
         // Windows drive path: file:///C:/...
         encoded.push('/');
     }
+    encode_into(&mut encoded, raw);
+    encoded
+}
+
+fn encode_into(encoded: &mut String, raw: &str) {
     for byte in raw.bytes() {
         if is_unreserved(byte) {
             encoded.push(byte as char);
@@ -30,7 +58,6 @@ pub fn path_to_uri(path: &Path) -> Option<Uri> {
             encoded.push_str(&format!("%{byte:02X}"));
         }
     }
-    Uri::from_str(&encoded).ok()
 }
 
 /// Convert a `file://` URI back to a path. Returns `None` for other schemes
@@ -73,6 +100,32 @@ mod tests {
             "file:///tmp/my%20project/%C3%A9%20%F0%9F%98%80/main%231.rs"
         );
         assert_eq!(uri_to_path(&uri).unwrap(), path);
+    }
+
+    #[test]
+    fn encodes_drive_and_unc_paths() {
+        assert_eq!(
+            encode_file_uri("C:/work/my file.rs"),
+            "file:///C:/work/my%20file.rs"
+        );
+        assert_eq!(encode_file_uri("//srv/share/a.rs"), "file://srv/share/a.rs");
+        assert_eq!(encode_file_uri("/home/a.rs"), "file:///home/a.rs");
+        let uri = Uri::from_str(&encode_file_uri("C:/work/a.rs")).unwrap();
+        assert_eq!(uri_to_path(&uri).unwrap(), PathBuf::from("C:/work/a.rs"));
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(strip_verbatim_prefix(r"\\?\C:\work\a.rs"), r"C:\work\a.rs");
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\srv\share\a.rs"),
+            r"\\srv\share\a.rs"
+        );
+        assert_eq!(strip_verbatim_prefix("/home/a.rs"), "/home/a.rs");
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\Volume{x}\a"),
+            r"\\?\Volume{x}\a"
+        );
     }
 
     #[test]

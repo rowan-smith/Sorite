@@ -413,7 +413,7 @@ impl Ide {
 
     /// Open a file, or return the existing document for it.
     pub fn open_file(&mut self, path: &Path) -> Result<DocumentId, OpenError> {
-        let canonical = std::fs::canonicalize(path).map_err(|err| OpenError::Io {
+        let canonical = crate::workspace::canonicalize(path).map_err(|err| OpenError::Io {
             path: path.to_path_buf(),
             message: err.to_string(),
         })?;

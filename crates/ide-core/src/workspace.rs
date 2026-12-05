@@ -195,6 +195,24 @@ impl FileTree {
     }
 }
 
+/// `fs::canonicalize` without the Windows verbatim prefix (`\\?\C:\…`)
+/// when the plain form is equivalent, so paths display normally and match
+/// paths typed by users. On other platforms this is `fs::canonicalize`.
+pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    let canonical = fs::canonicalize(path)?;
+    #[cfg(windows)]
+    {
+        if let Some(text) = canonical.to_str()
+            && let Some(rest) = text.strip_prefix(r"\\?\")
+            && rest.as_bytes().get(1) == Some(&b':')
+            && rest.len() < 260
+        {
+            return Ok(PathBuf::from(rest));
+        }
+    }
+    Ok(canonical)
+}
+
 fn describe_io(err: &io::Error) -> String {
     match err.kind() {
         io::ErrorKind::PermissionDenied => "permission denied".into(),
@@ -226,7 +244,7 @@ impl Workspace {
         trust: impl FnOnce(&Path) -> TrustState,
         extra_excludes: &[String],
     ) -> Result<Self, WorkspaceError> {
-        let root = fs::canonicalize(path).map_err(|err| WorkspaceError::Unreadable {
+        let root = canonicalize(path).map_err(|err| WorkspaceError::Unreadable {
             path: path.to_path_buf(),
             message: describe_io(&err),
         })?;
@@ -270,7 +288,7 @@ impl Workspace {
 
     /// Whether `path` is inside this workspace (after resolving symlinks).
     pub fn contains(&self, path: &Path) -> bool {
-        fs::canonicalize(path).is_ok_and(|p| p.starts_with(&self.root))
+        canonicalize(path).is_ok_and(|p| p.starts_with(&self.root))
     }
 
     /// Path relative to the root for display, or the full path if outside.

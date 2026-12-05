@@ -131,6 +131,9 @@ fn source(unit: &str, target_bytes: usize) -> String {
 /// Deterministic sample workspace: 20 directories × 25 small files, medium
 /// and large files for Rust and TypeScript, and excluded build directories.
 fn generate_workspace(root: &Path) -> std::io::Result<Vec<(&'static str, PathBuf)>> {
+    // A valid crate root so rust-analyzer loads the project like a real one.
+    fs::create_dir_all(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "pub mod medium;\n")?;
     fs::write(
         root.join("Cargo.toml"),
         "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
