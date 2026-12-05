@@ -150,6 +150,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Opt-in tests that need real language servers
         run: cargo test --locked -p ide-core --test session -- --ignored
+      - name: Rust vertical slice against real Cargo and rust-analyzer
+        run: cargo test --locked -p ide-core --test rust_real -- --ignored
 
   dependencies:
     name: Licences and advisories

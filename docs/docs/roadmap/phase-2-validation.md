@@ -300,7 +300,43 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - No provider supplies tasks or parsers yet. Real `cargo`, `dotnet` and Python commands come in tasks 012 to 014 and 020.
   - Task settings are not saved. The terminal draws text without colours or mouse selection.
   - Background jobs started in a terminal can outlive it.
-  - Windows ConPTY and macOS PTY: pending the extended run on this commit.
+  - Extended run [47543085222](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47543085222) on this commit failed on Windows and macOS:
+    - Windows: `pty::runs_commands_and_reports_the_exit_code` timed out with no output. ConPTY asks for the cursor position at start-up and waits for the answer; the emulator never answered.
+    - macOS: the terminal UI test looked for the folder on a separate output line that could scroll out of the panel's visible rows.
+    - Both are fixed in task 012's commit (see below).
+
+### 012 Rust vertical slice
+
+- **Delivered:**
+  - **Static Cargo discovery** (`provider/rust.rs`): Cargo workspaces from `members`/`exclude`, standalone packages, and library, binary, test and example targets from manifests and Cargo's conventional files (`autobins`, `autotests`, `autoexamples` honoured). One project per Cargo workspace; targets carry their package. `cargo metadata` is not run.
+  - **Toolchain:** `cargo` on `PATH` and the `rust-toolchain.toml`/`rust-toolchain` channel, read not run. Missing tools get rustup guidance; Axiom installs nothing.
+  - **Cargo tasks:** typed argv for build, check, test and fetch, per-package build and test, run per binary, and test per integration test, all with `--message-format=json`. `RUSTUP_AUTO_INSTALL=0` stops rustup from downloading a selected toolchain.
+  - **Parser:** compiler messages become problems (summaries skipped), `compiler-artifact` gives executables, and libtest lines plus the failure report give outcomes with message and location.
+  - **Artifacts and debug:** runs keep up to 100 reported executables. `Ide::debug_launch_plan` builds an `lldb-dap` plan from one; the provider refuses missing files and a missing adapter.
+  - **LSP roots:** each document's server is rooted at the deepest discovered project of its language, else the workspace root. Documents wait for discovery, so one server runs per Cargo workspace.
+  - **AI context:** `ContextRequest::Projects` returns the project graph (projects, targets including tests, tasks), names only.
+  - **Task 011 fixes:** the terminal answers cursor-position and status queries (needed by Windows ConPTY). The terminal UI test checks one output line with the marker and the physical folder.
+  - Extension manifest: provider contract 2 with `tasks` and `debug` providers. ADR [0019](../adr/0019-rust-vertical-slice.md); Rust section and capability matrix in [languages](../architecture/languages.md).
+- **Tests:**
+  - `ide-languages` unit: membership and target conventions (including `src/bin`, which the snapshot skips, so target folders are listed from disk), member patterns, toolchain selection, Cargo JSON and libtest parsing, debug plans needing a real artifact. Discovery expectations now show one Rust project per Cargo workspace.
+  - `session.rs`: two Cargo workspaces and a loose file give three servers with the right roots. The shared-server test now waits for discovery before counting servers.
+  - `rust_real.rs` (5, opt-in, real `cargo` and rust-analyzer; CI real-toolchains job):
+    - static discovery of the fixture's targets without running Cargo;
+    - build, check, `run` of each binary separately, workspace tests and one integration test target, with structured outcomes and the artifact path used for the debug plan;
+    - a type error as a problem at the right line and file, and a failing test with message and line;
+    - untrusted refusal and a missing `cargo` on the task's `PATH`;
+    - rust-analyzer: diagnostics, hover docs from the other crate, completion after `calc::`, definition into the library, and two servers for two Cargo workspaces.
+  - `pty.rs`: a shell reads its own cursor-position reply. Unit: queries split across reads.
+- **Commands (Linux x86_64; cargo, rustc and rust-analyzer 1.97.0):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 330 tests, 6 ignored (opt-in real-tool tests).
+  - `cargo test -p ide-core --test rust_real -- --ignored`: 5 passed, run 4 times; 3 more times pinned to one CPU.
+  - `session`, `tasks`, `languages`, `semantics`, `pty` and the desktop tests ran 20 times each (10 pinned to one CPU) with no failure.
+  - `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` and the docs build passed.
+- **Found while validating:** run outside Cargo, the test binary's rust-analyzer resolved through rustup's default toolchain, which lacks the component, and the test waited out its timeout. It now fails at once with the server's message, and the setup note says to add rust-analyzer to the project's toolchain.
+- **Unverified / limits:**
+  - `lldb-dap` is not installed here; the plan test checks the refusal message. Real debugging is task 015.
+  - Targets known only to `cargo metadata` are missed, and `members` globs other than `*` are not matched.
+  - Real-tool tests run on Linux only; Windows and macOS rely on the extended run of this commit.
 
 ## Final acceptance
 

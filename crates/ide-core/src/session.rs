@@ -684,6 +684,16 @@ impl Ide {
         self.services.pids()
     }
 
+    /// The folder the document's language server is rooted at, once the
+    /// document is attached to one.
+    pub fn service_root_of(&self, id: DocumentId) -> Option<&Path> {
+        self.documents
+            .get(&id)?
+            .service
+            .as_ref()
+            .map(|k| k.root.as_path())
+    }
+
     pub fn services_spawned(&self) -> u64 {
         self.services.spawn_count()
     }
@@ -1791,10 +1801,12 @@ impl Ide {
                     server: server.id.clone(),
                 },
                 Some(ws) => {
-                    let key = ServiceKey {
-                        root: ws.root().to_path_buf(),
+                    let key = doc.service.clone().unwrap_or_else(|| ServiceKey {
+                        root: self
+                            .service_root(&doc.path, &doc.language)
+                            .unwrap_or_else(|| ws.root().to_path_buf()),
                         server_id: server.id.clone(),
-                    };
+                    });
                     match self.services.status(&key) {
                         Some(status) => SemanticStatus::Service {
                             server: server.id.clone(),
@@ -1832,6 +1844,10 @@ impl Ide {
                 self.notices.push(Notice::Error(err.to_string()));
             }
         }
+        self.attach_unattached();
+    }
+
+    fn attach_unattached(&mut self) {
         let unattached: Vec<_> = self
             .documents
             .values()
@@ -1840,6 +1856,34 @@ impl Ide {
             .collect();
         for id in unattached {
             self.attach_service(id);
+        }
+    }
+
+    /// The folder a language server for `path` is rooted at: the deepest
+    /// discovered project of `language` that contains the file, else the
+    /// workspace root. One server runs per root, never per file. `None`
+    /// while discovery for a language with a project provider has not
+    /// finished.
+    pub(crate) fn service_root(&self, path: &Path, language: &LanguageId) -> Option<PathBuf> {
+        let workspace = self.workspace.as_ref()?;
+        let has_projects = self
+            .languages
+            .get(language)
+            .is_some_and(|l| l.providers.get(ProviderRole::Project).is_some());
+        match &self.projects {
+            ProjectsState::Ready(report) => Some(
+                report
+                    .projects
+                    .iter()
+                    .filter(|p| &p.language == language && path.starts_with(&p.root))
+                    .map(|p| p.root.clone())
+                    .filter(|root| root.starts_with(workspace.root()))
+                    .max_by_key(|root| root.components().count())
+                    .unwrap_or_else(|| workspace.root().to_path_buf()),
+            ),
+            ProjectsState::Failed(_) => Some(workspace.root().to_path_buf()),
+            _ if !has_projects => Some(workspace.root().to_path_buf()),
+            _ => None,
         }
     }
 
@@ -1870,8 +1914,26 @@ impl Ide {
             return;
         }
         let Some(uri) = doc.uri.clone() else { return };
+        let (path, language) = (doc.path.clone(), doc.language.clone());
+        let root = match self.service_root(&path, &language) {
+            Some(root) => root,
+            None => {
+                // Project discovery decides the root; attached when it ends.
+                let _ = self.request_projects();
+                if matches!(self.projects, ProjectsState::Discovering) {
+                    return;
+                }
+                match &self.workspace {
+                    Some(workspace) => workspace.root().to_path_buf(),
+                    None => return,
+                }
+            }
+        };
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
         let key = ServiceKey {
-            root: workspace.root().to_path_buf(),
+            root,
             server_id: server.id.clone(),
         };
         let version = doc.lsp_version();
@@ -2057,6 +2119,7 @@ impl Ide {
                         Err(err) => ProjectsState::Failed(err.to_string()),
                     };
                     self.sync_provider_tasks();
+                    self.attach_unattached();
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Open { epoch, reveal }, Outcome::Opened(result)) => {

@@ -68,7 +68,73 @@ impl AiHost for Ide {
                     revision: *run,
                 })
             }
+            ContextRequest::Projects => {
+                let crate::ProjectsState::Ready(report) = self.projects() else {
+                    return Err(HostError::Unavailable(
+                        "projects have not been discovered yet".into(),
+                    ));
+                };
+                Ok(ContextItem {
+                    file_name: Some("projects".into()),
+                    path: None,
+                    language: "project-graph".into(),
+                    text: self.project_graph_text(report),
+                    revision: self.permission_epoch(),
+                })
+            }
         }
+    }
+}
+
+impl Ide {
+    /// Plain-text project graph for a model prompt. Paths are relative to
+    /// the workspace root.
+    fn project_graph_text(&self, report: &ide_languages::provider::DiscoveryReport) -> String {
+        use std::fmt::Write as _;
+        let root = self.workspace().map(|w| w.root().to_path_buf());
+        let relative = |path: &std::path::Path| -> String {
+            root.as_deref()
+                .and_then(|r| path.strip_prefix(r).ok())
+                .map(|p| p.display().to_string())
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| ".".into())
+        };
+        let mut out = String::new();
+        for project in &report.projects {
+            let _ = writeln!(
+                out,
+                "Project {} ({}) at {}",
+                project.id,
+                project.language,
+                relative(&project.root)
+            );
+            for target in &project.targets {
+                let package = target
+                    .package
+                    .as_deref()
+                    .map(|p| format!(" in {p}"))
+                    .unwrap_or_default();
+                let _ = writeln!(out, "  target {:?} {}{package}", target.kind, target.name);
+            }
+            for task in self
+                .task_configs()
+                .iter()
+                .filter(|t| t.project.as_deref() == Some(project.id.as_str()))
+            {
+                let _ = writeln!(
+                    out,
+                    "  task {} ({:?}): {}",
+                    task.id, task.action, task.label
+                );
+            }
+        }
+        if report.truncated {
+            out.push_str("(the workspace listing was truncated)\n");
+        }
+        if out.is_empty() {
+            out.push_str("No projects were discovered.\n");
+        }
+        out
     }
 }
 

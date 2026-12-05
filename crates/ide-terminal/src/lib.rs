@@ -184,6 +184,43 @@ fn size(rows: u16, cols: u16) -> (NonZeroU16, NonZeroU16) {
     )
 }
 
+/// A device status query the program sent (`CSI 6 n`, `CSI 5 n`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Query {
+    Cursor,
+    Status,
+}
+
+/// Finds status queries in output, including ones split across reads.
+#[derive(Debug, Default)]
+struct QueryScanner {
+    /// Bytes of a query seen so far (a prefix of `ESC [ 5|6 n`).
+    partial: Vec<u8>,
+}
+
+impl QueryScanner {
+    /// The queries in `chunk`, each with the offset just after it ends.
+    fn scan(&mut self, chunk: &[u8]) -> Vec<(usize, Query)> {
+        let mut found = Vec::new();
+        for (i, &byte) in chunk.iter().enumerate() {
+            self.partial.push(byte);
+            let query = match self.partial.as_slice() {
+                [0x1b] | [0x1b, b'['] | [0x1b, b'[', b'5' | b'6'] => continue,
+                [0x1b, b'[', b'6', b'n'] => Some(Query::Cursor),
+                [0x1b, b'[', b'5', b'n'] => Some(Query::Status),
+                _ => None,
+            };
+            self.partial.clear();
+            if let Some(query) = query {
+                found.push((i + 1, query));
+            } else if byte == 0x1b {
+                self.partial.push(byte);
+            }
+        }
+        found
+    }
+}
+
 fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(name.into())
@@ -246,27 +283,6 @@ impl Terminal {
             killed: std::sync::atomic::AtomicBool::new(false),
         });
 
-        // Output: parse as it comes, wake at most every 16 ms while busy.
-        {
-            let shared = Arc::clone(&shared);
-            let waker = Arc::clone(&waker);
-            spawn_thread("terminal-read", move || {
-                let mut buf = vec![0u8; 16 * 1024];
-                let mut last = Instant::now() - Duration::from_secs(1);
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => lock(&shared.parser).process(&buf[..n]),
-                    }
-                    if last.elapsed() >= Duration::from_millis(16) {
-                        last = Instant::now();
-                        waker();
-                    }
-                }
-                waker();
-            })
-            .map_err(spawn_error)?;
-        }
         // Input: a bounded queue, written in order.
         let (input, inbox) = std::sync::mpsc::sync_channel::<Vec<u8>>(spec.limits.input_queue);
         spawn_thread("terminal-write", move || {
@@ -281,6 +297,49 @@ impl Terminal {
             }
         })
         .map_err(spawn_error)?;
+        // Output: parse as it comes, wake at most every 16 ms while busy.
+        {
+            let shared = Arc::clone(&shared);
+            let waker = Arc::clone(&waker);
+            let replies = input.clone();
+            spawn_thread("terminal-read", move || {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut last = Instant::now() - Duration::from_secs(1);
+                let mut queries = QueryScanner::default();
+                loop {
+                    let n = match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    let mut parser = lock(&shared.parser);
+                    // Answer status queries in order, each with the state
+                    // at the point it was asked. Windows ConPTY waits for
+                    // the cursor report before it shows any output.
+                    let mut start = 0;
+                    for (end, query) in queries.scan(&buf[..n]) {
+                        parser.process(&buf[start..end]);
+                        start = end;
+                        let reply = match query {
+                            Query::Cursor => {
+                                let (row, col) = parser.screen().cursor_position();
+                                format!("\x1b[{};{}R", row + 1, col + 1)
+                            }
+                            Query::Status => "\x1b[0n".to_owned(),
+                        };
+                        // A full queue drops the reply rather than block output.
+                        let _ = replies.try_send(reply.into_bytes());
+                    }
+                    parser.process(&buf[start..n]);
+                    drop(parser);
+                    if last.elapsed() >= Duration::from_millis(16) {
+                        last = Instant::now();
+                        waker();
+                    }
+                }
+                waker();
+            })
+            .map_err(spawn_error)?;
+        }
         // Exit.
         {
             let shared = Arc::clone(&shared);
@@ -536,6 +595,19 @@ pub fn key_bytes(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn status_queries_are_found_across_reads() {
+        let mut scanner = super::QueryScanner::default();
+        assert_eq!(
+            scanner.scan(b"ab\x1b[6nc\x1b[5n"),
+            [(6, super::Query::Cursor), (11, super::Query::Status)]
+        );
+        assert!(scanner.scan(b"x\x1b[").is_empty());
+        assert_eq!(scanner.scan(b"6ny"), [(2, super::Query::Cursor)]);
+        assert!(scanner.scan(b"\x1b[31m\x1b\x1b[6").is_empty());
+        assert_eq!(scanner.scan(b"n"), [(1, super::Query::Cursor)]);
+    }
     use super::*;
 
     #[test]

@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ide_languages::provider::{
-    LanguageProvider, OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderId,
-    RawOutput, TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome,
-    TestResult, find_on_path,
+    BuildArtifact, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan, OutputParser,
+    OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput, TaskAction,
+    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult, find_on_path,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
@@ -67,6 +67,9 @@ impl Default for TaskLimits {
         }
     }
 }
+
+/// Build artifacts kept per run.
+const MAX_ARTIFACTS: usize = 100;
 
 /// Stable identity of a task configuration within a workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -302,6 +305,8 @@ struct RunInner {
     problems: Vec<TaskProblem>,
     tests: Vec<TaskTest>,
     malformed: Vec<String>,
+    /// Executables the tool reported building (newest last, bounded).
+    artifacts: Vec<BuildArtifact>,
     /// Results not kept because of [`TaskLimits::max_items`].
     dropped_items: usize,
     handle: Option<ide_process::ProcessHandle>,
@@ -369,6 +374,8 @@ pub struct RunView {
     pub tests: Vec<TaskTest>,
     /// Lines that looked like results but could not be read.
     pub malformed: Vec<String>,
+    /// Executables the tool reported building, as the tool named them.
+    pub artifacts: Vec<BuildArtifact>,
     pub dropped_items: usize,
     pub stdout_dropped: u64,
     pub stderr_dropped: u64,
@@ -652,6 +659,7 @@ impl Ide {
                 problems: Vec::new(),
                 tests: Vec::new(),
                 malformed: Vec::new(),
+                artifacts: Vec::new(),
                 dropped_items: 0,
                 handle: None,
                 program: None,
@@ -808,6 +816,60 @@ impl Ide {
         self.tasks.run(run).map(|r| view(r))
     }
 
+    /// A debugger launch plan for an executable that `run` reported
+    /// building. The program path is the tool's own artifact path, never a
+    /// guess; the provider checks it exists and finds the user's adapter.
+    /// Needs workspace execution trust.
+    pub fn debug_launch_plan(
+        &self,
+        run: RunId,
+        target: &str,
+        args: Vec<String>,
+    ) -> Result<LaunchPlan, String> {
+        self.authorize(Permission::WorkspaceExecution)?;
+        let shared = self.tasks.run(run).ok_or("that task run is gone")?;
+        let artifact = {
+            let inner = lock(&shared.inner);
+            inner
+                .artifacts
+                .iter()
+                .rev()
+                .find(|a| a.target == target && !a.test)
+                .or_else(|| inner.artifacts.iter().rev().find(|a| a.target == target))
+                .cloned()
+        }
+        .ok_or_else(|| {
+            format!(
+                "`{}` did not build an executable named `{target}`",
+                shared.config.label
+            )
+        })?;
+        let project = shared
+            .config
+            .project
+            .as_deref()
+            .and_then(|id| match &self.projects {
+                ProjectsState::Ready(report) => report.projects.iter().find(|p| p.id == id),
+                _ => None,
+            })
+            .ok_or("the task has no discovered project to debug")?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        let config = DebugConfig {
+            name: artifact.target.clone(),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Launch {
+                program: artifact.executable.clone(),
+                args,
+            },
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
     /// The kept output of one stream, with a marker for dropped bytes.
     pub fn task_output(&self, run: RunId, stream: OutputStream) -> Option<String> {
         let shared = self.tasks.run(run)?;
@@ -925,6 +987,7 @@ fn view(run: &RunShared) -> RunView {
         problems: inner.problems.clone(),
         tests: inner.tests.clone(),
         malformed: inner.malformed.clone(),
+        artifacts: inner.artifacts.clone(),
         dropped_items: inner.dropped_items,
         stdout_dropped: inner.stdout.dropped,
         stderr_dropped: inner.stderr.dropped,
@@ -1325,6 +1388,20 @@ fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
 }
 
 fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, max: usize) {
+    if let ParsedItem::Artifact(artifact) = item {
+        // Only what the tool says it wrote, as an absolute path; a rebuild
+        // replaces the earlier entry for the same file.
+        if artifact.executable.is_absolute() {
+            inner
+                .artifacts
+                .retain(|a| a.executable != artifact.executable);
+            if inner.artifacts.len() >= MAX_ARTIFACTS {
+                inner.artifacts.remove(0);
+            }
+            inner.artifacts.push(artifact);
+        }
+        return;
+    }
     let kept = inner.problems.len() + inner.tests.len() + inner.malformed.len();
     if kept >= max {
         inner.dropped_items += 1;
@@ -1352,6 +1429,7 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .and_then(|(path, _)| inside(root, cwd, path));
             inner.tests.push(TaskTest { result, location });
         }
+        ParsedItem::Artifact(_) => {}
         ParsedItem::Malformed(text) => {
             let mut text = text;
             if text.len() > 512 {

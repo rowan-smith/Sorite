@@ -29,11 +29,11 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 
 | Role | Interface | Bundled providers |
 |---|---|---|
-| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (`Cargo.toml`), `axiom.csharp/project` (`.sln`, `.slnx`, `.csproj`), `axiom.python/project` (`pyproject.toml`, `setup.py`, `setup.cfg`) |
-| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance) | `cargo`, `dotnet`, `python3`/`python` on `PATH`, without running them, so version is unknown |
+| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (`.sln`, `.slnx`, `.csproj`), `axiom.python/project` (`pyproject.toml`, `setup.py`, `setup.cfg`) |
+| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance) | `cargo` (with the `rust-toolchain` selection), `dotnet`, `python3`/`python` on `PATH`, without running them |
 | Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer` |
-| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | none yet (tasks 012 to 014) |
-| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | none yet (task 015) |
+| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`; .NET and Python in tasks 013 and 014 |
+| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | `axiom.rust/lldb-dap` (plan only; the adapter protocol is task 015) |
 | Prediction, AI context | ids reserved | none yet (tasks 016, 008/019) |
 
 Rules every provider follows:
@@ -46,7 +46,27 @@ Rules every provider follows:
 
 `PATH` lookups ignore relative entries, so a program inside the workspace is never picked up by accident.
 
+Each document's language server is rooted at the deepest discovered project of its language that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
+
 When a file is opened from the command line, the folder to open is the nearest ancestor (at most 8 levels) with a marker from an active project provider or a generic marker (`.git`, `package.json`, `tsconfig.json`, `go.mod`).
+
+## Rust
+
+Rust is the first complete slice. You install the tools; Axiom finds them on `PATH` and never downloads anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Projects | Static read of `Cargo.toml` files: one project per Cargo workspace, with library, binary, test and example targets per package | Nothing (works before trust) |
+| Toolchain | `cargo` on `PATH`; the channel from `rust-toolchain.toml` or `rust-toolchain` is shown, and a missing one gets `rustup toolchain install <channel>` guidance | — |
+| Tasks | `cargo build`, `check`, `test`, `fetch` for the workspace; build and test per package; run per binary; test per integration test. Compiler errors, artifacts and test outcomes are parsed from Cargo's JSON and libtest's output | Trust, `cargo` |
+| Semantic | rust-analyzer: completion, hover, signature help, diagnostics, definition, references, rename, formatting, code actions ([LSP](./lsp.md)) | Trust, `rust-analyzer` |
+| Debug | Launch plan for an executable a Cargo task reported building, with `lldb-dap` (LLVM 18 or newer; `lldb-vscode` before that) | Trust, `lldb-dap`; debugging itself arrives in task 015 |
+
+Set up: install Rust with [rustup](https://rustup.rs), then `rustup component add rust-analyzer`. Through rustup, rust-analyzer follows the project's toolchain selection, so add the component to the toolchain the project pins; otherwise the server stops with rustup's message in the status bar. Cargo tasks set `RUSTUP_AUTO_INSTALL=0`, so a project that selects a toolchain you do not have fails with a message instead of starting a download.
+
+:::info Tested versions
+Cargo, rustc and rust-analyzer 1.97.0 (July 2026), on Linux. CI installs the toolchain pinned in `rust-toolchain.toml` plus rust-analyzer for the real-toolchain tests.
+:::
 
 ## The capability contract
 

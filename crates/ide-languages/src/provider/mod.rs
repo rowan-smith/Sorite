@@ -13,6 +13,7 @@
 //! treat [`ProviderError::Unsupported`] as an explicit "not available".
 
 mod bundled;
+mod rust;
 mod snapshot;
 pub mod task;
 
@@ -29,8 +30,8 @@ use crate::lsp::ServerConfig;
 pub use bundled::{bundled_providers, find_on_path};
 pub use snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
 pub use task::{
-    OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction, TaskDiagnostic, TaskPlan,
-    TaskSeverity, TestOutcome, TestResult,
+    BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction, TaskDiagnostic,
+    TaskPlan, TaskSeverity, TestOutcome, TestResult,
 };
 
 /// Version of the provider contract implemented by this build. A language
@@ -209,14 +210,19 @@ pub struct ProjectDescriptor {
 pub struct ProjectTarget {
     pub name: String,
     pub kind: TargetKind,
+    /// The package that owns the target, when a project has several.
+    pub package: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TargetKind {
-    /// A package or project file as a whole; finer targets need toolchain
-    /// metadata, which later language integrations add.
+    /// A package or project file as a whole.
     Package,
     Solution,
+    Library,
+    Binary,
+    Test,
+    Example,
 }
 
 /// What a toolchain query found. Never installs anything.

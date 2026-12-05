@@ -176,8 +176,8 @@ fn discovers_mixed_projects_from_names_only() {
             ("axiom.csharp/project#dotnet", "csharp", vec!["App"]),
             ("axiom.csharp/project#dotnet/App", "csharp", vec!["App"]),
             ("axiom.python/project#tools/py", "python", vec!["helper"]),
-            ("axiom.rust/project#.", "rust", vec![]),
-            ("axiom.rust/project#crates/core", "rust", vec!["core"]),
+            // One project per Cargo workspace; members are its targets.
+            ("axiom.rust/project#.", "rust", vec!["core"]),
         ]
     );
     let sln = &report.projects[0].targets[0];
@@ -279,7 +279,7 @@ fn a_failing_provider_does_not_hide_other_projects() {
         panic: false,
     }));
     let report = discover_all(&providers, &snapshot, &cancel).unwrap();
-    assert_eq!(report.projects.len(), 5, "other providers still report");
+    assert_eq!(report.projects.len(), 4, "other providers still report");
     let failed: Vec<_> = report
         .failures
         .iter()

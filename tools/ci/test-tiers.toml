@@ -15,5 +15,6 @@ ide-process = ["supervisor"]
 ide-terminal = ["pty"]
 
 [deep]
-ide-core = ["async_core"]
+# rust_real: opt-in (#[ignore]) tests; the real-toolchains job runs them.
+ide-core = ["async_core", "rust_real"]
 ide-languages = ["lsp_lifecycle"]

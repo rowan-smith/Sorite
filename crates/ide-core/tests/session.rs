@@ -154,6 +154,55 @@ fn restricted_workspace_edits_and_highlights_without_starting_servers() {
 }
 
 #[test]
+fn each_cargo_workspace_gets_one_server_rooted_at_it() {
+    let f = fixture();
+    let write = |rel: &str, text: &str| {
+        let path = f.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    // `engine` is a two-member Cargo workspace; `tools/cli` stands alone.
+    write(
+        "engine/Cargo.toml",
+        "[workspace]\nmembers = [\"core\", \"io\"]\n",
+    );
+    write("engine/core/Cargo.toml", "[package]\nname = \"core\"\n");
+    write("engine/core/src/lib.rs", "pub fn a() {}\n");
+    write("engine/io/Cargo.toml", "[package]\nname = \"io\"\n");
+    write("engine/io/src/lib.rs", "pub fn b() {}\n");
+    write("tools/cli/Cargo.toml", "[package]\nname = \"cli\"\n");
+    write("tools/cli/src/main.rs", "fn main() {}\n");
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+
+    let core = ide
+        .open_file(&f.root.join("engine/core/src/lib.rs"))
+        .unwrap();
+    let io = ide.open_file(&f.root.join("engine/io/src/lib.rs")).unwrap();
+    let cli = ide
+        .open_file(&f.root.join("tools/cli/src/main.rs"))
+        .unwrap();
+    let loose = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
+    poll_until(&mut ide, |ide, _| {
+        [core, io, cli, loose]
+            .iter()
+            .all(|d| ide.service_root_of(*d).is_some())
+    });
+    let root = |ide: &Ide, d| ide.service_root_of(d).unwrap().to_path_buf();
+    let canonical = f.root.canonicalize().unwrap();
+    assert_eq!(root(&ide, core), canonical.join("engine"));
+    assert_eq!(root(&ide, io), canonical.join("engine"), "members share");
+    assert_eq!(root(&ide, cli), canonical.join("tools/cli"));
+    assert_eq!(root(&ide, loose), canonical, "outside any project");
+    assert_eq!(
+        ide.services_spawned(),
+        3,
+        "one server per root, not per file"
+    );
+}
+
+#[test]
 fn trusted_workspace_shares_one_server_and_supports_diagnostics_and_definition() {
     let f = fixture();
     let mut ide = ide(&f);
@@ -174,6 +223,9 @@ fn trusted_workspace_shares_one_server_and_supports_diagnostics_and_definition()
 
     let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
     let lib = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
+    // The server root comes from project discovery, so it starts once
+    // discovery has finished.
+    poll_until(&mut ide, |ide, _| ide.services_spawned() > 0);
     assert_eq!(
         ide.services_spawned(),
         1,

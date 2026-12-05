@@ -468,6 +468,7 @@ impl LanguageProvider for FakeTasks {
                 targets: vec![ProjectTarget {
                     name: "app".into(),
                     kind: TargetKind::Package,
+                    package: None,
                 }],
             })
             .collect())

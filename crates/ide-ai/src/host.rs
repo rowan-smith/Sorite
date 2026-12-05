@@ -17,6 +17,10 @@ pub enum ContextRequest {
     /// The structured result of a task run (problems, test results and the
     /// end of its output), read-only and redacted.
     TaskResult { run: u64 },
+    /// The discovered project graph: projects, their targets (including
+    /// test targets) and the tasks the providers offer. Names only; no
+    /// file contents.
+    Projects,
 }
 
 /// Context returned by the host, as data.

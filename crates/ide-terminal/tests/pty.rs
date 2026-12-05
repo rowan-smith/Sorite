@@ -132,3 +132,16 @@ fn bracketed_paste_is_honoured() {
     term.write(b"\r").unwrap();
     wait("the paste", || term.contents().contains("^[[200~one"));
 }
+
+#[cfg(unix)]
+#[test]
+fn cursor_position_queries_are_answered() {
+    let term = start(TerminalLimits::default());
+    // Ask where the cursor is (as Windows ConPTY does at start-up) and
+    // print the reply without its escape byte.
+    term.write(
+        b"clear; stty -icanon -echo; printf '\\033[6n'; r=$(dd bs=1 count=6 2>/dev/null | tr -d '\\033'); stty sane; echo got$r\r",
+    )
+    .unwrap();
+    wait("the reply", || term.contents().contains("got[1;1R"));
+}

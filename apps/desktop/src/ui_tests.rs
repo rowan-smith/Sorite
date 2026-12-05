@@ -639,13 +639,20 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     h.get_by_label_contains("Terminal: ").click();
     frames(&mut h, 2);
     assert!(h.state().terminal.focused);
-    h.event(egui::Event::Text("pwd; echo ui''-term".into()));
+    // One output line holds the marker and the folder, so the check does
+    // not depend on how many rows the panel shows.
+    h.event(egui::Event::Text("echo ui''-term:$(pwd -P)".into()));
     h.key_press(Key::Enter);
     let contents = |app: &AxiomApp| app.ide.terminal(id).unwrap().contents();
     wait_until(&mut h, "the shell output", |app| {
-        contents(app).contains("ui-term")
+        contents(app).contains("ui-term:")
     });
-    assert!(contents(h.state()).contains(&f.root.display().to_string()));
+    let expected = format!("ui-term:{}", f.root.display());
+    assert!(
+        contents(h.state()).replace('\n', "").contains(&expected),
+        "{expected} in {:?}",
+        contents(h.state())
+    );
     // Ctrl+P goes to the shell, not to Quick Open, while it has focus.
     h.key_press_modifiers(Modifiers::COMMAND, Key::P);
     frames(&mut h, 2);

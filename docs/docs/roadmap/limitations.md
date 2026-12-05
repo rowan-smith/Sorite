@@ -33,14 +33,16 @@ title: Known limitations
 
 ## Languages
 
-- Semantic features are verified against the fake server only; real servers per language are tasks 012 to 014. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
+- Semantic features are verified against real rust-analyzer (Linux) and the fake server; real .NET and Python servers are tasks 013 and 014. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
 - Completion uses insert mode only and has no snippet tabstop navigation; range formatting, format on save, code lenses, inlay hints and semantic tokens are not implemented.
 - Only rust-analyzer is configured; TypeScript has syntax highlighting but no server.
 - The initial parse of a large file (up to 1 MiB) runs on the UI thread (~0.1 s at 900 KB).
 
 ## Tasks and terminal
 
-- No language provides tasks yet (tasks 012 to 014), so only custom commands run; no problem or test parsing for them.
+- Only Rust provides tasks so far (.NET and Python in tasks 013 and 014). Custom commands get raw output only.
+- Rust discovery is static: targets that only `cargo metadata` knows (from build scripts) are missed, and `members` globs other than `*` are not matched. `cargo metadata` is never run.
+- Rust debug launch plans need a user-installed `lldb-dap`; the adapter protocol itself is task 015.
 - Task settings last for the session; they are not saved.
 - The terminal draws plain text (no colours yet), has no mouse selection, and background jobs can outlive it.
 

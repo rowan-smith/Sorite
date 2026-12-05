@@ -10,7 +10,7 @@ Axiom runs build, check, restore, run and test commands as **tasks**, and opens 
 
 | Source | Command | Output parsing |
 |---|---|---|
-| Language provider (Rust, .NET and Python in tasks 012 to 014) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
+| Language provider (Rust's Cargo tasks; .NET and Python in tasks 013 and 014) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
 | Custom command (Tasks panel, **+ Command…**) | A program (a name on `PATH` or a path) and arguments, one per line | None: raw output only |
 
 The user can adjust either kind: extra arguments (provider tasks), the working folder (relative to the workspace) and environment variables. Values marked **secret** are hidden in the editor and never logged, shown or shared. Task settings last for the session.
@@ -61,9 +61,15 @@ sequenceDiagram
 | Finished runs kept | 20 | Oldest dropped |
 | Environment variables per task | 64 | Refused when saving |
 
+### Build artifacts
+
+A provider's parser can report executables the tool built (Cargo's `compiler-artifact` messages). Each run keeps up to 100, newest last. `Ide::debug_launch_plan(run, target, args)` turns one into a debugger launch plan through the language's debug provider. The path is always the tool's own report; Axiom never guesses where a build put its output.
+
 ### For AI
 
 `Ide::task_result_snapshot` gives the AI host a read-only summary of a run: the task, its source (provider or custom command), the workspace, the result, problems, failed tests and the last 4 KiB of each stream with secret-looking text redacted. Arguments and environment values are never included. It is requested through the AI host like any other context, so the sharing permission applies.
+
+The AI host can also ask for the project graph (`ContextRequest::Projects`): each discovered project with its targets, including test targets, and its tasks. It holds names and relative paths only, never file contents.
 
 ## Terminal
 

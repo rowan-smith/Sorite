@@ -28,17 +28,10 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
             "axiom.generic/workspace-root",
             GENERIC_MARKERS,
         )),
-        Arc::new(Projects::new(
-            "axiom.rust/project",
-            "rust",
-            RUST_MARKERS,
-            rust_target,
-        )),
-        Arc::new(Toolchain::new(
-            "axiom.rust/toolchain",
-            &["cargo"],
-            "Install Rust with rustup (https://rustup.rs), then reopen the workspace.",
-        )),
+        Arc::new(super::rust::CargoProjects::new()),
+        Arc::new(super::rust::RustToolchain::new()),
+        Arc::new(super::rust::CargoTasks::new()),
+        Arc::new(super::rust::RustDebug::new()),
         Arc::new(Semantic::new(
             "axiom.rust/rust-analyzer",
             ServerConfig::rust_analyzer(),
@@ -74,7 +67,6 @@ const GENERIC_MARKERS: &[RootMarker] = &[
     RootMarker::File("tsconfig.json"),
     RootMarker::File("go.mod"),
 ];
-const RUST_MARKERS: &[RootMarker] = &[RootMarker::File("Cargo.toml")];
 const CSHARP_MARKERS: &[RootMarker] = &[
     RootMarker::Suffix(".sln"),
     RootMarker::Suffix(".slnx"),
@@ -188,7 +180,7 @@ impl LanguageProvider for Projects {
     }
 }
 
-fn read_small_toml(path: &Path) -> Option<toml::Table> {
+pub(crate) fn read_small_toml(path: &Path) -> Option<toml::Table> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_MANIFEST_READ {
         return None;
@@ -201,11 +193,8 @@ fn package_target(table: &toml::Table, section: &str) -> Option<ProjectTarget> {
     Some(ProjectTarget {
         name: name.to_owned(),
         kind: TargetKind::Package,
+        package: None,
     })
-}
-
-fn rust_target(path: &Path, _file: &str) -> Option<ProjectTarget> {
-    package_target(&read_small_toml(path)?, "package")
 }
 
 fn python_target(path: &Path, file: &str) -> Option<ProjectTarget> {
@@ -227,6 +216,7 @@ fn csharp_target(_path: &Path, file: &str) -> Option<ProjectTarget> {
     Some(ProjectTarget {
         name: stem.to_owned(),
         kind,
+        package: None,
     })
 }
 

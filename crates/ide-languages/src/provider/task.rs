@@ -95,6 +95,20 @@ pub enum ParsedItem {
     /// The line looked like a result but could not be read; counted and
     /// shown, never guessed.
     Malformed(String),
+    /// A file the tool reported building (for example a test or binary
+    /// executable), for debugging and running without guessing paths.
+    Artifact(BuildArtifact),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildArtifact {
+    /// Target name as the tool reports it.
+    pub target: String,
+    /// e.g. `bin`, `lib`, `test`.
+    pub kind: String,
+    pub executable: PathBuf,
+    /// Built as a test harness.
+    pub test: bool,
 }
 
 /// Turns a tool's output into structured results. Called with each line
