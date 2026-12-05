@@ -71,6 +71,11 @@ impl Fingerprint {
         }
     }
 
+    /// Length and content hash: identifies the bytes, not the file.
+    pub(crate) fn content_id(&self) -> (u64, u64) {
+        (self.len, self.content)
+    }
+
     /// Same bytes, regardless of where or when they were written.
     pub fn same_content(&self, other: &Self) -> bool {
         self.len == other.len && self.content == other.content

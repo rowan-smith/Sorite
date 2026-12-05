@@ -13,6 +13,7 @@ pub mod config;
 pub mod decorations;
 pub mod documents;
 mod fsio;
+pub mod keybindings;
 pub mod metrics;
 pub mod profile;
 mod session;
@@ -26,6 +27,7 @@ pub use session::{
     Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
     LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
 };
+pub use session::{fileops, recovery, search, transaction};
 
 pub use ide_ai as ai;
 pub use ide_extensions as extensions;

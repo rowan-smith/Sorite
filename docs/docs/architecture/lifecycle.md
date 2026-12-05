@@ -100,3 +100,30 @@ flowchart LR
 - The content hash detects accidental changes, not deliberate collisions. Durability depends on the filesystem honouring `fsync`; the folder is flushed on Unix only.
 
 :::
+
+## Creating, renaming and deleting files
+
+The explorer's context menu and header offer **New File…**, **New Folder…**, **Rename…** and **Delete…**; **File → New File** (Ctrl+N) creates an *untitled* buffer that is saved with **Save As**.
+
+- Names must be plain (no separators, `.` or `..`), and the parent must resolve inside the open folder. Nothing outside the folder can be created, renamed or deleted.
+- **Create** never replaces: it fails if the name exists, including as a dangling link. A created file opens.
+- **Rename** never replaces. On Linux it uses `renameat2(RENAME_NOREPLACE)`. Elsewhere it checks then renames, which a process writing at the same moment can race. Open documents under the old path move to the new one with their unsaved text and undo history. Their language registration follows the new name.
+- **Delete** asks first, and asks again if open documents have unsaved changes. A symbolic link is removed as a link; its target is never followed. Open documents under the deleted path are closed.
+- All of these run on the file pool and refresh the tree when done.
+
+## Unsaved-change recovery
+
+While a document has unsaved changes, a copy is written to the user config directory (`recovery/`), at most every 2 s per document, off the UI thread.
+
+- The directory is private (`0700`) and each entry is a private file (`0600`) created atomically. An entry records the workspace, path (or *untitled*), the content fingerprint of the disk version it was based on, and the time.
+- Saving, discarding on close, or undoing back to the saved text removes the entry. A crash leaves it.
+- Opening the folder again offers **Recover** or **Discard** for its entries. Recovering never writes to disk. If the file still has the version the copy was based on, it opens with the recovered text as unsaved changes. If the file changed since, the copy opens as a new untitled buffer with a warning, so both versions can be compared.
+- The store is bounded: 64 entries, 16 MiB per entry, and 14 days. Older or excess entries are pruned at startup.
+
+## Workspace search and replace
+
+- **Find in Files** walks the open folder on the file pool. It uses the explorer's exclusions, never follows symbolic links, skips binary and non-UTF-8 files, and is bounded: 50 000 files, 2 MiB per file, 5 000 matches and a depth of 32. A truncated search says why.
+- Starting another search, opening another folder or pressing **Stop** cancels it. Results of an older search are dropped.
+- Search reads files from disk, so unsaved text in open documents is not searched.
+- **Replace All…** builds a [transaction](../adr/0016-shared-edit-transactions.md) proposal whose edits expect the text that was found. The review dialog lets you accept or reject files and single edits. Accepted edits go into buffers as one undo step per file, and nothing is saved. An edit whose text changed since the search (on disk or in an unsaved buffer) is refused rather than applied in the wrong place.
+- Quick open (**Ctrl+P**) fuzzy-matches the folder's file list, which is collected once in the background and refreshed after file operations.

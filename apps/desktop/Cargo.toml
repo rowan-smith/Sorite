@@ -16,8 +16,13 @@ path = "src/main.rs"
 ide-core.workspace = true
 ide-ai.workspace = true
 eframe.workspace = true
+rfd.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

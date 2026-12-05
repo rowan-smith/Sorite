@@ -9,7 +9,7 @@
 
 [fast]
 ide-ai = ["service", "transport"]
-ide-core = ["ai", "languages", "session"]
+ide-core = ["ai", "files", "languages", "search", "session", "transactions"]
 ide-process = ["supervisor"]
 
 [deep]

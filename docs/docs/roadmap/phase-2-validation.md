@@ -154,6 +154,60 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - **Cause (test, not product):** reproduced locally by pinning the test to one CPU (`taskset -c 0`), where it failed 28 of 30 times. At the timeout 2,994 messages had arrived, the shared budget was back to 0 and nothing was queued. The 6 missing ones had been delivered while the helper waited for the second server to start, and the helper discarded them uncounted.
   - **Fix:** `poll_until_ready` now returns the flood messages it saw and the test counts them. The memory bound and full-release assertions are unchanged. After the fix: 0 of 30 single-CPU runs and 0 of 20 full-suite runs failed.
 
+### 009: Editor workflows and shared transaction engine
+
+- **Commit:** `phase2(009): editor workflows and shared transaction engine`.
+- **Paths:**
+  - `ide-text`: new `grapheme.rs`; `editing.rs`, `movement.rs`, `lib.rs`; adds `unicode-segmentation`.
+  - `ide-core`: new `transaction.rs`, `fileops.rs`, `recovery.rs`, `search.rs`, `keybindings.rs`; `session.rs`, `background.rs`, `config.rs`, `commands.rs`, `documents.rs`, `fsio.rs`, `workspace.rs`. New `tests/{transactions,files,search}.rs`, all in the fast tier.
+  - Desktop: new `workflows.rs` and `ui_tests.rs`; `app.rs`, `explorer.rs`, `editor.rs`, `main.rs`. Adds `rfd`, plus `egui_kittest` as a dev dependency.
+  - Docs: new [ADR 0016](../adr/0016-shared-edit-transactions.md); [lifecycle](../architecture/lifecycle.md#creating-renaming-and-deleting-files) (files, recovery, search), [text](../architecture/text.md), running, limitations, dependencies.
+- **Delivered:**
+  - **Transaction engine:** `EditProposal` with document, disk-file and new-file targets, char/UTF-16/line ranges and expected text. Preflight covers the whole proposal before any change: scope, symbolic links, special files, ranges, overlaps, revisions, disk versions and existing new files. Apply goes to buffers only, in descending order, one undo group per document, and never auto-saves. Partial acceptance re-validates. Rebase happens only when expected text still matches. A bounded journal undoes a whole change set and refuses if any document changed since. `save_transaction` reports per file. `proposal_from_lsp` converts `WorkspaceEdit`, checking versions and refusing resource operations.
+  - **Review UI:** per-file and per-edit checkboxes with removed and added lines, then **Apply selected**. Used by Replace in Files now and meant for LSP and AI.
+  - **Files:**
+    - Untitled **New File**. **New File…**, **New Folder…**, **Rename…** and **Delete…** from the explorer, run on the file pool.
+    - Rename and create are no-clobber; rename uses `renameat2(NOREPLACE)` on Linux. Delete never follows links. Plain names inside the folder only.
+    - Rename moves open documents with their unsaved text, undo history and language registration.
+    - Delete confirms, with a second warning for unsaved changes.
+    - **Browse…** native pickers (`rfd`, MIT, xdg-portal only on Linux).
+  - **Recovery:** debounced private snapshots in the user config directory carrying workspace, path and base-version metadata. Bounded at 64 entries, 16 MiB each and 14 days. Removed on save, discard or undo to the saved text; kept after a crash. Recovery never writes to disk: the copy opens as unsaved changes when the base still matches, otherwise as an untitled buffer with a warning.
+  - **Search:**
+    - Find and replace in the document (literal or regex, case, whole word). Replace All is one undo step.
+    - Bounded, cancellable Find in Files on the file pool: it reuses the explorer's exclusions, never follows links, and skips binary and non-UTF-8 files. Superseded results are dropped.
+    - Replace in Files goes through the review dialog with expected-text checks.
+    - Fuzzy quick open and go to `line[:column]`.
+  - **Editing:** grapheme-aware Left/Right, Backspace and Delete (ZWJ, flags, combining marks, clusters across rope chunks); vertical moves snap to clusters. Auto-close and auto-indent are opt-out under `[editor]`, and each is one undo step.
+  - **Keyboard:** 19 default shortcuts are remappable under `[keybindings]`, with warnings for unknown commands and bad or duplicate chords. Menus and the palette show the active chord. Quick open, palette and dialogs work by keyboard, and the find and search fields have accessible names.
+- **Tests:**
+  - **`ide-text` unit:**
+    - grapheme (5): combining, emoji, flags, ZWJ, byte/UTF-16 conversions and chunk-spanning clusters.
+    - movement (1 new): cluster stepping.
+    - editing (new): pairing, wrapping, step-over, pair delete, indent and opt-out.
+  - **`ide-core` `transactions.rs` (9):** one undo per document and never saved; any conflict rejects all; links never edited through; unambiguous-only rebase; unsaved text never overridden by disk-based edits; partial acceptance; journal refusal after a later edit; per-file save report without clobbering new files; LSP conversion.
+  - **`files.rs` (8):** create/rename/delete scope and no-clobber; rename keeps unsaved changes; delete closes documents; links are deleted as links. Crash recovery is simulated by dropping the `Ide` without cleanup. Recovery after a disk change opens a new buffer. Snapshots go on save, undo and discard. The store is bounded.
+  - **`search.rs` (6):** document find/replace; exclusions, binaries and limits; links not followed; cancel and supersede; replace in files as a checked proposal; quick open and go to line. Also keymap and config unit tests.
+  - **Desktop UI (3), with `egui_kittest` driving the real `AxiomApp` headlessly:**
+    - Explorer open, typing with auto-close and pair delete, Ctrl+F/Ctrl+H Replace All, Escape, Ctrl+G, Ctrl+P quick open, palette by keyboard, and context-menu New File.
+    - Replace in Files review rejecting one file: the rejected file is untouched and nothing is saved.
+    - The recovery prompt after a simulated crash.
+  - **What the UI tests caught:**
+    - The explorer arrows and the "+🗀" button used glyphs that no bundled font has. They drew as boxes on systems without such a font. They now use characters from the bundled UI font.
+    - The find and search fields had no accessible name, so screen readers could not identify them. They are now named.
+- **Commands (Linux x86_64, rustc 1.97.0):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 287 tests, 1 ignored.
+  - `python3 -m unittest discover -s tools/ci` (26) and `selection.py check-tiers` passed. Docs build passed.
+  - Every crate in `cargo metadata` matches the `deny.toml` licence list (only the existing `option-ext` exception). `cargo deny` itself runs in CI.
+  - `files`, `search`, `transactions` and the desktop tests each ran 20 times (10 normal, 10 pinned to one CPU) with no failure.
+- **Unverified / limits:**
+  - Find in Files searches disk, not unsaved buffers.
+  - Rename is check-then-rename outside Linux. Multi-file changes are atomic in memory, not on disk.
+  - Find shows the current match as the selection only.
+  - No language-aware indentation.
+  - The native picker was checked by build only, not opened.
+  - LSP rename and code-action UI are task 010; AI edits are tasks 018 and 019.
+  - macOS/Windows: pending the extended run on this commit.
+
 ## Final acceptance
 
 Track real Rust, C# and Python desktop and debugger workflows, mixed workspace, AI-disabled operation, permission and resource safety. Mock providers and controlled HTTP fixtures are valid for deterministic AI testing; real language/debug providers are required for language acceptance. Record verification and remaining limitations here. Performance assessment is advisory, not a CI or release gate.

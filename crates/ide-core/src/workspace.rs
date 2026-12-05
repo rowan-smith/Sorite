@@ -104,6 +104,11 @@ impl FileTree {
         }
     }
 
+    /// Folder names hidden in the explorer (and skipped by search).
+    pub fn excluded(&self) -> &BTreeSet<String> {
+        &self.excluded
+    }
+
     pub fn root(&self) -> NodeId {
         NodeId(0)
     }

@@ -14,15 +14,20 @@ use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
 use ide_core::extensions::ExtensionState;
+use ide_core::keybindings::KeyChord;
 use ide_core::languages::Capability;
 use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
+use ide_core::search::SearchLimits;
 use ide_core::text::Selection;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus};
 
 use crate::editor::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
+use crate::workflows::{
+    self, FindAction, FindBar, Picked, Picker, Review, ReviewAction, SearchAction, SearchPanel,
+};
 use crate::{Args, style};
 
 const NOTICE_TTL: Duration = Duration::from_secs(8);
@@ -98,13 +103,34 @@ enum Dialog {
         id: DocumentId,
         input: String,
     },
-    Palette {
-        query: String,
+    Palette(Picker),
+    QuickOpen(Picker),
+    GoToLine {
+        input: String,
     },
+    /// Name for a new file or folder in `dir`, or a new name for `path`.
+    Name {
+        kind: NameKind,
+        path: PathBuf,
+        input: String,
+    },
+    ConfirmDelete {
+        path: PathBuf,
+        unsaved: bool,
+    },
+    Recovery,
+    Review(Box<Review>),
     AiPreview {
         prepared: Box<Prepared>,
     },
     Extensions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameKind {
+    NewFile,
+    NewFolder,
+    Rename,
 }
 
 struct AiPanel {
@@ -142,6 +168,15 @@ pub struct AxiomApp {
     /// provider until the user sends a previewed request.
     ai_service: Option<AiService>,
     show_problems: bool,
+    find: FindBar,
+    /// Match count for the find bar, recomputed only when it can change.
+    find_count: Option<(
+        ide_core::search::SearchQuery,
+        DocumentId,
+        u64,
+        Result<usize, String>,
+    )>,
+    search: SearchPanel,
     applied_theme: String,
     was_focused: bool,
     memory: Option<(Instant, Option<ProcessTreeMemory>)>,
@@ -152,7 +187,11 @@ pub struct AxiomApp {
 impl AxiomApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
-        let mut options = IdeOptions::new(ConfigPaths::discover());
+        let config = args
+            .config
+            .clone()
+            .map_or_else(ConfigPaths::discover, ConfigPaths::at);
+        let mut options = IdeOptions::new(config);
         options.profile = args.profile.clone();
         options.waker = Box::new(move || ctx.request_repaint());
         let ide = Ide::new(options);
@@ -167,6 +206,9 @@ impl AxiomApp {
             ai: None,
             ai_service: None,
             show_problems: false,
+            find: FindBar::default(),
+            find_count: None,
+            search: SearchPanel::default(),
             applied_theme: String::new(),
             was_focused: true,
             memory: None,
@@ -218,6 +260,9 @@ impl AxiomApp {
                 if let Some(file) = file {
                     self.open_file(&file);
                 }
+                if !self.ide.recoverable().is_empty() {
+                    self.dialog = Some(Dialog::Recovery);
+                }
             }
             Err(err) => self.notify(Notice::Error(err.to_string())),
         }
@@ -235,6 +280,10 @@ impl AxiomApp {
 
     /// Ctrl+S: write in the background; typing continues meanwhile.
     fn save_in_background(&mut self, id: DocumentId) {
+        if self.ide.document(id).is_some_and(|d| d.untitled) {
+            self.open_save_as(id);
+            return;
+        }
         if let Err(err) = self.ide.save_async(id) {
             self.notify(Notice::Error(err.to_string()));
         }
@@ -298,9 +347,123 @@ impl AxiomApp {
         let input = self
             .ide
             .document(id)
-            .map(|d| d.path.display().to_string())
+            .map(|d| {
+                if d.untitled {
+                    // Suggest the open folder for a new file.
+                    self.ide
+                        .workspace()
+                        .map(|w| w.root().join(d.file_name()).display().to_string())
+                        .unwrap_or_default()
+                } else {
+                    d.path.display().to_string()
+                }
+            })
             .unwrap_or_default();
         self.dialog = Some(Dialog::SaveAs { id, input });
+    }
+
+    fn ask_name(&mut self, kind: NameKind, path: PathBuf) {
+        let input = match kind {
+            NameKind::Rename => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            NameKind::NewFile | NameKind::NewFolder => String::new(),
+        };
+        self.dialog = Some(Dialog::Name { kind, path, input });
+    }
+
+    fn ask_delete(&mut self, path: PathBuf) {
+        let unsaved = self
+            .ide
+            .documents()
+            .any(|d| d.path.starts_with(&path) && d.is_dirty());
+        self.dialog = Some(Dialog::ConfirmDelete { path, unsaved });
+    }
+
+    /// Show a proposal for review, or say why it cannot apply.
+    fn review(&mut self, proposal: ide_core::transaction::EditProposal) {
+        match self.ide.preview_proposal(&proposal) {
+            Ok(preview) if preview.is_empty() => {
+                self.notify(Notice::Info("Nothing to change".into()));
+            }
+            Ok(preview) => {
+                self.dialog = Some(Dialog::Review(Box::new(Review::new(proposal, preview))));
+            }
+            Err(conflicts) => self.notify(Notice::Warning(format!(
+                "The change cannot be applied: {}",
+                conflicts
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ))),
+        }
+    }
+
+    fn find_action(&mut self, action: FindAction) {
+        let Some(doc) = self.active else { return };
+        let query = self.find.fields.query();
+        let replacement = self.find.fields.replacement.clone();
+        let result = match action {
+            FindAction::Next => self.ide.find_next(doc, &query, false).map(|_| ()),
+            FindAction::Previous => self.ide.find_next(doc, &query, true).map(|_| ()),
+            FindAction::Replace => self.ide.replace_next(doc, &query, &replacement).map(|_| ()),
+            FindAction::ReplaceAll => self
+                .ide
+                .replace_all(doc, &query, &replacement)
+                .map(|n| self.notify(Notice::Info(format!("Replaced {n}")))),
+            FindAction::Close => {
+                self.find.open = false;
+                Ok(())
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.views.entry(doc).or_default().scroll_to_caret = true;
+            }
+            Err(err) => self.notify(Notice::Warning(err)),
+        }
+    }
+
+    fn search_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(root) = self.ide.workspace().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let state = self.ide.search_state().clone();
+        let Some(action) = workflows::search_panel(ui, &mut self.search, &state, &root) else {
+            return;
+        };
+        match action {
+            SearchAction::Run => {
+                let query = self.search.fields.query();
+                if let Err(err) = self.ide.search_workspace(&query, SearchLimits::default()) {
+                    self.notify(Notice::Warning(err));
+                }
+            }
+            SearchAction::Cancel => self.ide.cancel_search(),
+            SearchAction::Open { path, line, column } => match self.ide.open_file(&path) {
+                Ok(doc) => {
+                    self.show_document(doc);
+                    self.ide.go_to_line(doc, line, Some(column));
+                }
+                Err(err) => self.notify(Notice::Error(err.to_string())),
+            },
+            SearchAction::ReplaceAll => {
+                let query = self.search.fields.query();
+                match self
+                    .ide
+                    .proposal_from_search(&query, &self.search.fields.replacement)
+                {
+                    Ok(proposal) => self.review(proposal),
+                    Err(err) => self.notify(Notice::Warning(err)),
+                }
+            }
+            SearchAction::Close => {
+                self.ide.cancel_search();
+                self.search.open = false;
+            }
+        }
     }
 
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
@@ -328,11 +491,89 @@ impl AxiomApp {
                     self.close_document(doc, false);
                 }
             }
-            ids::COMMAND_PALETTE => {
-                self.dialog = Some(Dialog::Palette {
-                    query: String::new(),
-                })
+            ids::COMMAND_PALETTE => self.dialog = Some(Dialog::Palette(Picker::default())),
+            ids::NEW_FILE => {
+                let id = self.ide.new_untitled();
+                self.show_document(id);
             }
+            ids::RENAME_FILE | ids::DELETE_FILE => {
+                let Some(path) = self
+                    .active
+                    .and_then(|d| self.ide.document(d))
+                    .filter(|d| !d.untitled)
+                    .map(|d| d.path.clone())
+                else {
+                    self.notify(Notice::Info("Open a saved file first".into()));
+                    return;
+                };
+                if id == ids::RENAME_FILE {
+                    self.ask_name(NameKind::Rename, path);
+                } else {
+                    self.ask_delete(path);
+                }
+            }
+            ids::RECOVER => {
+                if self.ide.recoverable().is_empty() {
+                    self.notify(Notice::Info(
+                        "There are no unsaved changes to recover".into(),
+                    ));
+                } else {
+                    self.dialog = Some(Dialog::Recovery);
+                }
+            }
+            ids::FIND | ids::REPLACE => {
+                if self.active.is_some() {
+                    self.find.open = true;
+                    self.find.replace = id == ids::REPLACE;
+                    self.find.focus = true;
+                    if let Some(text) = self.active.and_then(|d| self.ide.selected_text(d))
+                        && !text.contains('\n')
+                    {
+                        self.find.fields.pattern = text;
+                    }
+                }
+            }
+            ids::FIND_IN_FILES => {
+                if self.ide.workspace().is_some() {
+                    self.search.open = true;
+                    self.search.focus = true;
+                }
+            }
+            ids::QUICK_OPEN => {
+                if self.ide.workspace().is_some() {
+                    if let Err(err) = self.ide.request_file_list() {
+                        self.notify(Notice::Error(err.to_string()));
+                    }
+                    self.dialog = Some(Dialog::QuickOpen(Picker::default()));
+                }
+            }
+            ids::GO_TO_LINE => {
+                if self.active.is_some() {
+                    self.dialog = Some(Dialog::GoToLine {
+                        input: String::new(),
+                    });
+                }
+            }
+            ids::UNDO_TRANSACTION => match self
+                .ide
+                .transactions()
+                .last()
+                .map(|t| (t.id, t.title.clone()))
+            {
+                Some((tx, title)) => match self.ide.undo_transaction(tx) {
+                    Ok(()) => self.notify(Notice::Info(format!("Undid “{title}”"))),
+                    Err(conflicts) => self.notify(Notice::Warning(format!(
+                        "Cannot undo “{title}”: {}",
+                        conflicts
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ))),
+                },
+                None => self.notify(Notice::Info("No multi-file change to undo".into())),
+            },
+            ids::NEXT_TAB | ids::PREVIOUS_TAB => self.cycle_tab(id == ids::NEXT_TAB),
             ids::TOGGLE_PROBLEMS => self.show_problems = !self.show_problems,
             ids::TRUST_WORKSPACE => {
                 if self.ide.workspace().is_some() {
@@ -411,7 +652,7 @@ impl AxiomApp {
                 });
             }
             Err(AiError::Disabled) => self.notify(Notice::Info(
-                "AI is turned off. Turn it on in View → AI Enabled.".into(),
+                "AI is turned off. Turn it on in View > AI Enabled.".into(),
             )),
             Err(err) => self.notify(Notice::Info(format!("AI is unavailable here: {err}"))),
         }
@@ -426,51 +667,20 @@ impl AxiomApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let shortcuts: [(Modifiers, Key, &str); 14] = [
-            (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z, ids::REDO),
-            (
-                Modifiers::COMMAND.plus(Modifiers::SHIFT),
-                Key::P,
-                ids::COMMAND_PALETTE,
-            ),
-            (
-                Modifiers::COMMAND.plus(Modifiers::SHIFT),
-                Key::M,
-                ids::TOGGLE_PROBLEMS,
-            ),
-            (
-                Modifiers::COMMAND.plus(Modifiers::ALT),
-                Key::S,
-                ids::SAVE_ALL,
-            ),
-            (
-                Modifiers::COMMAND.plus(Modifiers::SHIFT),
-                Key::S,
-                ids::SAVE_AS,
-            ),
-            (Modifiers::COMMAND, Key::S, ids::SAVE),
-            (Modifiers::COMMAND, Key::Z, ids::UNDO),
-            (Modifiers::COMMAND, Key::Y, ids::REDO),
-            (Modifiers::COMMAND, Key::W, ids::CLOSE),
-            (Modifiers::COMMAND, Key::O, ids::OPEN_FOLDER),
-            (Modifiers::COMMAND, Key::A, ids::SELECT_ALL),
-            (Modifiers::NONE, Key::F12, ids::GOTO_DEFINITION),
-            (Modifiers::COMMAND, Key::Tab, "app.nextTab"),
-            (
-                Modifiers::COMMAND.plus(Modifiers::SHIFT),
-                Key::Tab,
-                "app.previousTab",
-            ),
-        ];
         if self.dialog.is_some() {
             return; // dialogs own the keyboard
         }
-        for (modifiers, key, command) in shortcuts {
-            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key))) {
-                match command {
-                    "app.nextTab" | "app.previousTab" => self.cycle_tab(command == "app.nextTab"),
-                    _ => self.run_command(command, ctx),
-                }
+        // Most modifiers first, so Ctrl+Shift+S is not taken by Ctrl+S.
+        let bindings: Vec<(String, KeyboardShortcut)> = self
+            .ide
+            .keymap()
+            .bindings()
+            .into_iter()
+            .filter_map(|(command, chord)| Some((command.to_owned(), to_shortcut(chord)?)))
+            .collect();
+        for (command, shortcut) in bindings {
+            if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.run_command(&command, ctx);
             }
         }
     }
@@ -552,29 +762,64 @@ impl AxiomApp {
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mut command: Option<String> = None;
+        // Titles and effective shortcuts come from the command registry,
+        // so remapped keys show up here.
+        let labels: HashMap<String, String> = self
+            .ide
+            .commands()
+            .iter()
+            .map(|c| {
+                let label = match &c.shortcut {
+                    Some(s) => format!("{}   {s}", c.title),
+                    None => c.title.clone(),
+                };
+                (c.id.clone(), label)
+            })
+            .collect();
         egui::MenuBar::new().ui(ui, |ui| {
-            let mut item = |ui: &mut egui::Ui, id: &str, label: &str| {
+            let mut item = |ui: &mut egui::Ui, id: &str, _: &str| {
+                let label = labels.get(id).map_or(id, String::as_str);
                 if ui.button(label).clicked() {
                     command = Some(id.to_owned());
                     ui.close();
                 }
             };
             ui.menu_button("File", |ui| {
-                item(ui, ids::OPEN_FOLDER, "Open Folder…   Ctrl+O");
-                item(ui, ids::SAVE, "Save   Ctrl+S");
-                item(ui, ids::SAVE_AS, "Save As…   Ctrl+Shift+S");
-                item(ui, ids::SAVE_ALL, "Save All   Ctrl+Alt+S");
-                item(ui, ids::CLOSE, "Close Editor   Ctrl+W");
+                item(ui, ids::NEW_FILE, "");
+                item(ui, ids::OPEN_FOLDER, "");
+                ui.separator();
+                item(ui, ids::SAVE, "");
+                item(ui, ids::SAVE_AS, "");
+                item(ui, ids::SAVE_ALL, "");
+                ui.separator();
+                item(ui, ids::RENAME_FILE, "");
+                item(ui, ids::DELETE_FILE, "");
+                item(ui, ids::RECOVER, "");
+                ui.separator();
+                item(ui, ids::CLOSE, "");
             });
             ui.menu_button("Edit", |ui| {
-                item(ui, ids::UNDO, "Undo   Ctrl+Z");
-                item(ui, ids::REDO, "Redo   Ctrl+Shift+Z");
-                item(ui, ids::SELECT_ALL, "Select All   Ctrl+A");
+                item(ui, ids::UNDO, "");
+                item(ui, ids::REDO, "");
+                item(ui, ids::UNDO_TRANSACTION, "");
+                ui.separator();
+                item(ui, ids::FIND, "");
+                item(ui, ids::REPLACE, "");
+                item(ui, ids::FIND_IN_FILES, "");
+                ui.separator();
+                item(ui, ids::SELECT_ALL, "");
+            });
+            ui.menu_button("Go", |ui| {
+                item(ui, ids::QUICK_OPEN, "");
+                item(ui, ids::GO_TO_LINE, "");
+                item(ui, ids::GOTO_DEFINITION, "");
+                item(ui, ids::NEXT_TAB, "");
+                item(ui, ids::PREVIOUS_TAB, "");
             });
             ui.menu_button("View", |ui| {
-                item(ui, ids::COMMAND_PALETTE, "Command Palette   Ctrl+Shift+P");
-                item(ui, ids::TOGGLE_PROBLEMS, "Problems   Ctrl+Shift+M");
-                item(ui, ids::TOGGLE_THEME, "Toggle Light/Dark Theme");
+                item(ui, ids::COMMAND_PALETTE, "");
+                item(ui, ids::TOGGLE_PROBLEMS, "");
+                item(ui, ids::TOGGLE_THEME, "");
                 ui.menu_button("Theme", |ui| {
                     let current = self.ide.theme().id.clone();
                     let themes: Vec<_> = self
@@ -592,7 +837,7 @@ impl AxiomApp {
                         }
                     }
                 });
-                item(ui, ids::MANAGE_EXTENSIONS, "Extensions…");
+                item(ui, ids::MANAGE_EXTENSIONS, "");
                 if let Some(ai) = self.ide.settings().ai.as_ref() {
                     let mut enabled = ai.enabled;
                     if ui.checkbox(&mut enabled, "AI Enabled").changed() {
@@ -601,11 +846,11 @@ impl AxiomApp {
                 }
             });
             ui.menu_button("Workspace", |ui| {
-                item(ui, ids::TRUST_WORKSPACE, "Trust This Folder");
-                item(ui, ids::RESTRICT_WORKSPACE, "Restrict This Folder");
-                item(ui, ids::ALLOW_SHARING, "Allow Sharing with AI");
-                item(ui, ids::DENY_SHARING, "Turn Off Sharing with AI");
-                item(ui, ids::RESTART_SERVERS, "Restart Language Servers");
+                item(ui, ids::TRUST_WORKSPACE, "");
+                item(ui, ids::RESTRICT_WORKSPACE, "");
+                item(ui, ids::ALLOW_SHARING, "");
+                item(ui, ids::DENY_SHARING, "");
+                item(ui, ids::RESTART_SERVERS, "");
                 if ui.button("Refresh Explorer").clicked() {
                     if let Err(err) = self.ide.refresh_tree() {
                         self.notices
@@ -615,12 +860,8 @@ impl AxiomApp {
                 }
             });
             ui.menu_button("Code", |ui| {
-                item(
-                    ui,
-                    ids::GOTO_DEFINITION,
-                    "Go to Definition   F12 / Ctrl+Click",
-                );
-                item(ui, ids::EXPLAIN_SELECTION, "AI: Explain Selection…");
+                item(ui, ids::GOTO_DEFINITION, "");
+                item(ui, ids::EXPLAIN_SELECTION, "");
             });
         });
         if let Some(id) = command {
@@ -866,7 +1107,7 @@ impl AxiomApp {
                         let Some(doc) = self.ide.document(*id) else {
                             continue;
                         };
-                        let dirty = if doc.is_dirty() { " ●" } else { "" };
+                        let dirty = if doc.is_dirty() { " •" } else { "" };
                         let label = format!("{}{dirty}", doc.file_name());
                         let selected = self.active == Some(*id);
                         let response = ui
@@ -948,6 +1189,24 @@ impl AxiomApp {
                 self.open_save_as(active);
             }
         }
+        if self.find.open {
+            let query = self.find.fields.query();
+            let revision = self.ide.document(active).map(|d| d.revision().0);
+            let status = match &self.find_count {
+                Some((q, d, r, status)) if *q == query && *d == active && Some(*r) == revision => {
+                    status.clone()
+                }
+                _ => {
+                    let status = self.ide.find_in_document(active, &query).map(|m| m.len());
+                    self.find_count = revision.map(|r| (query, active, r, status.clone()));
+                    status
+                }
+            };
+            if let Some(action) = workflows::find_bar(ui, &mut self.find, &status) {
+                self.find_action(action);
+            }
+            ui.separator();
+        }
         let font_size = self.ide.settings().font_size;
         let output = editor::show(ui, &mut self.ide, active, &mut self.views, font_size);
         if output.goto_definition {
@@ -970,14 +1229,20 @@ impl AxiomApp {
                 let mut open = None;
                 modal.show(ctx, |ui| {
                     ui.heading("Open Folder");
-                    ui.label("Folder path:");
-                    let response =
-                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(480.0));
+                    let label = ui.label("Folder path:");
+                    let response = ui
+                        .add(egui::TextEdit::singleline(&mut input).desired_width(480.0))
+                        .labelled_by(label.id);
                     response.request_focus();
                     let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
                         if ui.button("Open").clicked() || enter {
                             open = Some(input.clone());
+                        }
+                        if ui.button("Browse…").clicked()
+                            && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                        {
+                            open = Some(folder.display().to_string());
                         }
                         if ui.button("Cancel").clicked() {
                             keep_open = false;
@@ -1209,14 +1474,29 @@ impl AxiomApp {
                 let mut submit = false;
                 modal.show(ctx, |ui| {
                     ui.heading("Save As");
-                    ui.label("New file path (must not exist yet):");
-                    let response =
-                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(480.0));
+                    let label = ui.label("New file path (must not exist yet):");
+                    let response = ui
+                        .add(egui::TextEdit::singleline(&mut input).desired_width(480.0))
+                        .labelled_by(label.id);
                     response.request_focus();
                     let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked() || enter {
                             submit = true;
+                        }
+                        if ui.button("Browse…").clicked() {
+                            let current = PathBuf::from(input.trim());
+                            let mut picker = rfd::FileDialog::new();
+                            if let Some(dir) = current.parent().filter(|d| d.is_dir()) {
+                                picker = picker.set_directory(dir);
+                            }
+                            if let Some(name) = current.file_name() {
+                                picker = picker.set_file_name(name.to_string_lossy());
+                            }
+                            if let Some(chosen) = picker.save_file() {
+                                input = chosen.display().to_string();
+                                submit = true;
+                            }
                         }
                         if ui.button("Cancel").clicked() {
                             keep_open = false;
@@ -1233,51 +1513,236 @@ impl AxiomApp {
                     next = Some(Dialog::SaveAs { id, input });
                 }
             }
-            Dialog::Palette { mut query } => {
-                let mut chosen = None;
+            Dialog::Palette(mut picker) => {
+                let commands: Vec<(String, String)> = self
+                    .ide
+                    .commands()
+                    .search(&picker.query)
+                    .into_iter()
+                    .map(|c| {
+                        let shortcut = c
+                            .shortcut
+                            .as_ref()
+                            .map(|s| format!("   {s}"))
+                            .unwrap_or_default();
+                        let source = match &c.source {
+                            ide_core::commands::CommandSource::Extension(ext) => {
+                                format!("   [{ext}]")
+                            }
+                            ide_core::commands::CommandSource::BuiltIn => String::new(),
+                        };
+                        (c.id.clone(), format!("{}{shortcut}{source}", c.title))
+                    })
+                    .collect();
+                let labels: Vec<String> = commands.iter().map(|(_, l)| l.clone()).collect();
+                let mut picked = Picked::Nothing;
                 modal.show(ctx, |ui| {
                     ui.set_width(520.0);
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut query)
-                            .hint_text("Type a command")
-                            .desired_width(f32::INFINITY),
+                    picked = workflows::picker(ui, &mut picker, "Type a command", &labels);
+                });
+                match picked {
+                    Picked::Chosen(i) => self.run_command(&commands[i].0, ctx),
+                    Picked::Cancelled => {}
+                    Picked::Nothing => next = Some(Dialog::Palette(picker)),
+                }
+            }
+            Dialog::QuickOpen(mut picker) => {
+                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+                let files = self.ide.quick_open(&picker.query, 200);
+                let labels: Vec<String> = files
+                    .iter()
+                    .map(|p| {
+                        root.as_ref()
+                            .and_then(|r| p.strip_prefix(r).ok())
+                            .unwrap_or(p)
+                            .display()
+                            .to_string()
+                    })
+                    .collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(560.0);
+                    picked = workflows::picker(ui, &mut picker, "Go to file", &labels);
+                    if labels.is_empty() {
+                        ui.weak(if picker.query.is_empty() {
+                            "Listing files…"
+                        } else {
+                            "No matching files"
+                        });
+                    }
+                });
+                match picked {
+                    Picked::Chosen(i) => self.open_file(&files[i]),
+                    Picked::Cancelled => {}
+                    Picked::Nothing => next = Some(Dialog::QuickOpen(picker)),
+                }
+            }
+            Dialog::GoToLine { mut input } => {
+                let mut submit = false;
+                let lines = self
+                    .active
+                    .and_then(|d| self.ide.document(d))
+                    .map_or(0, |d| d.text.len_lines());
+                modal.show(ctx, |ui| {
+                    let label = ui.label(format!("Go to line (1–{lines}), optionally line:column"));
+                    let response = ui
+                        .add(egui::TextEdit::singleline(&mut input).desired_width(240.0))
+                        .labelled_by(label.id);
+                    response.request_focus();
+                    submit = ui.input(|i| i.key_pressed(Key::Enter));
+                });
+                match (submit, workflows::parse_line_column(&input), self.active) {
+                    (true, Some((line, column)), Some(doc)) => {
+                        self.ide.go_to_line(doc, line, column);
+                        self.views.entry(doc).or_default().scroll_to_caret = true;
+                    }
+                    _ if escape => {}
+                    _ => next = Some(Dialog::GoToLine { input }),
+                }
+            }
+            Dialog::Name {
+                kind,
+                path,
+                mut input,
+            } => {
+                let mut submit = false;
+                let title = match kind {
+                    NameKind::NewFile => "New File",
+                    NameKind::NewFolder => "New Folder",
+                    NameKind::Rename => "Rename",
+                };
+                modal.show(ctx, |ui| {
+                    ui.heading(title);
+                    ui.label(path.display().to_string());
+                    let response = workflows::named(
+                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(360.0)),
+                        title,
                     );
                     response.request_focus();
-                    let matches = self.ide.commands().search(&query);
                     let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                    if enter && let Some(first) = matches.first() {
-                        chosen = Some(first.id.clone());
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(if kind == NameKind::Rename {
+                                "Rename"
+                            } else {
+                                "Create"
+                            })
+                            .clicked()
+                            || enter
+                        {
+                            submit = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                let mut done = false;
+                if submit {
+                    let name = input.trim();
+                    let result = match kind {
+                        NameKind::NewFile => self.ide.create_file(&path, name).map(|_| ()),
+                        NameKind::NewFolder => self.ide.create_folder(&path, name).map(|_| ()),
+                        NameKind::Rename => self.ide.rename_path(&path, name).map(|_| ()),
+                    };
+                    match result {
+                        Ok(()) => done = true,
+                        Err(err) => self.notify(Notice::Warning(err.to_string())),
                     }
-                    egui::ScrollArea::vertical()
-                        .max_height(360.0)
-                        .show(ui, |ui| {
-                            for command in matches {
-                                let shortcut = command
-                                    .shortcut
-                                    .map(|s| format!("   {s}"))
-                                    .unwrap_or_default();
-                                let source = match &command.source {
-                                    ide_core::commands::CommandSource::Extension(ext) => {
-                                        format!("   [{ext}]")
-                                    }
-                                    ide_core::commands::CommandSource::BuiltIn => String::new(),
-                                };
-                                if ui
-                                    .selectable_label(
-                                        false,
-                                        format!("{}{shortcut}{source}", command.title),
-                                    )
-                                    .clicked()
-                                {
-                                    chosen = Some(command.id.clone());
-                                }
+                }
+                if !done && keep_open && !escape {
+                    next = Some(Dialog::Name { kind, path, input });
+                }
+            }
+            Dialog::ConfirmDelete { path, unsaved } => {
+                let mut delete = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Delete permanently?");
+                    ui.label(path.display().to_string());
+                    ui.label("This cannot be undone.");
+                    if unsaved {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            "Open files inside have unsaved changes; they will be lost.",
+                        );
+                    }
+                    ui.horizontal(|ui| {
+                        delete = ui.button("Delete").clicked();
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if delete {
+                    if let Err(err) = self.ide.delete_path(&path, unsaved) {
+                        self.notify(Notice::Warning(err.to_string()));
+                    }
+                } else if keep_open && !escape {
+                    next = Some(Dialog::ConfirmDelete { path, unsaved });
+                }
+            }
+            Dialog::Recovery => {
+                let entries = self.ide.recoverable().to_vec();
+                let mut recover = None;
+                let mut discard = None;
+                modal.show(ctx, |ui| {
+                    ui.heading("Recover unsaved changes");
+                    ui.label("Axiom found changes that were not saved when it last closed. Recovering never changes the file on disk.");
+                    for entry in &entries {
+                        ui.horizontal(|ui| {
+                            let name = if entry.untitled {
+                                "Untitled buffer".to_owned()
+                            } else {
+                                entry.path.display().to_string()
+                            };
+                            ui.label(name);
+                            if ui.button("Recover").clicked() {
+                                recover = Some(entry.key.clone());
+                            }
+                            if ui.button("Discard").clicked() {
+                                discard = Some(entry.key.clone());
                             }
                         });
+                    }
+                    if ui.button("Later").clicked() {
+                        keep_open = false;
+                    }
                 });
-                if let Some(id) = chosen {
-                    self.run_command(&id, ctx);
-                } else if !escape {
-                    next = Some(Dialog::Palette { query });
+                if let Some(key) = recover {
+                    match self.ide.recover(&key) {
+                        Ok(doc) => self.show_document(doc),
+                        Err(err) => self.notify(Notice::Warning(err)),
+                    }
+                }
+                if let Some(key) = discard {
+                    self.ide.discard_recovery(&key);
+                }
+                if keep_open && !escape && !self.ide.recoverable().is_empty() {
+                    next = Some(Dialog::Recovery);
+                }
+            }
+            Dialog::Review(mut review) => {
+                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+                let mut action = None;
+                modal.show(ctx, |ui| {
+                    action = workflows::review(ui, &mut review, root.as_deref());
+                });
+                match action {
+                    Some(ReviewAction::Apply) => {
+                        let accepted = |c: usize, e: usize| review.is_accepted(c, e);
+                        match self.ide.apply_proposal(&review.proposal, &accepted) {
+                            Ok(_) => self.notify(Notice::Info(format!(
+                                "Applied “{}”. Review and save the changed files; Edit > Undo Last Multi-File Change reverts it.",
+                                review.proposal.title
+                            ))),
+                            Err(conflicts) => self.notify(Notice::Warning(format!(
+                                "Nothing was changed: {}",
+                                conflicts.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+                            ))),
+                        }
+                    }
+                    Some(ReviewAction::Cancel) => {}
+                    None => next = Some(Dialog::Review(review)),
                 }
             }
             Dialog::AiPreview { prepared } => {
@@ -1586,6 +2051,22 @@ impl AxiomApp {
 /// Folder to open for a single file: the nearest ancestor that looks like a
 /// project root (VCS or build manifest), else the file's own directory.
 /// Only reads directory entries; nothing in the project is executed.
+/// The egui shortcut for a chord, if egui knows the key.
+fn to_shortcut(chord: &KeyChord) -> Option<KeyboardShortcut> {
+    let key = Key::from_name(&chord.key)?;
+    let mut modifiers = Modifiers::NONE;
+    if chord.primary {
+        modifiers = modifiers.plus(Modifiers::COMMAND);
+    }
+    if chord.shift {
+        modifiers = modifiers.plus(Modifiers::SHIFT);
+    }
+    if chord.alt {
+        modifiers = modifiers.plus(Modifiers::ALT);
+    }
+    Some(KeyboardShortcut::new(modifiers, key))
+}
+
 fn expand_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
@@ -1627,6 +2108,12 @@ impl eframe::App for AxiomApp {
                 .default_size(360.0)
                 .show(ui, |ui| self.ai_panel(ui));
         }
+        if self.search.open && self.ide.workspace().is_some() {
+            egui::Panel::left("search")
+                .resizable(true)
+                .default_size(320.0)
+                .show(ui, |ui| self.search_panel(ui));
+        }
         if self.ide.workspace().is_some() {
             egui::Panel::left("explorer")
                 .resizable(true)
@@ -1645,7 +2132,21 @@ impl eframe::App for AxiomApp {
                     let Some(workspace) = self.ide.workspace_mut() else {
                         return;
                     };
-                    ui.strong(workspace.name().to_owned());
+                    let root = workspace.root().to_path_buf();
+                    let mut header_action = None;
+                    ui.horizontal(|ui| {
+                        ui.strong(workspace.name().to_owned());
+                        if ui.small_button("+").on_hover_text("New File…").clicked() {
+                            header_action = Some(NameKind::NewFile);
+                        }
+                        if ui
+                            .small_button("+ Folder")
+                            .on_hover_text("New Folder…")
+                            .clicked()
+                        {
+                            header_action = Some(NameKind::NewFolder);
+                        }
+                    });
                     ui.separator();
                     let actions = explorer::show(
                         ui,
@@ -1654,6 +2155,9 @@ impl eframe::App for AxiomApp {
                         active_path.as_deref(),
                         &dirty,
                     );
+                    if let Some(kind) = header_action {
+                        self.ask_name(kind, root);
+                    }
                     for action in actions {
                         match action {
                             ExplorerAction::Open(path) => self.open_file(&path),
@@ -1662,6 +2166,12 @@ impl eframe::App for AxiomApp {
                                     log::debug!("directory listing deferred: {err}");
                                 }
                             }
+                            ExplorerAction::NewFile(dir) => self.ask_name(NameKind::NewFile, dir),
+                            ExplorerAction::NewFolder(dir) => {
+                                self.ask_name(NameKind::NewFolder, dir)
+                            }
+                            ExplorerAction::Rename(path) => self.ask_name(NameKind::Rename, path),
+                            ExplorerAction::Delete(path) => self.ask_delete(path),
                         }
                     }
                 });
@@ -1721,3 +2231,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "ui_tests.rs"]
+mod ui_tests;

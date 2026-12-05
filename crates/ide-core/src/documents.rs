@@ -145,6 +145,8 @@ pub struct OpenDocument {
     pub(crate) external: Option<ExternalVersion>,
     /// An external version the user chose to overwrite.
     pub(crate) acknowledged: Option<ExternalVersion>,
+    /// Created with File → New and never saved: it has no real path yet.
+    pub untitled: bool,
 }
 
 impl OpenDocument {
@@ -154,6 +156,11 @@ impl OpenDocument {
 
     pub fn revision(&self) -> Revision {
         self.text.revision()
+    }
+
+    /// The disk version this buffer was loaded from or last saved as.
+    pub fn disk_version(&self) -> Option<Fingerprint> {
+        self.fingerprint
     }
 
     pub fn file_name(&self) -> String {

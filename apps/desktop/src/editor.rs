@@ -72,6 +72,7 @@ pub fn show(
     let Some(doc) = ide.document(id) else {
         return output;
     };
+    let accessible_name = format!("Editor: {}", doc.file_name());
     let total_lines = doc.text.len_lines();
     let gutter_width =
         (total_lines.to_string().len().max(3) as f32) * char_width + 2.0 * TEXT_MARGIN;
@@ -119,6 +120,10 @@ pub fn show(
                 Vec2::new(content_width.max(viewport.width()), total_height),
             );
             let response = ui.interact(content_rect, widget_id, Sense::click_and_drag());
+            // Screen readers (and UI tests) find the editor by its name.
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, &accessible_name)
+            });
             let painter = ui.painter_at(viewport.translate(origin.to_vec2()));
             let text_x = origin.x + gutter_width + TEXT_MARGIN;
 

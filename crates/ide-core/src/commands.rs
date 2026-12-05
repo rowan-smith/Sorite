@@ -25,6 +25,18 @@ pub mod ids {
     pub const RESTART_SERVERS: &str = "language.restartServers";
     pub const EXPLAIN_SELECTION: &str = "ai.explainSelection";
     pub const MANAGE_EXTENSIONS: &str = "extensions.manage";
+    pub const NEW_FILE: &str = "file.new";
+    pub const RENAME_FILE: &str = "file.rename";
+    pub const DELETE_FILE: &str = "file.delete";
+    pub const RECOVER: &str = "file.recover";
+    pub const FIND: &str = "edit.find";
+    pub const REPLACE: &str = "edit.replace";
+    pub const FIND_IN_FILES: &str = "search.findInFiles";
+    pub const QUICK_OPEN: &str = "go.quickOpen";
+    pub const GO_TO_LINE: &str = "go.toLine";
+    pub const UNDO_TRANSACTION: &str = "edit.undoLastChangeSet";
+    pub const NEXT_TAB: &str = "app.nextTab";
+    pub const PREVIOUS_TAB: &str = "app.previousTab";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +57,8 @@ pub enum CommandHandler {
 pub struct CommandDescriptor {
     pub id: String,
     pub title: String,
-    pub shortcut: Option<&'static str>,
+    /// The effective shortcut, for display (see [`crate::keybindings`]).
+    pub shortcut: Option<String>,
     pub source: CommandSource,
     pub handler: CommandHandler,
 }
@@ -57,54 +70,57 @@ pub struct CommandRegistry {
 
 impl CommandRegistry {
     pub fn with_builtins() -> Self {
-        let builtins: [(&str, &str, Option<&'static str>); 19] = [
-            (ids::OPEN_FOLDER, "Open Folder…", Some("Ctrl+O")),
-            (ids::SAVE, "Save", Some("Ctrl+S")),
-            (ids::SAVE_ALL, "Save All", Some("Ctrl+Alt+S")),
-            (ids::SAVE_AS, "Save As…", Some("Ctrl+Shift+S")),
-            (ids::CLOSE, "Close Editor", Some("Ctrl+W")),
-            (ids::UNDO, "Undo", Some("Ctrl+Z")),
-            (ids::REDO, "Redo", Some("Ctrl+Shift+Z")),
-            (ids::SELECT_ALL, "Select All", Some("Ctrl+A")),
-            (ids::TOGGLE_THEME, "Toggle Light/Dark Theme", None),
-            (
-                ids::COMMAND_PALETTE,
-                "Command Palette",
-                Some("Ctrl+Shift+P"),
-            ),
-            (
-                ids::TOGGLE_PROBLEMS,
-                "Toggle Problems Panel",
-                Some("Ctrl+Shift+M"),
-            ),
-            (ids::TRUST_WORKSPACE, "Trust This Workspace", None),
-            (ids::RESTRICT_WORKSPACE, "Restrict This Workspace", None),
-            (
-                ids::ALLOW_SHARING,
-                "Allow Sharing This Folder with AI",
-                None,
-            ),
-            (
-                ids::DENY_SHARING,
-                "Turn Off Sharing This Folder with AI",
-                None,
-            ),
-            (ids::GOTO_DEFINITION, "Go to Definition", Some("F12")),
-            (ids::RESTART_SERVERS, "Restart Language Servers", None),
-            (ids::EXPLAIN_SELECTION, "AI: Explain Selection", None),
-            (ids::MANAGE_EXTENSIONS, "Manage Extensions", None),
+        let builtins: &[(&str, &str)] = &[
+            (ids::NEW_FILE, "New File"),
+            (ids::OPEN_FOLDER, "Open Folder…"),
+            (ids::SAVE, "Save"),
+            (ids::SAVE_ALL, "Save All"),
+            (ids::SAVE_AS, "Save As…"),
+            (ids::CLOSE, "Close Editor"),
+            (ids::RENAME_FILE, "Rename File…"),
+            (ids::DELETE_FILE, "Delete File…"),
+            (ids::RECOVER, "Recover Unsaved Changes…"),
+            (ids::UNDO, "Undo"),
+            (ids::REDO, "Redo"),
+            (ids::UNDO_TRANSACTION, "Undo Last Multi-File Change"),
+            (ids::SELECT_ALL, "Select All"),
+            (ids::FIND, "Find"),
+            (ids::REPLACE, "Replace"),
+            (ids::FIND_IN_FILES, "Find in Files"),
+            (ids::QUICK_OPEN, "Go to File…"),
+            (ids::GO_TO_LINE, "Go to Line…"),
+            (ids::NEXT_TAB, "Next Editor"),
+            (ids::PREVIOUS_TAB, "Previous Editor"),
+            (ids::TOGGLE_THEME, "Toggle Light/Dark Theme"),
+            (ids::COMMAND_PALETTE, "Command Palette"),
+            (ids::TOGGLE_PROBLEMS, "Toggle Problems Panel"),
+            (ids::TRUST_WORKSPACE, "Trust This Workspace"),
+            (ids::RESTRICT_WORKSPACE, "Restrict This Workspace"),
+            (ids::ALLOW_SHARING, "Allow Sharing This Folder with AI"),
+            (ids::DENY_SHARING, "Turn Off Sharing This Folder with AI"),
+            (ids::GOTO_DEFINITION, "Go to Definition"),
+            (ids::RESTART_SERVERS, "Restart Language Servers"),
+            (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
+            (ids::MANAGE_EXTENSIONS, "Manage Extensions"),
         ];
         Self {
             commands: builtins
-                .into_iter()
-                .map(|(id, title, shortcut)| CommandDescriptor {
-                    id: id.into(),
-                    title: title.into(),
-                    shortcut,
+                .iter()
+                .map(|(id, title)| CommandDescriptor {
+                    id: (*id).into(),
+                    title: (*title).into(),
+                    shortcut: None,
                     source: CommandSource::BuiltIn,
                     handler: CommandHandler::BuiltIn,
                 })
                 .collect(),
+        }
+    }
+
+    /// Show the effective shortcuts.
+    pub fn apply_keymap(&mut self, keymap: &crate::keybindings::Keymap) {
+        for command in &mut self.commands {
+            command.shortcut = keymap.chord_for(&command.id).map(ToString::to_string);
         }
     }
 

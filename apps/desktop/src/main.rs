@@ -8,6 +8,7 @@ mod app;
 mod editor;
 mod explorer;
 mod style;
+mod workflows;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,6 +26,9 @@ pub struct Args {
     /// Type N characters (one per frame) into the opened file, print frame
     /// timings and exit. The file is not saved.
     pub perf_typing: Option<usize>,
+    /// Configuration directory; `None` uses `AXIOM_CONFIG_DIR` or the
+    /// platform default (tests pass a temporary one).
+    pub config: Option<PathBuf>,
 }
 
 const USAGE: &str = "\

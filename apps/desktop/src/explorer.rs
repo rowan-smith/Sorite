@@ -22,6 +22,38 @@ pub enum ExplorerAction {
     Open(PathBuf),
     /// An expanded directory needs its entries read.
     Load(NodeId),
+    NewFile(PathBuf),
+    NewFolder(PathBuf),
+    Rename(PathBuf),
+    Delete(PathBuf),
+}
+
+/// Right-click menu of a row (`dir` is where new entries go).
+fn context_menu(
+    response: &egui::Response,
+    path: &Path,
+    dir: &Path,
+    actions: &mut Vec<ExplorerAction>,
+) {
+    response.context_menu(|ui| {
+        if ui.button("New File…").clicked() {
+            actions.push(ExplorerAction::NewFile(dir.to_path_buf()));
+            ui.close();
+        }
+        if ui.button("New Folder…").clicked() {
+            actions.push(ExplorerAction::NewFolder(dir.to_path_buf()));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Rename…").clicked() {
+            actions.push(ExplorerAction::Rename(path.to_path_buf()));
+            ui.close();
+        }
+        if ui.button("Delete…").clicked() {
+            actions.push(ExplorerAction::Delete(path.to_path_buf()));
+            ui.close();
+        }
+    });
 }
 
 struct Row {
@@ -78,14 +110,16 @@ pub fn show(
                     match node.kind {
                         NodeKind::Directory => {
                             let open = state.expanded.contains(&node.path);
-                            let arrow = if open { "▾" } else { "▸" };
+                            let arrow = if open { "−" } else { "+" };
                             let mut label = format!("{arrow} {}", node.name);
                             if node.is_symlink {
-                                label.push_str(" ↪");
+                                label.push_str(" (link)");
                             }
-                            if ui.selectable_label(false, label).clicked() {
+                            let response = ui.selectable_label(false, label);
+                            if response.clicked() {
                                 toggle = Some(node.path.clone());
                             }
+                            context_menu(&response, &node.path, &node.path, &mut actions);
                             if node.loading {
                                 ui.label(RichText::new("loading…").small().weak());
                             } else if let Some(error) = &node.error {
@@ -106,11 +140,14 @@ pub fn show(
                             let is_active = active == Some(node.path.as_path());
                             let mut label = format!("  {}", node.name);
                             if dirty.contains(&node.path) {
-                                label.push_str(" ●");
+                                label.push_str(" •");
                             }
-                            if ui.selectable_label(is_active, label).clicked() {
+                            let response = ui.selectable_label(is_active, label);
+                            if response.clicked() {
                                 actions.push(ExplorerAction::Open(node.path.clone()));
                             }
+                            let dir = node.path.parent().unwrap_or(&node.path);
+                            context_menu(&response, &node.path, dir, &mut actions);
                         }
                     }
                 });

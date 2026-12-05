@@ -61,6 +61,11 @@ impl ConfigPaths {
     pub fn profiles(&self) -> PathBuf {
         self.dir.join("profiles")
     }
+
+    /// Snapshots of unsaved changes (private to the user).
+    pub fn recovery(&self) -> PathBuf {
+        self.dir.join("recovery")
+    }
 }
 
 /// `[ai]` section of the global settings. Workspaces cannot set it. API
@@ -199,6 +204,36 @@ pub struct Settings {
     pub font_size: f32,
     pub disabled_extensions: BTreeSet<String>,
     pub ai: Option<AiSettings>,
+    pub editor: EditorSettings,
+    /// Shortcut overrides: command id → key chord such as `"Ctrl+Shift+F"`.
+    /// An empty string removes the default shortcut.
+    pub keybindings: BTreeMap<String, String>,
+}
+
+/// Typing conveniences; both default to on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EditorSettings {
+    pub auto_indent: bool,
+    pub auto_close_brackets: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            auto_indent: true,
+            auto_close_brackets: true,
+        }
+    }
+}
+
+impl EditorSettings {
+    pub fn edit_options(self) -> ide_text::EditOptions {
+        ide_text::EditOptions {
+            auto_indent: self.auto_indent,
+            auto_close: self.auto_close_brackets,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -209,6 +244,8 @@ impl Default for Settings {
             font_size: 14.0,
             disabled_extensions: BTreeSet::new(),
             ai: None,
+            editor: EditorSettings::default(),
+            keybindings: BTreeMap::new(),
         }
     }
 }

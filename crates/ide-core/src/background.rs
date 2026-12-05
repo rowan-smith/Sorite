@@ -79,6 +79,12 @@ pub(crate) enum Job {
         providers: Vec<std::sync::Arc<dyn ide_languages::provider::LanguageProvider>>,
         cancel: ide_languages::provider::CancelToken,
     },
+    /// Create, rename or delete in the workspace (checked by the caller).
+    FileOp(crate::session::fileops::FileOp),
+    /// Search the workspace or list its files.
+    Search(crate::session::search::SearchJob),
+    /// Write or remove a recovery snapshot.
+    Recovery(crate::session::recovery::RecoveryJob),
     /// Occupy a worker (tests: prove the caller never waits on workers).
     Delay(std::time::Duration),
 }
@@ -92,6 +98,8 @@ pub(crate) enum Outcome {
     Discovered(
         Result<ide_languages::provider::DiscoveryReport, ide_languages::provider::ProviderError>,
     ),
+    FileOpDone(Result<(), String>),
+    Searched(crate::session::search::SearchOutput),
     /// Cancelled before it started.
     Skipped,
 }
@@ -317,6 +325,9 @@ fn run(job: Job) -> Outcome {
             limit,
         } => Outcome::Probed(probe_file(&path, &known, acknowledged, limit)),
         Job::List(job) => Outcome::Listed(job.run()),
+        Job::FileOp(op) => Outcome::FileOpDone(op.run()),
+        Job::Search(job) => Outcome::Searched(job.run()),
+        Job::Recovery(job) => Outcome::FileOpDone(job.run()),
         Job::Discover {
             root,
             limits,

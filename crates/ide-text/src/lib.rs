@@ -13,8 +13,9 @@
 //! | [`Utf16Position`] | zero-based line + column in UTF-16 code units | Language Server Protocol |
 //!
 //! Every API names its unit (`char_*`, `byte_*`, `utf16_*`). Grapheme clusters
-//! are not yet a unit: caret movement steps over scalar values, so a combining
-//! sequence takes several steps. That limitation is documented in the roadmap.
+//! are not an offset unit, but caret movement and single-character deletion
+//! step over whole clusters (`*_grapheme_boundary`), so a combining sequence
+//! or a ZWJ emoji is one step.
 //!
 //! Lines are separated by `\n` only. Documents loaded with CRLF endings are
 //! normalised to `\n` in memory and converted back on save (see
@@ -22,6 +23,7 @@
 
 mod document;
 mod editing;
+mod grapheme;
 mod history;
 mod movement;
 mod position;
@@ -31,7 +33,7 @@ pub use document::{
     AppliedChange, Document, DocumentError, Edit, LineEnding, MAX_DOCUMENT_BYTES, Revision,
     SaveMarker, TextEncoding, TextSnapshot,
 };
-pub use editing::EditCommand;
+pub use editing::{EditCommand, EditOptions};
 pub use history::EditGroupHint;
 pub use movement::Movement;
 pub use position::{ByteTextPosition, TextPosition, Utf16Position};

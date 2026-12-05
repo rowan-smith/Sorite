@@ -51,6 +51,18 @@ use crate::theme::{self, Theme, ThemeVariant};
 use crate::trust::{Permission, Resolved, TrustStore};
 use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
 
+#[path = "transaction.rs"]
+pub mod transaction;
+
+#[path = "fileops.rs"]
+pub mod fileops;
+
+#[path = "recovery.rs"]
+pub mod recovery;
+
+#[path = "search.rs"]
+pub mod search;
+
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
 pub const BUNDLED_EXTENSIONS: &[&str] = &[
@@ -189,6 +201,8 @@ pub struct IdeOptions {
     pub extra_extensions: Vec<String>,
     /// Bounds of the workspace listing used for project discovery.
     pub snapshot_limits: SnapshotLimits,
+    /// Bounds of the unsaved-changes recovery store.
+    pub recovery: recovery::RecoveryLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -209,6 +223,7 @@ impl IdeOptions {
             providers: Vec::new(),
             extra_extensions: Vec::new(),
             snapshot_limits: SnapshotLimits::default(),
+            recovery: recovery::RecoveryLimits::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -246,6 +261,16 @@ enum PendingJob {
         epoch: u64,
         providers: u64,
     },
+    FileOp {
+        epoch: u64,
+        op: fileops::FileOp,
+    },
+    Recovery,
+    Search {
+        epoch: u64,
+        /// Text searches: which one (older ones are dropped).
+        generation: Option<u64>,
+    },
 }
 
 impl PendingJob {
@@ -254,7 +279,12 @@ impl PendingJob {
             PendingJob::Reload { doc, .. }
             | PendingJob::Save { doc, .. }
             | PendingJob::Probe { doc, .. } => Some(*doc),
-            PendingJob::Open { .. } | PendingJob::List { .. } | PendingJob::Discover { .. } => None,
+            PendingJob::Open { .. }
+            | PendingJob::List { .. }
+            | PendingJob::Discover { .. }
+            | PendingJob::FileOp { .. }
+            | PendingJob::Recovery
+            | PendingJob::Search { .. } => None,
         }
     }
 }
@@ -316,6 +346,13 @@ pub struct Ide {
     notices: Vec<Notice>,
     /// Largest file opened, reloaded or compared, in bytes.
     max_document_bytes: usize,
+    /// Applied edit transactions, for multi-file undo.
+    journal: transaction::Journal,
+    /// Numbering for untitled documents.
+    next_untitled: u64,
+    recovery: recovery::RecoveryState,
+    search: search::SearchStateHolder,
+    keymap: crate::keybindings::Keymap,
 }
 
 impl std::fmt::Debug for Ide {
@@ -334,6 +371,7 @@ impl Ide {
     /// no network or process activity.
     pub fn new(options: IdeOptions) -> Self {
         let paths = options.config;
+        let recovery = recovery::RecoveryState::new(paths.recovery(), options.recovery);
         let mut notices = Vec::new();
         let settings = Settings::load(&paths.settings()).unwrap_or_else(|err| {
             notices.push(Notice::Error(format!("{err}; using default settings")));
@@ -436,6 +474,11 @@ impl Ide {
             workspace_epoch: 0,
             next_tag: 0,
             notices,
+            journal: transaction::Journal::default(),
+            next_untitled: 0,
+            recovery,
+            search: search::SearchStateHolder::default(),
+            keymap: crate::keybindings::Keymap::default(),
         };
         ide.rebuild_contributions();
         ide
@@ -648,6 +691,9 @@ impl Ide {
             workspace.trust()
         );
         self.workspace = Some(workspace);
+        self.cancel_search();
+        self.invalidate_file_list();
+        self.scan_recovery();
         Ok(())
     }
 
@@ -788,7 +834,7 @@ impl Ide {
             return Ok(doc.id);
         }
         let (text, fingerprint) = read_document(&canonical, self.max_document_bytes)?;
-        Ok(self.insert_document(canonical, text, fingerprint))
+        Ok(self.insert_document(canonical, text, Some(fingerprint)))
     }
 
     /// Open a file without blocking: canonicalising, reading and decoding
@@ -823,7 +869,7 @@ impl Ide {
         &mut self,
         canonical: PathBuf,
         text: ide_text::Document,
-        fingerprint: Fingerprint,
+        fingerprint: Option<Fingerprint>,
     ) -> DocumentId {
         let language = self.languages.detect(&canonical);
         self.next_document += 1;
@@ -841,10 +887,11 @@ impl Ide {
             diagnostics_freshness: DiagnosticsFreshness::None,
             lsp_base: 0,
             service: None,
-            fingerprint: Some(fingerprint),
+            fingerprint,
             disk_state: DiskState::InSync,
             external: None,
             acknowledged: None,
+            untitled: false,
         };
         if document.text.had_mixed_line_endings() {
             self.notices.push(Notice::Warning(format!(
@@ -857,6 +904,24 @@ impl Ide {
         self.documents.insert(id, document);
         self.start_syntax(id, grammar);
         self.attach_service(id);
+        id
+    }
+
+    /// Register an empty buffer for a file that does not exist yet. Saving
+    /// creates it and refuses to overwrite a file created meanwhile.
+    fn insert_new_file(&mut self, path: PathBuf) -> DocumentId {
+        self.insert_document(path, ide_text::Document::new(), None)
+    }
+
+    /// A new, empty, untitled document. It must be saved with
+    /// [`save_as`](Self::save_as).
+    pub fn new_untitled(&mut self) -> DocumentId {
+        self.next_untitled += 1;
+        let name = PathBuf::from(format!("Untitled-{}", self.next_untitled));
+        let id = self.insert_new_file(name);
+        if let Some(doc) = self.documents.get_mut(&id) {
+            doc.untitled = true;
+        }
         id
     }
 
@@ -886,7 +951,9 @@ impl Ide {
         if doc.is_dirty() && !force {
             return Err(CloseError::Unsaved(doc.file_name()));
         }
+        self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
+        self.journal.forget(id);
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             self.services.close_document(key, uri);
         }
@@ -909,7 +976,8 @@ impl Ide {
             return;
         };
         let mut selection = doc.selection;
-        match doc.text.execute(&mut selection, command) {
+        let options = self.settings.editor.edit_options();
+        match doc.text.execute_with(&mut selection, command, options) {
             Ok(changes) => {
                 doc.selection = selection;
                 doc.preferred_column = None;
@@ -1114,6 +1182,12 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        if doc.untitled {
+            return Err(SaveError::Unsafe {
+                path: doc.path.clone(),
+                reason: "it has no location yet; use Save As".into(),
+            });
+        }
         let mut allowed = vec![
             doc.fingerprint
                 .map_or(ExternalVersion::Missing, ExternalVersion::Present),
@@ -1182,6 +1256,13 @@ impl Ide {
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
         };
+        if doc.untitled {
+            self.notices.push(Notice::Warning(format!(
+                "{} has no location yet; use Save As",
+                doc.file_name()
+            )));
+            return Ok(());
+        }
         let mut allowed = vec![
             doc.fingerprint
                 .map_or(ExternalVersion::Missing, ExternalVersion::Present),
@@ -1276,33 +1357,43 @@ impl Ide {
             },
         })?;
 
-        // Re-register under the new path and language.
         let doc = self.documents.get_mut(&id).expect("checked above");
+        doc.untitled = false;
+        doc.fingerprint = Some(fingerprint);
+        doc.disk_state = DiskState::InSync;
+        doc.external = None;
+        doc.acknowledged = None;
+        if doc.revision() == revision {
+            doc.text.mark_saved();
+        }
+        self.relocate_document(id, resolved);
+        Ok(())
+    }
+
+    /// Re-register a document under a new path (after Save As or a
+    /// rename): language, language service and syntax follow the name.
+    fn relocate_document(&mut self, id: DocumentId, path: PathBuf) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         if let (Some(key), Some(uri)) = (doc.service.take(), &doc.uri) {
             self.services.close_document(&key, uri);
         }
-        let language = self.languages.detect(&resolved);
+        let language = self.languages.detect(&path);
         let doc = self.documents.get_mut(&id).expect("checked above");
         let language_changed = doc.language != language.id;
         if language_changed {
             doc.language = language.id.clone();
         }
-        doc.uri = path_to_uri(&resolved);
-        doc.path = resolved;
-        doc.fingerprint = Some(fingerprint);
-        doc.disk_state = DiskState::InSync;
-        doc.external = None;
-        doc.acknowledged = None;
+        doc.uri = path_to_uri(&path);
+        doc.path = path;
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
-        if doc.revision() == revision {
-            doc.text.mark_saved();
-        }
         if language_changed {
             self.start_syntax(id, language.grammar);
         }
         self.attach_service(id);
-        Ok(())
+        self.recovery_relocated(id);
     }
 
     /// Save every dirty document; returns the failures.
@@ -1832,6 +1923,7 @@ impl Ide {
             .collect();
         let done = self.background.take();
         self.apply_job_results(done, &mut events);
+        self.recovery_tick(now);
         if self.apply_syntax_updates() {
             events.push(IdeEvent::Changed);
         }
@@ -2002,7 +2094,7 @@ impl Ide {
                             // Opened meanwhile (two requests for one file).
                             let id = match self.documents.values().find(|d| d.path == canonical) {
                                 Some(doc) => doc.id,
-                                None => self.insert_document(canonical, text, fingerprint),
+                                None => self.insert_document(canonical, text, Some(fingerprint)),
                             };
                             if let Some(position) = reveal {
                                 self.reveal(id, position, events);
@@ -2073,6 +2165,17 @@ impl Ide {
                         && workspace.tree.finish_expand(&job, listing)
                     {
                         events.push(IdeEvent::Changed);
+                    }
+                }
+                (PendingJob::FileOp { epoch, op }, Outcome::FileOpDone(result)) => {
+                    self.finish_file_op(epoch, op, result, events);
+                }
+                (PendingJob::Search { epoch, generation }, Outcome::Searched(output)) => {
+                    self.finish_search(epoch, generation, output, events);
+                }
+                (PendingJob::Recovery, Outcome::FileOpDone(result)) => {
+                    if let Err(message) = result {
+                        log::warn!("recovery snapshot: {message}");
                     }
                 }
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),
@@ -2583,6 +2686,23 @@ impl Ide {
             }
         }
         self.commands.set_extension_commands(&contributions);
+        self.rebuild_keymap();
+    }
+
+    /// Effective shortcuts from the defaults and `[keybindings]`.
+    pub fn keymap(&self) -> &crate::keybindings::Keymap {
+        &self.keymap
+    }
+
+    fn rebuild_keymap(&mut self) {
+        let (keymap, warnings) =
+            crate::keybindings::Keymap::build(&self.settings.keybindings, |id| {
+                self.commands.get(id).is_some()
+            });
+        self.notices
+            .extend(warnings.into_iter().map(Notice::Warning));
+        self.commands.apply_keymap(&keymap);
+        self.keymap = keymap;
     }
 
     /// Re-detect open documents' languages and stop language services that
