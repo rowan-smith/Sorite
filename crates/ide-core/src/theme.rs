@@ -23,7 +23,7 @@ impl Rgba {
         Self([r, g, b, 255])
     }
 
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+    pub const fn from_rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self([r, g, b, a])
     }
 
@@ -33,7 +33,7 @@ impl Rgba {
         let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
         match hex.len() {
             6 => Some(Self::rgb(byte(0)?, byte(2)?, byte(4)?)),
-            8 => Some(Self::rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
+            8 => Some(Self::from_rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
             _ => None,
         }
     }
@@ -182,7 +182,7 @@ pub fn builtin_light() -> Theme {
             gutter_background: Rgba::rgb(0xfa, 0xfb, 0xfc),
             gutter_foreground: Rgba::rgb(0x8c, 0x95, 0x9f),
             line_highlight: Rgba::rgb(0xf3, 0xf6, 0xfa),
-            selection: Rgba::rgba(0x1f, 0x6f, 0xeb, 0x40),
+            selection: Rgba::from_rgba(0x1f, 0x6f, 0xeb, 0x40),
             caret: Rgba::rgb(0x1f, 0x23, 0x28),
             syntax: syntax(&[
                 (H::Keyword, Rgba::rgb(0xa6, 0x26, 0xa4)),
@@ -207,7 +207,7 @@ pub fn builtin_light() -> Theme {
             info: Rgba::rgb(0x1f, 0x6f, 0xeb),
             warning: Rgba::rgb(0xb0, 0x76, 0x00),
             error: Rgba::rgb(0xd1, 0x24, 0x2f),
-            highlight: Rgba::rgba(0xff, 0xd3, 0x3d, 0x66),
+            highlight: Rgba::from_rgba(0xff, 0xd3, 0x3d, 0x66),
         },
     }
 }
@@ -238,7 +238,7 @@ pub fn builtin_dark() -> Theme {
             gutter_background: Rgba::rgb(0x25, 0x29, 0x30),
             gutter_foreground: Rgba::rgb(0x63, 0x6d, 0x83),
             line_highlight: Rgba::rgb(0x2f, 0x34, 0x3e),
-            selection: Rgba::rgba(0x4c, 0x9a, 0xff, 0x55),
+            selection: Rgba::from_rgba(0x4c, 0x9a, 0xff, 0x55),
             caret: Rgba::rgb(0x52, 0x8b, 0xff),
             syntax: syntax(&[
                 (H::Keyword, Rgba::rgb(0xc6, 0x78, 0xdd)),
@@ -263,7 +263,7 @@ pub fn builtin_dark() -> Theme {
             info: Rgba::rgb(0x61, 0xaf, 0xef),
             warning: Rgba::rgb(0xe5, 0xc0, 0x7b),
             error: Rgba::rgb(0xff, 0x6b, 0x6b),
-            highlight: Rgba::rgba(0xe5, 0xc0, 0x7b, 0x40),
+            highlight: Rgba::from_rgba(0xe5, 0xc0, 0x7b, 0x40),
         },
     }
 }
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn parses_colors() {
         assert_eq!(Rgba::parse("#0a0B0c"), Some(Rgba::rgb(10, 11, 12)));
-        assert_eq!(Rgba::parse("#01020304"), Some(Rgba::rgba(1, 2, 3, 4)));
+        assert_eq!(Rgba::parse("#01020304"), Some(Rgba::from_rgba(1, 2, 3, 4)));
         assert_eq!(Rgba::parse("0a0b0c"), None);
         assert_eq!(Rgba::parse("#zzzzzz"), None);
     }

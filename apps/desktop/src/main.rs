@@ -1,1 +1,137 @@
-fn main() {}
+//! Axiom desktop application.
+//!
+//! This crate is the presentation layer only: it turns input into core API
+//! calls and paints core state. Editing, files, languages, extensions and
+//! trust decisions live in `ide-core` and below.
+
+mod app;
+mod editor;
+mod explorer;
+mod style;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+/// Parsed command line.
+#[derive(Debug, Default)]
+pub struct Args {
+    /// Folder (or file) to open on startup.
+    pub path: Option<PathBuf>,
+    pub profile: Option<String>,
+    /// Print startup timing as JSON after the first frame and exit.
+    pub perf_startup: bool,
+    /// Print process-tree memory after N idle seconds and exit.
+    pub perf_idle_memory: Option<u64>,
+}
+
+const USAGE: &str = "\
+Usage: axiom [OPTIONS] [PATH]
+
+Open PATH (a folder, or a file whose folder becomes the workspace).
+
+Options:
+  --profile <ID>            Use an application profile (generic, rust, or a user profile)
+  --perf-startup            Print startup timing as JSON after the first frame, then exit
+  --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
+  -h, --help                Show this help
+  -V, --version             Show the version
+
+Environment:
+  AXIOM_CONFIG_DIR          Configuration directory (default: platform config dir/axiom)
+  RUST_LOG                  Log filter, e.g. info or ide_languages=debug
+";
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args::default();
+    let mut iter = std::env::args_os().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("-h" | "--help") => {
+                print!("{USAGE}");
+                std::process::exit(0);
+            }
+            Some("-V" | "--version") => {
+                println!("axiom {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            Some("--profile") => {
+                let value = iter.next().ok_or("--profile needs a value")?;
+                args.profile = Some(value.to_string_lossy().into_owned());
+            }
+            Some("--perf-startup") => args.perf_startup = true,
+            Some("--perf-idle-memory") => {
+                let value = iter.next().ok_or("--perf-idle-memory needs a value")?;
+                let seconds = value
+                    .to_str()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("--perf-idle-memory expects whole seconds")?;
+                args.perf_idle_memory = Some(seconds);
+            }
+            Some(flag) if flag.starts_with('-') => {
+                return Err(format!("unknown option {flag}\n\n{USAGE}"));
+            }
+            _ => {
+                if args.path.is_some() {
+                    return Err(format!("only one path may be given\n\n{USAGE}"));
+                }
+                args.path = Some(PathBuf::from(arg));
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// Windowing libraries load some system libraries at runtime and panic if
+/// they are missing. Add an actionable hint to those panics.
+fn install_panic_hint() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default(info);
+        let message = info.to_string();
+        if message.contains("xkbcommon")
+            || message.contains("libX11")
+            || message.contains("EGL")
+            || message.contains("libGL")
+        {
+            eprintln!(
+                "\naxiom: a system graphics library is missing. On Debian/Ubuntu install \
+                 libxkbcommon-x11-0 libx11-6 libgl1 (see the Getting started documentation)."
+            );
+        }
+    }));
+}
+
+fn main() -> std::process::ExitCode {
+    let process_start = Instant::now();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("{message}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+
+    install_panic_hint();
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("Axiom")
+            .with_app_id("axiom")
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([480.0, 320.0]),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "Axiom",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::AxiomApp::new(cc, args, process_start)))),
+    );
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("axiom: could not start the window: {err}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

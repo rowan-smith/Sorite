@@ -118,14 +118,20 @@ impl FileTree {
         }
     }
 
-    /// Forget loaded children so the next expand re-reads the directory.
-    pub fn refresh(&mut self, id: NodeId) {
-        let node = &mut self.nodes[id.0];
-        node.children = None;
-        node.error = None;
-        node.omitted = 0;
-        // Orphaned nodes stay in the arena until the workspace is reopened;
-        // refresh is rare and bounded by directory size.
+    /// Discard every loaded listing and re-read the root. Callers re-expand
+    /// the directories they show (the explorer keys expansion by path).
+    pub fn reload(&mut self) -> Result<(), String> {
+        self.nodes.truncate(1);
+        let root = &mut self.nodes[0];
+        root.children = None;
+        root.error = None;
+        root.omitted = 0;
+        self.expand(NodeId(0))
+    }
+
+    /// Find a loaded node by path.
+    pub fn find(&self, path: &Path) -> Option<NodeId> {
+        self.nodes.iter().position(|n| n.path == path).map(NodeId)
     }
 
     fn read_children(&self, dir: &Path, depth: usize) -> Result<(Vec<FileNode>, usize), String> {
@@ -316,6 +322,14 @@ mod tests {
         assert!(ws.tree.node(src).children.is_none());
         ws.tree.expand(src).unwrap();
         assert_eq!(names(&ws.tree, src), ["main.rs"]);
+        fs::write(dir.path().join("new.txt"), "").unwrap();
+        ws.tree.reload().unwrap();
+        assert_eq!(
+            ws.tree.loaded_nodes(),
+            3,
+            "reload keeps only the root listing"
+        );
+        assert!(ws.tree.find(&ws.root().join("new.txt")).is_some());
         assert!(matches!(
             Workspace::open(
                 &dir.path().join("src/main.rs"),

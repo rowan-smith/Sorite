@@ -236,7 +236,7 @@ impl Ide {
 
         let waker = options.waker;
         let mut ide = Self {
-            services: LanguageServiceManager::new(profile.resources.policy(), move || waker()),
+            services: LanguageServiceManager::new(profile.resources.policy(), waker),
             paths,
             settings,
             profiles,

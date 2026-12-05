@@ -148,6 +148,7 @@ pub enum ServiceError {
 
 #[derive(Debug)]
 struct TrackedDocument {
+    uri: Uri,
     language_id: String,
     version: i32,
     opened_on_server: bool,
@@ -159,7 +160,9 @@ struct Service {
     state: ServiceState,
     client: Option<LspClient>,
     generation: u64,
-    documents: HashMap<Uri, TrackedDocument>,
+    /// Keyed by the URI string: `Uri` caches parsed parts internally and is
+    /// not a suitable map key.
+    documents: HashMap<String, TrackedDocument>,
     idle_since: Option<Instant>,
     restarts: u32,
     restart_at: Option<Instant>,
@@ -313,8 +316,9 @@ impl LanguageServiceManager {
         let service = self.services.get_mut(key).expect("inserted above");
         service.idle_since = None;
         service.documents.insert(
-            uri.clone(),
+            uri.as_str().to_owned(),
             TrackedDocument {
+                uri: uri.clone(),
                 language_id: language_id.to_owned(),
                 version,
                 opened_on_server: false,
@@ -331,9 +335,9 @@ impl LanguageServiceManager {
         self.services.get(key).map_or_else(Vec::new, |service| {
             service
                 .documents
-                .iter()
-                .filter(|(_, d)| !d.opened_on_server)
-                .map(|(uri, _)| uri.clone())
+                .values()
+                .filter(|d| !d.opened_on_server)
+                .map(|d| d.uri.clone())
                 .collect()
         })
     }
@@ -350,7 +354,7 @@ impl LanguageServiceManager {
         let client = service.client.as_ref().ok_or(ServiceError::NotReady)?;
         let document = service
             .documents
-            .get_mut(uri)
+            .get_mut(uri.as_str())
             .ok_or(ServiceError::NotReady)?;
         client.notify(
             "textDocument/didOpen",
@@ -382,7 +386,7 @@ impl LanguageServiceManager {
             return Ok(());
         };
         let sync = service.sync_kind();
-        let Some(document) = service.documents.get_mut(uri) else {
+        let Some(document) = service.documents.get_mut(uri.as_str()) else {
             return Ok(());
         };
         document.version = version;
@@ -427,7 +431,8 @@ impl LanguageServiceManager {
 
     pub fn save_document(&mut self, key: &ServiceKey, uri: &Uri) {
         if let Some(service) = self.services.get(key)
-            && let (Some(client), Some(doc)) = (&service.client, service.documents.get(uri))
+            && let (Some(client), Some(doc)) =
+                (&service.client, service.documents.get(uri.as_str()))
             && doc.opened_on_server
         {
             let _ = client.notify(
@@ -446,7 +451,7 @@ impl LanguageServiceManager {
         let Some(service) = self.services.get_mut(key) else {
             return;
         };
-        if let Some(document) = service.documents.remove(uri)
+        if let Some(document) = service.documents.remove(uri.as_str())
             && document.opened_on_server
             && let Some(client) = &service.client
         {
