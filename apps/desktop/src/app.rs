@@ -1261,6 +1261,14 @@ impl eframe::App for AxiomApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.perf_before_frame();
+        if std::env::var_os("AXIOM_DEBUG_REPAINT").is_some() {
+            eprintln!(
+                "frame {} at {:.0} ms causes {:?}",
+                self.perf.frames,
+                self.perf.process_start.elapsed().as_secs_f64() * 1000.0,
+                ctx.repaint_causes()
+            );
+        }
         if self.applied_theme != self.ide.theme().id {
             style::apply(&ctx, self.ide.theme());
             self.applied_theme = self.ide.theme().id.clone();
