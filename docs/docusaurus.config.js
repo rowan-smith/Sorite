@@ -24,7 +24,8 @@ module.exports = {
       items: [
         { to: '/', position: 'left', label: 'Home', exact: true },
         { type: 'docSidebar', sidebarId: 'main', position: 'left', label: 'Docs' },
-        { to: '/downloads', position: 'left', label: 'Downloads' },
+        { to: '/#features', position: 'left', label: 'Features' },
+        { to: '/downloads', position: 'right', label: 'Downloads' },
         { href: 'https://github.com/rowan-smith/legendary-rotary-phone', label: 'GitHub', position: 'right' },
       ],
     },

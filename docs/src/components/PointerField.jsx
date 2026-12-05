@@ -26,15 +26,18 @@ export default function PointerField({children}) {
     const paint = () => {
       frame = null;
       if (!active || motion.matches || !pointer.matches) return;
-      light.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
-      lattice.style.setProperty('--pointer-x', `${x}px`);
-      lattice.style.setProperty('--pointer-y', `${y}px`);
+      const bounds = el.getBoundingClientRect();
+      const localX = x - bounds.left;
+      const localY = y - bounds.top;
+      light.style.transform = `translate3d(${localX}px, ${localY}px, 0) translate(-50%, -50%)`;
+      lattice.style.setProperty('--pointer-x', `${localX}px`);
+      lattice.style.setProperty('--pointer-y', `${localY}px`);
       light.style.opacity = '1';
       lattice.style.opacity = '1';
     };
     const move = event => {
       if (motion.matches || !pointer.matches || event.pointerType === 'touch') return;
-      // Fixed decoration uses viewport coordinates; no layout measurement needed.
+      // Convert viewport coordinates to hero-local coordinates once per frame.
       x = event.clientX;
       y = event.clientY;
       active = true;
