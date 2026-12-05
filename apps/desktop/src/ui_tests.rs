@@ -512,6 +512,30 @@ fn run_state(app: &AxiomApp) -> Option<ide_core::tasks::RunState> {
 }
 
 #[test]
+fn the_tasks_panel_shows_provider_tasks_and_their_toolchain() {
+    let f = fixture();
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    wait_until(&mut h, "Cargo tasks", |app| {
+        app.ide
+            .task_configs()
+            .iter()
+            .any(|c| c.id.0.ends_with("#build"))
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
+    frames(&mut h, 2);
+    // `cargo` runs these tests, so it is on PATH; nothing is run to find it.
+    h.get_by_label_contains("Toolchain: cargo");
+    h.get_by_label("Start");
+}
+
+#[test]
 fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     let f = fixture();
     let mut h = launch(&f);

@@ -147,11 +147,24 @@ jobs:
         run: rustup toolchain install
       - name: Install rust-analyzer
         run: rustup component add rust-analyzer
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install csharp-ls
+        run: |
+          dotnet tool install --global csharp-ls --version 0.28.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
       - name: Opt-in tests that need real language servers
         run: cargo test --locked -p ide-core --test session -- --ignored
       - name: Rust vertical slice against real Cargo and rust-analyzer
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
+      - name: .NET vertical slice against the real SDK and csharp-ls
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
 
   dependencies:
     name: Licences and advisories

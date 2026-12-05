@@ -13,6 +13,7 @@
 //! treat [`ProviderError::Unsupported`] as an explicit "not available".
 
 mod bundled;
+mod dotnet;
 mod rust;
 mod snapshot;
 pub mod task;
@@ -206,17 +207,27 @@ pub struct ProjectDescriptor {
     pub targets: Vec<ProjectTarget>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectTarget {
     pub name: String,
     pub kind: TargetKind,
-    /// The package that owns the target, when a project has several.
+    /// The package that owns the target, when a project has several. For
+    /// .NET, the project file relative to the project root.
     pub package: Option<String>,
+    /// Target frameworks, as written (for example `net10.0`); empty when
+    /// the ecosystem has none or they could not be read statically.
+    pub frameworks: Vec<String>,
+    /// Names of other targets this one references directly.
+    pub references: Vec<String>,
+    /// Facts that could not be read without evaluating the build (for
+    /// example a conditional property), shown rather than guessed.
+    pub unresolved: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TargetKind {
     /// A package or project file as a whole.
+    #[default]
     Package,
     Solution,
     Library,

@@ -350,11 +350,11 @@ fn missing_cargo_and_untrusted_folders_never_run() {
         secret: false,
     });
     ide.update_task(config).unwrap();
-    let (_, state) = run(&mut ide, "build");
-    match state {
-        RunState::Failed(reason) => assert!(reason.contains("`cargo` was not found"), "{reason}"),
-        other => panic!("{other:?}"),
-    }
+    // The toolchain check refuses with setup guidance before anything runs.
+    let err = ide.run_task(&build).unwrap_err();
+    assert!(err.contains("Install Rust with rustup"), "{err}");
+    assert!(err.contains("never installs"), "{err}");
+    assert!(ide.task_runs().is_empty());
     assert!(!f.root.join("target").exists());
 }
 

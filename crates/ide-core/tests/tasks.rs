@@ -469,6 +469,7 @@ impl LanguageProvider for FakeTasks {
                     name: "app".into(),
                     kind: TargetKind::Package,
                     package: None,
+                    ..Default::default()
                 }],
             })
             .collect())

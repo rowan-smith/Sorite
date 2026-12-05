@@ -4,7 +4,7 @@ title: LSP integration
 
 # LSP integration
 
-Language servers run as child processes speaking JSON-RPC over stdio. Message types come from `lsp-types`, framing from `lsp-server` (both maintained by the rust-analyzer project). The client itself is small and lives in `ide-languages::lsp`.
+Language servers run as child processes speaking JSON-RPC over stdio. Message types come from `lsp-types`, framing from `lsp-server` (both maintained by the rust-analyzer project). The client itself is small and lives in `ide-languages::lsp`. Every message it sends carries `"jsonrpc": "2.0"`; strict servers such as csharp-ls refuse messages without it, and the test server refuses them too.
 
 ```mermaid
 sequenceDiagram

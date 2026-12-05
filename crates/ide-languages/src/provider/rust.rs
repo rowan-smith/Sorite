@@ -180,6 +180,7 @@ fn package_targets(
             name: target,
             kind,
             package: Some(name.to_owned()),
+            ..Default::default()
         })
         .collect()
 }

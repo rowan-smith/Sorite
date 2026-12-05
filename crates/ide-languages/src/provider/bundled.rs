@@ -36,16 +36,13 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
             "axiom.rust/rust-analyzer",
             ServerConfig::rust_analyzer(),
         )),
-        Arc::new(Projects::new(
-            "axiom.csharp/project",
-            "csharp",
-            CSHARP_MARKERS,
-            csharp_target,
-        )),
-        Arc::new(Toolchain::new(
-            "axiom.csharp/toolchain",
-            &["dotnet"],
-            "Install the .NET SDK (https://dotnet.microsoft.com/download), then reopen the workspace.",
+        Arc::new(super::dotnet::DotnetProjects::new()),
+        Arc::new(super::dotnet::DotnetToolchain::new()),
+        Arc::new(super::dotnet::DotnetTasks::new()),
+        Arc::new(super::dotnet::DotnetDebug::new()),
+        Arc::new(Semantic::new(
+            "axiom.csharp/csharp-ls",
+            ServerConfig::csharp_ls(),
         )),
         Arc::new(Projects::new(
             "axiom.python/project",
@@ -66,11 +63,6 @@ const GENERIC_MARKERS: &[RootMarker] = &[
     RootMarker::File("package.json"),
     RootMarker::File("tsconfig.json"),
     RootMarker::File("go.mod"),
-];
-const CSHARP_MARKERS: &[RootMarker] = &[
-    RootMarker::Suffix(".sln"),
-    RootMarker::Suffix(".slnx"),
-    RootMarker::Suffix(".csproj"),
 ];
 const PYTHON_MARKERS: &[RootMarker] = &[
     RootMarker::File("pyproject.toml"),
@@ -194,6 +186,7 @@ fn package_target(table: &toml::Table, section: &str) -> Option<ProjectTarget> {
         name: name.to_owned(),
         kind: TargetKind::Package,
         package: None,
+        ..Default::default()
     })
 }
 
@@ -202,22 +195,6 @@ fn python_target(path: &Path, file: &str) -> Option<ProjectTarget> {
         .then(|| read_small_toml(path))
         .flatten()
         .and_then(|t| package_target(&t, "project"))
-}
-
-fn csharp_target(_path: &Path, file: &str) -> Option<ProjectTarget> {
-    let (stem, kind) = if let Some(stem) = file.strip_suffix(".csproj") {
-        (stem, TargetKind::Package)
-    } else {
-        let stem = file
-            .strip_suffix(".slnx")
-            .or_else(|| file.strip_suffix(".sln"))?;
-        (stem, TargetKind::Solution)
-    };
-    Some(ProjectTarget {
-        name: stem.to_owned(),
-        kind,
-        package: None,
-    })
 }
 
 /// Looks for a program on `PATH` without running it.

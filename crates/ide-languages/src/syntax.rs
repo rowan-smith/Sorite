@@ -37,14 +37,16 @@ pub enum GrammarId {
     TypeScript,
     Tsx,
     JavaScript,
+    CSharp,
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 4] = [
+    pub const ALL: [GrammarId; 5] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
+        GrammarId::CSharp,
     ];
 
     /// Parse a grammar reference used in extension manifests.
@@ -54,6 +56,7 @@ impl GrammarId {
             "typescript" => Some(GrammarId::TypeScript),
             "tsx" => Some(GrammarId::Tsx),
             "javascript" => Some(GrammarId::JavaScript),
+            "c_sharp" => Some(GrammarId::CSharp),
             _ => None,
         }
     }
@@ -64,6 +67,7 @@ impl GrammarId {
             GrammarId::TypeScript => "typescript",
             GrammarId::Tsx => "tsx",
             GrammarId::JavaScript => "javascript",
+            GrammarId::CSharp => "c_sharp",
         }
     }
 
@@ -100,6 +104,18 @@ impl GrammarId {
                     tree_sitter_javascript::HIGHLIGHT_QUERY
                 ),
             ),
+            // The C# query opens with a catch-all `(identifier) @variable`
+            // for editors where later patterns win; here the first match
+            // wins, so the catch-all moves to the end.
+            GrammarId::CSharp => {
+                let query = tree_sitter_c_sharp::HIGHLIGHTS_QUERY;
+                let catch_all = "(identifier) @variable\n";
+                let source = match query.strip_prefix(catch_all) {
+                    Some(rest) => format!("{rest}\n{catch_all}"),
+                    None => query.to_owned(),
+                };
+                (tree_sitter_c_sharp::LANGUAGE.into(), source)
+            }
         }
     }
 }
@@ -257,12 +273,8 @@ impl std::fmt::Debug for CompiledGrammar {
 }
 
 type GrammarSlot = OnceLock<Result<CompiledGrammar, String>>;
-static GRAMMARS: [GrammarSlot; 4] = [
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-];
+static GRAMMARS: [GrammarSlot; GrammarId::ALL.len()] =
+    [const { OnceLock::new() }; GrammarId::ALL.len()];
 
 /// Compile a grammar's highlight query on first use and cache it for the
 /// lifetime of the process. Grammars that are never used cost nothing.
@@ -630,6 +642,33 @@ mod tests {
             classes_for(&tree, &doc, "// note"),
             vec![HighlightClass::Comment]
         );
+    }
+
+    #[test]
+    fn highlights_csharp() {
+        let doc = Document::from_text(
+            "namespace Shop;\npublic class Cart {\n    public int Count() => 42; // n\n    string s = \"hi\";\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::CSharp).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "class"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(classes_for(&tree, &doc, "Cart"), vec![HighlightClass::Type]);
+        assert_eq!(
+            classes_for(&tree, &doc, "Count"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "\"hi\""),
+            vec![HighlightClass::String]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
     }
 
     #[test]

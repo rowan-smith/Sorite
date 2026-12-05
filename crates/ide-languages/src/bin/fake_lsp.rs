@@ -101,7 +101,7 @@ fn main() {
     let mut stdout = io::stdout();
     let mut documents: HashMap<String, Open> = HashMap::new();
 
-    while let Ok(Some(message)) = Message::read(&mut reader) {
+    while let Some(message) = read_strict(&mut reader) {
         if let Some(path) = &record {
             use std::io::Write as _;
             let mut file = std::fs::OpenOptions::new()
@@ -233,6 +233,36 @@ fn main() {
 }
 
 /// Deliberate protocol violations for transport tests.
+/// Like `Message::read`, but as strict as real servers: a message without
+/// `"jsonrpc": "2.0"` ends the server with an error, so every test against
+/// this server checks the client's framing.
+fn read_strict(reader: &mut impl io::BufRead) -> Option<Message> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    io::Read::read_exact(reader, &mut body).ok()?;
+    let value: Value = serde_json::from_slice(&body).ok()?;
+    if value.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        eprintln!("fake-lsp: message without \"jsonrpc\": \"2.0\": {value}");
+        std::process::exit(3);
+    }
+    serde_json::from_value(value).ok()
+}
+
 fn misbehave(action: &str, stdout: &mut io::Stdout, reader: &mut impl io::BufRead) {
     use std::io::Write as _;
     let raw = |stdout: &mut io::Stdout, bytes: &[u8]| {

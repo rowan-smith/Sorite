@@ -34,6 +34,9 @@ pub struct TasksPanel {
     /// The run whose results are shown.
     pub run: Option<RunId>,
     pub tab: TaskTab,
+    /// The selected task's toolchain line: (project, when read, text).
+    /// Re-read every few seconds; reading it touches the disk.
+    toolchain: Option<(String, std::time::Instant, String)>,
 }
 
 /// What the tasks panel asks the app to do.
@@ -124,6 +127,35 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
             }
         });
     });
+    let project = panel
+        .selected
+        .as_ref()
+        .and_then(|id| ide.task_config(id))
+        .and_then(|c| c.project.clone());
+    if let Some(project) = project {
+        let stale = panel.toolchain.as_ref().is_none_or(|(p, at, _)| {
+            *p != project || at.elapsed() > std::time::Duration::from_secs(5)
+        });
+        if stale {
+            use ide_core::languages::provider::ToolchainStatus;
+            let text = match ide.toolchain_status(&project) {
+                Some(Ok(ToolchainStatus::Found { name, version, .. })) => {
+                    format!("Toolchain: {name} {}", version.unwrap_or_default())
+                }
+                Some(Ok(ToolchainStatus::Missing { name, guidance })) => {
+                    format!("Toolchain missing ({name}): {guidance}")
+                }
+                Some(Err(err)) => format!("Toolchain unknown: {err}"),
+                None => String::new(),
+            };
+            panel.toolchain = Some((project, std::time::Instant::now(), text));
+        }
+        if let Some((_, _, text)) = &panel.toolchain
+            && !text.is_empty()
+        {
+            ui.weak(text);
+        }
+    }
     if configs.is_empty() {
         ui.weak(
             "No tasks yet. Projects offer tasks once their language support provides them; \

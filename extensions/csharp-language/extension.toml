@@ -1,20 +1,30 @@
-# Bundled C# support. Data only: project and toolchain discovery are compiled
-# into the IDE. Semantics, tasks and debugging arrive with the .NET
-# integration.
+# Bundled C# support. Data only: the providers named here are compiled into
+# the IDE; csharp-ls, the .NET SDK and netcoredbg are programs the user
+# installs.
 manifest_version = 2
 id = "axiom.csharp"
 name = "C#"
-version = "0.1.0"
+version = "0.2.0"
 engine = "^0.1"
 publisher = "axiom"
-description = "C# files, solution and project discovery, and .NET SDK detection."
+description = "C# files, Tree-sitter highlighting, solution and project discovery, .NET SDK selection, dotnet tasks, csharp-ls and netcoredbg launch plans."
 
 [[contributes.languages]]
 id = "csharp"
 name = "C#"
 extensions = ["cs", "csx"]
-provider_contract = 1
+grammar = "c_sharp"
+provider_contract = 2
 
 [contributes.languages.providers]
 project = "axiom.csharp/project"
 toolchain = "axiom.csharp/toolchain"
+semantic = "axiom.csharp/csharp-ls"
+tasks = "axiom.csharp/dotnet"
+debug = "axiom.csharp/netcoredbg"
+
+# Solution and MSBuild files open as plain text.
+[[contributes.languages]]
+id = "dotnet-project"
+name = ".NET project file"
+extensions = ["sln", "slnx", "csproj", "props", "targets"]

@@ -21,7 +21,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 
 Detection looks only at the path, never at contents, and falls back to plain text. Registrations that would steal an existing extension or id are rejected, so an extension cannot silently take over `.rs`.
 
-Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`) and Python (`py`, `pyi`, `pyw`) are bundled extensions, so each can be turned off on its own.
+Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text) and Python (`py`, `pyi`, `pyw`) are bundled extensions, so each can be turned off on its own.
 
 ## Providers
 
@@ -29,11 +29,11 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 
 | Role | Interface | Bundled providers |
 |---|---|---|
-| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (`.sln`, `.slnx`, `.csproj`), `axiom.python/project` (`pyproject.toml`, `setup.py`, `setup.cfg`) |
-| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance) | `cargo` (with the `rust-toolchain` selection), `dotnet`, `python3`/`python` on `PATH`, without running them |
-| Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer` |
-| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`; .NET and Python in tasks 013 and 014 |
-| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | `axiom.rust/lldb-dap` (plan only; the adapter protocol is task 015) |
+| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (solutions, see [C#](#c-and-net)), `axiom.python/project` (`pyproject.toml`, `setup.py`, `setup.cfg`) |
+| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance) | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `python3`/`python` on `PATH`, without running them |
+| Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls` |
+| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`; Python in task 014 |
+| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, launch or attach) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg` (plans only; the adapter protocol is task 015) |
 | Prediction, AI context | ids reserved | none yet (tasks 016, 008/019) |
 
 Rules every provider follows:
@@ -66,6 +66,27 @@ Set up: install Rust with [rustup](https://rustup.rs), then `rustup component ad
 
 :::info Tested versions
 Cargo, rustc and rust-analyzer 1.97.0 (July 2026), on Linux. CI installs the toolchain pinned in `rust-toolchain.toml` plus rust-analyzer for the real-toolchain tests.
+:::
+
+## C# and .NET
+
+Modern, cross-platform C# on the .NET SDK. .NET Framework, Unity, MAUI, advanced Razor and F# are out of scope.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter C# grammar (`tree-sitter-c-sharp` 0.24, MIT) | Nothing |
+| Projects | Static read of `.sln` (text) and `.slnx`, `.csproj` (XML, DTDs refused): one project per folder with solutions, its C# projects as targets with kind (executable, library, test), target frameworks and project references. Project files no solution lists get their own folder's project | Nothing (works before trust) |
+| Toolchain | `dotnet` on `PATH`; installed SDKs listed from the `sdk` folder beside it (what `dotnet --list-sdks` prints, without running it); the nearest `global.json` and its `rollForward` policy pick one; a project targeting a newer `netX.Y` than the picked SDK is reported | — |
+| Tasks | `dotnet build`, `test`, `restore` for the solution; build per project; `run` per executable; `test` per test project; one task per target framework when a project has several. MSBuild diagnostics, built assemblies (`Name -> path`) and TRX test results are parsed | Trust, the SDK |
+| Semantic | [csharp-ls](https://github.com/razzmatazz/csharp-language-server) (MIT, Roslyn-based): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md) | Trust, `csharp-ls` |
+| Debug | Launch plan for an assembly a build reported, with [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | Trust, `netcoredbg`; debugging itself arrives in task 015 |
+
+Set up: install the [.NET SDK](https://dotnet.microsoft.com/download), then `dotnet tool install --global csharp-ls` and put `~/.dotnet/tools` on `PATH`. Opening a folder never restores packages. `build`, `run` and `test` restore implicitly, as `dotnet` does; `restore` is also its own task. Tasks turn off .NET telemetry and the banner.
+
+MSBuild is never evaluated. A property set under a `Condition`, built from another property, or possibly changed by `Directory.Build.props` is listed as **unresolved** on its target instead of being guessed. Choose a configuration such as Release by adding `-c Release` to a task's extra arguments; adjustments survive rediscovery.
+
+:::info Tested versions
+.NET SDK 10.0.115 (Ubuntu package) and csharp-ls 0.28.0, on Linux. csharp-ls 0.29.0 could not be installed with that SDK ("DotnetToolSettings.xml was not found"). CI installs .NET 10 and csharp-ls 0.28.0 for the real-toolchain tests.
 :::
 
 ## The capability contract

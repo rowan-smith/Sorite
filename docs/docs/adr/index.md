@@ -36,6 +36,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0017](./0017-semantic-editor-features.md) | Semantic editor features over checked, negotiated LSP requests | Proposed |
 | [0018](./0018-tasks-and-terminal.md) | Supervised argv tasks with provider parsers, and a PTY terminal | Proposed |
 | [0019](./0019-rust-vertical-slice.md) | Static Cargo discovery, one rust-analyzer per Cargo workspace, artifacts from Cargo | Proposed |
+| [0020](./0020-dotnet-vertical-slice.md) | Static .NET discovery, SDK selection from disk, csharp-ls, TRX results | Proposed |
 
 ## Template
 

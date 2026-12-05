@@ -190,7 +190,7 @@ fn each_cargo_workspace_gets_one_server_rooted_at_it() {
             .all(|d| ide.service_root_of(*d).is_some())
     });
     let root = |ide: &Ide, d| ide.service_root_of(d).unwrap().to_path_buf();
-    let canonical = f.root.canonicalize().unwrap();
+    let canonical = ide_core::workspace::canonicalize(&f.root).unwrap();
     assert_eq!(root(&ide, core), canonical.join("engine"));
     assert_eq!(root(&ide, io), canonical.join("engine"), "members share");
     assert_eq!(root(&ide, cli), canonical.join("tools/cli"));

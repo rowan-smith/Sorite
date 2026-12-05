@@ -10,7 +10,7 @@ Axiom runs build, check, restore, run and test commands as **tasks**, and opens 
 
 | Source | Command | Output parsing |
 |---|---|---|
-| Language provider (Rust's Cargo tasks; .NET and Python in tasks 013 and 014) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
+| Language provider (Rust's Cargo and .NET's `dotnet` tasks; Python in task 014) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
 | Custom command (Tasks panel, **+ Command…**) | A program (a name on `PATH` or a path) and arguments, one per line | None: raw output only |
 
 The user can adjust either kind: extra arguments (provider tasks), the working folder (relative to the workspace) and environment variables. Values marked **secret** are hidden in the editor and never logged, shown or shared. Task settings last for the session.
@@ -61,9 +61,13 @@ sequenceDiagram
 | Finished runs kept | 20 | Oldest dropped |
 | Environment variables per task | 64 | Refused when saving |
 
+### Toolchain check
+
+Before a provider task is queued, `Ide::toolchain_status` asks the language's toolchain provider whether the tool is there (using the task's own `PATH` if it sets one). When it is missing, or `global.json` asks for an SDK that is not installed, the task is refused with setup guidance and nothing runs. The Tasks panel shows the same line for the selected task.
+
 ### Build artifacts
 
-A provider's parser can report executables the tool built (Cargo's `compiler-artifact` messages). Each run keeps up to 100, newest last. `Ide::debug_launch_plan(run, target, args)` turns one into a debugger launch plan through the language's debug provider. The path is always the tool's own report; Axiom never guesses where a build put its output.
+A provider's parser can report executables the tool built (Cargo's `compiler-artifact` messages, MSBuild's `Name -> path` lines). Each run keeps up to 100, newest last. `Ide::debug_launch_plan(run, target, args)` turns one into a debugger launch plan through the language's debug provider. The path is always the tool's own report; Axiom never guesses where a build put its output.
 
 ### For AI
 

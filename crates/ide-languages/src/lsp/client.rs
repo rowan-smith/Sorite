@@ -129,9 +129,20 @@ struct Outbound {
     lost: Arc<AtomicBool>,
 }
 
+/// A message as JSON-RPC 2.0 requires it, with `"jsonrpc": "2.0"`.
+/// `lsp_server::Message` adds that member only in its own writer, and
+/// strict servers (such as csharp-ls) refuse messages without it.
+pub(crate) fn to_json_rpc(message: &Message) -> Option<Vec<u8>> {
+    let mut value = serde_json::to_value(message).ok()?;
+    value
+        .as_object_mut()?
+        .insert("jsonrpc".into(), serde_json::Value::from("2.0"));
+    serde_json::to_vec(&value).ok()
+}
+
 impl Outbound {
     fn send(&self, message: &Message) -> Result<(), ClientError> {
-        let body = serde_json::to_vec(message).map_err(|_| ClientError::Disconnected)?;
+        let body = to_json_rpc(message).ok_or(ClientError::Disconnected)?;
         let frame = encode_frame(&body);
         let len = frame.len();
         let before = self.bytes.fetch_add(len, Ordering::SeqCst);

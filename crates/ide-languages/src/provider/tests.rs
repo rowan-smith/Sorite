@@ -332,6 +332,9 @@ fn toolchains_are_found_on_absolute_path_entries_only() {
     fs::create_dir(&bin).unwrap();
     let exe = bin.join(format!("dotnet{}", std::env::consts::EXE_SUFFIX));
     fs::write(&exe, "").unwrap();
+    // An SDK next to the host, as installers lay it out.
+    fs::create_dir_all(bin.join("sdk/10.0.100")).unwrap();
+    fs::write(bin.join("sdk/10.0.100/dotnet.dll"), "").unwrap();
     let path_var = std::env::join_paths([bin.clone()]).unwrap();
     assert_eq!(find_on_path("dotnet", Some(&path_var)), Some(exe.clone()));
     // A relative entry (such as `.` inside a workspace) is never searched,
@@ -365,7 +368,7 @@ fn toolchains_are_found_on_absolute_path_entries_only() {
         Ok(ToolchainStatus::Found {
             name: "dotnet".into(),
             path: exe,
-            version: None
+            version: Some("SDK 10.0.100".into())
         })
     );
     let missing = toolchain

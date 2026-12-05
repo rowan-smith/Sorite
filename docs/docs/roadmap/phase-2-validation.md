@@ -336,7 +336,40 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Unverified / limits:**
   - `lldb-dap` is not installed here; the plan test checks the refusal message. Real debugging is task 015.
   - Targets known only to `cargo metadata` are missed, and `members` globs other than `*` are not matched.
-  - Real-tool tests run on Linux only; Windows and macOS rely on the extended run of this commit.
+  - Real-tool tests run on Linux only.
+  - Extended run [47545468102](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47545468102) on this commit: Linux, macOS, real toolchains (including `rust_real` in CI), licences and docs passed. The Windows ConPTY test and the macOS terminal UI test now pass, which confirms both task 011 fixes. Windows failed one new test, `each_cargo_workspace_gets_one_server_rooted_at_it`: it compared against `std::fs::canonicalize`, which adds `\\?\` on Windows. The test now uses the workspace's own canonical form; fixed in task 013's commit.
+
+### 013 .NET and C# vertical slice
+
+- **Delivered:**
+  - **Syntax:** `tree-sitter-c-sharp` 0.24.0 (MIT) with its highlight query. The query puts a catch-all identifier pattern first for editors where later patterns win; here the first match wins, so it moves to the end. The grammar cache is sized from the grammar list. `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` open as plain text.
+  - **Discovery** (`provider/dotnet.rs`): `.sln` (text) and `.slnx`/`.csproj` (`roxmltree`, DTDs refused, node limit). One project per solution folder. Targets have kind (executable, library, test), frameworks and references. Conditional or computed properties, `Directory.Build.props`, missing or non-C# solution entries, and references outside the folder are reported as unresolved. The Web and Worker SDKs imply an executable.
+  - **SDK selection:** the SDKs listed from the `sdk` folder beside the `dotnet` host, the nearest `global.json`, all nine `rollForward` policies, the prerelease flag, and a check that the highest `netX.Y` is satisfiable. Missing tools get guidance; nothing is installed or run.
+  - **Tasks:** build, test and restore for the solution, build per project, run per executable, test per test project, and one task per framework for multi-targeted projects. Ids that name anything discovery did not find are refused. Telemetry, banner and terminal logger are off. The parser reads MSBuild diagnostics (deduplicated), `Name -> path` assemblies and TRX results from a per-run temporary folder, which it removes.
+  - **Core:** `Ide::toolchain_status(project)`. Provider tasks are refused with guidance when their toolchain is missing, using the task's own `PATH`. The Tasks panel shows the selected task's toolchain line, read at most every 5 s. The AI project graph adds frameworks, references, unresolved facts and toolchain status. `ProjectTarget` gains `frameworks`, `references` and `unresolved`.
+  - **Semantic:** csharp-ls (`axiom.csharp/csharp-ls`). **LSP fix:** the client sent messages without `"jsonrpc": "2.0"` (`lsp_server::Message` adds it only in its own writer). csharp-ls refused initialisation; rust-analyzer and the fake server accepted it. Every message now carries it, and the fake server exits on a message without it.
+  - **Debug:** `axiom.csharp/netcoredbg` plans from a built assembly, needing `netcoredbg` on `PATH`.
+  - Manifest: provider contract 2 with semantic, tasks and debug providers; ADR [0020](../adr/0020-dotnet-vertical-slice.md); C# section and capability matrix in [languages](../architecture/languages.md).
+- **Tests:**
+  - `ide-languages` unit (11 new): solution grouping, kinds, frameworks, references and unresolved facts; `.slnx`; an external-entity `.csproj` and a DTD TRX refused; all `rollForward` policies and previews; toolchain found, `global.json` pinning, framework too new, unknown version, bad JSON, no host; task ids and argv, refused ids, per-framework tasks; MSBuild lines and artifacts; TRX outcomes, messages, locations and folder removal; debug plan refusal; path normalisation. C# highlighting. The old toolchain test now lays out an SDK folder and expects the version.
+  - Fake LSP server: rejects messages without `jsonrpc`. Without the client fix, all 5 `lsp_semantic` tests fail; with it they pass.
+  - `rust_real.rs`: a missing `cargo` is now refused before queueing, with rustup guidance.
+  - `dotnet_real.rs` (4, opt-in, real SDK, nuget.org and csharp-ls; CI real-toolchains job):
+    - `.slnx` and `.sln` discovered statically with kinds, frameworks and references, and the SDK version, without running anything;
+    - build with the app's assembly path, `run` printing `total=12.0`, tests passed and skipped from TRX, the debug plan's program, a failing test with message and file, and a compiler error reported once at the right line;
+    - untrusted refusal, a `global.json` no SDK satisfies and no `dotnet` on the task's `PATH`;
+    - csharp-ls on one server rooted at the solution: diagnostics, hover docs from the other project, completion after `Pricing.`, and definition into the library.
+  - Desktop UI: a Cargo project's tasks and its `Toolchain: cargo` line in the Tasks panel.
+- **Commands (Linux x86_64; rustc 1.97.0, .NET SDK 10.0.115, csharp-ls 0.28.0):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 343 tests, 10 ignored (opt-in real-tool tests).
+  - `cargo test -p ide-core --test dotnet_real -- --ignored`: 4 passed, run 4 times. `rust_real` (5) and the session real test passed again after the client change.
+  - `session`, `tasks`, `languages`, `semantics`, `lsp_semantic`, `lsp_lifecycle`, `pty`, the `ide-languages` unit tests and the desktop tests ran 20 times each (10 pinned to one CPU) with no failure.
+  - `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` and the docs build passed.
+- **Found while validating:** csharp-ls 0.29.0 cannot be installed with SDK 10.0.115 ("DotnetToolSettings.xml was not found"); 0.28.0 is pinned. TRX lists results in the runner's order, so the test compares by name.
+- **Unverified / limits:**
+  - `netcoredbg` is not installed here; the plan test checks the refusal. Real debugging is task 015.
+  - Real-tool tests run on Linux only. The Roslyn language server was evaluated from its documentation and package feed, not run.
+  - MSBuild is not evaluated, `global.json` `paths` is not read, and Microsoft.Testing.Platform projects get no structured test results.
 
 ## Final acceptance
 

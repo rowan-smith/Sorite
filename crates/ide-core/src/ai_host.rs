@@ -115,6 +115,37 @@ impl Ide {
                     .map(|p| format!(" in {p}"))
                     .unwrap_or_default();
                 let _ = writeln!(out, "  target {:?} {}{package}", target.kind, target.name);
+                if !target.frameworks.is_empty() {
+                    let _ = writeln!(out, "    frameworks: {}", target.frameworks.join(", "));
+                }
+                if !target.references.is_empty() {
+                    let _ = writeln!(out, "    references: {}", target.references.join(", "));
+                }
+                for note in &target.unresolved {
+                    let _ = writeln!(out, "    unresolved: {note}");
+                }
+            }
+            if let Some(status) = self.toolchain_status(&project.id) {
+                let _ = writeln!(
+                    out,
+                    "  toolchain: {}",
+                    match status {
+                        Ok(ide_languages::provider::ToolchainStatus::Found {
+                            name,
+                            version,
+                            ..
+                        }) => {
+                            format!("{name} {}", version.unwrap_or_default())
+                        }
+                        Ok(ide_languages::provider::ToolchainStatus::Missing {
+                            name,
+                            guidance,
+                        }) => {
+                            format!("{name} missing: {guidance}")
+                        }
+                        Err(err) => format!("unknown ({err})"),
+                    }
+                );
             }
             for task in self
                 .task_configs()

@@ -22,9 +22,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ide_languages::provider::{
-    BuildArtifact, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan, OutputParser,
-    OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult, find_on_path,
+    BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
+    OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput,
+    TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    ToolchainRequest, ToolchainStatus, find_on_path,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
@@ -640,6 +641,20 @@ impl Ide {
                 self.tasks.queue.len()
             ));
         }
+        // A provider task needs its toolchain; say what is missing instead
+        // of letting the tool fail with its own message.
+        if let Some(project) = &config.project {
+            let path_var = config
+                .env
+                .iter()
+                .find(|v| v.name == "PATH")
+                .map(|v| OsString::from(&v.value));
+            if let Some(Ok(ToolchainStatus::Missing { guidance, .. })) =
+                self.toolchain_status_with(project, path_var)
+            {
+                return Err(guidance);
+            }
+        }
         let provenance = match &config.command {
             TaskCommand::Provider { provider, .. } => Provenance::Provider(provider.clone()),
             TaskCommand::Custom { .. } => Provenance::Custom,
@@ -814,6 +829,38 @@ impl Ide {
 
     pub fn task_run(&self, run: RunId) -> Option<RunView> {
         self.tasks.run(run).map(|r| view(r))
+    }
+
+    /// The toolchain a discovered project would use: found (with the
+    /// version it selects, such as the .NET SDK `global.json` picks) or
+    /// missing (with setup guidance). Reads files only; runs nothing.
+    pub fn toolchain_status(&self, project: &str) -> Option<Result<ToolchainStatus, String>> {
+        self.toolchain_status_with(project, None)
+    }
+
+    fn toolchain_status_with(
+        &self,
+        project: &str,
+        path_var: Option<OsString>,
+    ) -> Option<Result<ToolchainStatus, String>> {
+        let ProjectsState::Ready(report) = &self.projects else {
+            return None;
+        };
+        let descriptor = report.projects.iter().find(|p| p.id == project)?;
+        let provider = self
+            .languages
+            .get(&descriptor.language)
+            .and_then(|l| l.providers.get(ProviderRole::Toolchain))
+            .and_then(|id| self.providers.get(id))?;
+        let request = ToolchainRequest {
+            project: Some(descriptor.clone()),
+            path_var: path_var.or_else(|| std::env::var_os("PATH")),
+        };
+        Some(
+            provider
+                .discover_toolchain(&request, &CancelToken::new())
+                .map_err(|e| e.to_string()),
+        )
     }
 
     /// A debugger launch plan for an executable that `run` reported

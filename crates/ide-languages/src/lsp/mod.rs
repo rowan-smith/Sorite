@@ -40,4 +40,14 @@ impl ServerConfig {
             args: Vec::new(),
         }
     }
+
+    /// csharp-ls (MIT), a Roslyn-based C# server the user installs with
+    /// `dotnet tool install --global csharp-ls`.
+    pub fn csharp_ls() -> Self {
+        Self {
+            id: "csharp-ls".into(),
+            command: PathBuf::from("csharp-ls"),
+            args: Vec::new(),
+        }
+    }
 }
