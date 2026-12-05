@@ -540,6 +540,26 @@ pub(crate) fn describe(err: &io::Error) -> String {
 mod tests {
     use super::*;
 
+    /// A temporary folder addressed by its canonical path. Saves require
+    /// pinned (canonical) paths, as the session passes them; on macOS the
+    /// temp folder sits under the `/var` → `/private/var` link.
+    struct CanonicalDir {
+        _dir: tempfile::TempDir,
+        path: std::path::PathBuf,
+    }
+
+    impl CanonicalDir {
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    fn canonical_tempdir() -> CanonicalDir {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::workspace::canonicalize(dir.path()).unwrap();
+        CanonicalDir { _dir: dir, path }
+    }
+
     const LIMIT: usize = 1024;
 
     fn entries(dir: &Path) -> Vec<String> {
@@ -557,7 +577,7 @@ mod tests {
 
     #[test]
     fn reads_regular_files_and_rejects_directories() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "hello").unwrap();
         let (bytes, fingerprint) = read_bounded(&path, LIMIT).unwrap();
@@ -575,7 +595,7 @@ mod tests {
 
     #[test]
     fn read_limit_is_enforced_with_a_tiny_limit() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "0123456789abc").unwrap();
         assert!(matches!(
@@ -590,7 +610,7 @@ mod tests {
 
     #[test]
     fn file_growing_during_read_is_rejected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "12345").unwrap();
         // Grows past the limit after the size check.
@@ -617,7 +637,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn file_replaced_during_read_is_rejected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         let other = dir.path().join("b.txt");
         fs::write(&path, "12345").unwrap();
@@ -632,7 +652,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn special_files_and_links_are_rejected_without_blocking() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         assert!(matches!(
             read_bounded(Path::new("/dev/null"), LIMIT),
             Err(ReadError::NotRegular("device"))
@@ -666,7 +686,7 @@ mod tests {
 
     #[test]
     fn probe_distinguishes_states() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "one").unwrap();
         let (_, known) = read_bounded(&path, LIMIT).unwrap();
@@ -686,7 +706,7 @@ mod tests {
 
     #[test]
     fn probe_reports_inaccessible_paths() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let sub = dir.path().join("sub");
         fs::create_dir(&sub).unwrap();
         let path = sub.join("a.txt");
@@ -705,7 +725,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn same_length_same_mtime_edit_is_detected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "aaaa").unwrap();
         let (_, known) = read_bounded(&path, LIMIT).unwrap();
@@ -732,7 +752,7 @@ mod tests {
 
     #[test]
     fn save_replaces_content_and_leaves_no_temp_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "old").unwrap();
         let known = present(&path);
@@ -748,7 +768,7 @@ mod tests {
 
     #[test]
     fn save_creates_missing_files_but_never_clobbers() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("new.txt");
         save_checked(&path, b"created", &[ExternalVersion::Missing], LIMIT).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "created");
@@ -764,7 +784,7 @@ mod tests {
 
     #[test]
     fn concurrent_change_before_publish_is_not_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "base").unwrap();
         let known = present(&path);
@@ -784,7 +804,7 @@ mod tests {
 
     #[test]
     fn failed_publish_cleans_up_and_keeps_target() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "base").unwrap();
         let known = present(&path);
@@ -798,7 +818,7 @@ mod tests {
 
     #[test]
     fn stale_allowed_version_is_a_conflict() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "v1").unwrap();
         let v1 = present(&path);
@@ -813,7 +833,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn predictable_temp_names_and_links_are_never_followed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "base").unwrap();
         let sentinel = dir.path().join("sentinel");
@@ -832,7 +852,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn target_swapped_for_a_link_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("a.txt");
         fs::write(&path, "base").unwrap();
         let known = present(&path);
@@ -851,7 +871,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn parent_swapped_for_a_link_is_refused() {
-        let root = tempfile::tempdir().unwrap();
+        let root = canonical_tempdir();
         let root = crate::workspace::canonicalize(root.path()).unwrap();
         let project = root.join("project");
         fs::create_dir(&project).unwrap();
@@ -874,7 +894,7 @@ mod tests {
     #[test]
     fn existing_permissions_are_preserved() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("run.sh");
         fs::write(&path, "echo old").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
@@ -894,7 +914,7 @@ mod tests {
 
     #[test]
     fn owned_file_replacement_is_atomic_and_clean() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = canonical_tempdir();
         let path = dir.path().join("nested/settings.toml");
         replace_owned_file(&path, b"a = 1").unwrap();
         replace_owned_file(&path, b"a = 2").unwrap();
