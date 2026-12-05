@@ -108,3 +108,21 @@
 .download-panel p { color: var(--ide-muted); }
 @media (max-width: 996px) { .product-hero-grid { grid-template-columns: 1fr; } .product-preview { max-width: 680px; } .product-features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 580px) { .product-container { width: calc(100% - 2rem); } .product-features { grid-template-columns: 1fr; } .product-hero-grid { padding-block: 3rem; } .product-site h1 { font-size: clamp(2.45rem, 11vw, 3.6rem); } }
+
+/* Axiom: provisional visual identity. Homepage-only pointer decoration. */
+.brand-wordmark { font-size: clamp(1.15rem, 2vw, 1.5rem); font-weight: 750; letter-spacing: -.04em; margin-top: 1.75rem; color: var(--ifm-heading-color); }
+.brand-wordmark span { font: .72rem var(--ifm-font-family-monospace); color: var(--ide-muted); letter-spacing: .12em; }
+.product-home { --pointer-light: rgba(8, 121, 107, .12); --pointer-grid: rgba(8, 121, 107, .32); }
+[data-theme='dark'] .product-home { --pointer-light: rgba(91, 220, 194, .17); --pointer-grid: rgba(118, 228, 206, .38); }
+.pointer-field { position: relative; isolation: isolate; }
+.pointer-decoration { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.pointer-content { position: relative; z-index: 1; }
+.pointer-glow { position: absolute; top: 0; left: 0; width: min(640px, 85vw); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, var(--pointer-light), transparent 68%); opacity: 0; transition: opacity 180ms ease-out; }
+.pointer-lattice { position: absolute; inset: 0; opacity: 0; background-image: radial-gradient(circle, var(--pointer-grid) 1px, transparent 1.5px); background-size: 24px 24px; mask-image: radial-gradient(ellipse 230px 190px at var(--pointer-x, 50%) var(--pointer-y, 50%), #000 0%, transparent 100%); transition: opacity 180ms ease-out; }
+.product-home .product-hero { background: radial-gradient(ellipse at 82% 22%, var(--ide-hero), transparent 72%); }
+.product-home .product-hero-grid { padding-block: clamp(4rem, 8vw, 7rem); }
+.product-home .product-preview { box-shadow: 0 24px 80px #06141930, 0 0 0 6px #76e4ce0a; }
+.product-home .preview-core { box-shadow: inset 0 0 24px #76e4ce0b; }
+.product-home .product-feature { transition: border-color 160ms ease, transform 160ms ease; }
+@media (hover: hover) and (pointer: fine) { .product-home .product-feature:hover { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce), (hover: none) { .pointer-decoration { display: none; } .product-home .product-feature { transition: none; transform: none !important; } }

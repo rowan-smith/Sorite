@@ -1,6 +1,8 @@
+const brand = require('./src/brand.json');
+
 module.exports = {
-  title: 'IDE Platform',
-  tagline: 'A modular IDE. Engineered for responsiveness.',
+  title: brand.name,
+  tagline: brand.tagline,
   favicon: 'img/mark.svg',
   url: 'https://rowan-smith.github.io',
   baseUrl: '/legendary-rotary-phone/',
@@ -17,8 +19,8 @@ module.exports = {
   themeConfig: {
     colorMode: { defaultMode: 'dark', respectPrefersColorScheme: true, disableSwitch: false },
     navbar: {
-      title: 'IDE Platform',
-      logo: { alt: 'IDE Platform mark', src: 'img/mark.svg' },
+      title: brand.name,
+      logo: { alt: `${brand.name} mark`, src: 'img/mark.svg' },
       items: [
         { to: '/', position: 'left', label: 'Home', exact: true },
         { type: 'docSidebar', sidebarId: 'main', position: 'left', label: 'Docs' },
@@ -32,7 +34,7 @@ module.exports = {
         { title: 'Explore', items: [{ label: 'Vision', to: '/docs/vision' }, { label: 'Architecture', to: '/docs/architecture' }, { label: 'Performance', to: '/docs/performance' }] },
         { title: 'Project', items: [{ label: 'Downloads', to: '/downloads' }, { label: 'GitHub', href: 'https://github.com/rowan-smith/legendary-rotary-phone' }, { label: 'Contributing', href: 'https://github.com/rowan-smith/legendary-rotary-phone/blob/main/CONTRIBUTING.md' }] },
       ],
-      copyright: 'IDE Platform · Community project · AGPL-3.0-or-later',
+      copyright: `${brand.name} · Community project · AGPL-3.0-or-later`,
     },
   },
 };

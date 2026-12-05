@@ -1,10 +1,11 @@
 import React from 'react';
 import Layout from '@theme/Layout';
 import Link from '@docusaurus/Link';
+import brand from '../brand.json';
 
 export default function Downloads() {
   return (
-    <Layout title="Downloads" description="Release availability and downloads for IDE Platform.">
+    <Layout title="Downloads" description={`Release availability and downloads for ${brand.name}.`}>
       <main className="product-site product-container product-section download-page">
         <div className="product-kicker">GET THE IDE</div>
         <h1>Downloads</h1>
