@@ -1,1 +1,27 @@
+//! Shared IDE core.
+//!
+//! Owns the application session: workspace and trust, open documents and
+//! their files, configuration and profiles, themes, decorations, commands,
+//! and coordination of language services. It depends on `ide-text`,
+//! `ide-languages` and `ide-extensions`, and on no GUI toolkit; the desktop
+//! app is one client of this API, the benchmark tool another.
 
+pub mod commands;
+pub mod config;
+pub mod decorations;
+pub mod documents;
+pub mod metrics;
+pub mod profile;
+mod session;
+pub mod theme;
+pub mod trust;
+pub mod workspace;
+
+pub use session::{
+    BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions, LanguageStatus,
+    Notice, OpenWorkspaceError, SemanticStatus,
+};
+
+pub use ide_extensions as extensions;
+pub use ide_languages as languages;
+pub use ide_text as text;

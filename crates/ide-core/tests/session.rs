@@ -1,0 +1,528 @@
+//! End-to-end tests of the core session without a GUI.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::{DiskState, DocumentId, SaveError};
+use ide_core::languages::lsp::{ServerConfig, ServiceState};
+use ide_core::languages::{Capability, HighlightClass, LanguageId};
+use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
+use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, OpenWorkspaceError, SemanticStatus};
+
+/// Path of the fake language server, building it if this test run did not.
+fn fake_server() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    assert!(path.exists(), "{} missing", path.display());
+    path
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    config: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {\n    helper();\n}\n").unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn helper() {}\n// TODO: tidy\n",
+    )
+    .unwrap();
+    fs::write(root.join("app.ts"), "const answer: number = 42;\n").unwrap();
+    let config = dir.path().join("config");
+    Fixture {
+        root,
+        config,
+        _dir: dir,
+    }
+}
+
+fn ide(fixture: &Fixture) -> Ide {
+    let mut options = IdeOptions::new(ConfigPaths::at(&fixture.config));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "rust-analyzer".into(),
+            command: fake_server(),
+            args: Vec::new(),
+        }),
+    )];
+    Ide::new(options)
+}
+
+fn poll_until(ide: &mut Ide, mut done: impl FnMut(&mut Ide, &[IdeEvent]) -> bool) -> Vec<IdeEvent> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut all = Vec::new();
+    while Instant::now() < deadline {
+        let events = ide.poll(Instant::now());
+        all.extend(events.iter().cloned());
+        if done(ide, &events) {
+            return all;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out; events so far: {all:?}");
+}
+
+fn type_text(ide: &mut Ide, id: DocumentId, text: &str) {
+    for ch in text.chars() {
+        ide.edit(id, EditCommand::Type(ch.to_string()));
+    }
+}
+
+#[test]
+fn restricted_workspace_edits_and_highlights_without_starting_servers() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    assert_eq!(
+        ide.services_spawned(),
+        0,
+        "opening a workspace starts nothing"
+    );
+
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    assert_eq!(
+        ide.services_spawned(),
+        0,
+        "untrusted workspaces never start servers"
+    );
+    assert!(matches!(
+        ide.language_status(main).semantic,
+        SemanticStatus::RestrictedWorkspace { .. }
+    ));
+    let spans = ide.syntax_spans(main, 0..3);
+    assert!(
+        spans
+            .iter()
+            .any(|(_, class)| *class == HighlightClass::Keyword)
+    );
+    assert!(
+        ide.capabilities(main)
+            .syntax
+            .contains(Capability::SyntaxHighlighting)
+    );
+    assert!(
+        ide.goto_definition(main)
+            .unwrap_err()
+            .contains("restricted")
+    );
+
+    // Plain editing and saving still work.
+    ide.move_caret(main, Movement::DocumentEnd, false);
+    type_text(&mut ide, main, "// edited");
+    assert!(ide.document(main).unwrap().is_dirty());
+    ide.save(main, false).unwrap();
+    assert!(!ide.document(main).unwrap().is_dirty());
+    assert!(
+        fs::read_to_string(f.root.join("src/main.rs"))
+            .unwrap()
+            .ends_with("// edited")
+    );
+}
+
+#[test]
+fn trusted_workspace_shares_one_server_and_supports_diagnostics_and_definition() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+
+    let ts = ide.open_file(&f.root.join("app.ts")).unwrap();
+    assert_eq!(
+        ide.services_spawned(),
+        0,
+        "TypeScript has no server configured"
+    );
+    assert_eq!(ide.language_status(ts).semantic, SemanticStatus::NoServer);
+    assert!(
+        !ide.syntax_spans(ts, 0..1).is_empty(),
+        "TypeScript is highlighted"
+    );
+
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let lib = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
+    assert_eq!(
+        ide.services_spawned(),
+        1,
+        "one rust service for both documents"
+    );
+    poll_until(&mut ide, |ide, _| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    assert!(
+        ide.capabilities(main)
+            .semantic
+            .contains(Capability::Definition)
+    );
+
+    // Type an error marker; the fake server reports it at the right place.
+    ide.set_selection(
+        main,
+        Selection::caret(
+            ide.document(main)
+                .unwrap()
+                .text
+                .position_to_char(TextPosition::new(1, 13)),
+        ),
+    );
+    type_text(&mut ide, main, " ERROR");
+    poll_until(&mut ide, |ide, _| {
+        !ide.document(main).unwrap().diagnostics.is_empty()
+    });
+    let doc = ide.document(main).unwrap();
+    assert_eq!(
+        doc.text.slice_to_string(doc.diagnostics[0].range.clone()),
+        "ERROR"
+    );
+    assert_eq!(ide.decorations(main, 0..3).len(), 1);
+
+    // Go to definition of `helper` jumps into lib.rs.
+    ide.set_selection(
+        main,
+        Selection::caret(
+            ide.document(main)
+                .unwrap()
+                .text
+                .position_to_char(TextPosition::new(1, 6)),
+        ),
+    );
+    ide.goto_definition(main).unwrap();
+    let events = poll_until(&mut ide, |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Navigate(_)))
+    });
+    assert!(events.contains(&IdeEvent::Navigate(lib)));
+    assert_eq!(ide.caret_display(lib), Some((1, 8)));
+
+    // Revoking trust stops the service and clears semantic results.
+    ide.set_workspace_trust(false).unwrap();
+    assert!(ide.document(main).unwrap().diagnostics.is_empty());
+    poll_until(&mut ide, |ide, _| ide.service_pids().is_empty());
+}
+
+#[test]
+fn missing_language_server_degrades_gracefully() {
+    let f = fixture();
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "rust-analyzer".into(),
+            command: PathBuf::from("no-such-language-server-xyz"),
+            args: Vec::new(),
+        }),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let lib = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
+    let notices = ide.take_notices();
+    assert_eq!(notices.len(), 1, "reported once, not per file: {notices:?}");
+    assert!(notices[0].text().contains("not found"));
+    assert!(!ide.syntax_spans(lib, 0..1).is_empty());
+    type_text(&mut ide, main, "x");
+    assert!(ide.document(main).unwrap().is_dirty());
+}
+
+#[test]
+fn profile_can_disable_language_servers_without_blocking_files() {
+    let f = fixture();
+    fs::create_dir_all(f.config.join("profiles")).unwrap();
+    fs::write(
+        f.config.join("profiles/quiet.toml"),
+        "id = \"quiet\"\nname = \"Quiet\"\ntheme = \"builtin.light\"\n[languages]\nservers = []\n",
+    )
+    .unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.profile = Some("quiet".into());
+    let mut ide = Ide::new(options);
+    assert_eq!(ide.theme().id, "builtin.light");
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let ts = ide.open_file(&f.root.join("app.ts")).unwrap();
+    assert_eq!(ide.services_spawned(), 0);
+    assert!(matches!(
+        ide.language_status(main).semantic,
+        SemanticStatus::DisabledByProfile { .. }
+    ));
+    assert!(
+        !ide.syntax_spans(ts, 0..1).is_empty(),
+        "polyglot editing still works"
+    );
+}
+
+#[test]
+fn never_silently_loses_edits() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    let path = f.root.join("src/lib.rs");
+    let lib = ide.open_file(&path).unwrap();
+    assert_eq!(ide.open_file(&path).unwrap(), lib, "same file opens once");
+
+    type_text(&mut ide, lib, "// mine\n");
+    assert!(
+        ide.close_document(lib, false).is_err(),
+        "closing a dirty document needs confirmation"
+    );
+    assert!(matches!(
+        ide.open_workspace(&f.root),
+        Err(OpenWorkspaceError::UnsavedDocuments)
+    ));
+
+    // Someone else edits the file.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&path, "pub fn helper() { /* theirs */ }\n").unwrap();
+    let events = ide.check_external_changes();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        ide.document(lib).unwrap().disk_state,
+        DiskState::ModifiedOnDisk
+    );
+    assert!(
+        ide.document(lib)
+            .unwrap()
+            .text
+            .text()
+            .starts_with("// mine"),
+        "buffer untouched"
+    );
+    assert!(matches!(
+        ide.save(lib, false),
+        Err(SaveError::Conflict { .. })
+    ));
+    assert!(
+        fs::read_to_string(&path).unwrap().contains("theirs"),
+        "disk untouched"
+    );
+
+    // Explicit overwrite.
+    ide.save(lib, true).unwrap();
+    assert!(fs::read_to_string(&path).unwrap().starts_with("// mine"));
+
+    // A clean document follows external changes automatically.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&path, "fn reloaded() {}\n").unwrap();
+    ide.check_external_changes();
+    assert_eq!(ide.document(lib).unwrap().text.text(), "fn reloaded() {}\n");
+    assert!(!ide.document(lib).unwrap().is_dirty());
+
+    // Undo/redo through the session.
+    ide.set_selection(lib, Selection::caret(0));
+    type_text(&mut ide, lib, "abc");
+    ide.undo(lib);
+    assert_eq!(ide.document(lib).unwrap().text.text(), "fn reloaded() {}\n");
+    ide.redo(lib);
+    assert!(ide.document(lib).unwrap().text.text().starts_with("abc"));
+    ide.close_document(lib, true).unwrap();
+    assert!(ide.document(lib).is_none());
+}
+
+#[test]
+fn unsupported_files_are_refused_with_a_reason() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    fs::write(
+        f.root.join("image.png"),
+        [0x89u8, b'P', b'N', b'G', 0, 0, 1],
+    )
+    .unwrap();
+    let err = ide.open_file(&f.root.join("image.png")).unwrap_err();
+    assert!(err.to_string().contains("binary"));
+    let err = ide.open_file(&f.root.join("missing.rs")).unwrap_err();
+    assert!(err.to_string().contains("missing.rs"));
+}
+
+#[test]
+fn bundled_extensions_contribute_decorations_commands_and_themes() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    let lib = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
+
+    let decorations = ide.decorations(lib, 0..2);
+    assert_eq!(decorations.len(), 1);
+    let doc = ide.document(lib).unwrap();
+    assert_eq!(
+        doc.text.slice_to_string(decorations[0].range.clone()),
+        "TODO"
+    );
+
+    let command = "axiom.todo-highlights/insert-todo";
+    assert!(ide.commands().get(command).is_some());
+    ide.set_selection(lib, Selection::caret(0));
+    assert_eq!(
+        ide.execute_command(command, Some(lib)).unwrap(),
+        CommandOutcome::Done
+    );
+    assert!(
+        ide.document(lib)
+            .unwrap()
+            .text
+            .text()
+            .starts_with("// TODO: ")
+    );
+    assert_eq!(
+        ide.execute_command("file.openFolder", Some(lib)).unwrap(),
+        CommandOutcome::NotHandledByCore
+    );
+
+    // Themes from an extension, persisted to settings.
+    ide.set_theme("axiom.solarized/dark").unwrap();
+    assert_eq!(ide.theme().label, "Solarized Dark");
+    ide.toggle_theme();
+    assert_eq!(ide.theme().id, "builtin.light");
+
+    // Disabling removes every contribution and persists.
+    ide.set_extension_enabled("axiom.todo-highlights", false)
+        .unwrap();
+    assert!(ide.decorations(lib, 0..3).is_empty());
+    assert!(ide.commands().get(command).is_none());
+    drop(ide);
+    let ide = self::ide(&f);
+    assert!(
+        ide.commands().get(command).is_none(),
+        "disabled state persisted"
+    );
+    assert_eq!(ide.theme().id, "builtin.light", "theme choice persisted");
+}
+
+#[test]
+fn user_extensions_are_discovered_from_the_config_directory() {
+    let f = fixture();
+    let ext = f.config.join("extensions/my-lang");
+    fs::create_dir_all(&ext).unwrap();
+    fs::write(
+        ext.join("extension.toml"),
+        r#"
+manifest_version = 1
+id = "me.mylang"
+name = "My language"
+version = "1.0.0"
+engine = "^0.1"
+
+[[contributes.languages]]
+id = "mylang"
+name = "MyLang"
+extensions = ["myl"]
+grammar = "javascript"
+"#,
+    )
+    .unwrap();
+    fs::write(f.root.join("x.myl"), "const x = 1;\n").unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    let id = ide.open_file(&f.root.join("x.myl")).unwrap();
+    assert_eq!(ide.document(id).unwrap().language.as_str(), "mylang");
+    assert!(
+        ide.syntax_spans(id, 0..1)
+            .iter()
+            .any(|(_, c)| *c == HighlightClass::Keyword)
+    );
+}
+
+#[test]
+fn files_outside_the_workspace_do_not_start_services() {
+    let f = fixture();
+    let outside = f.root.parent().unwrap().join("outside.rs");
+    fs::write(&outside, "fn x() {}\n").unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let id = ide.open_file(&outside).unwrap();
+    assert_eq!(
+        ide.language_status(id).semantic,
+        SemanticStatus::OutsideWorkspace
+    );
+    assert_eq!(ide.services_spawned(), 0);
+}
+
+/// Real rust-analyzer, when installed. Opt-in because CI must not depend on
+/// a developer's toolchain: `cargo test -p ide-core -- --ignored real_rust_analyzer`.
+#[test]
+#[ignore = "requires rust-analyzer on PATH"]
+fn real_rust_analyzer_reports_diagnostics_and_definitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        "fn helper() -> u32 { 1 }\nfn main() {\n    let x: u32 = helper();\n    let y: String = x;\n}\n",
+    )
+    .unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&root.join("src/main.rs")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while ide.document(main).unwrap().diagnostics.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "no diagnostics from rust-analyzer"
+        );
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let doc = ide.document(main).unwrap();
+    let diagnostic = &doc.diagnostics[0];
+    eprintln!(
+        "diagnostic: {:?} {:?}",
+        doc.text.slice_to_string(diagnostic.range.clone()),
+        diagnostic.message
+    );
+    assert!(doc.text.char_to_position(diagnostic.range.start).line == 3);
+
+    ide.set_selection(
+        main,
+        Selection::caret(doc.text.position_to_char(TextPosition::new(2, 18))),
+    );
+    let started = Instant::now();
+    loop {
+        ide.goto_definition(main).unwrap();
+        let mut navigated = false;
+        let wait = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < wait && !navigated {
+            for event in ide.poll(Instant::now()) {
+                navigated |= event == IdeEvent::Navigate(main);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if navigated && ide.caret_display(main) == Some((1, 4)) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "definition never resolved"
+        );
+    }
+}

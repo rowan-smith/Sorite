@@ -494,6 +494,16 @@ impl LanguageServiceManager {
         Ok(())
     }
 
+    /// Stop a service now, regardless of open documents (for example when
+    /// workspace trust is revoked). Documents stay registered as closed.
+    pub fn stop(&mut self, key: &ServiceKey) {
+        if let Some(service) = self.services.get_mut(key) {
+            service.documents.clear();
+            service.idle_since = Some(Instant::now());
+        }
+        self.begin_stop(key, Instant::now());
+    }
+
     /// Restart a failed or crashed service on explicit user request.
     pub fn restart(&mut self, key: &ServiceKey) -> Result<(), ServiceError> {
         let Some(service) = self.services.get_mut(key) else {
@@ -828,9 +838,11 @@ impl LanguageServiceManager {
                     let status =
                         exit.map_or_else(|| "unknown status".to_owned(), |s| s.to_string());
                     let mut message = format!("language server exited unexpectedly ({status})");
-                    if let Some(last) = stderr.lines().last() {
+                    // The first meaningful stderr line usually names the cause
+                    // (e.g. a missing toolchain component or a panic message).
+                    if let Some(first) = stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
                         message.push_str(": ");
-                        message.push_str(last);
+                        message.push_str(first);
                     }
                     log::warn!("{message}\n{stderr}");
                     if service.restarts <= policy.max_restarts && !service.documents.is_empty() {

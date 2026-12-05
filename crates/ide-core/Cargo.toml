@@ -1,5 +1,6 @@
 [package]
 name = "ide-core"
+description = "Shared IDE core: workspaces, documents, trust, profiles, themes, decorations, commands and language-service coordination."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +9,18 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+ide-text.workspace = true
+ide-languages.workspace = true
+ide-extensions.workspace = true
+serde.workspace = true
+toml.workspace = true
+regex.workspace = true
+dirs.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

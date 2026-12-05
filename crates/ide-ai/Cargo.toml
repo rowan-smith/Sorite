@@ -1,5 +1,6 @@
 [package]
 name = "ide-ai"
+description = "Provider-neutral AI boundary: user-initiated requests, visible context, cancellation."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq = { workspace = true, features = ["json"] }
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+log.workspace = true
 
 [lints]
 workspace = true

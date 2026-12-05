@@ -1,0 +1,13 @@
+# Default profile: every built-in capability, modest resource use.
+id = "generic"
+name = "Generic"
+description = "Polyglot editing with all known language servers available in trusted workspaces."
+theme = "builtin.dark"
+
+[languages]
+servers = ["*"]
+
+[resources]
+idle_grace_seconds = 30
+max_running_services = 4
+max_restarts = 3
