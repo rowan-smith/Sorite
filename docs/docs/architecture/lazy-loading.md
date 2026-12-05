@@ -29,10 +29,11 @@ A service is shared by every compatible document while it runs; "idle" means it 
 4. One service runs per *(workspace root, server id)*; every compatible document shares it. Ten Rust tabs use one rust-analyzer.
 5. A TypeScript document cannot start rust-analyzer; different languages use different services.
 6. When a service has no documents, it keeps running for the profile's `idle_grace_seconds` (30 s generic, 300 s rust) so quick close/reopen does not restart it. Then it receives `shutdown`/`exit`.
-7. `max_running_services` is a soft cap: when reached, the longest-idle service is stopped first. Services with open documents are never stopped to satisfy the cap.
+7. `max_running_services` is a hard cap. When it is reached, the longest-idle *eligible* service is stopped first: one with no open documents and no outstanding requests (a request in flight holds a lease). If none is eligible, the new service is refused with a notice that says which limit was hit.
+8. Stopping (idle eviction, trust revocation, workspace switch, profile) sends `shutdown`/`exit`, then kills the server's whole process tree after the shutdown timeout. A stopped or untrusted service is never restarted automatically; a workspace switch does not wait for old servers.
 8. Text buffers belong to the core. Stopping, crashing or restarting a service never touches unsaved text; on restart, open documents are re-sent with their current contents.
 
-These policies come from the active [profile](./profiles.md). Tests in `crates/ide-languages/tests/lsp_lifecycle.rs` cover sharing, grace-period reuse, eviction, missing servers, crash restarts and restart limits.
+These policies come from the active [profile](./profiles.md). Tests in `crates/ide-languages/tests/lsp_lifecycle.rs` cover sharing, grace-period reuse, eviction, the hard limit, missing servers, crash restarts, restart limits, and that stop and shutdown leave no descendant processes.
 
 ## Syntax analysis limits
 

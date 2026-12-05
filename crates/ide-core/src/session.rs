@@ -386,7 +386,8 @@ impl Ide {
         for id in ids {
             let _ = self.close_document(id, true);
         }
-        self.services.shutdown_all(Duration::from_secs(2));
+        // Non-blocking: old services finish stopping in the background.
+        self.services.stop_all();
         self.reported_failures.clear();
         self.pending_definition = None;
         self.permission_epoch += 1;

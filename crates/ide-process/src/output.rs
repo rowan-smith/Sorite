@@ -1,0 +1,287 @@
+//! Bounded output handling and environment filtering.
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::sync::{LazyLock, Mutex};
+
+use regex::Regex;
+
+use crate::EnvPolicy;
+
+/// Variables passed on under [`EnvPolicy::Minimal`] (compared without case
+/// on Windows).
+const ALLOWED: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "JAVA_HOME",
+    "GOPATH",
+    "GOROOT",
+    // Windows system variables many tools need to start at all.
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "PATHEXT",
+    "USERPROFILE",
+    "USERNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "CommonProgramFiles",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "OS",
+];
+
+/// Prefixes of toolchain variables passed on under the minimal policy.
+const ALLOWED_PREFIXES: &[&str] = &["LC_", "CARGO_", "RUSTUP_", "RUST", "DOTNET_", "NUGET_"];
+
+/// Name fragments that mark a variable as a likely secret; never passed on
+/// unless set explicitly in the spec.
+const SECRET_MARKERS: &[&str] = &[
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "APIKEY",
+    "PRIVATE_KEY",
+    "ACCESS_KEY",
+    "CREDENTIAL",
+    "AUTH",
+    "SESSION",
+    "COOKIE",
+];
+
+fn looks_secret(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    SECRET_MARKERS.iter().any(|m| upper.contains(m))
+}
+
+fn allowed(name: &str) -> bool {
+    let matches = |a: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(name)
+        } else {
+            a == name
+        }
+    };
+    ALLOWED.iter().any(|a| matches(a))
+        || ALLOWED_PREFIXES
+            .iter()
+            .any(|p| name.to_ascii_uppercase().starts_with(p))
+}
+
+/// Inherited variables that may reach a child under `policy`.
+pub(crate) fn filtered_env(
+    policy: EnvPolicy,
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    vars.filter(|(name, _)| {
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        if looks_secret(name) {
+            return false;
+        }
+        match policy {
+            EnvPolicy::Minimal => allowed(name),
+            EnvPolicy::InheritWithoutSecrets => true,
+        }
+    })
+    .collect()
+}
+
+static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(authorization\s*[:=]\s*).*$|(bearer\s+)\S+|((?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*)[^\s,;]+",
+    )
+    .expect("valid regex")
+});
+
+/// Mask values that look like credentials in a line of diagnostic output.
+pub fn redact(line: &str) -> String {
+    SECRET_VALUE
+        .replace_all(line, |caps: &regex::Captures<'_>| {
+            let prefix = (1..=3).find_map(|i| caps.get(i)).map_or("", |m| m.as_str());
+            format!("{prefix}[redacted]")
+        })
+        .into_owned()
+}
+
+/// Read lines until EOF, keeping the last `keep` lines, each truncated to
+/// `max_bytes`. Memory stays bounded even without newlines.
+pub(crate) fn drain_lines(
+    source: impl Read,
+    tail: &Mutex<VecDeque<String>>,
+    keep: usize,
+    max_bytes: usize,
+) {
+    let mut reader = BufReader::with_capacity(8192, source);
+    let mut line: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    let push = |line: &mut Vec<u8>, truncated: &mut bool| {
+        let mut text = String::from_utf8_lossy(line)
+            .trim_end_matches('\r')
+            .to_owned();
+        if *truncated {
+            text.push('…');
+        }
+        log::debug!(target: "process-stderr", "{}", redact(&text));
+        if keep > 0 {
+            let mut tail = crate::lock(tail);
+            if tail.len() >= keep {
+                tail.pop_front();
+            }
+            tail.push_back(redact(&text));
+        }
+        line.clear();
+        *truncated = false;
+    };
+    loop {
+        let buf = match reader.fill_buf() {
+            Ok([]) => break,
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        let (chunk, consumed, newline) = match buf.iter().position(|b| *b == b'\n') {
+            Some(i) => (&buf[..i], i + 1, true),
+            None => (buf, buf.len(), false),
+        };
+        let room = max_bytes.saturating_sub(line.len());
+        if chunk.len() > room {
+            truncated = true;
+        }
+        line.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        reader.consume(consumed);
+        if newline {
+            push(&mut line, &mut truncated);
+        }
+    }
+    if !line.is_empty() || truncated {
+        push(&mut line, &mut truncated);
+    }
+}
+
+/// Read everything, keeping at most `limit` bytes.
+pub(crate) fn capture(mut source: impl Read, limit: usize) -> (Vec<u8>, bool) {
+    let mut kept = Vec::new();
+    let mut truncated = false;
+    let mut buf = [0u8; 8192];
+    loop {
+        match source.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = limit.saturating_sub(kept.len());
+                if n > room {
+                    truncated = true;
+                }
+                kept.extend_from_slice(&buf[..n.min(room)]);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    (kept, truncated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_env_keeps_toolchain_and_drops_secrets() {
+        let vars = [
+            ("PATH", "/bin"),
+            ("CARGO_HOME", "/c"),
+            ("CARGO_REGISTRIES_X_TOKEN", "t"),
+            ("RUSTUP_TOOLCHAIN", "stable"),
+            ("LC_ALL", "C"),
+            ("OPENAI_API_KEY", "sk"),
+            ("AWS_SECRET_ACCESS_KEY", "x"),
+            ("GITHUB_TOKEN", "x"),
+            ("EDITOR", "vim"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let names = |policy| {
+            let mut names: Vec<_> = filtered_env(policy, vars.clone().into_iter())
+                .into_iter()
+                .map(|(k, _)| k.into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names(EnvPolicy::Minimal),
+            ["CARGO_HOME", "LC_ALL", "PATH", "RUSTUP_TOOLCHAIN"]
+        );
+        assert_eq!(
+            names(EnvPolicy::InheritWithoutSecrets),
+            ["CARGO_HOME", "EDITOR", "LC_ALL", "PATH", "RUSTUP_TOOLCHAIN"]
+        );
+    }
+
+    #[test]
+    fn redacts_credentials() {
+        assert_eq!(redact("token=abc123 ok"), "token=[redacted] ok");
+        assert_eq!(
+            redact("Authorization: Bearer eyJhbGci.x"),
+            "Authorization: [redacted]"
+        );
+        assert_eq!(redact("sent bearer abc.def"), "sent bearer [redacted]");
+        assert_eq!(redact("API_KEY: sk-1"), "API_KEY: [redacted]");
+        assert_eq!(redact("plain text"), "plain text");
+    }
+
+    #[test]
+    fn line_tail_is_bounded_without_newlines() {
+        let tail = Mutex::new(VecDeque::new());
+        let mut input = vec![b'x'; 100_000];
+        input.extend_from_slice(b"\nshort\r\nlast");
+        drain_lines(&input[..], &tail, 2, 10);
+        let tail: Vec<_> = tail.into_inner().unwrap().into_iter().collect();
+        assert_eq!(tail, ["short", "last"]);
+        let tail = Mutex::new(VecDeque::new());
+        drain_lines(&[b'y'; 50][..], &tail, 5, 10);
+        assert_eq!(tail.into_inner().unwrap()[0], "yyyyyyyyyy…");
+    }
+
+    #[test]
+    fn capture_is_bounded() {
+        let (kept, truncated) = capture(&[1u8; 20_000][..], 100);
+        assert_eq!(kept.len(), 100);
+        assert!(truncated);
+        let (kept, truncated) = capture(&b"abc"[..], 100);
+        assert_eq!(kept, b"abc");
+        assert!(!truncated);
+    }
+}

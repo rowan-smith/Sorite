@@ -29,6 +29,8 @@ use lsp_types::{
 };
 use serde_json::Value;
 
+use ide_process::Supervisor;
+
 use super::client::{ClientError, LspClient, PendingKind, TransportEvent};
 use super::{ServerConfig, path_to_uri};
 use crate::{Capability, CapabilitySet};
@@ -142,6 +144,10 @@ pub enum ServiceError {
     NotReady,
     #[error("the language server does not support {0}")]
     Unsupported(&'static str),
+    #[error(
+        "the limit of {0} running language services is reached and every one is in use; close files using another language or raise the limit in your profile"
+    )]
+    LimitReached(usize),
     #[error(transparent)]
     Client(#[from] ClientError),
 }
@@ -210,6 +216,15 @@ impl Service {
     }
 }
 
+/// No open documents and no outstanding requests (operation leases).
+fn is_idle(service: &Service) -> bool {
+    service.documents.is_empty()
+        && service
+            .client
+            .as_ref()
+            .is_none_or(|c| c.pending_count() == 0)
+}
+
 /// Uptime after which a crash no longer counts towards `max_restarts`.
 const STABLE_RUN: Duration = Duration::from_secs(120);
 
@@ -223,6 +238,7 @@ pub struct LanguageServiceManager {
     waker: Waker,
     next_generation: u64,
     spawn_count: u64,
+    supervisor: Supervisor,
 }
 
 impl std::fmt::Debug for LanguageServiceManager {
@@ -247,6 +263,7 @@ impl LanguageServiceManager {
             waker: Arc::new(waker),
             next_generation: 0,
             spawn_count: 0,
+            supervisor: Supervisor::new(),
         }
     }
 
@@ -309,7 +326,7 @@ impl LanguageServiceManager {
             return Err(ServiceError::Unavailable(message.clone()));
         }
         if !self.services.contains_key(key) {
-            self.make_room();
+            self.make_room()?;
             let service = self.start(key, config)?;
             self.services.insert(key.clone(), service);
         }
@@ -509,12 +526,22 @@ impl LanguageServiceManager {
         self.begin_stop(key, Instant::now());
     }
 
+    /// Begin stopping every service (workspace switch). Does not wait:
+    /// stragglers are killed by [`poll`](Self::poll) after the shutdown
+    /// timeout.
+    pub fn stop_all(&mut self) {
+        let keys: Vec<_> = self.services.keys().cloned().collect();
+        for key in keys {
+            self.stop(&key);
+        }
+    }
+
     /// Restart a failed or crashed service on explicit user request.
     pub fn restart(&mut self, key: &ServiceKey) -> Result<(), ServiceError> {
         let Some(service) = self.services.get_mut(key) else {
             return Ok(());
         };
-        if let Some(mut client) = service.client.take() {
+        if let Some(client) = service.client.take() {
             client.kill();
         }
         service.state = ServiceState::Stopped;
@@ -599,16 +626,27 @@ impl LanguageServiceManager {
                 Err(_) => break,
             }
         }
-        // Give servers that received `exit` a moment to terminate cleanly.
+        // Give servers that received `exit` a moment to terminate cleanly,
+        // then kill whatever is left of every tree and wait (bounded) for
+        // the supervisor to reap it.
         let grace_end = Instant::now() + Duration::from_millis(200).min(timeout);
-        for service in self.services.values_mut() {
-            if let Some(mut client) = service.client.take() {
-                while client.try_wait().is_none() && Instant::now() < grace_end {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                client.kill();
+        let clients: Vec<LspClient> = self
+            .services
+            .values_mut()
+            .filter_map(|s| {
+                s.state = ServiceState::Stopped;
+                s.client.take()
+            })
+            .collect();
+        for client in &clients {
+            client.wait_timeout(grace_end.saturating_duration_since(Instant::now()));
+            client.kill();
+        }
+        let reap_deadline = deadline.max(Instant::now() + Duration::from_millis(500));
+        for client in &clients {
+            if !client.wait_timeout(reap_deadline.saturating_duration_since(Instant::now())) {
+                log::warn!("language server {} was not reaped in time", client.pid());
             }
-            service.state = ServiceState::Stopped;
         }
         self.services.clear();
     }
@@ -621,10 +659,16 @@ impl LanguageServiceManager {
         let tx = self.events_tx.clone();
         let waker = Arc::clone(&self.waker);
         let sink_key = key.clone();
-        let mut client = match LspClient::spawn(config, &key.root, move |event| {
-            let _ = tx.send((sink_key.clone(), generation, event));
-            waker();
-        }) {
+        let mut client = match LspClient::spawn(
+            config,
+            &key.root,
+            &self.supervisor,
+            generation,
+            move |event| {
+                let _ = tx.send((sink_key.clone(), generation, event));
+                waker();
+            },
+        ) {
             Ok(client) => client,
             Err(err) => {
                 let message = err.to_string();
@@ -677,28 +721,36 @@ impl LanguageServiceManager {
         })
     }
 
-    /// Enforce `max_running` by stopping the longest-idle service.
-    fn make_room(&mut self) {
+    /// Enforce `max_running` by stopping the longest-idle eligible service
+    /// (no documents, no outstanding requests). If none is eligible, the
+    /// new service is refused rather than exceeding the limit.
+    fn make_room(&mut self) -> Result<(), ServiceError> {
         let running = self
             .services
             .values()
             .filter(|s| matches!(s.state, ServiceState::Starting | ServiceState::Running))
             .count();
         if running < self.policy.max_running {
-            return;
+            return Ok(());
         }
         let victim = self
             .services
             .iter()
-            .filter(|(_, s)| s.state == ServiceState::Running && s.documents.is_empty())
+            .filter(|(_, s)| s.state == ServiceState::Running && is_idle(s))
             .min_by_key(|(_, s)| s.idle_since)
             .map(|(k, _)| k.clone());
         match victim {
-            Some(key) => self.begin_stop(&key, Instant::now()),
-            None => log::warn!(
-                "language service limit ({}) reached but every service has open documents",
-                self.policy.max_running
-            ),
+            Some(key) => {
+                self.begin_stop(&key, Instant::now());
+                Ok(())
+            }
+            None => {
+                log::warn!(
+                    "language service limit ({}) reached and every service is in use",
+                    self.policy.max_running
+                );
+                Err(ServiceError::LimitReached(self.policy.max_running))
+            }
         }
     }
 
@@ -715,7 +767,7 @@ impl LanguageServiceManager {
             service.state = ServiceState::Stopping;
             service.stop_deadline = Some(deadline);
         } else {
-            if let Some(mut client) = service.client.take() {
+            if let Some(client) = service.client.take() {
                 client.kill();
             }
             service.state = ServiceState::Stopped;
@@ -757,7 +809,7 @@ impl LanguageServiceManager {
                         events.push(ManagerEvent::Ready { key: key.clone() });
                     }
                     Err(message) => {
-                        if let Some(mut client) = service.client.take() {
+                        if let Some(client) = service.client.take() {
                             client.kill();
                         }
                         let state = ServiceState::Failed {
@@ -809,23 +861,13 @@ impl LanguageServiceManager {
                 }
                 _ => {}
             },
-            TransportEvent::Closed => {
+            TransportEvent::Closed { status: exit } => {
                 let stderr = service
                     .client
                     .as_ref()
                     .map(|c| c.stderr_tail().join("\n"))
                     .unwrap_or_default();
-                let exit = service.client.as_mut().and_then(|c| {
-                    // Give the OS a moment to report the exit status.
-                    for _ in 0..20 {
-                        if let Some(status) = c.try_wait() {
-                            return Some(status);
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    None
-                });
-                if let Some(mut client) = service.client.take() {
+                if let Some(client) = service.client.take() {
                     client.kill();
                 }
                 for document in service.documents.values_mut() {
@@ -840,8 +882,7 @@ impl LanguageServiceManager {
                         service.restarts = 0;
                     }
                     service.restarts += 1;
-                    let status =
-                        exit.map_or_else(|| "unknown status".to_owned(), |s| s.to_string());
+                    let status = exit.unwrap_or_else(|| "unknown status".to_owned());
                     let mut message = format!("language server exited unexpectedly ({status})");
                     // The first meaningful stderr line usually names the cause
                     // (e.g. a missing toolchain component or a panic message).
@@ -874,7 +915,7 @@ impl LanguageServiceManager {
         let mut to_remove = Vec::new();
         for (key, service) in &mut self.services {
             match &service.state {
-                ServiceState::Running if service.documents.is_empty() => {
+                ServiceState::Running if is_idle(service) => {
                     if service
                         .idle_since
                         .is_some_and(|since| now.duration_since(since) >= policy.idle_grace)
@@ -884,7 +925,7 @@ impl LanguageServiceManager {
                 }
                 ServiceState::Stopping => {
                     if service.stop_deadline.is_some_and(|d| now >= d) {
-                        if let Some(mut client) = service.client.take() {
+                        if let Some(client) = service.client.take() {
                             client.kill();
                         }
                         service.state = ServiceState::Stopped;
@@ -896,7 +937,7 @@ impl LanguageServiceManager {
                 }
                 ServiceState::Starting => {
                     if now.duration_since(service.started_at) > policy.init_timeout {
-                        if let Some(mut client) = service.client.take() {
+                        if let Some(client) = service.client.take() {
                             client.kill();
                         }
                         let state = ServiceState::Failed {

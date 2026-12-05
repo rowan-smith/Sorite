@@ -1,0 +1,288 @@
+//! Supervisor behaviour against a real child process (`ide-fake-proc`).
+
+use std::io::Write;
+#[cfg(target_os = "linux")]
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "linux")]
+use ide_process::ProcessHandle;
+use ide_process::{ExitReason, Input, OutputMode, Owner, ProcessSpec, SpawnError, Supervisor};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_ide-fake-proc");
+const WAIT: Duration = Duration::from_secs(10);
+
+fn owner() -> Owner {
+    Owner {
+        workspace: std::env::temp_dir(),
+        provider: "test".into(),
+        operation: 1,
+    }
+}
+
+fn spec(mode: &[&str]) -> ProcessSpec {
+    ProcessSpec::new(FAKE, std::env::temp_dir(), owner()).args(mode)
+}
+
+/// Start `tree` mode and return the handle and the grandchild's pid.
+#[cfg(target_os = "linux")]
+fn spawn_tree(supervisor: &Supervisor) -> (ProcessHandle, u32) {
+    let mut s = spec(&["tree"]);
+    s.stdout = OutputMode::Piped;
+    let mut handle = supervisor.spawn(s, None).unwrap();
+    let mut line = String::new();
+    BufReader::new(handle.take_stdout().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let pids: Vec<u32> = line
+        .split_whitespace()
+        .skip(1)
+        .map(|p| p.parse().unwrap())
+        .collect();
+    assert_eq!(pids[0], handle.pid());
+    (handle, pids[1])
+}
+
+/// Linux: a pid is gone when /proc has no entry or it is a zombie awaiting
+/// its new parent.
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            let state = stat.rsplit(')').next().unwrap_or("").trim_start();
+            !state.starts_with('Z') && !state.starts_with('X')
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_dead(pid: u32) -> bool {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kill_ends_the_whole_tree_and_nothing_else() {
+    let supervisor = Supervisor::new();
+    // An unrelated process started outside the supervisor.
+    let mut unrelated = std::process::Command::new(FAKE)
+        .arg("sleep")
+        .spawn()
+        .unwrap();
+    let (handle, grandchild) = spawn_tree(&supervisor);
+    assert!(alive(grandchild));
+    let started = Instant::now();
+    handle.kill();
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "kill does not wait"
+    );
+    let report = handle.wait_timeout(WAIT).expect("reaped");
+    assert_eq!(report.reason, ExitReason::Killed);
+    assert!(!report.success);
+    assert!(wait_dead(grandchild), "grandchild survived");
+    assert!(alive(unrelated.id()), "unrelated process was killed");
+    assert!(supervisor.live().is_empty());
+    unrelated.kill().unwrap();
+    unrelated.wait().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dropping_a_handle_kills_without_blocking() {
+    let supervisor = Supervisor::new();
+    let (handle, grandchild) = spawn_tree(&supervisor);
+    let pid = handle.pid();
+    let started = Instant::now();
+    drop(handle);
+    assert!(started.elapsed() < Duration::from_millis(100));
+    assert!(wait_dead(pid));
+    assert!(wait_dead(grandchild));
+    let deadline = Instant::now() + WAIT;
+    while !supervisor.live().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(supervisor.live().is_empty(), "monitor reaped the root");
+}
+
+#[cfg(unix)]
+#[test]
+fn terminate_is_graceful_then_forced() {
+    let supervisor = Supervisor::new();
+    let polite = supervisor.spawn(spec(&["sleep"]), None).unwrap();
+    polite.terminate(Duration::from_secs(5));
+    let report = polite.wait_timeout(WAIT).unwrap();
+    assert_eq!(report.status, "signal 15", "ended by SIGTERM");
+
+    // Ignores SIGTERM (test-only shell use): killed after the grace period.
+    let stubborn = ProcessSpec::new("/bin/sh", std::env::temp_dir(), owner())
+        .args(["-c", "trap '' TERM; exec sleep 30"]);
+    let stubborn = supervisor.spawn(stubborn, None).unwrap();
+    std::thread::sleep(Duration::from_millis(100)); // let the trap install
+    let started = Instant::now();
+    stubborn.terminate(Duration::from_millis(200));
+    let report = stubborn.wait_timeout(WAIT).unwrap();
+    assert_eq!(report.status, "signal 9");
+    assert_eq!(report.reason, ExitReason::Killed);
+    assert!(started.elapsed() >= Duration::from_millis(200));
+}
+
+#[test]
+fn kill_is_immediate_and_reported_on_every_platform() {
+    let supervisor = Supervisor::new();
+    let handle = supervisor.spawn(spec(&["tree"]), None).unwrap();
+    let started = Instant::now();
+    handle.kill();
+    assert!(started.elapsed() < Duration::from_millis(100));
+    let report = handle.wait_timeout(WAIT).expect("reaped");
+    assert_eq!(report.reason, ExitReason::Killed);
+    assert!(supervisor.live().is_empty());
+}
+
+#[test]
+fn deadline_kills_and_is_reported() {
+    let supervisor = Supervisor::new();
+    let mut s = spec(&["sleep"]);
+    s.deadline = Some(Duration::from_millis(150));
+    let handle = supervisor.spawn(s, None).unwrap();
+    let report = handle.wait_timeout(WAIT).unwrap();
+    assert_eq!(report.reason, ExitReason::DeadlineExceeded);
+}
+
+#[test]
+fn natural_exit_reports_code_and_wakes() {
+    let supervisor = Supervisor::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let waker = std::sync::Arc::new(move || {
+        let _ = tx.lock().unwrap().send(());
+    });
+    let handle = supervisor.spawn(spec(&["exit", "3"]), Some(waker)).unwrap();
+    rx.recv_timeout(WAIT).expect("woken on exit");
+    let report = handle.try_report().unwrap();
+    assert_eq!(report.reason, ExitReason::Exited);
+    assert_eq!(report.code, Some(3));
+    assert!(!report.success);
+}
+
+#[test]
+fn noisy_output_is_drained_bounded_and_redacted() {
+    let supervisor = Supervisor::new();
+    let mut s = spec(&["noisy", "3000000"]);
+    s.stdout = OutputMode::Capture { limit: 1000 };
+    s.stderr_lines = 3;
+    s.max_line_bytes = 64;
+    let handle = supervisor.spawn(s, None).unwrap();
+    let report = handle.wait_timeout(WAIT).expect("no pipe deadlock");
+    assert!(report.success, "{report:?}");
+    assert_eq!(report.stdout.len(), 1000);
+    assert!(report.stdout_truncated);
+    assert!(report.stderr_tail.len() <= 3);
+    assert!(
+        report
+            .stderr_tail
+            .iter()
+            .all(|l| l.len() <= 64 + '…'.len_utf8())
+    );
+    assert_eq!(report.stderr_tail.last().unwrap(), "done token=[redacted]");
+}
+
+#[test]
+fn a_child_that_never_reads_stdin_does_not_wedge_the_writer() {
+    let supervisor = Supervisor::new();
+    let mut s = spec(&["ignore-stdin"]);
+    s.stdin = Input::Piped;
+    let mut handle = supervisor.spawn(s, None).unwrap();
+    let mut stdin = handle.take_stdin().unwrap();
+    let writer = std::thread::spawn(move || {
+        let chunk = vec![0u8; 65536];
+        // Blocks once the pipe is full; fails when the child dies.
+        for _ in 0..1000 {
+            if stdin.write_all(&chunk).is_err() {
+                return true;
+            }
+        }
+        false
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    handle.kill();
+    handle.wait_timeout(WAIT).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !writer.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(writer.is_finished(), "writer still blocked");
+    assert!(
+        writer.join().unwrap(),
+        "write failed once the child was gone"
+    );
+}
+
+#[test]
+fn environment_is_minimal_unless_set_explicitly() {
+    let supervisor = Supervisor::new();
+    let mut s = spec(&["env"]);
+    s.stdout = OutputMode::Capture { limit: 1 << 16 };
+    s.env.push(("AXIOM_EXPLICIT".into(), "1".into()));
+    let report = supervisor
+        .spawn(s, None)
+        .unwrap()
+        .wait_timeout(WAIT)
+        .unwrap();
+    let names = String::from_utf8(report.stdout).unwrap();
+    let names: Vec<&str> = names.lines().collect();
+    assert!(names.contains(&"AXIOM_EXPLICIT"));
+    for name in &names {
+        let upper = name.to_ascii_uppercase();
+        assert!(
+            !upper.contains("TOKEN") && !upper.contains("SECRET"),
+            "{name}"
+        );
+    }
+    for parent in std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()) {
+        if ["HOSTNAME", "EDITOR", "SHELL", "PWD"].contains(&parent.as_str()) {
+            assert!(!names.contains(&parent.as_str()), "{parent} leaked");
+        }
+    }
+}
+
+#[test]
+fn missing_programs_are_reported() {
+    let supervisor = Supervisor::new();
+    let s = ProcessSpec::new(
+        PathBuf::from("definitely-not-a-real-program-axiom"),
+        std::env::temp_dir(),
+        owner(),
+    );
+    assert!(matches!(
+        supervisor.spawn(s, None),
+        Err(SpawnError::NotFound { .. })
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shutdown_reaps_everything_and_refuses_new_work() {
+    let supervisor = Supervisor::new();
+    let trees: Vec<_> = (0..3).map(|_| spawn_tree(&supervisor)).collect();
+    assert_eq!(supervisor.live().len(), 3);
+    assert_eq!(supervisor.shutdown(WAIT), 0, "all reaped in time");
+    assert!(supervisor.live().is_empty());
+    for (handle, grandchild) in &trees {
+        assert_eq!(handle.try_report().unwrap().reason, ExitReason::Killed);
+        assert!(wait_dead(*grandchild));
+    }
+    assert!(matches!(
+        supervisor.spawn(spec(&["sleep"]), None),
+        Err(SpawnError::ShuttingDown)
+    ));
+}

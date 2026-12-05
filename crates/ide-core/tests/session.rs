@@ -963,3 +963,26 @@ fn sharing_is_a_separate_permission() {
         "persisted"
     );
 }
+
+#[test]
+fn switching_workspace_stops_services_without_blocking() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    poll_until(&mut ide, |ide, _| !ide.service_pids().is_empty());
+    ide.close_document(main, false).unwrap();
+    let other = f.root.parent().unwrap().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let started = Instant::now();
+    ide.open_workspace(&other).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "switch returned without waiting for the server"
+    );
+    poll_until(&mut ide, |ide, _| ide.service_pids().is_empty());
+    assert!(
+        ide.service_statuses().is_empty() || ide.service_statuses().iter().all(|s| s.pid.is_none())
+    );
+}

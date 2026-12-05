@@ -4,12 +4,13 @@ title: Components and dependencies
 
 # Components and dependencies
 
-Five library crates and two binaries. Each owns one kind of state; nothing is shared through globals.
+Six library crates and two binaries. Each owns one kind of state; nothing is shared through globals.
 
 | Crate | Owns | Must not |
 |---|---|---|
 | `ide-text` | Document text (rope), revisions, undo/redo history, dirty state, coordinate conversion, caret movement. | Know about files, languages, widgets. |
-| `ide-languages` | Language registry, Tree-sitter grammars and syntax trees, the capability contract, LSP processes and their lifecycle. | Decide trust, own document text, depend on the UI. |
+| `ide-process` | Supervised external processes: typed launch, minimal environment, owned process trees, bounded output, deadlines, reaping. | Decide whether something may run (callers check trust), know about protocols or the UI. |
+| `ide-languages` | Language registry, Tree-sitter grammars and syntax trees, the capability contract, LSP servers (run through `ide-process`) and their lifecycle. | Decide trust, own document text, depend on the UI. |
 | `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement. | Execute extension code (format 1 is declarative). |
 | `ide-ai` | AI request/context model, providers, cancellation. | Read files or documents; it receives explicit context. |
 | `ide-core` | The session: workspace and file tree, trust, open documents and their files, settings, profiles, themes, decorations, commands, and the bridge to language services. | Depend on egui or on `ide-ai`. |
@@ -25,13 +26,14 @@ flowchart LR
   core --> languages[ide-languages]
   core --> extensions[ide-extensions]
   languages --> text
+  languages --> process[ide-process]
 ```
 
 ## Rules
 
 - Dependencies point downwards only. A new crate needs an ADR and a real feature that justifies it; traits alone do not.
 - UI state (tab order, explorer expansion, scroll position, dialogs) stays in the app. Document state (text, selection, diagnostics) stays in the core so a future second view or a headless client sees the same truth.
-- Threads are explicit: each language server has reader, writer and stderr threads; each AI request has one thread. They communicate with the UI thread through channels and a *waker* callback that requests a repaint. There is no async runtime.
+- Threads are explicit: each supervised process has a monitor (wait and reap), a watchdog (deadlines) and a stderr drain; a language server adds reader and writer threads; each AI request has one thread. They communicate with the UI thread through channels and a *waker* callback that requests a repaint. There is no async runtime.
 - Errors are values. Library code returns `Result`; the session converts failures into user-visible `Notice`s. Panics are reserved for violated internal invariants.
 - `unsafe` is forbidden workspace-wide (`unsafe_code = "forbid"`). Unsafe code lives only inside reviewed dependencies.
 

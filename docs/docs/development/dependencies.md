@@ -26,7 +26,8 @@ Direct dependencies with a security role:
 | Crate | Licence | Why |
 |---|---|---|
 | `tempfile` (`ide-core`) | MIT OR Apache-2.0 | Exclusively created, randomly named temporary files and atomic publish, including no-clobber creation. Already used by tests. |
-| `rustix` (`ide-core`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens and Linux `renameat2` exchange, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
+| `win32job` (`ide-process`, Windows only) | MIT OR Apache-2.0 | Safe wrapper for job objects (kill-on-close) so whole process trees can be owned on Windows without `unsafe` in this repository. Pulls in the `windows` bindings crate. |
+| `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
 
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 

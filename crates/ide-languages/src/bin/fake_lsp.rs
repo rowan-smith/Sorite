@@ -5,7 +5,11 @@
 //! - a document containing `CRASH_NOW` makes the server exit with status 101;
 //! - go-to-definition on a word finds the first `fn <word>` or
 //!   `function <word>` in any open document;
-//! - `--full-sync` advertises full instead of incremental sync.
+//! - `--full-sync` advertises full instead of incremental sync;
+//! - `--spawn-child <pid-file>` starts a long-sleeping child of its own and
+//!   writes the child's pid to `<pid-file>` (process-tree tests);
+//! - `--ignore-shutdown` never answers `shutdown` and ignores `exit`;
+//! - `--sleeper` just sleeps (used as the spawned child).
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -17,7 +21,29 @@ use lsp_server::{Message, Notification, Response};
 use serde_json::{Value, json};
 
 fn main() {
-    let full_sync = std::env::args().any(|a| a == "--full-sync");
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--sleeper") {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--spawn-child") {
+        let exe = std::env::current_exe().expect("own path");
+        // Never waited on: the supervisor must clean it up.
+        #[allow(clippy::zombie_processes)]
+        let child = std::process::Command::new(exe)
+            .arg("--sleeper")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        if let Some(path) = args.get(i + 1) {
+            std::fs::write(path, child.id().to_string()).expect("write pid file");
+        }
+    }
+    let ignore_shutdown = args.iter().any(|a| a == "--ignore-shutdown");
+    let full_sync = args.iter().any(|a| a == "--full-sync");
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let mut stdout = io::stdout();
@@ -34,6 +60,7 @@ fn main() {
                         },
                         "serverInfo": { "name": "ide-fake-lsp" }
                     }),
+                    "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
                     "textDocument/definition" => definition(&documents, &request.params),
                     _ => {
@@ -54,6 +81,7 @@ fn main() {
                 }
             }
             Message::Notification(notification) => match notification.method.as_str() {
+                "exit" if ignore_shutdown => {}
                 "exit" => return,
                 "textDocument/didOpen" => {
                     let item = &notification.params["textDocument"];

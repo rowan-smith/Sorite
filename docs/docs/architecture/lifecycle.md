@@ -10,7 +10,7 @@ title: Application, workspace and document lifecycle
 2. `Ide::new` loads settings, profiles, trust and extensions from the user config directory. It starts no processes and makes no network requests; invalid configuration becomes a notice and safe defaults.
 3. If a path was given, the folder is opened (only its top level is read).
 4. Each frame the UI drains core events (`Ide::poll`), applies input, and paints. Language-service timers schedule a repaint at their deadline, so an idle app draws nothing.
-5. On quit with unsaved changes the app asks first. On exit, language servers get `shutdown`/`exit` and are killed after 2 s if they do not stop.
+5. On quit with unsaved changes the app asks first. On exit, language servers get `shutdown`/`exit`; whatever is left of each process tree is killed after 2 s and reaped within a fixed deadline, so no server or child of one is left behind.
 
 ## Workspace
 

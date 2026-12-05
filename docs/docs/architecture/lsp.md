@@ -28,7 +28,7 @@ sequenceDiagram
 
 ## Threads and blocking
 
-Each server has a writer thread (owns stdin), a reader thread (owns stdout) and a stderr thread that keeps the last 40 lines for crash reports. Requests return immediately; responses and notifications are queued and delivered when the UI calls `poll`. The only blocking call is the bounded shutdown on exit.
+Each server is started by the [process supervisor](./process-supervision.md), which owns its process tree, passes only a minimal environment and keeps the last 40 stderr lines (redacted) for crash reports. The client adds a writer thread (owns stdin) and a reader thread (owns stdout). Requests return immediately; responses and notifications are queued and delivered when the UI calls `poll`. The only blocking call is the bounded shutdown on exit.
 
 Requests the server sends to the client are answered by the reader thread so the server never waits on the UI: `workspace/configuration` returns defaults, registration and progress requests are acknowledged, unknown methods get `MethodNotFound`.
 
@@ -46,4 +46,4 @@ Requests the server sends to the client are answered by the reader thread so the
 
 ## Testing without a real server
 
-`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, and can advertise full sync (`--full-sync`). A real rust-analyzer test exists but is opt-in.
+`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. A real rust-analyzer test exists but is opt-in.

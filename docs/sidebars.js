@@ -24,6 +24,7 @@ module.exports = {
         'architecture/text',
         'architecture/languages',
         'architecture/lsp',
+        'architecture/process-supervision',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

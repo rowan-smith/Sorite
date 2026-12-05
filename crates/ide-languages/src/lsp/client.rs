@@ -7,10 +7,10 @@
 //! does not implement are answered by the reader thread so the server never
 //! waits on us.
 
-use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::collections::HashMap;
+use std::io::{BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::ChildStdin;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,9 +19,13 @@ use crossbeam_channel::{Sender, unbounded};
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError};
 use serde_json::Value;
 
+use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor};
+
 use super::ServerConfig;
 
 const STDERR_TAIL_LINES: usize = 40;
+/// How long the reader waits for the exit status after end of stream.
+const EXIT_STATUS_WAIT: Duration = Duration::from_millis(500);
 
 /// Why a request was sent, so its response can be routed without callbacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,8 +46,11 @@ pub enum TransportEvent {
         result: Result<Value, ResponseError>,
     },
     Notification(Notification),
-    /// stdout closed: the server exited or crashed.
-    Closed,
+    /// stdout closed: the server exited or crashed. `status` describes the
+    /// exit, if it was known shortly after.
+    Closed {
+        status: Option<String>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,6 +62,8 @@ pub enum ClientError {
         command: String,
         source: std::io::Error,
     },
+    #[error("could not start language server `{command}` safely: {message}")]
+    Containment { command: String, message: String },
     #[error("language server connection is closed")]
     Disconnected,
 }
@@ -62,17 +71,16 @@ pub enum ClientError {
 type Pending = Arc<Mutex<HashMap<RequestId, (PendingKind, Instant)>>>;
 
 pub struct LspClient {
-    child: Child,
+    process: ProcessHandle,
     outgoing: Sender<Message>,
     next_id: i32,
     pending: Pending,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl std::fmt::Debug for LspClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LspClient")
-            .field("pid", &self.child.id())
+            .field("pid", &self.process.pid())
             .finish()
     }
 }
@@ -85,40 +93,52 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl LspClient {
-    /// Start the server process in `root`. `sink` receives every transport
-    /// event; it is called from a background thread and must not block.
+    /// Start the server process in `root` under `supervisor`, which owns
+    /// its process tree. `generation` identifies this start. `sink`
+    /// receives every transport event; it is called from a background
+    /// thread and must not block. The caller must have checked workspace
+    /// trust.
     pub fn spawn(
         config: &ServerConfig,
         root: &Path,
+        supervisor: &Supervisor,
+        generation: u64,
         sink: impl Fn(TransportEvent) + Send + 'static,
     ) -> Result<Self, ClientError> {
         let command = config.command.display().to_string();
-        let mut child = Command::new(&config.command)
-            .args(&config.args)
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| {
-                if source.kind() == std::io::ErrorKind::NotFound {
-                    ClientError::NotFound {
-                        command: command.clone(),
-                    }
-                } else {
-                    ClientError::Spawn {
-                        command: command.clone(),
-                        source,
-                    }
-                }
-            })?;
+        let mut spec = ProcessSpec::new(
+            &config.command,
+            root,
+            Owner {
+                workspace: root.to_path_buf(),
+                provider: config.id.clone(),
+                operation: generation,
+            },
+        )
+        .args(&config.args);
+        spec.env_policy = EnvPolicy::Minimal;
+        spec.stdin = Input::Piped;
+        spec.stdout = OutputMode::Piped;
+        spec.stderr_lines = STDERR_TAIL_LINES;
+        let mut process = supervisor.spawn(spec, None).map_err(|err| match err {
+            ide_process::SpawnError::NotFound { .. } => ClientError::NotFound {
+                command: command.clone(),
+            },
+            ide_process::SpawnError::Spawn { source, .. } => ClientError::Spawn {
+                command: command.clone(),
+                source,
+            },
+            other => ClientError::Containment {
+                command: command.clone(),
+                message: other.to_string(),
+            },
+        })?;
 
-        let stdin = child.stdin.take().expect("stdin is piped");
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let stderr = child.stderr.take().expect("stderr is piped");
+        let stdin = process.take_stdin().expect("stdin is piped");
+        let stdout = process.take_stdout().expect("stdout is piped");
+        let watcher = process.watcher();
         let (outgoing, outgoing_rx) = unbounded::<Message>();
         let pending: Pending = Arc::default();
-        let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
 
         let name = config.id.clone();
         thread::Builder::new()
@@ -160,40 +180,31 @@ impl LspClient {
                         }
                     }
                 }
-                sink(TransportEvent::Closed);
+                // Off the UI thread: wait briefly for the exit status.
+                let status = watcher.wait_timeout(EXIT_STATUS_WAIT).map(|r| r.status);
+                sink(TransportEvent::Closed { status });
             })
             .map_err(|source| ClientError::Spawn {
                 command: command.clone(),
                 source,
             })?;
 
-        let tail = Arc::clone(&stderr_tail);
-        thread::Builder::new()
-            .name(format!("lsp-stderr-{name}"))
-            .spawn(move || {
-                for line in BufReader::new(stderr).lines() {
-                    let Ok(line) = line else { break };
-                    log::debug!(target: "lsp-stderr", "{line}");
-                    let mut tail = lock(&tail);
-                    if tail.len() == STDERR_TAIL_LINES {
-                        tail.pop_front();
-                    }
-                    tail.push_back(line);
-                }
-            })
-            .map_err(|source| ClientError::Spawn { command, source })?;
-
         Ok(Self {
-            child,
+            process,
             outgoing,
             next_id: 0,
             pending,
-            stderr_tail,
         })
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.process.pid()
+    }
+
+    /// Requests sent and not yet answered. A service with outstanding
+    /// requests holds a lease and is not evicted as idle.
+    pub fn pending_count(&self) -> usize {
+        lock(&self.pending).len()
     }
 
     /// Send a request; its response arrives as [`TransportEvent::Response`].
@@ -246,27 +257,25 @@ impl LspClient {
         expired
     }
 
-    pub fn try_wait(&mut self) -> Option<ExitStatus> {
-        self.child.try_wait().ok().flatten()
+    pub fn has_exited(&self) -> bool {
+        self.process.is_finished()
     }
 
-    /// Forcefully terminate the process and reap it.
-    pub fn kill(&mut self) {
-        if self.try_wait().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+    /// Wait up to `timeout` for the process to be reaped. Not for UI
+    /// threads; used during application shutdown.
+    pub fn wait_timeout(&self, timeout: Duration) -> bool {
+        self.process.wait_timeout(timeout).is_some()
     }
 
-    /// Last lines the server wrote to stderr, for crash reports.
+    /// Kill the server's whole process tree. Does not wait; the supervisor
+    /// reaps it in the background.
+    pub fn kill(&self) {
+        self.process.kill();
+    }
+
+    /// Last lines the server wrote to stderr (redacted), for crash reports.
     pub fn stderr_tail(&self) -> Vec<String> {
-        lock(&self.stderr_tail).iter().cloned().collect()
-    }
-}
-
-impl Drop for LspClient {
-    fn drop(&mut self) {
-        self.kill();
+        self.process.stderr_tail()
     }
 }
 

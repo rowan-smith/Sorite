@@ -363,3 +363,174 @@ fn shutdown_all_terminates_every_server() {
     );
     assert!(manager.statuses().is_empty());
 }
+
+/// Linux: whether `pid` is a live (non-zombie) process.
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        let state = stat.rsplit(')').next().unwrap_or("").trim_start();
+        !state.starts_with('Z') && !state.starts_with('X')
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn wait_dead(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn read_pid(path: &Path) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse()
+        {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "server did not start its child");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shutdown_and_stop_leave_no_descendants() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("child.pid");
+    let pid_arg = pid_file.to_str().unwrap();
+    for ignore_shutdown in [false, true] {
+        let _ = std::fs::remove_file(&pid_file);
+        let mut args = vec!["--spawn-child", pid_arg];
+        if ignore_shutdown {
+            args.push("--ignore-shutdown");
+        }
+        let config = fake_server(&args);
+        let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+        let doc = Document::from_text("fn a() {}\n");
+        let u = uri(dir.path(), "a.rs");
+        manager
+            .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, || {
+                doc.text()
+            })
+            .unwrap();
+        wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+            matches!(e, ManagerEvent::Ready { .. }).then_some(())
+        });
+        let server = manager.pids()[0];
+        let child = read_pid(&pid_file);
+        assert!(alive(child));
+        let started = Instant::now();
+        manager.shutdown_all(Duration::from_secs(1));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "bounded shutdown (ignore_shutdown={ignore_shutdown})"
+        );
+        assert!(wait_dead(server), "server survived");
+        assert!(wait_dead(child), "grandchild survived");
+    }
+
+    // `stop` (as on trust revocation) of a server that ignores shutdown:
+    // killed after the deadline, together with its child, never restarted.
+    let _ = std::fs::remove_file(&pid_file);
+    let config = fake_server(&["--spawn-child", pid_arg, "--ignore-shutdown"]);
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let u = uri(dir.path(), "a.rs");
+    let k = key(dir.path());
+    manager
+        .open_document(&k, &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    let child = read_pid(&pid_file);
+    manager.stop(&k);
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Stopped,
+            ..
+        } => Some(()),
+        _ => None,
+    });
+    assert!(wait_dead(child));
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        manager.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        manager.spawn_count(),
+        1,
+        "a stopped service is not restarted"
+    );
+    assert!(manager.pids().is_empty());
+}
+
+#[test]
+fn service_limit_evicts_only_idle_services_and_reports_when_full() {
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let config = fake_server(&[]);
+    let mut policy = policy(60_000);
+    policy.max_running = 2;
+    let mut manager = LanguageServiceManager::new(policy, || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let uris: Vec<_> = dirs.iter().map(|d| uri(d.path(), "a.rs")).collect();
+    let texts: Vec<_> = uris.iter().map(|u| (u.clone(), &doc)).collect();
+    for (dir, u) in dirs.iter().zip(&uris).take(2) {
+        manager
+            .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, || {
+                doc.text()
+            })
+            .unwrap();
+    }
+    let mut ready = 0;
+    wait_for(&mut manager, &texts, |e| {
+        if matches!(e, ManagerEvent::Ready { .. }) {
+            ready += 1;
+        }
+        (ready == 2).then_some(())
+    });
+    // Both services have open documents: the third is refused.
+    let err = manager
+        .open_document(
+            &key(dirs[2].path()),
+            &config,
+            uris[2].clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("limit of 2"), "{err}");
+    assert_eq!(manager.spawn_count(), 2);
+
+    // Closing the first makes it idle and therefore evictable.
+    manager.close_document(&key(dirs[0].path()), &uris[0]);
+    manager
+        .open_document(
+            &key(dirs[2].path()),
+            &config,
+            uris[2].clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap();
+    assert_eq!(manager.spawn_count(), 3);
+    let first = manager.status(&key(dirs[0].path())).map(|s| s.state);
+    assert!(
+        matches!(
+            first,
+            Some(ServiceState::Stopping | ServiceState::Stopped) | None
+        ),
+        "{first:?}"
+    );
+    manager.shutdown_all(Duration::from_secs(2));
+}

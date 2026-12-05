@@ -18,6 +18,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 |---|---|---|
 | 001 | Safe persistence and external changes | Done |
 | 002 | Persistent trust and revocation | Done |
+| 003 | Owned process lifecycle | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -36,6 +37,15 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Tests:** 7 trust unit tests (inheritance, child deny/sibling/regrant across reload, independent permissions, v1 migration, corrupt/newer/relative/unknown-field files, unavailable store, write failure); 6 new session tests with the fake language server (parent grant/child deny/restart/sibling/regrant with no process started in the restricted child, link alias, migration and corrupt fail-closed, failed grant vs failed revoke stopping the running server, late results dropped and authorisations invalidated on revoke/regrant/switch, sharing permission); desktop `trust_label` test.
 - **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked` passed (ide-core 44 unit, session 24 passed + 1 pre-existing ignored); docs `npm run build` passed.
 - **Unverified / limits:** late-result dropping relies on detaching the document from the service and the epoch; protocol-level per-process generations are task 003/004. The AI cancel path is checked per frame in the desktop and was exercised by type-checking and review, not by an automated UI test. Windows/macOS not run.
+### 003: Owned process lifecycle
+
+- **Commit:** `phase2(003): supervised process trees for language servers`.
+- **Paths:** new crate `crates/ide-process` (supervisor, platform tree ownership, bounded output, `ide-fake-proc` fixture, tests); `crates/ide-languages/src/lsp/{client,manager}.rs`, `src/bin/fake_lsp.rs`, `tests/lsp_lifecycle.rs`; `crates/ide-core/src/session.rs`, `tests/session.rs`; root `Cargo.toml`/`Cargo.lock`; docs: new process-supervision page, components, lifecycle, lazy-loading, LSP, security, dependencies, [ADR 0012](../adr/0012-process-supervision.md).
+- **Delivered:** typed `ProcessSpec` with owner (workspace, provider, generation), no shell, minimal allowlisted environment with secret-named variables dropped, bounded/redacted stderr tail, bounded stdout capture, deadlines, graceful terminate then kill, non-blocking kill/drop, monitor-owned wait/reap, registry with bounded `shutdown`. Unix process groups with `waitid(WNOWAIT)` so the group is never signalled after the root is reaped; Windows job objects (kill-on-close) via `win32job`; unsupported platforms fail closed. LSP clients run under the supervisor; exit status is collected off the UI thread (removed a 100 ms UI-thread sleep loop); hard service limit with idle-only eviction and outstanding requests as leases; non-blocking `stop_all` on workspace switch; bounded `shutdown_all` that kills and reaps trees.
+- **Bug found by repeated runs:** the registry entry was removed after the exit report was published, so a caller could see the report while the process was still listed as live (2 of 15 runs). Fixed by leaving the registry first; 30 consecutive runs of the supervisor suite then passed.
+- **Tests:** `ide-process`: 4 unit (environment filter, redaction, bounded line tail without newlines, bounded capture) and 11 integration (child and grandchild killed with an unrelated process untouched, drop kills without blocking, SIGTERM then SIGKILL for a TERM-ignoring child, deadline, exit code and waker, 3 MB noisy output, child that never reads stdin, environment, missing program, shutdown of 3 trees and refusal afterwards, portable kill). `ide-languages`: 2 new lifecycle tests (shutdown and stop leave no descendants, including a server that ignores `shutdown`, and no restart after stop; hard limit refuses when every service is in use and evicts only idle ones). `ide-core`: workspace switch returns within 200 ms and the old server is reaped.
+- **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` passed; supervisor suite 30× and lifecycle suite 10× without failure after the fix; `cargo clippy -p ide-process --all-targets --target {x86_64-pc-windows-gnu, x86_64-apple-darwin, x86_64-unknown-freebsd} -- -D warnings` passed; docs build passed.
+- **Unverified / limits:** Windows job objects and macOS/FreeBSD process groups are type-checked only, not run. Descendants that start a new session or break away from the job are not tracked. `cargo deny check` not run locally (new `win32job`/`windows` crates are MIT OR Apache-2.0).
 
 ## Final acceptance
 
