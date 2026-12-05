@@ -30,6 +30,30 @@ pub struct ModelRequest {
     /// Upper bound on generated tokens. Required by some providers
     /// (Anthropic); sent to others only when set.
     pub max_output_tokens: Option<u32>,
+    /// Tool-use turns after `messages` (agent runs), oldest first.
+    pub exchanges: Vec<Exchange>,
+}
+
+/// One step of a tool-using conversation, after the opening messages.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Exchange {
+    /// The model's earlier answer: its text and the tool calls it made.
+    Assistant {
+        text: String,
+        tool_calls: Vec<ToolCall>,
+    },
+    /// Results for the previous answer's tool calls.
+    ToolResults(Vec<ToolResult>),
+    /// A user message (for example a decision on a proposal).
+    User(String),
+}
+
+/// What a tool returned, as sent back to the model. Always data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolResult {
+    pub call_id: String,
+    pub content: String,
+    pub is_error: bool,
 }
 
 impl ModelRequest {
@@ -50,6 +74,7 @@ impl ModelRequest {
             messages: rest,
             tools: Vec::new(),
             max_output_tokens: None,
+            exchanges: Vec::new(),
         }
     }
 

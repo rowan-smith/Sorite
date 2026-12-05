@@ -12,6 +12,7 @@
 //!
 //! The editor core does not depend on this crate; the desktop app wires them.
 
+pub mod agent;
 mod anthropic;
 pub mod catalog;
 pub mod commands;
@@ -27,6 +28,7 @@ mod openai;
 pub mod permission;
 pub mod registry;
 pub mod service;
+pub mod tools;
 pub mod wire;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -41,8 +43,8 @@ pub use anthropic::{AnthropicProvider, DEFAULT_API_VERSION};
 pub use endpoint::{Endpoint, Secret, SecretSource, process_env};
 pub use http::{MAX_EVENT_LINE_BYTES, MAX_STREAM_BYTES};
 pub use model::{
-    Count, ModelCapabilities, ModelRequest, Pricing, StopReason, StreamEvent, ToolCall, ToolSpec,
-    Usage,
+    Count, Exchange, ModelCapabilities, ModelRequest, Pricing, StopReason, StreamEvent, ToolCall,
+    ToolResult, ToolSpec, Usage,
 };
 pub use openai::{OpenAiCompatibleConfig, OpenAiCompatibleProvider, Timeouts};
 
@@ -418,7 +420,7 @@ impl Drop for RunningGuard {
 #[derive(Debug)]
 pub struct AiJob {
     events: Receiver<AiEvent>,
-    outcome: Arc<Mutex<Option<AiEvent>>>,
+    outcome: Arc<Mutex<Outcome>>,
     cancel: CancelToken,
 }
 
@@ -456,14 +458,14 @@ impl AiJob {
     ) -> Self {
         let (tx, events) = bounded(limits.max_queued_events.max(1));
         let cancel = CancelToken::new();
-        let outcome = Arc::new(Mutex::new(None));
+        let outcome = Arc::new(Mutex::new(Outcome::default()));
         let job = Self {
             events,
             outcome: Arc::clone(&outcome),
             cancel: cancel.clone(),
         };
         let finish = move |event: AiEvent| {
-            *outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(event);
+            outcome.lock().unwrap_or_else(|p| p.into_inner()).set(event);
         };
         if RUNNING_JOBS.fetch_add(1, Ordering::SeqCst) >= limits.max_concurrent_jobs {
             RUNNING_JOBS.fetch_sub(1, Ordering::SeqCst);
@@ -567,12 +569,12 @@ impl AiJob {
             return Some(event);
         }
         let mut outcome = self.outcome.lock().unwrap_or_else(|p| p.into_inner());
-        if outcome.is_some() {
+        if outcome.event.is_some() {
             // Every chunk was queued before the outcome was set.
             if let Ok(event) = self.events.try_recv() {
                 return Some(event);
             }
-            return outcome.take();
+            return outcome.event.take();
         }
         None
     }
@@ -599,8 +601,32 @@ impl AiJob {
         }
     }
 
+    /// Cancel: the outcome is `Cancelled` at once, whether or not the
+    /// transport has noticed yet. The request thread still ends promptly
+    /// (its connection is shut down) and keeps its concurrency slot until
+    /// then.
     pub fn cancel(&self) {
         self.cancel.cancel();
+        self.outcome
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .set(AiEvent::Cancelled);
+    }
+}
+
+/// The terminal event slot: set once, taken once.
+#[derive(Debug, Default)]
+struct Outcome {
+    event: Option<AiEvent>,
+    set: bool,
+}
+
+impl Outcome {
+    fn set(&mut self, event: AiEvent) {
+        if !self.set {
+            self.set = true;
+            self.event = Some(event);
+        }
     }
 }
 
@@ -856,6 +882,48 @@ mod tests {
             || {},
         );
         assert_eq!(collect(&third).last(), Some(&AiEvent::Finished));
+    }
+
+    /// A transport that does not notice cancellation (a read the platform
+    /// does not interrupt) must not keep the UI waiting.
+    struct Deaf;
+
+    impl AiProvider for Deaf {
+        fn describe(&self) -> ProviderDescription {
+            ProviderDescription {
+                name: "deaf".into(),
+                endpoint: "memory".into(),
+                model: "m".into(),
+            }
+        }
+        fn stream(
+            &self,
+            _: &[ChatMessage],
+            _: &CancelToken,
+            on_chunk: &mut dyn FnMut(&str),
+        ) -> Result<(), AiError> {
+            on_chunk("partial");
+            thread::sleep(Duration::from_millis(1500));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cancel_is_reported_at_once_even_if_the_transport_does_not_notice() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let job = AiJob::spawn(Arc::new(Deaf), &request(), || {});
+        assert_eq!(
+            job.next_timeout(Duration::from_secs(5)),
+            Some(AiEvent::Chunk("partial".into()))
+        );
+        job.cancel();
+        assert_eq!(
+            job.next_timeout(Duration::from_millis(200)),
+            Some(AiEvent::Cancelled)
+        );
+        // The thread's own outcome later does not add a second terminal event.
+        std::thread::sleep(Duration::from_millis(1600));
+        assert_eq!(job.next_timeout(Duration::from_millis(50)), None);
     }
 
     #[test]

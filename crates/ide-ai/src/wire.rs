@@ -16,7 +16,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::AiError;
-use crate::model::{ModelCapabilities, ModelRequest};
+use crate::model::{Exchange, ModelCapabilities, ModelRequest};
 use crate::registry::ProviderKind;
 
 /// The exact JSON body for `request` to `model` at a provider of `kind`.
@@ -48,7 +48,52 @@ fn openai(
 ) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
-    body.insert("messages".into(), json!(request.chat_messages()));
+    let mut messages: Vec<Value> = request
+        .chat_messages()
+        .iter()
+        .map(|m| json!({ "role": m.role, "content": m.content }))
+        .collect();
+    for exchange in &request.exchanges {
+        match exchange {
+            Exchange::Assistant { text, tool_calls } => {
+                let mut message = Map::new();
+                message.insert("role".into(), json!("assistant"));
+                message.insert(
+                    "content".into(),
+                    if text.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(text)
+                    },
+                );
+                if !tool_calls.is_empty() {
+                    let calls: Vec<Value> = tool_calls
+                        .iter()
+                        .map(|c| {
+                            json!({
+                                "id": c.id,
+                                "type": "function",
+                                "function": {"name": c.name, "arguments": c.arguments.to_string()},
+                            })
+                        })
+                        .collect();
+                    message.insert("tool_calls".into(), Value::Array(calls));
+                }
+                messages.push(Value::Object(message));
+            }
+            Exchange::ToolResults(results) => {
+                for r in results {
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": r.call_id,
+                        "content": r.content,
+                    }));
+                }
+            }
+            Exchange::User(text) => messages.push(json!({ "role": "user", "content": text })),
+        }
+    }
+    body.insert("messages".into(), Value::Array(messages));
     body.insert("stream".into(), json!(true));
     if capabilities.usage {
         body.insert("stream_options".into(), json!({ "include_usage": true }));
@@ -94,11 +139,60 @@ fn anthropic(model: &str, request: &ModelRequest) -> Result<Value, AiError> {
     if let Some(system) = &request.system {
         body.insert("system".into(), json!(system));
     }
-    let messages: Vec<Value> = request
+    let mut messages: Vec<Value> = request
         .messages
         .iter()
         .map(|m| json!({ "role": m.role, "content": m.content }))
         .collect();
+    // Anthropic alternates roles: a user turn that follows tool results is
+    // added to the same message as another content block.
+    let mut push = |role: &str, blocks: Vec<Value>| {
+        if let Some(last) = messages.last_mut()
+            && last["role"] == role
+        {
+            let content = last["content"].take();
+            let mut merged = match content {
+                Value::Array(items) => items,
+                Value::String(text) => vec![json!({"type": "text", "text": text})],
+                _ => Vec::new(),
+            };
+            merged.extend(blocks);
+            last["content"] = Value::Array(merged);
+        } else {
+            messages.push(json!({ "role": role, "content": blocks }));
+        }
+    };
+    for exchange in &request.exchanges {
+        match exchange {
+            Exchange::Assistant { text, tool_calls } => {
+                let mut blocks = Vec::new();
+                if !text.is_empty() {
+                    blocks.push(json!({"type": "text", "text": text}));
+                }
+                for c in tool_calls {
+                    blocks.push(json!({
+                        "type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments,
+                    }));
+                }
+                push("assistant", blocks);
+            }
+            Exchange::ToolResults(results) => {
+                let blocks = results
+                    .iter()
+                    .map(|r| {
+                        json!({
+                            "type": "tool_result",
+                            "tool_use_id": r.call_id,
+                            "content": r.content,
+                            "is_error": r.is_error,
+                        })
+                    })
+                    .collect();
+                push("user", blocks);
+            }
+            Exchange::User(text) => push("user", vec![json!({"type": "text", "text": text})]),
+        }
+    }
     body.insert("messages".into(), Value::Array(messages));
     if !request.tools.is_empty() {
         let tools: Vec<Value> = request
@@ -127,6 +221,71 @@ pub fn pretty(body: &str) -> String {
 }
 
 #[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    use crate::ChatMessage;
+    use crate::model::{ToolCall, ToolResult};
+
+    fn with_exchanges() -> ModelRequest {
+        ModelRequest {
+            system: Some("s".into()),
+            messages: vec![ChatMessage {
+                role: "user",
+                content: "goal".into(),
+            }],
+            tools: Vec::new(),
+            max_output_tokens: Some(100),
+            exchanges: vec![
+                Exchange::Assistant {
+                    text: "reading".into(),
+                    tool_calls: vec![ToolCall {
+                        id: "c1".into(),
+                        name: "axiom__read_range__v1".into(),
+                        arguments: json!({"path": "a.rs"}),
+                    }],
+                },
+                Exchange::ToolResults(vec![ToolResult {
+                    call_id: "c1".into(),
+                    content: "fn a() {}".into(),
+                    is_error: false,
+                }]),
+                Exchange::User("the user rejected the proposal".into()),
+            ],
+        }
+    }
+
+    #[test]
+    fn tool_turns_follow_each_wire_format() {
+        let caps = ModelCapabilities::default();
+        let openai: Value = serde_json::from_str(
+            &body(ProviderKind::OpenAi, "m", &caps, &with_exchanges()).unwrap(),
+        )
+        .unwrap();
+        let m = &openai["messages"];
+        assert_eq!(m[2]["role"], "assistant");
+        assert_eq!(
+            m[2]["tool_calls"][0]["function"]["arguments"],
+            "{\"path\":\"a.rs\"}"
+        );
+        assert_eq!(m[3]["role"], "tool");
+        assert_eq!(m[3]["tool_call_id"], "c1");
+        assert_eq!(m[4]["role"], "user");
+
+        let anthropic: Value = serde_json::from_str(
+            &body(ProviderKind::Anthropic, "m", &caps, &with_exchanges()).unwrap(),
+        )
+        .unwrap();
+        let m = anthropic["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 3, "roles alternate: {m:?}");
+        assert_eq!(m[1]["content"][1]["type"], "tool_use");
+        assert_eq!(m[1]["content"][1]["input"]["path"], "a.rs");
+        assert_eq!(m[2]["role"], "user");
+        assert_eq!(m[2]["content"][0]["type"], "tool_result");
+        assert_eq!(m[2]["content"][1]["text"], "the user rejected the proposal");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ChatMessage;
@@ -141,6 +300,7 @@ mod tests {
             }],
             tools: Vec::new(),
             max_output_tokens: Some(256),
+            exchanges: Vec::new(),
         }
     }
 

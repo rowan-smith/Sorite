@@ -42,6 +42,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0023](./0023-predictive-debugging.md) | Deterministic predictive debugging per language provider | Proposed |
 | [0024](./0024-ai-adapters-and-context-engine.md) | Provider adapters, typed streams and a shared context engine | Proposed |
 | [0025](./0025-ai-editor-workflows.md) | Previewed AI requests, strict edit proposals and a scoped inline opt-in | Proposed |
+| [0026](./0026-ai-tools-and-agent.md) | Typed AI tools, a bounded agent and debugger assistance | Proposed |
 
 ## Template
 

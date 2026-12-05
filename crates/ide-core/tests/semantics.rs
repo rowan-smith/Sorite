@@ -500,3 +500,51 @@ fn servers_without_a_capability_are_not_asked() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn tool_locations_answer_the_caller_without_moving_the_caret_and_go_stale_on_edits() {
+    let main_text = "fn helper() {}\nfn main() {\n    helper();\n}\n";
+    let lib_text = "pub fn other() { helper(); }\n";
+    let mut f = fixture(
+        &["--semantic", "--definition-delay-ms", "150"],
+        &[("src/main.rs", main_text), ("src/lib.rs", lib_text)],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let caret = f.ide.document(main).unwrap().selection;
+    // Line 3, column 6 (zero-based 2, 5): inside `helper();`.
+    let at = Utf16Position {
+        line: 2,
+        character: 5,
+    };
+    f.ide.request_tool_locations(main, at, false, 41).unwrap();
+    poll_until(&mut f.ide, "tool definitions", |ide, _| {
+        ide.take_tool_locations(41).is_some_and(|r| {
+            let items = r.unwrap();
+            assert_eq!(items.len(), 1, "{items:?}");
+            assert_eq!(items[0].position.line, 0);
+            true
+        })
+    });
+    assert_eq!(
+        f.ide.document(main).unwrap().selection,
+        caret,
+        "the caret stayed"
+    );
+    assert!(f.ide.locations().is_none(), "no list opened");
+
+    // An edit while the request is pending makes it an error, not a stale answer.
+    f.ide.request_tool_locations(main, at, false, 42).unwrap();
+    f.ide.edit(main, EditCommand::Type("// ".into()));
+    poll_until(&mut f.ide, "stale result", |ide, _| {
+        ide.take_tool_locations(42).is_some_and(|r| {
+            assert!(r.unwrap_err().contains("cancelled"));
+            true
+        })
+    });
+    // Cancelling forgets the call.
+    f.ide.request_tool_locations(main, at, true, 43).unwrap();
+    f.ide.cancel_tool_locations(43);
+    std::thread::sleep(Duration::from_millis(200));
+    f.ide.poll(Instant::now());
+    assert!(f.ide.take_tool_locations(43).is_none());
+}

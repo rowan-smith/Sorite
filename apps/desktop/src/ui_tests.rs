@@ -949,7 +949,12 @@ enum Reply {
     Echo(EchoFn),
     /// An HTTP error status.
     Status(u16),
+    /// One tool call (name and arguments) built from the request body.
+    Tool(ToolFn),
 }
+
+/// Builds a tool call from the request body.
+type ToolFn = Box<dyn Fn(&str) -> (String, serde_json::Value) + Send>;
 
 struct FakeAi {
     url: String,
@@ -1010,6 +1015,19 @@ fn fake_ai(replies: Vec<Reply>) -> FakeAi {
                             "HTTP/1.1 {code} Error\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
                         );
                         let _ = stream.write_all(text.as_bytes());
+                        return;
+                    }
+                    Some(Reply::Tool(f)) => {
+                        let (name, args) = f(&body);
+                        let call = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+                            "index": 0, "id": "call1", "type": "function",
+                            "function": {"name": name, "arguments": args.to_string()}}]}}]});
+                        let end = serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+                        let text = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {call}\n\ndata: {end}\n\ndata: [DONE]\n\n"
+                        );
+                        let _ = stream.write_all(text.as_bytes());
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
                         return;
                     }
                     None => (vec!["(no scripted reply)".into()], Duration::ZERO),
@@ -1546,4 +1564,176 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(ai.requests.lock().unwrap().len(), asked + 1);
+}
+
+fn agent_settings(f: &Fixture, url: &str) {
+    fs::create_dir_all(&f.config).unwrap();
+    fs::write(
+        f.config.join("settings.toml"),
+        format!(
+            "[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn agent_state(app: &AxiomApp) -> String {
+    app.agent
+        .run
+        .as_ref()
+        .map_or_else(String::new, |r| r.state().label())
+}
+
+#[test]
+fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![
+        Reply::Stream(
+            vec!["1. Read util.rs\n2. Rename old".into()],
+            Duration::ZERO,
+        ),
+        Reply::Tool(Box::new(|_| {
+            (
+                "axiom__read_range__v1".into(),
+                serde_json::json!({"path": "src/util.rs", "start_line": 1, "end_line": 1}),
+            )
+        })),
+        Reply::Tool(Box::new(|body| {
+            // The revision the read tool reported, echoed back.
+            let revision = body
+                .split("(revision ")
+                .nth(1)
+                .and_then(|r| r.split(',').next())
+                .unwrap()
+                .to_owned();
+            (
+                "axiom__propose_edit__v1".into(),
+                serde_json::json!({"explanation": "rename", "changes": [{"path": "src/util.rs",
+                    "revision": revision, "edits": [{"start_line": 1, "end_line": 1,
+                    "old_text": "pub fn old() {}\n", "new_text": "pub fn renamed() {}\n"}]}]}),
+            )
+        })),
+        Reply::Stream(vec!["Renamed old to renamed.".into()], Duration::ZERO),
+        Reply::Stream(vec!["1. Wait".into()], Duration::ZERO),
+        Reply::Stream(vec!["thinking".into()], Duration::from_secs(20)),
+    ]);
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, ids::AI_AGENT);
+    frames(&mut h, 2);
+    h.state_mut().agent.objective = "Rename old to renamed".into();
+    h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Start").click();
+    wait_until(&mut h, "the plan", |app| {
+        agent_state(app) == "waiting for plan approval"
+    });
+    let first = ai.requests.lock().unwrap()[0].clone();
+    assert!(
+        !first.contains("pub fn old"),
+        "no workspace content before approval"
+    );
+    assert!(
+        !first.contains("\"tools\""),
+        "no tools offered for the plan"
+    );
+
+    h.get_by_label("Approve plan").click();
+    wait_until(&mut h, "the proposal", |app| {
+        agent_state(app) == "waiting for proposal review"
+    });
+    assert!(ai.requests.lock().unwrap()[1].contains("axiom__run_task__v1"));
+    h.get_by_label("Review proposal").click();
+    wait_until(&mut h, "the review", |app| {
+        matches!(app.dialog, Some(Dialog::Review(_)))
+    });
+    h.get_by_label("Apply selected").click();
+    wait_until(&mut h, "the end", |app| agent_state(app) == "finished");
+    let util = h
+        .state()
+        .ide
+        .documents()
+        .find(|d| d.path.ends_with("src/util.rs"))
+        .unwrap();
+    assert_eq!(util.text.text(), "pub fn renamed() {}\n");
+    assert_eq!(
+        fs::read_to_string(f.root.join("src/util.rs")).unwrap(),
+        "pub fn old() {}\n",
+        "not saved"
+    );
+    let last = ai.requests.lock().unwrap().last().unwrap().clone();
+    assert!(last.contains("The user applied the proposal"), "{last}");
+    let audit: Vec<String> = h
+        .state()
+        .agent
+        .run
+        .as_ref()
+        .unwrap()
+        .audit()
+        .iter()
+        .map(|a| a.tool.clone())
+        .collect();
+    assert_eq!(audit, vec!["axiom.read_range@1", "axiom.propose_edit@1"]);
+
+    // A second run, stopped while the model is answering.
+    h.get_by_label("New run").click();
+    frames(&mut h, 3);
+    h.state_mut().agent.objective = "Something".into();
+    h.get_by_label("Start").click();
+    wait_until(&mut h, "the plan", |app| {
+        agent_state(app) == "waiting for plan approval"
+    });
+    h.get_by_label("Approve plan").click();
+    wait_until(&mut h, "the request", |_| {
+        ai.requests.lock().unwrap().len() == 6
+    });
+    h.get_by_label("Stop").click();
+    frames(&mut h, 3);
+    assert_eq!(agent_state(h.state()), "stopped: stopped by you");
+    wait_until(&mut h, "the request to end", |app| {
+        app.ai_service
+            .as_ref()
+            .is_some_and(|s| s.active_jobs() == 0)
+    });
+}
+
+#[test]
+fn debugger_state_is_shared_only_after_its_own_permission() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(Vec::new());
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, ids::AI_EXPLAIN_DEBUGGER);
+    assert!(notes_text(h.state()).contains("not paused"));
+    assert!(h.state().dialog.is_none());
+
+    command(&mut h, ids::AI_ALLOW_DEBUGGER);
+    frames(&mut h, 2);
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::AllowDebugger { .. })
+    ));
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    assert!(!h.state().debugger_shared());
+    command(&mut h, ids::AI_ALLOW_DEBUGGER);
+    frames(&mut h, 2);
+    h.get_by_label("Allow").click();
+    frames(&mut h, 2);
+    assert!(h.state().debugger_shared());
+    command(&mut h, ids::AI_STOP_DEBUGGER);
+    assert!(!h.state().debugger_shared());
+    assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+fn notes_text(app: &AxiomApp) -> String {
+    format!("{:?}", app.notices)
 }

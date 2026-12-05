@@ -37,6 +37,11 @@ pub mod ids {
     pub const AI_EXPLAIN_BUILD_FAILURE: &str = "ai.explainBuildFailure";
     pub const AI_EXPLAIN_TEST_FAILURE: &str = "ai.explainTestFailure";
     pub const AI_EXPLAIN_DEBUGGER: &str = "ai.explainDebuggerState";
+    pub const AI_EXPLAIN_PREDICTION: &str = "ai.explainPrediction";
+    pub const AI_DEBUG_FIX: &str = "ai.suggestDebugFix";
+    pub const AI_ALLOW_DEBUGGER: &str = "ai.allowDebuggerSharing";
+    pub const AI_STOP_DEBUGGER: &str = "ai.stopDebuggerSharing";
+    pub const AI_AGENT: &str = "ai.toggleAgent";
     pub const MANAGE_EXTENSIONS: &str = "extensions.manage";
     pub const NEW_FILE: &str = "file.new";
     pub const RENAME_FILE: &str = "file.rename";
@@ -174,6 +179,11 @@ impl CommandRegistry {
             (ids::AI_EXPLAIN_BUILD_FAILURE, "AI: Explain Build Failure"),
             (ids::AI_EXPLAIN_TEST_FAILURE, "AI: Explain Test Failure"),
             (ids::AI_EXPLAIN_DEBUGGER, "AI: Explain Debugger State"),
+            (ids::AI_EXPLAIN_PREDICTION, "AI: Explain Prediction"),
+            (ids::AI_DEBUG_FIX, "AI: Suggest Fix from Debugger"),
+            (ids::AI_ALLOW_DEBUGGER, "AI: Allow Sharing Debugger State…"),
+            (ids::AI_STOP_DEBUGGER, "AI: Stop Sharing Debugger State"),
+            (ids::AI_AGENT, "AI: Toggle Agent"),
             (ids::MANAGE_EXTENSIONS, "Manage Extensions"),
         ];
         Self {

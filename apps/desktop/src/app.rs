@@ -139,6 +139,12 @@ enum Dialog {
         destination: String,
         remote: bool,
     },
+    /// The separate permission to share the paused debugger's state; the
+    /// command that asked for it runs once allowed.
+    AllowDebugger {
+        destinations: Vec<String>,
+        then: Option<ide_ai::commands::AiCommand>,
+    },
     Extensions,
     RunTask(Picker),
     TaskEditor(Box<TaskDraft>),
@@ -175,6 +181,7 @@ pub struct AxiomApp {
     dialog: Option<Dialog>,
     chat: ai_ui::ChatPanel,
     inline: ai_ui::InlineState,
+    agent: agent_ui::AgentPanel,
     /// Built on first use from the global settings; never contacts a
     /// provider until the user sends a previewed request.
     ai_service: Option<AiService>,
@@ -223,6 +230,7 @@ impl AxiomApp {
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
             inline: ai_ui::InlineState::default(),
+            agent: agent_ui::AgentPanel::default(),
             ai_service: None,
             show_problems: false,
             tasks: TasksPanel::default(),
@@ -401,6 +409,32 @@ impl AxiomApp {
             .documents()
             .any(|d| d.path.starts_with(&path) && d.is_dirty());
         self.dialog = Some(Dialog::ConfirmDelete { path, unsaved });
+    }
+
+    /// Workspace-relative paths a proposal changes (for the agent).
+    fn proposal_files(&self, proposal: &ide_core::transaction::EditProposal) -> Vec<String> {
+        use ide_core::transaction::ChangeTarget;
+        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+        proposal
+            .changes
+            .iter()
+            .filter_map(|change| {
+                let path = match &change.target {
+                    ChangeTarget::Document { id, .. } => self.ide.document(*id)?.path.clone(),
+                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
+                        path.clone()
+                    }
+                };
+                let relative = path.strip_prefix(root.as_deref()?).ok()?;
+                Some(
+                    relative
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                )
+            })
+            .collect()
     }
 
     /// Show a proposal for review, or say why it cannot apply.
@@ -701,7 +735,12 @@ impl AxiomApp {
             ids::AI_REVIEW_CHANGES => self.ai_command(AiCommand::ReviewChanges, ctx),
             ids::AI_EXPLAIN_BUILD_FAILURE => self.ai_command(AiCommand::ExplainBuildFailure, ctx),
             ids::AI_EXPLAIN_TEST_FAILURE => self.ai_command(AiCommand::ExplainTestFailure, ctx),
-            ids::AI_EXPLAIN_DEBUGGER => self.ai_command(AiCommand::ExplainDebuggerState, ctx),
+            ids::AI_EXPLAIN_DEBUGGER => self.debugger_command(AiCommand::ExplainDebuggerState, ctx),
+            ids::AI_EXPLAIN_PREDICTION => self.debugger_command(AiCommand::ExplainPrediction, ctx),
+            ids::AI_DEBUG_FIX => self.debugger_command(AiCommand::DebugFix, ctx),
+            ids::AI_ALLOW_DEBUGGER => self.offer_debugger_sharing(None, ctx),
+            ids::AI_STOP_DEBUGGER => self.stop_debugger_sharing(),
+            ids::AI_AGENT => self.toggle_agent(),
             ids::AI_CHAT => self.toggle_chat(),
             ids::AI_EDIT_SELECTION => {
                 self.dialog = Some(Dialog::AiInstruction {
@@ -967,7 +1006,14 @@ impl AxiomApp {
                 item(ui, ids::AI_REVIEW_CHANGES, "");
                 item(ui, ids::AI_EXPLAIN_BUILD_FAILURE, "");
                 item(ui, ids::AI_EXPLAIN_TEST_FAILURE, "");
+                ui.separator();
                 item(ui, ids::AI_EXPLAIN_DEBUGGER, "");
+                item(ui, ids::AI_EXPLAIN_PREDICTION, "");
+                item(ui, ids::AI_DEBUG_FIX, "");
+                item(ui, ids::AI_ALLOW_DEBUGGER, "");
+                item(ui, ids::AI_STOP_DEBUGGER, "");
+                ui.separator();
+                item(ui, ids::AI_AGENT, "");
             });
         });
         if let Some(id) = command {
@@ -2233,17 +2279,28 @@ impl AxiomApp {
                     Some(ReviewAction::Apply) => {
                         let accepted = |c: usize, e: usize| review.is_accepted(c, e);
                         match self.ide.apply_proposal(&review.proposal, &accepted) {
-                            Ok(_) => self.notify(Notice::Info(format!(
-                                "Applied “{}”. Review and save the changed files; Edit > Undo Last Multi-File Change reverts it.",
-                                review.proposal.title
-                            ))),
-                            Err(conflicts) => self.notify(Notice::Warning(format!(
-                                "Nothing was changed: {}",
-                                conflicts.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
-                            ))),
+                            Ok(_) => {
+                                self.notify(Notice::Info(format!(
+                                    "Applied “{}”. Review and save the changed files; Edit > Undo Last Multi-File Change reverts it.",
+                                    review.proposal.title
+                                )));
+                                let files = self.proposal_files(&review.proposal);
+                                self.agent_review_done(Some(files));
+                            }
+                            Err(conflicts) => {
+                                self.notify(Notice::Warning(format!(
+                                    "Nothing was changed: {}",
+                                    conflicts
+                                        .iter()
+                                        .map(ToString::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join("; ")
+                                )));
+                                self.agent_review_done(None);
+                            }
                         }
                     }
-                    Some(ReviewAction::Cancel) => {}
+                    Some(ReviewAction::Cancel) => self.agent_review_done(None),
                     None => next = Some(Dialog::Review(review)),
                 }
             }
@@ -2341,6 +2398,33 @@ impl AxiomApp {
                         destination,
                         remote,
                     });
+                }
+            }
+            Dialog::AllowDebugger { destinations, then } => {
+                let mut allow = false;
+                modal.show(ctx, |ui| {
+                    ui.set_width(560.0);
+                    ui.heading("Allow sharing debugger state with AI?");
+                    ui.label("When you ask a debugger question, the paused program's stack, the values of the selected frame that were read without running program code, and Axiom's prediction may be sent to:");
+                    for destination in &destinations {
+                        ui.label(format!("• {destination}"));
+                    }
+                    ui.label("Each request is still previewed before it is sent. The AI cannot evaluate expressions, step, pause, resume, change variables or set breakpoints.");
+                    ui.label("Ends when you close Axiom, switch folders, change permissions or choose AI: Stop Sharing Debugger State.");
+                    ui.horizontal(|ui| {
+                        allow = ui.button("Allow").clicked();
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if allow {
+                    self.allow_debugger_sharing();
+                    if let Some(command) = then {
+                        self.ai_command(command, ctx);
+                    }
+                } else if keep_open && !escape {
+                    next = Some(Dialog::AllowDebugger { destinations, then });
                 }
             }
             Dialog::Extensions => {
@@ -2679,6 +2763,12 @@ impl eframe::App for AxiomApp {
                 .default_size(160.0)
                 .show(ui, |ui| self.references_panel(ui));
         }
+        if self.agent.open {
+            egui::Panel::right("agent")
+                .resizable(true)
+                .default_size(380.0)
+                .show(ui, |ui| self.agent_panel(ui));
+        }
         if self.chat.open {
             egui::Panel::right("ai")
                 .resizable(true)
@@ -2811,6 +2901,9 @@ mod tests {
 
 #[path = "ai_ui.rs"]
 mod ai_ui;
+
+#[path = "agent_ui.rs"]
+mod agent_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

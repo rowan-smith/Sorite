@@ -198,6 +198,49 @@ impl AiHost for Ide {
     }
 }
 
+/// Most predicted annotations shared.
+const MAX_PREDICTED: usize = 40;
+
+/// Identifies one paused state: suspend generation, thread and frame.
+pub(crate) fn debugger_revision(suspend: u64, thread: Option<i64>, frame: Option<i64>) -> u64 {
+    fingerprint(&format!("{suspend}:{thread:?}:{frame:?}"))
+}
+
+fn predicted_end(end: &ide_languages::predict::PredictEnd) -> String {
+    use ide_languages::predict::PredictEnd;
+    match end {
+        PredictEnd::Returns { line, value } => format!(
+            "returns{} at line {line}",
+            value
+                .as_deref()
+                .map(|v| format!(" {v}"))
+                .unwrap_or_default()
+        ),
+        PredictEnd::Fails { line, message } => format!("fails at line {line}: {message}"),
+        PredictEnd::Unknown { line, reason } => format!("unknown after line {line}: {reason}"),
+        PredictEnd::EndOfCode { line } => format!("reaches the end of the code at line {line}"),
+        PredictEnd::Limit(reason) => format!("stopped at a limit: {reason}"),
+    }
+}
+
+fn predicted_item(kind: &ide_languages::predict::PredictKind) -> String {
+    use ide_languages::predict::PredictKind;
+    match kind {
+        PredictKind::Assigned { name, value } => format!("{name} = {value}"),
+        PredictKind::Condition(value) => format!("condition is {value}"),
+        PredictKind::Unreachable { last_line } => format!("skipped through line {last_line}"),
+        PredictKind::Returns(value) => format!(
+            "returns{}",
+            value
+                .as_deref()
+                .map(|v| format!(" {v}"))
+                .unwrap_or_default()
+        ),
+        PredictKind::Failure(message) => format!("fails: {message}"),
+        PredictKind::Unknown(reason) => format!("unknown: {reason}"),
+    }
+}
+
 fn line_number(zero_based: usize) -> u32 {
     u32::try_from(zero_based + 1).unwrap_or(u32::MAX)
 }
@@ -419,6 +462,11 @@ impl Ide {
         let mut text = String::new();
         let _ = writeln!(
             text,
+            "Observed (reported by the debug adapter while paused; suspend {}):",
+            snapshot.suspend
+        );
+        let _ = writeln!(
+            text,
             "Stopped: {}{}",
             snapshot.stop.reason,
             snapshot
@@ -469,12 +517,37 @@ impl Ide {
                 "  ({hidden} values that may run code are not included)"
             );
         }
+        match self.prediction() {
+            crate::prediction::PredictionView::Ready { path, result } => {
+                let shown = self
+                    .relative_display(path)
+                    .unwrap_or_else(|| "(outside the workspace)".into());
+                let _ = writeln!(
+                    text,
+                    "\nPredicted (computed by Axiom from the source and the observed values; \
+                     deterministic, not observed):"
+                );
+                let _ = writeln!(text, "  in {shown}: {}", predicted_end(&result.end));
+                for item in result.items.iter().take(MAX_PREDICTED) {
+                    let _ = writeln!(text, "  line {}: {}", item.line, predicted_item(&item.kind));
+                }
+                for assumption in &result.assumptions {
+                    let _ = writeln!(text, "  assumes: {assumption}");
+                }
+            }
+            crate::prediction::PredictionView::Unavailable(reason) => {
+                let _ = writeln!(text, "\nNo prediction: {reason}");
+            }
+            _ => {}
+        }
         Ok(ContextItem {
             file_name: Some("debugger".into()),
             path: None,
             language: "debug-snapshot".into(),
             text,
-            revision: snapshot.suspend,
+            // A resume, a new stop or another selected frame changes it, so
+            // what was shared is detectably out of date.
+            revision: debugger_revision(snapshot.suspend, snapshot.thread, snapshot.selected_frame),
             lines: None,
         })
     }

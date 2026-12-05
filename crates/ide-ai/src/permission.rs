@@ -29,6 +29,10 @@ pub enum Operation {
     /// Future automatic completion, only with a scoped opt-in.
     AutomaticCompletion,
     ShareDebuggerState,
+    /// An agent run the user started and whose plan they approved: it may
+    /// send what its read tools return. Bound to the run and revoked when
+    /// it ends.
+    AgentRun,
     ExecuteTool,
     WriteFiles,
 }
@@ -39,6 +43,7 @@ impl Operation {
             Operation::ShareSelection => "share the selection",
             Operation::AutomaticCompletion => "automatic completion",
             Operation::ShareDebuggerState => "share debugger state",
+            Operation::AgentRun => "run an agent",
             Operation::ExecuteTool => "run tools",
             Operation::WriteFiles => "change files",
         }
@@ -175,6 +180,16 @@ impl Grants {
     /// Drop grants for other workspaces or older epochs.
     pub fn retain_scope(&mut self, current: Option<&WorkspaceScope>) {
         self.grants.retain(|g| Some(&g.scope) == current);
+    }
+
+    /// Withdraw one grant.
+    pub fn revoke(&mut self, id: GrantId) {
+        self.grants.retain(|g| g.id != id);
+    }
+
+    /// Whether grant `id` is still live.
+    pub fn is_live(&self, id: GrantId, now: Instant) -> bool {
+        self.grants.iter().any(|g| g.id == id && g.expires_at > now)
     }
 
     pub fn revoke_all(&mut self) {

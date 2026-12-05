@@ -15,7 +15,15 @@ pub enum AiCommand {
     ExplainBuildFailure,
     ExplainTestFailure,
     ExplainDebuggerState,
+    /// Explain Axiom's deterministic prediction for the paused frame.
+    ExplainPrediction,
+    /// Suggest the cause of the stop and propose a source fix with a
+    /// regression test (a normal reviewed edit proposal).
+    DebugFix,
 }
+
+/// What debugger answers must keep apart.
+const DEBUG_RULES: &str = " Keep three things apart and label them: what was observed in the paused program, what Axiom predicted deterministically (labelled as a prediction), and your own hypotheses (label each as a hypothesis). Do not suggest evaluating expressions or controlling the debugger.";
 
 /// Where the user is when a command runs. The host fills it in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,7 +37,7 @@ pub struct CommandSite {
 }
 
 impl AiCommand {
-    pub const ALL: [AiCommand; 9] = [
+    pub const ALL: [AiCommand; 11] = [
         AiCommand::ExplainSelection,
         AiCommand::ExplainSymbol,
         AiCommand::ExplainDiagnostic,
@@ -39,6 +47,8 @@ impl AiCommand {
         AiCommand::ExplainBuildFailure,
         AiCommand::ExplainTestFailure,
         AiCommand::ExplainDebuggerState,
+        AiCommand::ExplainPrediction,
+        AiCommand::DebugFix,
     ];
 
     pub fn title(self) -> &'static str {
@@ -52,13 +62,18 @@ impl AiCommand {
             AiCommand::ExplainBuildFailure => "Explain build failure",
             AiCommand::ExplainTestFailure => "Explain test failure",
             AiCommand::ExplainDebuggerState => "Explain debugger state",
+            AiCommand::ExplainPrediction => "Explain prediction",
+            AiCommand::DebugFix => "Suggest a fix from the debugger",
         }
     }
 
     /// Commands that answer with an edit proposal use the edit route and
     /// the strict proposal format.
     pub fn proposes_edits(self) -> bool {
-        matches!(self, AiCommand::SuggestFix | AiCommand::GenerateTests)
+        matches!(
+            self,
+            AiCommand::SuggestFix | AiCommand::GenerateTests | AiCommand::DebugFix
+        )
     }
 
     pub fn purpose(self) -> Purpose {
@@ -70,8 +85,8 @@ impl AiCommand {
     }
 
     /// What the command asks, in words sent to the model.
-    pub fn question(self) -> &'static str {
-        match self {
+    pub fn question(self) -> String {
+        let base = match self {
             AiCommand::ExplainSelection => "Explain this code.",
             AiCommand::ExplainSymbol => "Explain what this definition does and how it is used.",
             AiCommand::ExplainDiagnostic => {
@@ -85,9 +100,32 @@ impl AiCommand {
             AiCommand::ExplainBuildFailure => "Explain why this build failed and how to fix it.",
             AiCommand::ExplainTestFailure => "Explain why these tests failed and how to fix them.",
             AiCommand::ExplainDebuggerState => {
-                "Explain the current debugger state: why execution stopped here and what the values show."
+                "Explain the current debugger state: why execution stopped here, what the exception \
+                 or values show and where the cause probably is."
             }
+            AiCommand::ExplainPrediction => {
+                "Explain Axiom's prediction for the paused frame: what it expects the next \
+                 statements to do, from which observed values, and what it assumes."
+            }
+            AiCommand::DebugFix => {
+                "From the paused state, suggest the most likely cause, then propose a minimal \
+                 source fix and a regression test that would have caught it."
+            }
+        };
+        if self.is_debugger() {
+            format!("{base}{DEBUG_RULES}")
+        } else {
+            base.to_owned()
         }
+    }
+
+    /// Commands that share the paused debugger's state (needing its own
+    /// permission).
+    pub fn is_debugger(self) -> bool {
+        matches!(
+            self,
+            AiCommand::ExplainDebuggerState | AiCommand::ExplainPrediction | AiCommand::DebugFix
+        )
     }
 
     /// The context the command needs at `site`, or why it cannot run
@@ -151,7 +189,16 @@ impl AiCommand {
                     ContextRequest::Diagnostics { document: None },
                 ]
             }
-            AiCommand::ExplainDebuggerState => vec![ContextRequest::DebugSnapshot],
+            AiCommand::ExplainDebuggerState | AiCommand::ExplainPrediction => {
+                vec![ContextRequest::DebugSnapshot]
+            }
+            AiCommand::DebugFix => vec![
+                ContextRequest::DebugSnapshot,
+                ContextRequest::Document {
+                    document: document()?,
+                    around_line: Some(line),
+                },
+            ],
         })
     }
 }

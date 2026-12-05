@@ -376,7 +376,7 @@ impl AiService {
         let question = match &instruction {
             Instruction::Explain => "Explain this code.".to_owned(),
             Instruction::Ask(question) | Instruction::Edit(question) => question.trim().to_owned(),
-            Instruction::Command(command) => command.question().to_owned(),
+            Instruction::Command(command) => command.question(),
             Instruction::Complete => "Complete the code at the marker.".to_owned(),
         };
         if question.is_empty() {
@@ -405,6 +405,7 @@ impl AiService {
             } else {
                 route.capabilities.output_tokens
             },
+            exchanges: Vec::new(),
         };
         let body = wire::body(
             route.kind,
@@ -585,6 +586,60 @@ impl AiService {
 
     pub fn grants(&self) -> &Grants {
         &self.grants
+    }
+
+    /// Withdraw one grant (an agent run's, when it ends).
+    pub fn revoke_grant(&mut self, id: GrantId) {
+        self.grants.revoke(id);
+    }
+
+    /// Cancel a request without waiting for its outcome (an agent that
+    /// stopped no longer reads it).
+    pub fn abandon(&mut self, id: AiJobId) {
+        self.cancel(id);
+    }
+
+    /// Build a request from an already assembled model request (agent
+    /// turns), for [`send`](Self::send) or [`send_granted`](Self::send_granted)
+    /// under `operation`. `paths` are the workspace files whose content
+    /// it carries. No network.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_request(
+        &self,
+        host: &dyn AiHost,
+        purpose: Purpose,
+        title: &str,
+        request: ModelRequest,
+        operation: Operation,
+        paths: Vec<PathBuf>,
+    ) -> Result<Prepared, AiError> {
+        let route = self.registry.route(purpose)?;
+        host.sharing_allowed()
+            .map_err(|e| AiError::Denied(e.to_string()))?;
+        let scope = host
+            .ai_scope()
+            .ok_or_else(|| AiError::Denied("no workspace is open".into()))?;
+        let body = wire::body(
+            route.kind,
+            route.route.model.as_str(),
+            &route.capabilities,
+            &request,
+        )?;
+        let estimated_input = Count::Estimated(crate::context::estimate_tokens(&body));
+        Ok(Prepared {
+            title: title.to_owned(),
+            request,
+            body,
+            bundle: ContextBundle::default(),
+            route,
+            scope,
+            operations: vec![operation],
+            paths,
+            sources: Vec::new(),
+            kind: JobKind::Interactive,
+            estimated_input,
+            answer: Answer::Prose,
+        })
     }
 
     /// Withdraw the user's grants for `operation`.

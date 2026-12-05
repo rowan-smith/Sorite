@@ -97,6 +97,10 @@ pub(super) struct ChatPanel {
     pub usage: Option<ide_ai::Usage>,
     pub pricing: Option<ide_ai::Pricing>,
     pub can_retry: bool,
+    /// The paused debugger state the last answer was based on.
+    pub debugger_revision: Option<u64>,
+    /// Shown when that state is no longer current.
+    pub debugger_note: Option<String>,
 }
 
 impl Default for ChatPanel {
@@ -120,6 +124,8 @@ impl Default for ChatPanel {
             usage: None,
             pricing: None,
             can_retry: false,
+            debugger_revision: None,
+            debugger_note: None,
         }
     }
 }
@@ -219,6 +225,9 @@ pub(super) fn chat_panel(
     });
     if !panel.sent_to.is_empty() {
         ui.label(RichText::new(&panel.sent_to).small().weak());
+    }
+    if let Some(note) = &panel.debugger_note {
+        ui.colored_label(ui.visuals().warn_fg_color, note);
     }
     if !panel.status.is_empty() {
         workflows::named(ui.label(RichText::new(&panel.status).small()), "AI status");
@@ -719,6 +728,11 @@ impl AxiomApp {
         let answer = prepared.answer;
         let pricing = prepared.route.pricing.clone();
         let model = prepared.route.route.model.to_string();
+        let debugger = prepared
+            .operations
+            .contains(&Operation::ShareDebuggerState)
+            .then(|| self.debugger_revision())
+            .flatten();
         let result = match &mut self.ai_service {
             Some(service) => service.send(&self.ide, prepared, Instant::now()),
             None => Err(AiError::Disabled),
@@ -749,6 +763,10 @@ impl AxiomApp {
                 chat.usage = None;
                 chat.pricing = pricing;
                 chat.can_retry = false;
+                chat.debugger_revision = debugger;
+                chat.debugger_note = debugger.map(|_| {
+                    "Debugger answer: observed values come from the paused program, predictions from Axiom; anything else is the AI's hypothesis.".to_owned()
+                });
             }
             // Sharing turned off, workspace switched, settings changed, a
             // source edited or AI switched off while the preview was open.
@@ -760,6 +778,13 @@ impl AxiomApp {
         let ctx = ui.ctx().clone();
         let setup = self.ai_setup(&ctx);
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+        if let Some(revision) = self.chat.debugger_revision
+            && self.debugger_revision() != Some(revision)
+        {
+            self.chat.debugger_note = Some(
+                "Out of date: the debugger resumed, stopped or changed frame after this answer was requested.".into(),
+            );
+        }
         let Some(action) = chat_panel(ui, &mut self.chat, &setup, root.as_deref()) else {
             return;
         };
@@ -936,12 +961,16 @@ impl AxiomApp {
             ctx.request_repaint_after(deadline.saturating_duration_since(now));
         }
         for (job, event) in events {
+            if self.agent_event(job, &event) {
+                continue;
+            }
             if self.chat.job == Some(job) {
                 self.chat_event(event);
             } else if self.inline.ghost.as_ref().and_then(|g| g.job) == Some(job) {
                 self.ghost_event(event);
             }
         }
+        self.tick_agent(ctx);
     }
 
     fn chat_event(&mut self, event: AiEvent) {

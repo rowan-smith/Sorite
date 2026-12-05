@@ -51,6 +51,7 @@ The status bar shows the language, the syntax provider (Tree-sitter) and the sem
 | New terminal / back to the editor | Ctrl+Shift+` / Ctrl+1 | `terminal.new`, `view.focusEditor` |
 | AI chat panel | Ctrl+Shift+I | `ai.toggleChat` |
 | AI inline suggestion (accept **Tab**, dismiss **Escape**) | Alt+\ | `ai.inlineSuggest` |
+| AI agent panel | palette **AI: Toggle Agent** | `ai.toggleAgent` |
 | Word movement / deletion | Ctrl+←/→, Ctrl+Backspace | |
 
 On macOS, Cmd replaces Ctrl. In the find bar, **Enter** and **Shift+Enter** go to the next and previous match and **Escape** closes it. Quick open and the command palette use the arrow keys, **Enter** and **Escape**. In the suggestion list, **Up**/**Down** and **PageUp**/**PageDown** move, **Enter** or **Tab** accepts and **Escape** closes; moving the caret also closes it. Suggestions appear by themselves 150 ms after you stop typing a word, and at once after a trigger character such as `.`; set `auto_completion = false` or `completion_delay_ms` under `[editor]` to change that.

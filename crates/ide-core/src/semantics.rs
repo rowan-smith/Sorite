@@ -51,6 +51,9 @@ enum Purpose {
     ResolveAccept(usize),
     /// Resolve the code action, then propose its edit.
     ResolveApply,
+    /// Locations for an AI tool call: stored for the caller instead of
+    /// navigating, and not bound to the caret.
+    Tool(u64),
 }
 
 #[derive(Debug)]
@@ -238,6 +241,8 @@ pub(crate) struct SemanticState {
     code_actions: Option<CodeActionMenu>,
     rename: Option<RenameTarget>,
     pub(crate) diagnostics: DiagnosticStore,
+    /// Finished locations requests made for AI tool calls, by call.
+    tool_locations: HashMap<u64, Result<Vec<LocationItem>, String>>,
 }
 
 /// Results that depend on where the caret is.
@@ -383,7 +388,7 @@ impl Ide {
             revision,
             generation,
             kind: op,
-            caret: caret_bound(op).then_some(caret),
+            caret: (caret_bound(op) && !matches!(purpose, Purpose::Tool(_))).then_some(caret),
         };
         self.semantic.pending.insert(
             op,
@@ -399,6 +404,12 @@ impl Ide {
     fn cancel_semantic(&mut self, op: SemanticOp) {
         if let Some(pending) = self.semantic.pending.remove(&op) {
             self.services.cancel(&pending.key, pending.ticket.id);
+            if let Purpose::Tool(call) = pending.purpose {
+                self.semantic.tool_locations.insert(
+                    call,
+                    Err("cancelled: the request was replaced or became stale".into()),
+                );
+            }
         }
     }
 
@@ -410,8 +421,10 @@ impl Ide {
             self.cancel_semantic(op);
         }
         let diagnostics = std::mem::take(&mut self.semantic.diagnostics);
+        let tool_locations = std::mem::take(&mut self.semantic.tool_locations);
         self.semantic = super::SemanticState {
             diagnostics,
+            tool_locations,
             ..Default::default()
         };
     }
@@ -1101,6 +1114,51 @@ impl Ide {
         )
     }
 
+    /// Ask the language server for the definitions (or references) of
+    /// the symbol at `position` (zero-based line, UTF-16 column) for AI
+    /// tool call `call`. The answer is kept for
+    /// [`take_tool_locations`](Self::take_tool_locations); it never moves
+    /// the caret or opens a list. A newer request of the same kind, an
+    /// edit of the document or a permission change makes it an error.
+    pub fn request_tool_locations(
+        &mut self,
+        id: DocumentId,
+        position: Utf16Position,
+        references: bool,
+        call: u64,
+    ) -> Result<(), String> {
+        let position = lsp_types::Position::new(position.line, position.character);
+        let request = if references {
+            SemanticRequest::References {
+                position,
+                include_declaration: true,
+            }
+        } else {
+            SemanticRequest::Definition { position }
+        };
+        self.send_semantic(id, request, Purpose::Tool(call))
+    }
+
+    /// The finished answer for AI tool call `call`, once.
+    pub fn take_tool_locations(&mut self, call: u64) -> Option<Result<Vec<LocationItem>, String>> {
+        self.semantic.tool_locations.remove(&call)
+    }
+
+    /// Stop waiting for AI tool call `call`.
+    pub fn cancel_tool_locations(&mut self, call: u64) {
+        let ops: Vec<SemanticOp> = self
+            .semantic
+            .pending
+            .iter()
+            .filter(|(_, p)| p.purpose == Purpose::Tool(call))
+            .map(|(op, _)| *op)
+            .collect();
+        for op in ops {
+            self.cancel_semantic(op);
+        }
+        self.semantic.tool_locations.remove(&call);
+    }
+
     /// Definitions or references waiting to be chosen from.
     pub fn locations(&self) -> Option<&LocationList> {
         self.semantic.locations.as_ref()
@@ -1553,6 +1611,19 @@ impl Ide {
             }
             _ => pending.ticket.stale_reason(&current),
         };
+        if let Purpose::Tool(call) = pending.purpose {
+            let outcome = match (stale, result) {
+                (Some(reason), _) => Err(format!("stale: {reason}")),
+                (None, Err(message)) => Err(message),
+                (None, Ok(SemanticResponse::Locations(locations))) => {
+                    Ok(self.location_items(locations).0)
+                }
+                (None, Ok(_)) => Err("unexpected language server answer".into()),
+            };
+            self.semantic.tool_locations.insert(call, outcome);
+            events.push(IdeEvent::Changed);
+            return;
+        }
         if let Some(reason) = stale {
             log::debug!("dropped a {} result: {reason}", op.label());
             if op == SemanticOp::Completion {

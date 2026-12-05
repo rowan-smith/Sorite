@@ -49,9 +49,11 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Generate Tests | the selection or definition, and the project graph | edit proposal |
 | Review Changes | uncommitted changes | words |
 | Explain Build / Test Failure | the last finished build or test run, and problems | words |
-| Explain Debugger State | the paused debugger's stack and values | words |
+| Explain Debugger State | the paused debugger's stack, values and prediction | words |
+| Explain Prediction | the same snapshot | words |
+| Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
-When a source is unavailable the command says why instead of sending less than it claims. Review Changes always explains that this version has no version-control integration. Explain Debugger State needs its own grant, which comes with the agent and debugger work.
+When a source is unavailable the command says why instead of sending less than it claims. Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
 ### Edit proposals
 
@@ -89,6 +91,56 @@ accept_key = "Tab"
 dismiss_key = "Escape"
 max_lines = 12
 ```
+
+### Debugger assistance
+
+Debugger state is never shared automatically. The first debugger command asks **Allow sharing debugger state with AI?**, naming every provider that could receive it; **AI: Stop Sharing Debugger State** withdraws it. Each request is still previewed.
+
+- The snapshot holds only the **selected, paused** stop: the stack, the selected frame's values that were read without running program code, and Axiom's deterministic prediction. Values that might run code (getters) are left out.
+- It is split into **Observed** (from the debug adapter, with the suspend generation) and **Predicted** (computed by Axiom, labelled as not observed). Answers must label anything else as the AI's **hypothesis**; the panel says so.
+- Its revision is the suspend generation, thread and selected frame. A resume, a new stop, another frame or the end of the session makes it out of date: a previewed request is refused, and an answer already shown is marked **Out of date**.
+- The AI cannot evaluate expressions, step, pause, resume, change variables or set breakpoints: no such tool exists. Fixes are normal edit proposals.
+- Prediction never depends on AI: it works with AI off.
+
+### Agent
+
+**AI → Toggle Agent** opens a panel where you give an objective. The agent is a bounded state machine that advances only while the app runs it, one model request and one tool call at a time.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Planning: Start (objective and tool list only)
+  Planning --> PlanReady
+  PlanReady --> Working: you approve the plan
+  Working --> RunningTool: read tool
+  Working --> ReviewingProposal: propose_edit
+  Working --> NeedsApproval: run_task
+  ReviewingProposal --> Working: you apply or reject
+  NeedsApproval --> RunningTool: you approve the exact task
+  NeedsApproval --> Working: you decline
+  RunningTool --> Working: actual result
+  Working --> Finished: answer without tool calls
+  Planning --> Stopped
+  Working --> Stopped: Stop, revoke, limit, trust change
+  Finished --> [*]
+  Stopped --> [*]
+```
+
+- **Plan first.** The planning request carries your objective and the tool list, nothing from the workspace. Approving the plan grants this run (`AgentRun`) for this folder, permission epoch, provider and model; Stop, **Revoke agent permission**, a trust or sharing change, a folder switch or turning AI off ends it and cancels the request and any task in flight. Late results are dropped.
+- **Tools** (`ide_ai::tools`, versioned ids such as `axiom.read_range@1`): description, strict validation (unknown fields, oversized arguments, unsafe paths refused), authorization and execution are separate. The core runs them through its normal services and re-checks sharing when a call starts and when its output returns. Output is framed as untrusted data.
+
+| Tool | Access | Notes |
+|---|---|---|
+| read_range, list_files, search_text | read | canonical paths inside the folder; ignored and secret files and links leading outside refused |
+| definitions, references | read | from the language server, for files open in the editor |
+| diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts |
+| debugger_snapshot | debugger grant | the same snapshot as above |
+| propose_edit | proposal | waits for your review in the normal review dialog; only files the run read, at the revision read |
+| run_task | your approval each time | configured build, check or test tasks by id; the approval shows the command, folder and environment variable names and is bound to the task's configuration and trust |
+
+- There are no tools for shells, arbitrary commands or arguments, environment changes, version control, publishing, installing, settings or debugger control.
+- **Limits** stop the run: 8 steps, 24 tool calls, 200,000 tokens, a 256 KiB request, 32 KiB per tool result, 40 files, 10 minutes and, when prices are configured, a cost cap. Tokens are counted as reported, or estimated and labelled when the provider does not report them. When cost cannot be calculated you must tick **I accept that the cost … cannot be calculated** before starting. Nothing the model writes changes a limit.
+- The panel shows the plan, each tool call and its outcome, files, steps, tool calls and usage against the limits, and the actual task results. The final summary is labelled as the model's words.
+- Each tool call is audited (tool, paths or ids, decision, outcome, duration) without file contents or secrets.
 
 ## Turning AI off
 
@@ -235,7 +287,8 @@ Every request needs the folder's **external sharing** permission and a grant:
 - Sending checks everything again: AI switched on, the route unchanged, sharing allowed, the same folder and epoch.
 - While a response arrives, a sharing change, trust change or folder switch cancels it.
 - Inline suggestions run under a scoped grant (`AutomaticCompletion`) for the folder, the inline route and its endpoint, created only by the opt-in. It never covers chat or edit requests, which always need a preview.
-- Sharing debugger state needs its own grant. Running tools and writing files cannot be granted yet.
+- Sharing debugger state needs its own grant (`ShareDebuggerState`), created only by the debugger permission dialog.
+- An agent run works under `AgentRun`, granted when you approve its plan and revoked when it ends. Tasks still need your approval per call; there is no grant for running tools or writing files.
 - Each request leaves an audit record (route, endpoint, operation, outcome) without content or keys.
 
 Providers implement the `AiProvider` trait (`describe`, `stream_events` with a cancel token, and `request_body`, the exact bytes the preview shows). A deterministic `MockProvider` backs the service tests. Local HTTP fixtures verify each real adapter's headers, body, event parsing, tool-call fragments, usage, error classification, retry, timeout, redirects and cancellation; no paid API is contacted in CI.

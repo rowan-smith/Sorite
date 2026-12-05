@@ -123,6 +123,7 @@ fn request(with_tools: bool) -> ModelRequest {
         }],
         tools: if with_tools { tools() } else { Vec::new() },
         max_output_tokens: Some(512),
+        exchanges: Vec::new(),
     }
 }
 

@@ -233,3 +233,59 @@ fn revoking_trust_ends_the_session_and_its_processes() {
         state(ide) == Some(SessionState::Ended)
     });
 }
+
+#[test]
+fn the_ai_snapshot_is_labelled_observed_and_goes_stale_on_resume_and_stop() {
+    use ide_core::ai::host::{AiHost, ContextRequest};
+    let mut f = fixture(true);
+    f.ide.toggle_breakpoint(&f.program, 2).unwrap();
+    f.ide.start_debugging(launch(&f), "program").unwrap();
+    poll_until(&mut f.ide, "the stop", |ide| {
+        ide.debug_position().is_some_and(|(_, line)| line == 2)
+    });
+    let first = f.ide.ai_context(&ContextRequest::DebugSnapshot).unwrap();
+    assert!(
+        first
+            .text
+            .starts_with("Observed (reported by the debug adapter"),
+        "{}",
+        first.text
+    );
+    assert!(
+        first.text.contains("program.txt:2 <- selected"),
+        "{}",
+        first.text
+    );
+    // Reading it changed nothing in the session.
+    assert_eq!(
+        f.ide
+            .ai_context(&ContextRequest::DebugSnapshot)
+            .unwrap()
+            .revision,
+        first.revision
+    );
+    assert_eq!(state(&f.ide), Some(SessionState::Stopped));
+
+    f.ide.toggle_breakpoint(&f.program, 3).unwrap();
+    poll_until(&mut f.ide, "verification", |ide| {
+        ide.breakpoint_status(&f.program, 3)
+            .is_some_and(|b| b.verified)
+    });
+    f.ide.debug_continue().unwrap();
+    assert!(
+        f.ide.ai_context(&ContextRequest::DebugSnapshot).is_err(),
+        "nothing to share while running"
+    );
+    poll_until(&mut f.ide, "the second stop", |ide| {
+        ide.debug_position().is_some_and(|(_, line)| line == 3)
+    });
+    let second = f.ide.ai_context(&ContextRequest::DebugSnapshot).unwrap();
+    assert_ne!(
+        second.revision, first.revision,
+        "a new stop is a new revision"
+    );
+    f.ide.debug_stop();
+    poll_until(&mut f.ide, "the end", |ide| {
+        ide.ai_context(&ContextRequest::DebugSnapshot).is_err()
+    });
+}
