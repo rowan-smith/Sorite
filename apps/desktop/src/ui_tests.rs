@@ -60,6 +60,11 @@ fn wait_until(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&Axi
     }
 }
 
+/// A workspace-relative path as the UI shows it on this platform.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 fn frames(h: &mut Harness<'static, AxiomApp>, n: usize) {
     for _ in 0..n {
         h.step();
@@ -255,7 +260,7 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
     // Reject the change to util.rs, accept main.rs.
     h.get(
         egui_kittest::kittest::by()
-            .label("src/util.rs")
+            .label(native("src/util.rs").as_str())
             .role(egui::accesskit::Role::CheckBox),
     )
     .click();
@@ -292,9 +297,16 @@ fn unsaved_changes_are_offered_after_a_crash() {
         let doc = ide.open_file(&f.root.join("notes.md")).unwrap();
         ide.edit(doc, ide_core::text::EditCommand::Type("lost? ".into()));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !f.config.join("recovery").exists()
-            || fs::read_dir(f.config.join("recovery")).unwrap().count() < 2
-        {
+        // The metadata file is written last (text first, both renamed
+        // into place), so once it exists the snapshot is complete.
+        let complete = || {
+            fs::read_dir(f.config.join("recovery")).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|x| x == "toml"))
+            })
+        };
+        while !complete() {
             ide.poll(Instant::now());
             ide.wait_for_background(Duration::from_millis(50));
             assert!(Instant::now() < deadline, "no snapshot written");
@@ -312,4 +324,170 @@ fn unsaved_changes_are_offered_after_a_crash() {
     });
     assert_eq!(active_text(h.state()), "lost? # Notes\n");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "# Notes\n");
+}
+
+/// Path of the deterministic fake language server, building it if needed.
+fn fake_server() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+fn caret(app: &AxiomApp) -> (usize, usize) {
+    let doc = app.ide.document(app.active.unwrap()).unwrap();
+    let p = doc.text.char_to_position(doc.selection.head);
+    (p.line, p.column)
+}
+
+#[test]
+fn semantic_features_through_the_real_ui() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper(a: i32) {}\nfn main() {\n    hel\n    let x = ERROR;\n}\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active.unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+
+    // Caret after "    hel" using the keyboard only.
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+    h.key_press(Key::ArrowDown);
+    h.key_press(Key::ArrowDown);
+    h.key_press(Key::End);
+    h.step();
+    assert_eq!(caret(h.state()), (2, 7));
+
+    // Ctrl+Space opens the popup; typing keeps filtering it.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+    wait_until(&mut h, "suggestions", |app| {
+        app.ide.completion().is_some_and(|c| !c.loading)
+    });
+    h.get_by_label("helper");
+    h.get_by_label("Editor: main.rs").type_text("p");
+    frames(&mut h, 2);
+    assert!(
+        h.state().ide.completion().is_some(),
+        "still open while typing"
+    );
+    // Arrow keys move in the list, not the caret.
+    h.key_press(Key::ArrowDown);
+    h.key_press(Key::ArrowUp);
+    h.step();
+    assert_eq!(caret(h.state()), (2, 8));
+    assert_eq!(h.state().ide.completion().unwrap().selected, 0);
+    // Enter accepts (after resolving) as one undo step.
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the completion", |app| {
+        active_text(app).contains("    helper\n")
+    });
+    assert_eq!(caret(h.state()), (2, 10));
+    assert!(h.state().ide.completion().is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.step();
+    assert!(
+        active_text(h.state()).contains("    help\n"),
+        "{}",
+        active_text(h.state())
+    );
+
+    // Escape closes the popup and leaves the text alone.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+    wait_until(&mut h, "suggestions", |app| {
+        app.ide.completion().is_some_and(|c| !c.loading)
+    });
+    h.key_press(Key::Escape);
+    h.step();
+    assert!(h.state().ide.completion().is_none());
+    assert!(active_text(h.state()).contains("    help\n"));
+
+    // Signature help appears above the call after "(".
+    h.get_by_label("Editor: main.rs").type_text("e");
+    h.get_by_label("Editor: main.rs").type_text("r");
+    // Typing a word opens the list by itself after a pause; Escape closes
+    // it and keeps the keyboard in the editor.
+    wait_until(&mut h, "automatic suggestions", |app| {
+        app.ide.completion().is_some_and(|c| !c.loading)
+    });
+    h.key_press(Key::Escape);
+    h.step();
+    assert!(h.state().ide.completion().is_none());
+    h.get_by_label("Editor: main.rs").type_text("(");
+    wait_until(&mut h, "signature help", |app| {
+        app.ide.signature_help().is_some()
+    });
+    h.get_by_label_contains("fn helper(");
+    h.key_press(Key::Escape);
+    h.step();
+    assert!(h.state().ide.signature_help().is_none());
+
+    // Problems panel: grouped by file; a click goes to the position.
+    wait_until(&mut h, "the diagnostic", |app| {
+        !app.ide.problems().is_empty()
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 2);
+    h.get_by_label_contains(&format!("{} (1)", native("src/main.rs")));
+    h.get_by_label_contains("fake error").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()), (3, 12));
+
+    // Quick fix: choose the preferred action, review, apply.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Period);
+    wait_until(&mut h, "code actions", |app| {
+        matches!(app.dialog, Some(Dialog::CodeActions(_)))
+    });
+    h.get_by_label_contains("unavailable: runs a server command");
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the review", |app| {
+        matches!(app.dialog, Some(Dialog::Review(_)))
+    });
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 2);
+    assert!(active_text(h.state()).contains("let x = OK;"));
+    assert!(
+        h.state()
+            .ide
+            .document(h.state().active.unwrap())
+            .unwrap()
+            .is_dirty()
+    );
 }

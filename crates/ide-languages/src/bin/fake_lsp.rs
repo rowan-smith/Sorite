@@ -23,12 +23,22 @@
 //! - `--definition-delay-ms <n>` answers definitions after `n` ms;
 //! - `--unversioned` publishes diagnostics without a version;
 //! - a document containing `BAD_RANGE` gets a diagnostic on a line that
-//!   does not exist.
+//!   does not exist;
+//! - `--semantic` advertises and answers completion, hover, signature help,
+//!   references, formatting, rename and code actions (see `semantic.rs`);
+//! - `--delay <method>=<ms>` (repeatable) answers that method after a delay;
+//! - a document containing `PUBLISH_OTHER` also gets a warning published for
+//!   `other.rs` in the same folder, which the client never opened.
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
+#[path = "fake_lsp/semantic.rs"]
+mod semantic;
+
 use std::collections::HashMap;
 use std::io::{self, BufReader};
+
+use semantic::Open;
 
 use ide_text::{Document, Edit, EditGroupHint, Selection, Utf16Position};
 use lsp_server::{Message, Notification, Response};
@@ -73,11 +83,23 @@ fn main() {
     let definition_delay = value_of("--definition-delay-ms")
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
+    let semantic_enabled = args.iter().any(|a| a == "--semantic");
+    let delays: HashMap<String, std::time::Duration> = args
+        .windows(2)
+        .filter(|w| w[0] == "--delay")
+        .filter_map(|w| {
+            let (method, ms) = w[1].split_once('=')?;
+            Some((
+                method.to_owned(),
+                std::time::Duration::from_millis(ms.parse().ok()?),
+            ))
+        })
+        .collect();
     let _ = UNVERSIONED.set(args.iter().any(|a| a == "--unversioned"));
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let mut stdout = io::stdout();
-    let mut documents: HashMap<String, Document> = HashMap::new();
+    let mut documents: HashMap<String, Open> = HashMap::new();
 
     while let Ok(Some(message)) = Message::read(&mut reader) {
         if let Some(path) = &record {
@@ -101,6 +123,12 @@ fn main() {
                             "textDocumentSync": if full_sync { 1 } else { 2 },
                             "definitionProvider": true,
                         });
+                        if semantic_enabled
+                            && let (Some(target), Value::Object(extra)) =
+                                (capabilities.as_object_mut(), semantic::capabilities())
+                        {
+                            target.extend(extra);
+                        }
                         if let Some(encoding) = &position_encoding {
                             capabilities["positionEncoding"] = json!(encoding);
                         }
@@ -117,6 +145,16 @@ fn main() {
                             std::thread::sleep(delay);
                         }
                         definition(&documents, &request.params)
+                    }
+                    method
+                        if semantic_enabled
+                            && let Some(result) =
+                                semantic::handle(method, &request.params, &documents) =>
+                    {
+                        if let Some(delay) = delays.get(method) {
+                            std::thread::sleep(*delay);
+                        }
+                        result
                     }
                     _ => {
                         let response = Response::new_err(
@@ -148,14 +186,22 @@ fn main() {
                     let uri = item["uri"].as_str().unwrap_or_default().to_owned();
                     let text = item["text"].as_str().unwrap_or_default();
                     let version = item["version"].as_i64().unwrap_or(0);
-                    documents.insert(uri.clone(), Document::from_text(text));
+                    documents.insert(
+                        uri.clone(),
+                        Open {
+                            doc: Document::from_text(text),
+                            version,
+                        },
+                    );
                     publish(&mut stdout, &documents, &uri, version);
                 }
                 "textDocument/didChange" => {
                     let id = &notification.params["textDocument"];
                     let uri = id["uri"].as_str().unwrap_or_default().to_owned();
                     let version = id["version"].as_i64().unwrap_or(0);
-                    if let Some(doc) = documents.get_mut(&uri) {
+                    if let Some(open) = documents.get_mut(&uri) {
+                        open.version = version;
+                        let doc = &mut open.doc;
                         for change in notification.params["contentChanges"]
                             .as_array()
                             .into_iter()
@@ -271,13 +317,8 @@ fn apply_change(doc: &mut Document, change: &Value) {
     );
 }
 
-fn publish(
-    stdout: &mut io::Stdout,
-    documents: &HashMap<String, Document>,
-    uri: &str,
-    version: i64,
-) {
-    let Some(doc) = documents.get(uri) else {
+fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str, version: i64) {
+    let Some(Open { doc, .. }) = documents.get(uri) else {
         return;
     };
     let text = doc.text();
@@ -312,6 +353,23 @@ fn publish(
             "message": "out of range",
         }));
     }
+    if text.contains("PUBLISH_OTHER") {
+        // Diagnostics for a file the client never opened (workspace-wide
+        // problems), next to this one.
+        let other = match uri.rfind('/') {
+            Some(i) => format!("{}/other.rs", &uri[..i]),
+            None => "other.rs".to_owned(),
+        };
+        let params = json!({ "uri": other, "diagnostics": [{
+            "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 9 } },
+            "severity": 2, "source": "fake-lsp", "message": "problem in a closed file",
+        }] });
+        let _ = Message::Notification(Notification::new(
+            "textDocument/publishDiagnostics".into(),
+            params,
+        ))
+        .write(stdout);
+    }
     let params = if UNVERSIONED.get().copied().unwrap_or(false) {
         json!({ "uri": uri, "diagnostics": diagnostics })
     } else {
@@ -324,9 +382,9 @@ fn publish(
     .write(stdout);
 }
 
-fn definition(documents: &HashMap<String, Document>, params: &Value) -> Value {
+fn definition(documents: &HashMap<String, Open>, params: &Value) -> Value {
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
-    let Some(doc) = documents.get(uri) else {
+    let Some(Open { doc, .. }) = documents.get(uri) else {
         return Value::Null;
     };
     let offset = doc.utf16_to_char(position(&params["position"]));
@@ -338,7 +396,7 @@ fn definition(documents: &HashMap<String, Document>, params: &Value) -> Value {
     let mut uris: Vec<&String> = documents.keys().collect();
     uris.sort_by_key(|u| (u.as_str() != uri, u.as_str()));
     for candidate_uri in uris {
-        let candidate = &documents[candidate_uri];
+        let candidate = &documents[candidate_uri].doc;
         let text = candidate.text();
         for prefix in ["fn ", "function "] {
             let needle = format!("{prefix}{word}");

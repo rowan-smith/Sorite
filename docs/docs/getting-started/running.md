@@ -40,9 +40,15 @@ The status bar shows the language, the syntax provider (Tree-sitter) and the sem
 | Command palette | Ctrl+Shift+P | `view.commandPalette` |
 | Problems | Ctrl+Shift+M | `view.toggleProblems` |
 | Go to definition | F12, Ctrl+click | `language.gotoDefinition` |
+| Suggestions / parameter hints | Ctrl+Space / Ctrl+Shift+Space | `editor.triggerSuggest`, `editor.signatureHelp` |
+| Show hover at the caret | Ctrl+K | `editor.showHover` |
+| Find references | Shift+F12 | `language.findReferences` |
+| Rename symbol | F2 | `language.renameSymbol` |
+| Format document | Shift+Alt+F | `language.formatDocument` |
+| Quick fix | Ctrl+. | `language.quickFix` |
 | Word movement / deletion | Ctrl+←/→, Ctrl+Backspace | |
 
-On macOS, Cmd replaces Ctrl. In the find bar, **Enter** and **Shift+Enter** go to the next and previous match and **Escape** closes it. Quick open and the command palette use the arrow keys, **Enter** and **Escape**.
+On macOS, Cmd replaces Ctrl. In the find bar, **Enter** and **Shift+Enter** go to the next and previous match and **Escape** closes it. Quick open and the command palette use the arrow keys, **Enter** and **Escape**. In the suggestion list, **Up**/**Down** and **PageUp**/**PageDown** move, **Enter** or **Tab** accepts and **Escape** closes; moving the caret also closes it. Suggestions appear by themselves 150 ms after you stop typing a word, and at once after a trigger character such as `.`; set `auto_completion = false` or `completion_delay_ms` under `[editor]` to change that.
 
 Every shortcut can be changed in `settings.toml` (see below). An empty string removes one. A shortcut you set takes its chord away from any default command that used it. Unknown commands and malformed chords are reported as warnings and ignored, and a chord you set for two commands keeps only one of them, with a warning naming both.
 
@@ -75,6 +81,8 @@ disabled_extensions = []
 [editor]
 auto_indent = true          # indent after an opener on Enter
 auto_close_brackets = true  # pair (), [], {} and ""
+auto_completion = true      # suggestions while typing (Ctrl+Space always works)
+completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
 
 [keybindings]
 "search.findInFiles" = "Ctrl+Alt+F"

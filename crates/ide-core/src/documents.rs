@@ -44,6 +44,20 @@ pub enum Severity {
 }
 
 impl Severity {
+    /// Sort key: errors first.
+    pub fn rank(self) -> u8 {
+        self as u8
+    }
+
+    pub(crate) fn to_lsp(self) -> DiagnosticSeverity {
+        match self {
+            Severity::Error => DiagnosticSeverity::ERROR,
+            Severity::Warning => DiagnosticSeverity::WARNING,
+            Severity::Information => DiagnosticSeverity::INFORMATION,
+            Severity::Hint => DiagnosticSeverity::HINT,
+        }
+    }
+
     pub(crate) fn from_lsp(severity: Option<DiagnosticSeverity>) -> Self {
         match severity {
             Some(DiagnosticSeverity::WARNING) => Severity::Warning,

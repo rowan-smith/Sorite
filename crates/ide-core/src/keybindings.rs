@@ -27,6 +27,13 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("view.commandPalette", "Ctrl+Shift+P"),
     ("view.toggleProblems", "Ctrl+Shift+M"),
     ("language.gotoDefinition", "F12"),
+    ("language.findReferences", "Shift+F12"),
+    ("language.renameSymbol", "F2"),
+    ("language.formatDocument", "Shift+Alt+F"),
+    ("language.quickFix", "Ctrl+Period"),
+    ("editor.triggerSuggest", "Ctrl+Space"),
+    ("editor.signatureHelp", "Ctrl+Shift+Space"),
+    ("editor.showHover", "Ctrl+K"),
     ("app.nextTab", "Ctrl+Tab"),
     ("app.previousTab", "Ctrl+Shift+Tab"),
 ];

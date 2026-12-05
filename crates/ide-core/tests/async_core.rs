@@ -143,11 +143,15 @@ fn a_definition_answered_after_an_edit_restart_or_close_is_dropped() {
     // Edit before the answer: dropped (and cancelled on the server).
     caret_at(&mut ide, main, 1, 6);
     ide.goto_definition(main).unwrap();
-    assert!(ide.pending_request().is_some());
+    assert!(
+        ide.pending_request(ide_core::tickets::RequestKind::Definition)
+            .is_some()
+    );
     ide.move_caret(main, Movement::DocumentEnd, false);
     ide.edit(main, EditCommand::Type("//".into()));
     assert!(
-        ide.pending_request().is_none(),
+        ide.pending_request(ide_core::tickets::RequestKind::Definition)
+            .is_none(),
         "edit invalidates the ticket"
     );
     assert_eq!(

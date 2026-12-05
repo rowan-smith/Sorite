@@ -7,6 +7,7 @@
 mod client;
 pub mod inbox;
 mod manager;
+pub mod semantic;
 mod uri;
 
 use std::path::PathBuf;

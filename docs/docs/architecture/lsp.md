@@ -39,8 +39,9 @@ Requests the server sends to the client are answered by the reader thread so the
 | Position encoding | Only UTF-16 is offered; a server that answers with another encoding is refused. Incoming positions are converted strictly and invalid ones dropped. |
 | Document sync | Incremental when the server supports it, otherwise full text; `didSave` is sent so rust-analyzer runs `cargo check`. |
 | Versions | Derived from the document revision; diagnostics for an older version are dropped; unversioned diagnostics are cleared on the next edit; near `i32::MAX` the document is reopened at 0. |
-| Definition results | Carry the service generation; applied only if the [request ticket](./lifecycle.md#background-work-and-stale-results) still matches. |
-| Definition | `textDocument/definition`; `Location`, `Location[]` and `LocationLink[]` are accepted; the first result is opened. |
+| Semantic results | Carry the service generation; applied only if the [request ticket](./lifecycle.md#background-work-and-stale-results) still matches. A newer request of the same kind cancels the older one with `$/cancelRequest`. |
+| Locations | `Location`, `Location[]` and `LocationLink[]` are accepted; one result opens directly, several open a picker. |
+| Server-initiated edits | `workspace/applyEdit` is not advertised and is answered with `MethodNotFound`. |
 | Timeouts | Initialisation 60 s, requests 10 s; an expired request is completed once and `$/cancelRequest` is sent. |
 | Unknown responses | Responses with an unknown or already-expired ID are ignored. |
 | Crashes | Reported with the first stderr line; restarted with backoff while documents need the server, up to 3 times unless it had run stably for 2 minutes. |
@@ -74,13 +75,13 @@ flowchart LR
 
 The manager polls servers round-robin, so a flooding server cannot starve another. Process control (stop, kill, exit status) goes through the [process supervisor](./process-supervision.md), not through these queues, so it still works when a queue is full. Closure, start failure and protocol errors go into a separate **terminal slot** on the inbox, so they are seen even while the event queue is full.
 
-Each queued event carries a byte **reservation**, taken from the server's budget and the shared budget before the body is read. The reservation counts three times the body plus a fixed overhead to cover the decoded value. It is released when the event is handled, or when the inbox is cancelled because the server was restarted, stopped, retired or dropped. Definition and diagnostics payloads are decoded on the reader thread, so `poll` only moves typed values.
+Each queued event carries a byte **reservation**, taken from the server's budget and the shared budget before the body is read. The reservation counts three times the body plus a fixed overhead to cover the decoded value. It is released when the event is handled, or when the inbox is cancelled because the server was restarted, stopped, retired or dropped. Semantic answers and diagnostics are decoded on the reader thread, so `poll` only moves typed values.
 
 The reader publishes an event before it calls the waker, so a wakeup is never lost. A reader blocked on a full queue also wakes on cancellation. `next_deadline` includes the deadlines of pending requests, so a request times out at the scheduled wakeup without the UI polling continuously.
 
 :::info[Exactly-once completion]
 
-Every accepted definition request completes once: with a result, or with an error for timeout, cancellation, server exit, restart, stop or shutdown. Completions that happen outside `poll` are held until the next `poll`. A refused request (`Overloaded`) never completes. Each server generation has its own inbox, so a late answer from a replaced server is never delivered.
+Every accepted semantic request completes once: with a result, or with an error for timeout, cancellation, server exit, restart, stop or shutdown. Completions that happen outside `poll` are held until the next `poll`. A refused request (`Overloaded`) never completes. Each server generation has its own inbox, so a late answer from a replaced server is never delivered.
 
 :::
 
@@ -92,6 +93,52 @@ If an edit cannot be queued, the client never skips it. It marks synchronisation
 
 These are functional safety bounds, not performance targets.
 
+## Semantic features
+
+Each feature is sent only if the server advertises it (an explicit `false` counts as no). Otherwise the command stays in the menu and reports that the server does not offer it. Design: [ADR 0017](../adr/0017-semantic-editor-features.md).
+
+| Feature | Request | Shown as | Edits applied |
+|---|---|---|---|
+| Completion | `completion`, `completionItem/resolve` | Popup at the caret, filtered while typing | Directly, one undo step |
+| Hover | `hover` | Tooltip on pointer rest, or at the caret (Ctrl+K) | None |
+| Signature help | `signatureHelp` | Popup above the call, active parameter underlined | None |
+| Definition | `definition` | Opens the target, or a picker for several | None |
+| References | `references` | References panel | None |
+| Formatting | `formatting` | Notice when already formatted | Directly, one undo step |
+| Rename | `prepareRename`, `rename` | Name dialog, then review | After review |
+| Quick fix | `codeAction`, `codeAction/resolve` | Picker, preferred first | After review |
+| Diagnostics | `publishDiagnostics` | Squiggles, problems panel grouped by file | None |
+
+Where Axiom differs from what servers may offer:
+
+| Server offers | Axiom does |
+|---|---|
+| Commands (`command` on code actions, `workspace/executeCommand`) | Never runs them; command-only actions are listed as unavailable. |
+| Resource operations in a `WorkspaceEdit` (create, rename, delete files) | Refuses the whole edit. |
+| Snippets | Advertises plain text. If a snippet arrives anyway, a subset is expanded: tabstops, placeholders, choices (first value), variables (their default) and escapes. The caret goes to the first tabstop; there is no tabstop navigation. Anything else falls back to the label. |
+| Insert/replace completion edits | Uses the insert range only (insert mode). |
+| Position encodings other than UTF-16 | Refuses the server. |
+| Trigger characters | Uses single-character triggers, at most 32. |
+
+Completion lists are capped at 2,000 items (marked incomplete), locations at 5,000, code actions at 200 and formatting edits at 50,000. Diagnostics for files that are not open are kept per server, for at most 1,000 files with 1,000 diagnostics each; the panel counts what was dropped.
+
+```mermaid
+sequenceDiagram
+  participant E as Editor
+  participant C as Ide (core)
+  participant S as Server
+  E->>C: type "hel"
+  C->>C: debounce (150 ms)
+  C->>S: completion (ticket: doc, revision, caret)
+  S-->>C: items
+  C->>E: popup, filtered as typing continues
+  E->>C: Enter
+  C->>S: completionItem/resolve (if supported)
+  S-->>C: item with additional edits
+  C->>C: re-check ranges against current text
+  C->>E: one undo step, or a notice if stale
+```
+
 ## Testing without a real server
 
-`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. For protocol tests it can misbehave after initialisation (`--after-init oversized|bad-json|bad-header|truncated|unknown|stop-reading|flood:N`), never answer definitions, and record what it receives (`--record`). A real rust-analyzer test exists but is opt-in.
+`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. With `--semantic` it answers completion (with resolve-only imports, snippets, insert/replace edits and deliberately malformed or overlapping edits), hover, signature help, references, formatting, rename and code actions, and `--delay <method>=<ms>` delays one method. For protocol tests it can misbehave after initialisation (`--after-init oversized|bad-json|bad-header|truncated|unknown|stop-reading|flood:N`), never answer definitions, and record what it receives (`--record`). A real rust-analyzer test exists but is opt-in.

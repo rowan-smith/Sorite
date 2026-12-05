@@ -29,6 +29,12 @@ pub struct Args {
     /// Configuration directory; `None` uses `AXIOM_CONFIG_DIR` or the
     /// platform default (tests pass a temporary one).
     pub config: Option<PathBuf>,
+    /// Language servers to use instead of the configured ones (UI tests).
+    #[cfg(test)]
+    pub language_servers: Vec<(
+        ide_core::languages::LanguageId,
+        Option<ide_core::languages::lsp::ServerConfig>,
+    )>,
 }
 
 const USAGE: &str = "\

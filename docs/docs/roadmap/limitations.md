@@ -33,9 +33,9 @@ title: Known limitations
 
 ## Languages
 
-- Semantic features: diagnostics and go-to-definition only. Completion, hover, references, rename, formatting and code actions are not wired to the UI (rename and code actions will use the transaction engine, whose `WorkspaceEdit` conversion exists and is tested).
+- Semantic features are verified against the fake server only; real servers per language are tasks 012 to 014. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
+- Completion uses insert mode only and has no snippet tabstop navigation; range formatting, format on save, code lenses, inlay hints and semantic tokens are not implemented.
 - Only rust-analyzer is configured; TypeScript has syntax highlighting but no server.
-- Go-to-definition opens the first location when there are several.
 - The initial parse of a large file (up to 1 MiB) runs on the UI thread (~0.1 s at 900 KB).
 
 ## Extensions, profiles, AI

@@ -17,7 +17,6 @@ use ide_extensions::{
 };
 use ide_languages::lsp::{
     LanguageServiceManager, ManagerEvent, ServerConfig, ServiceKey, ServiceState, path_to_uri,
-    uri_to_path,
 };
 use ide_languages::provider::{
     CancelToken, DiscoveryReport, LanguageProvider, LanguageProviders, PROVIDER_CONTRACT_VERSION,
@@ -35,7 +34,6 @@ use ide_text::{
 
 use crate::background::{Background, BackgroundLimits, Busy, Job, JobId, Outcome};
 use crate::fsio::{Fingerprint, Probe};
-use crate::tickets::{Current, RequestKind, RequestTicket};
 
 use crate::commands::{CommandHandler, CommandRegistry, ids};
 use crate::config::{ConfigPaths, Settings};
@@ -62,6 +60,11 @@ pub mod recovery;
 
 #[path = "search.rs"]
 pub mod search;
+
+#[path = "semantics.rs"]
+pub mod semantics;
+
+use semantics::SemanticState;
 
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
@@ -119,6 +122,9 @@ pub enum IdeEvent {
     },
     /// Something visible changed (diagnostics, service state).
     Changed,
+    /// A language server proposed edits (rename, code action): show them
+    /// for review before applying.
+    Review(Box<transaction::EditProposal>),
 }
 
 /// Semantic (language-server) status of a document, for the status bar.
@@ -329,8 +335,8 @@ pub struct Ide {
     next_document: u64,
     services: LanguageServiceManager,
     reported_failures: HashSet<ServiceKey>,
-    /// The outstanding go-to-definition request and the service asked.
-    pending_definition: Option<(RequestTicket, ServiceKey)>,
+    /// Outstanding semantic requests, popups and the problems store.
+    semantic: SemanticState,
     syntax: SyntaxService,
     background: Background,
     /// What each background job was for, to apply or drop its result.
@@ -469,7 +475,7 @@ impl Ide {
             documents: BTreeMap::new(),
             next_document: 0,
             reported_failures: HashSet::new(),
-            pending_definition: None,
+            semantic: SemanticState::default(),
             permission_epoch: 0,
             workspace_epoch: 0,
             next_tag: 0,
@@ -679,7 +685,7 @@ impl Ide {
         // Non-blocking: old services finish stopping in the background.
         self.services.stop_all();
         self.reported_failures.clear();
-        self.cancel_definition();
+        self.reset_semantics();
         // Listings and opens for the old folder no longer apply.
         self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
         self.cancel_discovery();
@@ -805,7 +811,7 @@ impl Ide {
                 self.attach_service(id);
             }
         } else {
-            self.cancel_definition();
+            self.reset_semantics();
             let mut keys = BTreeSet::new();
             for id in ids {
                 if let Some(doc) = self.documents.get_mut(&id)
@@ -959,13 +965,7 @@ impl Ide {
         }
         self.syntax.close(id.0);
         self.resave.remove(&id);
-        if self
-            .pending_definition
-            .as_ref()
-            .is_some_and(|(t, _)| t.document == id)
-        {
-            self.cancel_definition();
-        }
+        self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
         Ok(())
     }
@@ -977,11 +977,25 @@ impl Ide {
         };
         let mut selection = doc.selection;
         let options = self.settings.editor.edit_options();
+        let typed = match &command {
+            EditCommand::Type(text) => Some(text.clone()),
+            _ => None,
+        };
+        let deleted = matches!(
+            command,
+            EditCommand::Backspace | EditCommand::DeleteForward | EditCommand::DeleteWordBackward
+        );
+        let typing = typed.is_some() || deleted;
         match doc.text.execute_with(&mut selection, command, options) {
             Ok(changes) => {
                 doc.selection = selection;
                 doc.preferred_column = None;
                 self.after_changes(id, &changes);
+                if typing {
+                    self.semantics_typed(id, typed.as_deref(), deleted);
+                } else {
+                    self.semantics_caret_moved(id);
+                }
             }
             Err(err) => self
                 .notices
@@ -1046,14 +1060,8 @@ impl Ide {
         if changes.is_empty() {
             return;
         }
-        // Any edit makes an outstanding definition for this document stale.
-        if self
-            .pending_definition
-            .as_ref()
-            .is_some_and(|(t, _)| t.document == id)
-        {
-            self.cancel_definition();
-        }
+        // Any edit makes outstanding answers about this document stale.
+        self.semantics_document_changed(id, false);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -1136,19 +1144,7 @@ impl Ide {
     }
 
     fn caret_moved(&mut self, id: DocumentId) {
-        if self
-            .pending_definition
-            .as_ref()
-            .is_some_and(|(t, _)| t.document == id && t.kind.is_caret_bound())
-        {
-            self.cancel_definition();
-        }
-    }
-
-    fn cancel_definition(&mut self) {
-        if let Some((ticket, key)) = self.pending_definition.take() {
-            self.services.cancel_definition(&key, ticket.id);
-        }
+        self.semantics_caret_moved(id);
     }
 
     fn cancel_jobs(&mut self, matches: impl Fn(&PendingJob) -> bool) {
@@ -1162,11 +1158,6 @@ impl Ide {
             self.background.cancel(id);
             self.jobs.remove(&id);
         }
-    }
-
-    /// The outstanding caret-bound request, if any (for tests and status).
-    pub fn pending_request(&self) -> Option<&RequestTicket> {
-        self.pending_definition.as_ref().map(|(t, _)| t)
     }
 
     /// Limit the size of files opened, reloaded or compared. Clamped to
@@ -1794,53 +1785,9 @@ impl Ide {
         }
     }
 
-    /// Request the definition of the symbol at the caret. The result arrives
-    /// through [`Ide::poll`] as [`IdeEvent::Navigate`] or a notice.
-    pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
-        let doc = self.documents.get(&id).ok_or("no document")?;
-        let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
-            return Err(match self.language_status(id).semantic {
-                SemanticStatus::RestrictedWorkspace { server } => {
-                    format!(
-                        "Go to definition needs {server}, which is disabled in restricted workspaces"
-                    )
-                }
-                SemanticStatus::NoServer => {
-                    "No language server provides definitions for this file".into()
-                }
-                SemanticStatus::DisabledByProfile { server } => {
-                    format!("{server} is disabled by the current profile")
-                }
-                SemanticStatus::OutsideWorkspace => "File is outside the workspace".into(),
-                SemanticStatus::Service { .. } => "Language server is not available".into(),
-            });
-        };
-        let position = doc.text.char_to_utf16(doc.selection.head);
-        self.next_tag += 1;
-        let tag = self.next_tag;
-        let (revision, caret) = (doc.revision(), doc.selection.head);
-        // A newer request replaces an outstanding one.
-        self.cancel_definition();
-        let generation = self
-            .services
-            .request_definition(&key, &uri, position, tag)
-            .map_err(|err| err.to_string())?;
-        let ticket = RequestTicket {
-            id: tag,
-            epoch: self.permission_epoch,
-            document: id,
-            revision,
-            generation,
-            kind: RequestKind::Definition,
-            caret: Some(caret),
-        };
-        self.pending_definition = Some((ticket, key));
-        Ok(())
-    }
-
     /// Restart every language service used by open documents.
     pub fn restart_language_services(&mut self) {
-        self.cancel_definition();
+        self.reset_semantics();
         let keys: BTreeSet<_> = self
             .documents
             .values()
@@ -1924,6 +1871,7 @@ impl Ide {
         let done = self.background.take();
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
+        self.semantics_tick(now);
         if self.apply_syntax_updates() {
             events.push(IdeEvent::Changed);
         }
@@ -1957,6 +1905,7 @@ impl Ide {
                         _ => {}
                     }
                     if !matches!(state, ServiceState::Running | ServiceState::Starting) {
+                        self.clear_stored_diagnostics(&key.server_id);
                         for doc in self
                             .documents
                             .values_mut()
@@ -1974,35 +1923,25 @@ impl Ide {
                     version,
                     diagnostics,
                 } => {
-                    if self.apply_diagnostics(&key, &uri, version, diagnostics) {
+                    let open = self
+                        .documents
+                        .values()
+                        .any(|d| d.uri.as_ref() == Some(&uri));
+                    let applied = self.apply_diagnostics(&key, &uri, version, diagnostics.clone());
+                    // The problems list keeps what every file last got;
+                    // stale versions for open documents are not kept.
+                    if applied || !open {
+                        self.store_diagnostics(&key, &uri, version, &diagnostics);
                         events.push(IdeEvent::Changed);
                     }
                 }
-                ManagerEvent::Definition {
+                ManagerEvent::Semantic {
                     tag,
+                    op,
                     generation,
                     result,
                 } => {
-                    let Some((ticket, _)) = self.pending_definition.as_ref() else {
-                        continue; // cancelled
-                    };
-                    if ticket.id != tag {
-                        continue;
-                    }
-                    let doc = self.documents.get(&ticket.document);
-                    let current = Current {
-                        epoch: self.permission_epoch,
-                        revision: doc.map(OpenDocument::revision),
-                        caret: doc.map(|d| d.selection.head),
-                        generation,
-                    };
-                    let stale = ticket.stale_reason(&current);
-                    self.pending_definition = None;
-                    if let Some(reason) = stale {
-                        log::debug!("dropped a definition result: {reason}");
-                        continue;
-                    }
-                    self.apply_definition(result, &mut events);
+                    self.finish_semantic(tag, op, generation, result, &mut events);
                 }
                 ManagerEvent::Message { key, message } => {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
@@ -2340,58 +2279,20 @@ impl Ide {
         true
     }
 
-    /// Navigate to the first definition location, opening the file in the
-    /// background if needed.
-    fn apply_definition(
+    /// Put the caret at an LSP position, if it exists in the document.
+    pub(crate) fn reveal(
         &mut self,
-        result: Result<Vec<ide_languages::lsp::lsp_types::Location>, String>,
+        id: DocumentId,
+        position: Utf16Position,
         events: &mut Vec<IdeEvent>,
     ) {
-        let location = match result {
-            Err(message) => {
-                events.push(IdeEvent::Notice(Notice::Error(format!(
-                    "Go to definition failed: {message}"
-                ))));
-                return;
-            }
-            Ok(locations) => match locations.into_iter().next() {
-                Some(location) => location,
-                None => {
-                    events.push(IdeEvent::Notice(Notice::Info("No definition found".into())));
-                    return;
-                }
-            },
-        };
-        let Some(path) = uri_to_path(&location.uri) else {
-            events.push(IdeEvent::Notice(Notice::Info(format!(
-                "Definition is in a non-file location: {}",
-                location.uri.as_str()
-            ))));
-            return;
-        };
-        let position = to_utf16(location.range.start);
-        if let Some(target) = self
-            .documents
-            .values()
-            .find(|d| d.path == path)
-            .map(|d| d.id)
-        {
-            self.reveal(target, position, events);
-            events.push(IdeEvent::Navigate(target));
-        } else if let Err(err) = self.start_open(&path, Some(position)) {
-            events.push(IdeEvent::Notice(Notice::Error(err.to_string())));
-        }
-    }
-
-    /// Put the caret at an LSP position, if it exists in the document.
-    fn reveal(&mut self, id: DocumentId, position: Utf16Position, events: &mut Vec<IdeEvent>) {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
         match doc.text.checked_utf16_to_char(position) {
             Some(offset) => doc.selection = Selection::caret(offset),
             None => events.push(IdeEvent::Notice(Notice::Warning(format!(
-                "The definition position is outside {}",
+                "The position is outside {}",
                 doc.file_name()
             )))),
         }
@@ -2445,7 +2346,10 @@ impl Ide {
 
     /// When `poll` next needs to run for timers (idle eviction, restarts).
     pub fn next_wakeup(&self) -> Option<Instant> {
-        self.services.next_deadline()
+        match (self.services.next_deadline(), self.semantics_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     // ---- commands, themes, extensions -----------------------------------------
@@ -2508,6 +2412,20 @@ impl Ide {
             ids::ALLOW_SHARING => self.set_workspace_sharing(true)?,
             ids::DENY_SHARING => self.set_workspace_sharing(false)?,
             ids::GOTO_DEFINITION => self.goto_definition(need()?)?,
+            ids::FIND_REFERENCES => self.find_references(need()?)?,
+            ids::FORMAT_DOCUMENT => self.format_document(need()?)?,
+            ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
+            ids::QUICK_FIX => self.request_code_actions(need()?)?,
+            ids::TRIGGER_SUGGEST => self.request_completion(
+                need()?,
+                ide_languages::lsp::semantic::CompletionTrigger::Invoked,
+            )?,
+            ids::SIGNATURE_HELP => self.request_signature_help(need()?, None, false)?,
+            ids::SHOW_HOVER => {
+                let id = need()?;
+                let head = self.documents.get(&id).map_or(0, |d| d.selection.head);
+                self.request_hover(id, head)?;
+            }
             ids::RESTART_SERVERS => self.restart_language_services(),
             _ => return Ok(CommandOutcome::NotHandledByCore),
         }
@@ -2746,13 +2664,8 @@ impl Ide {
         }
         for key in orphaned {
             if !wanted.contains(&key.server_id) {
-                if self
-                    .pending_definition
-                    .as_ref()
-                    .is_some_and(|(_, k)| *k == key)
-                {
-                    self.cancel_definition();
-                }
+                self.reset_semantics();
+                self.clear_stored_diagnostics(&key.server_id);
                 self.services.stop(&key);
             }
         }

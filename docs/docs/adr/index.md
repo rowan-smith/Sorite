@@ -33,6 +33,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0014](./0014-revision-safe-async-core.md) | Revision-safe asynchronous core | Proposed |
 | [0015](./0015-language-provider-contracts.md) | Versioned language provider contracts | Proposed |
 | [0016](./0016-shared-edit-transactions.md) | One transaction engine for user, language-server and AI edits | Proposed |
+| [0017](./0017-semantic-editor-features.md) | Semantic editor features over checked, negotiated LSP requests | Proposed |
 
 ## Template
 

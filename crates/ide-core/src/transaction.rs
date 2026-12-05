@@ -725,6 +725,12 @@ impl Ide {
 }
 
 impl Journal {
+    /// Drop the record of `id` (a single-document change applied outside
+    /// the multi-file journal, such as a completion).
+    pub(crate) fn discard(&mut self, id: TransactionId) {
+        self.records.retain(|r| r.id != id);
+    }
+
     pub(crate) fn forget(&mut self, doc: DocumentId) {
         self.records
             .retain(|r| !r.documents.iter().any(|(d, _)| *d == doc));

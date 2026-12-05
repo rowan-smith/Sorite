@@ -216,6 +216,12 @@ pub struct Settings {
 pub struct EditorSettings {
     pub auto_indent: bool,
     pub auto_close_brackets: bool,
+    /// Ask the language server for completions while typing an identifier
+    /// (after `completion_delay_ms`) or a trigger character. Manual
+    /// completion (Ctrl+Space) works either way.
+    pub auto_completion: bool,
+    /// Typing pause before automatic completion, 0–2000 ms.
+    pub completion_delay_ms: u64,
 }
 
 impl Default for EditorSettings {
@@ -223,6 +229,8 @@ impl Default for EditorSettings {
         Self {
             auto_indent: true,
             auto_close_brackets: true,
+            auto_completion: true,
+            completion_delay_ms: 150,
         }
     }
 }

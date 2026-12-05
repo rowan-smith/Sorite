@@ -17,13 +17,19 @@ use std::time::{Duration, Instant};
 
 use ide_text::{AppliedChange, Utf16Position};
 use lsp_types::{
-    ClientCapabilities, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GeneralClientCapabilities,
-    GotoDefinitionParams, InitializeParams, InitializeResult, Location, Position,
-    PositionEncodingKind, Range, ServerCapabilities, TextDocumentClientCapabilities,
+    ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
+    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CompletionClientCapabilities,
+    CompletionItemCapability, CompletionItemCapabilityResolveSupport, Diagnostic,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DidSaveTextDocumentParams, FailureHandlingKind, GeneralClientCapabilities, GotoCapability,
+    HoverClientCapabilities, InitializeParams, InitializeResult, MarkupKind,
+    ParameterInformationSettings, Position, PositionEncodingKind,
+    PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities, ServerCapabilities,
+    SignatureHelpClientCapabilities, SignatureInformationSettings, TextDocumentClientCapabilities,
     TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncClientCapabilities,
-    TextDocumentSyncKind, Uri, VersionedTextDocumentIdentifier, WorkspaceFolder,
+    TextDocumentSyncCapability, TextDocumentSyncClientCapabilities, TextDocumentSyncKind, Uri,
+    VersionedTextDocumentIdentifier, WorkspaceClientCapabilities, WorkspaceEditClientCapabilities,
+    WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -31,6 +37,7 @@ use ide_process::Supervisor;
 
 use super::client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 use super::inbox::{InboundBudget, Inbox, Terminal};
+use super::semantic::{SemanticOp, SemanticRequest, SemanticResponse, TriggerCharacters};
 use super::{ServerConfig, path_to_uri};
 use crate::{Capability, CapabilitySet};
 
@@ -143,12 +150,16 @@ pub enum ManagerEvent {
         version: Option<i32>,
         diagnostics: Vec<Diagnostic>,
     },
-    Definition {
+    /// The answer to [`LanguageServiceManager::request`], or why there is
+    /// none (cancelled, timed out, server gone). Every request completes
+    /// exactly once.
+    Semantic {
         tag: u64,
+        op: SemanticOp,
         /// The service generation that answered; compare with the one
         /// recorded when the request was sent.
         generation: u64,
-        result: Result<Vec<Location>, String>,
+        result: Result<SemanticResponse, String>,
     },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
@@ -213,9 +224,10 @@ fn retire(service: &mut Service, reason: &str, events: &mut Vec<ManagerEvent>) {
     if let Some(client) = service.client.take() {
         client.kill();
         for kind in client.take_all_pending() {
-            if let PendingKind::Definition { tag } = kind {
-                events.push(ManagerEvent::Definition {
+            if let PendingKind::Semantic { tag, op } = kind {
+                events.push(ManagerEvent::Semantic {
                     tag,
+                    op,
                     generation: service.generation,
                     result: Err(reason.to_owned()),
                 });
@@ -245,21 +257,20 @@ impl Service {
             return CapabilitySet::empty();
         };
         let mut set = CapabilitySet::empty().with(Capability::Diagnostics);
-        let mut add = |present: bool, capability| {
-            if present {
+        for (op, capability) in [
+            (SemanticOp::Definition, Capability::Definition),
+            (SemanticOp::Hover, Capability::Hover),
+            (SemanticOp::Completion, Capability::Completion),
+            (SemanticOp::References, Capability::References),
+            (SemanticOp::Rename, Capability::Rename),
+            (SemanticOp::Formatting, Capability::Formatting),
+            (SemanticOp::CodeActions, Capability::CodeActions),
+            (SemanticOp::SignatureHelp, Capability::SignatureHelp),
+        ] {
+            if op.supported_by(caps) {
                 set.insert(capability);
             }
-        };
-        add(caps.definition_provider.is_some(), Capability::Definition);
-        add(caps.hover_provider.is_some(), Capability::Hover);
-        add(caps.completion_provider.is_some(), Capability::Completion);
-        add(caps.references_provider.is_some(), Capability::References);
-        add(caps.rename_provider.is_some(), Capability::Rename);
-        add(
-            caps.document_formatting_provider.is_some(),
-            Capability::Formatting,
-        );
-        add(caps.code_action_provider.is_some(), Capability::CodeActions);
+        }
         set
     }
 }
@@ -551,53 +562,73 @@ impl LanguageServiceManager {
         self.services.get(key).map(|s| s.generation)
     }
 
-    /// Cancel an outstanding definition request (`$/cancelRequest`); a late
-    /// answer is dropped. Does nothing if it already completed.
-    pub fn cancel_definition(&mut self, key: &ServiceKey, tag: u64) {
+    /// Cancel an outstanding semantic request (`$/cancelRequest`); a late
+    /// answer is dropped. The request completes with "cancelled" in the
+    /// next poll. Does nothing if it already completed.
+    pub fn cancel(&mut self, key: &ServiceKey, tag: u64) {
         let Some(service) = self.services.get(key) else {
             return;
         };
-        if let Some(client) = &service.client
-            && client.cancel_kind(PendingKind::Definition { tag }) > 0
-        {
+        let Some(client) = &service.client else {
+            return;
+        };
+        for op in client.cancel_semantic(tag) {
             // Completed here, exactly once; reported by the next poll.
-            self.outbox.push(ManagerEvent::Definition {
+            self.outbox.push(ManagerEvent::Semantic {
                 tag,
+                op,
                 generation: service.generation,
                 result: Err("cancelled".into()),
             });
         }
     }
 
-    /// Ask for the definition at `position`; the answer arrives as
-    /// [`ManagerEvent::Definition`] with the same `tag`. Returns the
+    /// Whether the running server for `key` supports `op` (advertised in
+    /// its capabilities). `false` while it is starting.
+    pub fn supports(&self, key: &ServiceKey, op: SemanticOp) -> bool {
+        self.services
+            .get(key)
+            .and_then(|s| s.capabilities.as_ref())
+            .is_some_and(|caps| op.supported_by(caps))
+    }
+
+    /// Characters that start completion or signature help on this server.
+    pub fn trigger_characters(&self, key: &ServiceKey) -> TriggerCharacters {
+        self.services
+            .get(key)
+            .and_then(|s| s.capabilities.as_ref())
+            .map(TriggerCharacters::from_capabilities)
+            .unwrap_or_default()
+    }
+
+    /// Send a semantic request about `uri`; the answer arrives as
+    /// [`ManagerEvent::Semantic`] with the same `tag`. Refused without
+    /// sending anything if the server did not advertise it. Returns the
     /// generation of the service that will answer.
-    pub fn request_definition(
+    pub fn request(
         &mut self,
         key: &ServiceKey,
         uri: &Uri,
-        position: Utf16Position,
+        request: &SemanticRequest,
         tag: u64,
     ) -> Result<u64, ServiceError> {
         let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
         if service.state != ServiceState::Running {
             return Err(ServiceError::NotReady);
         }
-        if !service.capability_set().contains(Capability::Definition) {
-            return Err(ServiceError::Unsupported("go to definition"));
+        let op = request.op();
+        if !service
+            .capabilities
+            .as_ref()
+            .is_some_and(|caps| op.supported_by(caps))
+        {
+            return Err(ServiceError::Unsupported(op.label()));
         }
         let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
         client.request(
-            "textDocument/definition",
-            GotoDefinitionParams {
-                text_document_position_params: TextDocumentPositionParams {
-                    text_document: TextDocumentIdentifier { uri: uri.clone() },
-                    position: lsp_position(position),
-                },
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            },
-            PendingKind::Definition { tag },
+            op.method(),
+            request.params(uri),
+            PendingKind::Semantic { tag, op },
         )?;
         Ok(service.generation)
     }
@@ -786,9 +817,10 @@ impl LanguageServiceManager {
                 let client = s.client.take()?;
                 // Every outstanding request completes exactly once.
                 for kind in client.take_all_pending() {
-                    if let PendingKind::Definition { tag } = kind {
-                        outbox.push(ManagerEvent::Definition {
+                    if let PendingKind::Semantic { tag, op } = kind {
+                        outbox.push(ManagerEvent::Semantic {
                             tag,
+                            op,
                             generation: s.generation,
                             result: Err("shutting down".into()),
                         });
@@ -1008,13 +1040,14 @@ impl LanguageServiceManager {
                             let _ = client.notify("exit", Value::Null);
                         }
                     }
-                    // Decoded by the reader into `TransportEvent::Definition`.
-                    PendingKind::Definition { .. } => {}
+                    // Decoded by the reader into `TransportEvent::Semantic`.
+                    PendingKind::Semantic { .. } => {}
                 }
             }
-            TransportEvent::Definition { tag, result } => {
-                events.push(ManagerEvent::Definition {
+            TransportEvent::Semantic { tag, op, result } => {
+                events.push(ManagerEvent::Semantic {
                     tag,
+                    op,
                     generation,
                     result,
                 });
@@ -1209,9 +1242,10 @@ impl LanguageServiceManager {
             }
             if let Some(client) = &service.client {
                 for (_, kind) in client.take_expired(now, policy.request_timeout) {
-                    if let PendingKind::Definition { tag } = kind {
-                        events.push(ManagerEvent::Definition {
+                    if let PendingKind::Semantic { tag, op } = kind {
+                        events.push(ManagerEvent::Semantic {
                             tag,
+                            op,
                             generation: service.generation,
                             result: Err("the language server did not answer in time".into()),
                         });
@@ -1296,13 +1330,20 @@ fn initialize_params(root: &std::path::Path) -> InitializeParams {
                 position_encodings: Some(vec![PositionEncodingKind::UTF16]),
                 ..Default::default()
             }),
-            text_document: Some(TextDocumentClientCapabilities {
-                synchronization: Some(TextDocumentSyncClientCapabilities {
-                    did_save: Some(true),
-                    ..Default::default()
+            text_document: Some(text_document_capabilities()),
+            workspace: Some(WorkspaceClientCapabilities {
+                // Edits are reviewed and applied by the IDE; servers cannot
+                // apply edits on their own or create, rename or delete files.
+                apply_edit: Some(false),
+                workspace_edit: Some(WorkspaceEditClientCapabilities {
+                    document_changes: Some(true),
+                    resource_operations: Some(Vec::new()),
+                    failure_handling: Some(FailureHandlingKind::Abort),
+                    normalizes_line_endings: Some(false),
+                    change_annotation_support: None,
                 }),
-                publish_diagnostics: Some(Default::default()),
-                definition: Some(Default::default()),
+                configuration: Some(true),
+                workspace_folders: Some(true),
                 ..Default::default()
             }),
             ..Default::default()
@@ -1310,6 +1351,95 @@ fn initialize_params(root: &std::path::Path) -> InitializeParams {
         client_info: Some(lsp_types::ClientInfo {
             name: "axiom".into(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+        ..Default::default()
+    }
+}
+
+/// What the editor can do with each semantic answer. Every capability
+/// announced here is implemented; see the capability matrix in the docs.
+fn text_document_capabilities() -> TextDocumentClientCapabilities {
+    let markup = Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]);
+    TextDocumentClientCapabilities {
+        synchronization: Some(TextDocumentSyncClientCapabilities {
+            did_save: Some(true),
+            ..Default::default()
+        }),
+        publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
+            version_support: Some(true),
+            ..Default::default()
+        }),
+        definition: Some(GotoCapability {
+            link_support: Some(true),
+            ..Default::default()
+        }),
+        references: Some(Default::default()),
+        hover: Some(HoverClientCapabilities {
+            content_format: markup.clone(),
+            ..Default::default()
+        }),
+        completion: Some(CompletionClientCapabilities {
+            completion_item: Some(CompletionItemCapability {
+                // Snippets are expanded to plain text (a documented subset),
+                // so servers are asked for plain text in the first place.
+                snippet_support: Some(false),
+                documentation_format: markup.clone(),
+                deprecated_support: Some(true),
+                insert_replace_support: Some(true),
+                resolve_support: Some(CompletionItemCapabilityResolveSupport {
+                    properties: vec![
+                        "documentation".into(),
+                        "detail".into(),
+                        "additionalTextEdits".into(),
+                    ],
+                }),
+                label_details_support: Some(true),
+                ..Default::default()
+            }),
+            context_support: Some(true),
+            ..Default::default()
+        }),
+        signature_help: Some(SignatureHelpClientCapabilities {
+            signature_information: Some(SignatureInformationSettings {
+                documentation_format: markup,
+                parameter_information: Some(ParameterInformationSettings {
+                    label_offset_support: Some(true),
+                }),
+                active_parameter_support: Some(true),
+            }),
+            context_support: Some(true),
+            ..Default::default()
+        }),
+        formatting: Some(Default::default()),
+        rename: Some(RenameClientCapabilities {
+            prepare_support: Some(true),
+            ..Default::default()
+        }),
+        code_action: Some(CodeActionClientCapabilities {
+            code_action_literal_support: Some(CodeActionLiteralSupport {
+                code_action_kind: CodeActionKindLiteralSupport {
+                    value_set: [
+                        "",
+                        "quickfix",
+                        "refactor",
+                        "refactor.extract",
+                        "refactor.inline",
+                        "refactor.rewrite",
+                        "source",
+                        "source.organizeImports",
+                    ]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                },
+            }),
+            is_preferred_support: Some(true),
+            disabled_support: Some(true),
+            data_support: Some(true),
+            resolve_support: Some(CodeActionCapabilityResolveSupport {
+                properties: vec!["edit".into()],
+            }),
+            ..Default::default()
         }),
         ..Default::default()
     }

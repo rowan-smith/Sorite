@@ -19,10 +19,11 @@ pub enum Capability {
     Rename,
     Formatting,
     CodeActions,
+    SignatureHelp,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 9] = [
+    pub const ALL: [Capability; 10] = [
         Capability::SyntaxHighlighting,
         Capability::Diagnostics,
         Capability::Completion,
@@ -32,6 +33,7 @@ impl Capability {
         Capability::Rename,
         Capability::Formatting,
         Capability::CodeActions,
+        Capability::SignatureHelp,
     ];
 
     const fn bit(self) -> u16 {
@@ -49,6 +51,7 @@ impl Capability {
             Capability::Rename => "rename",
             Capability::Formatting => "formatting",
             Capability::CodeActions => "code actions",
+            Capability::SignatureHelp => "signature help",
         }
     }
 }

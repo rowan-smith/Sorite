@@ -1,0 +1,501 @@
+//! Semantic features through the core: completion (with typing, resolve,
+//! snippets and refused edits), hover, signature help, references,
+//! formatting, rename and code-action proposals, and workspace problems.
+//! Uses the deterministic fake server with `--semantic`.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
+use ide_core::languages::LanguageId;
+use ide_core::languages::lsp::semantic::CompletionTrigger;
+use ide_core::languages::lsp::{ServerConfig, ServiceState};
+use ide_core::text::{EditCommand, Movement, Selection, Utf16Position};
+use ide_core::{Ide, IdeEvent, IdeOptions, Notice, SemanticStatus};
+
+fn fake_server() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    ide: Ide,
+}
+
+const MAIN: &str = "fn helper(a: i32, b: &str) {}\nfn main() {\n    hel\n}\n";
+
+fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    for (name, text) in files {
+        fs::write(root.join(name), text).unwrap();
+    }
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "fake".into(),
+            command: fake_server(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+        }),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    Fixture {
+        _dir: dir,
+        root,
+        ide,
+    }
+}
+
+fn poll_until(
+    ide: &mut Ide,
+    what: &str,
+    mut done: impl FnMut(&mut Ide, &[IdeEvent]) -> bool,
+) -> Vec<IdeEvent> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut all = Vec::new();
+    while Instant::now() < deadline {
+        let events = ide.poll(Instant::now());
+        all.extend(events.iter().cloned());
+        if done(ide, &events) {
+            return all;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    panic!("timed out waiting for {what}; events: {all:?}");
+}
+
+/// Open `name` and wait until its server is running.
+fn open(f: &mut Fixture, name: &str) -> DocumentId {
+    let id = f.ide.open_file(&f.root.join(name)).unwrap();
+    poll_until(&mut f.ide, "the server", |ide, _| {
+        matches!(
+            ide.language_status(id).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    id
+}
+
+fn caret_after(ide: &mut Ide, id: DocumentId, needle: &str) {
+    let doc = ide.document(id).unwrap();
+    let byte = doc.text.text().find(needle).expect("needle") + needle.len();
+    let offset = doc.text.byte_to_char(byte);
+    ide.set_selection(id, Selection::caret(offset));
+}
+
+fn text(ide: &Ide, id: DocumentId) -> String {
+    ide.document(id).unwrap().text.text()
+}
+
+fn type_text(ide: &mut Ide, id: DocumentId, text: &str) {
+    for ch in text.chars() {
+        ide.edit(id, EditCommand::Type(ch.to_string()));
+    }
+}
+
+fn wait_completion(ide: &mut Ide, label: &str) {
+    poll_until(ide, &format!("completion `{label}`"), |ide, _| {
+        ide.completion()
+            .is_some_and(|c| !c.loading && c.entries.iter().any(|e| e.label == label))
+    });
+}
+
+fn select(ide: &mut Ide, label: &str) {
+    let view = ide.completion().unwrap();
+    let target = view.entries.iter().position(|e| e.label == label).unwrap();
+    ide.completion_select(target as isize - view.selected as isize);
+}
+
+#[test]
+fn completion_keeps_working_while_typing_and_accepting_is_one_undo_step() {
+    let mut f = fixture(
+        &["--semantic", "--delay", "textDocument/completion=150"],
+        &[("src/main.rs", MAIN)],
+    );
+    let main = open(&mut f, "src/main.rs");
+    caret_after(&mut f.ide, main, "    hel");
+    f.ide
+        .request_completion(main, CompletionTrigger::Invoked)
+        .unwrap();
+    assert!(f.ide.completion().unwrap().loading);
+    // The user keeps typing before the answer arrives: the list still
+    // applies to the same word and is filtered by it.
+    f.ide.edit(main, EditCommand::Type("p".into()));
+    wait_completion(&mut f.ide, "helper");
+    let view = f.ide.completion().unwrap();
+    assert_eq!(view.entries[0].label, "helper", "{view:?}");
+    assert_eq!(view.entries[0].kind, Some("function"));
+    assert!(
+        view.entries
+            .iter()
+            .all(|e| e.label.to_lowercase().contains('h'))
+    );
+
+    let before = text(&f.ide, main);
+    f.ide.completion_accept().unwrap();
+    // `helper` needs resolving first (the server supports it).
+    poll_until(&mut f.ide, "the insertion", |ide, _| {
+        text(ide, main).contains("    helper\n")
+    });
+    assert!(f.ide.completion().is_none());
+    let doc = f.ide.document(main).unwrap();
+    assert_eq!(
+        doc.selection.head,
+        doc.text
+            .byte_to_char(doc.text.text().find("    helper").unwrap() + 10)
+    );
+    f.ide.undo(main);
+    assert_eq!(text(&f.ide, main), before, "one undo step");
+}
+
+#[test]
+fn resolved_import_edits_snippets_and_refused_edits() {
+    let source =
+        "fn helper() {}\nfn main() {\n    Hash\n    snip\n}\n// MALFORMED_EDIT OVERLAP_EDIT\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+
+    // The import comes only from completionItem/resolve; both edits are
+    // one undo step and the caret ends after the inserted word.
+    caret_after(&mut f.ide, main, "    Hash");
+    f.ide
+        .request_completion(main, CompletionTrigger::Invoked)
+        .unwrap();
+    wait_completion(&mut f.ide, "HashMap");
+    select(&mut f.ide, "HashMap");
+    f.ide.completion_accept().unwrap();
+    poll_until(&mut f.ide, "the import", |ide, _| {
+        text(ide, main).starts_with("use std::collections::HashMap;\n")
+    });
+    let after = text(&f.ide, main);
+    assert!(after.contains("    HashMap\n"), "{after}");
+    let doc = f.ide.document(main).unwrap();
+    let expected = doc
+        .text
+        .byte_to_char(after.find("    HashMap").unwrap() + 11);
+    assert_eq!(
+        doc.selection.head, expected,
+        "caret follows the import shift"
+    );
+    f.ide.undo(main);
+    assert_eq!(text(&f.ide, main), source);
+
+    // Snippet syntax becomes plain text with the caret at `$0`.
+    caret_after(&mut f.ide, main, "    snip");
+    f.ide
+        .request_completion(main, CompletionTrigger::Invoked)
+        .unwrap();
+    wait_completion(&mut f.ide, "snippet_call");
+    select(&mut f.ide, "snippet_call");
+    f.ide.completion_accept().unwrap();
+    poll_until(&mut f.ide, "the snippet", |ide, _| {
+        text(ide, main).contains("    snippet_call(arg)\n")
+    });
+    f.ide.undo(main);
+
+    // An edit outside the document and an overlapping additional edit are
+    // refused; nothing changes.
+    for (label, reason) in [
+        ("malformed", "outside the current text"),
+        ("overlapping", "overlap"),
+    ] {
+        // Ask at an empty word so the list is not filtered.
+        caret_after(&mut f.ide, main, "    ");
+        f.ide
+            .request_completion(main, CompletionTrigger::Invoked)
+            .unwrap();
+        wait_completion(&mut f.ide, label);
+        select(&mut f.ide, label);
+        let before = text(&f.ide, main);
+        // Accepting resolves first (the server supports it), then refuses.
+        f.ide.completion_accept().unwrap();
+        let events = poll_until(&mut f.ide, "the refusal", |ide, _| {
+            ide.completion().is_none()
+        });
+        let warning = events
+            .iter()
+            .find_map(|e| match e {
+                IdeEvent::Notice(Notice::Warning(m)) => Some(m.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label} was not refused: {events:?}"));
+        assert!(warning.contains(reason), "{label}: {warning}");
+        assert_eq!(text(&f.ide, main), before, "{label} changed the text");
+    }
+}
+
+#[test]
+fn moving_the_caret_drops_a_late_list_and_typing_triggers_automatically() {
+    let mut f = fixture(
+        &["--semantic", "--delay", "textDocument/completion=150"],
+        &[("src/main.rs", MAIN)],
+    );
+    let main = open(&mut f, "src/main.rs");
+    caret_after(&mut f.ide, main, "    hel");
+    f.ide
+        .request_completion(main, CompletionTrigger::Invoked)
+        .unwrap();
+    f.ide.move_caret(main, Movement::Left, false);
+    assert!(f.ide.completion().is_none());
+    // The answer arrives later and is dropped.
+    let end = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < end {
+        f.ide.poll(Instant::now());
+        assert!(f.ide.completion().is_none(), "late list shown");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Typing an identifier asks after a pause; a non-word char closes.
+    f.ide.move_caret(main, Movement::Right, false);
+    type_text(&mut f.ide, main, "p");
+    assert!(f.ide.next_wakeup().is_some(), "a wakeup is scheduled");
+    wait_completion(&mut f.ide, "helper");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.completion().is_none());
+
+    // A trigger character asks immediately.
+    type_text(&mut f.ide, main, "x.");
+    poll_until(&mut f.ide, "trigger completion", |ide, _| {
+        ide.completion().is_some_and(|c| !c.loading)
+    });
+}
+
+#[test]
+fn hover_and_signature_help_follow_the_text() {
+    let source = "fn helper(a: i32, b: &str) {}\nfn main() {\n    helper\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let offset = f
+        .ide
+        .document(main)
+        .unwrap()
+        .text
+        .byte_to_char(source.find("    helper").unwrap() + 6);
+    f.ide.request_hover(main, offset).unwrap();
+    poll_until(&mut f.ide, "hover", |ide, _| ide.hover().is_some());
+    let hover = f.ide.hover().unwrap();
+    assert!(
+        hover.text.contains("fn helper(a: i32, b: &str)"),
+        "{}",
+        hover.text
+    );
+    assert!(!hover.text.contains("```") && !hover.text.contains("**"));
+
+    caret_after(&mut f.ide, main, "    helper");
+    type_text(&mut f.ide, main, "(");
+    poll_until(&mut f.ide, "signature help", |ide, _| {
+        ide.signature_help().is_some()
+    });
+    let help = f.ide.signature_help().unwrap();
+    assert_eq!(help.label, "fn helper(a: i32, b: &str)");
+    assert_eq!(&help.label[help.active.clone().unwrap()], "a: i32");
+    type_text(&mut f.ide, main, "1,");
+    poll_until(&mut f.ide, "second parameter", |ide, _| {
+        ide.signature_help().is_some_and(|h| {
+            h.active
+                .as_ref()
+                .is_some_and(|r| &h.label[r.clone()] == "b: &str")
+        })
+    });
+    type_text(&mut f.ide, main, " x)");
+    assert!(f.ide.signature_help().is_none(), "closed by `)`");
+}
+
+#[test]
+fn references_formatting_rename_and_code_actions() {
+    let main_text = "fn helper() {}   \nfn main() {\n    helper();\n    let bad = ERROR;\n}\n";
+    let lib_text = "pub fn other() { helper(); }\n";
+    let mut f = fixture(
+        &["--semantic"],
+        &[("src/main.rs", main_text), ("src/lib.rs", lib_text)],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+
+    // References across files, then jump to one.
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.find_references(main).unwrap();
+    poll_until(&mut f.ide, "references", |ide, _| ide.locations().is_some());
+    let list = f.ide.locations().unwrap().clone();
+    assert_eq!(list.items.len(), 3, "{list:?}");
+    let in_lib = list
+        .items
+        .iter()
+        .position(|i| i.path.ends_with("lib.rs"))
+        .unwrap();
+    assert!(
+        list.items[in_lib]
+            .preview
+            .as_deref()
+            .unwrap()
+            .contains("helper();")
+    );
+    let events = f.ide.open_location(in_lib);
+    assert!(events.contains(&IdeEvent::Navigate(lib)));
+
+    // Formatting: one undo step.
+    f.ide.format_document(main).unwrap();
+    poll_until(&mut f.ide, "formatting", |ide, _| {
+        text(ide, main).starts_with("fn helper() {}\n")
+    });
+    f.ide.undo(main);
+    assert_eq!(text(&f.ide, main), main_text);
+
+    // Rename: prepared, then proposed for review across both files.
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.prepare_rename(main).unwrap();
+    poll_until(&mut f.ide, "prepare rename", |ide, _| {
+        ide.rename_target().is_some()
+    });
+    assert_eq!(f.ide.rename_target().unwrap().placeholder, "helper");
+    f.ide.rename("assist").unwrap();
+    let events = poll_until(&mut f.ide, "rename proposal", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let proposal = events
+        .into_iter()
+        .find_map(|e| match e {
+            IdeEvent::Review(p) => Some(p),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(proposal.changes.len(), 2);
+    assert_eq!(
+        text(&f.ide, main),
+        main_text,
+        "nothing changes before review"
+    );
+    f.ide.apply_proposal(&proposal, &|_, _| true).unwrap();
+    assert!(text(&f.ide, main).contains("fn assist()"));
+    assert!(text(&f.ide, lib).contains("assist();"));
+    f.ide.undo(main);
+    f.ide.undo(lib);
+
+    // Code actions on the diagnostic.
+    poll_until(&mut f.ide, "diagnostics", |ide, _| {
+        !ide.document(main).unwrap().diagnostics.is_empty()
+    });
+    caret_after(&mut f.ide, main, "ERR");
+    f.ide.request_code_actions(main).unwrap();
+    poll_until(&mut f.ide, "code actions", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    let actions = f.ide.code_actions().unwrap();
+    assert_eq!(actions.len(), 4);
+    assert!(actions[0].preferred && actions[0].disabled.is_none());
+    assert!(
+        actions[2]
+            .disabled
+            .as_deref()
+            .unwrap()
+            .contains("server command")
+    );
+    assert_eq!(actions[3].disabled.as_deref(), Some("not applicable here"));
+    assert!(
+        f.ide
+            .choose_code_action(2)
+            .unwrap_err()
+            .contains("server command")
+    );
+    assert!(
+        f.ide
+            .choose_code_action(3)
+            .unwrap_err()
+            .contains("not applicable")
+    );
+    // The second needs codeAction/resolve before it has an edit.
+    assert!(f.ide.choose_code_action(1).unwrap().is_empty());
+    let events = poll_until(&mut f.ide, "resolved action", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let proposal = events
+        .into_iter()
+        .find_map(|e| match e {
+            IdeEvent::Review(p) => Some(p),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(proposal.changes[0].edits[0].new_text, "FIXED");
+    assert_eq!(proposal.evidence, Vec::<String>::new());
+    f.ide.apply_proposal(&proposal, &|_, _| true).unwrap();
+    assert!(text(&f.ide, main).contains("let bad = FIXED;"));
+}
+
+#[test]
+fn problems_cover_files_that_are_not_open_and_open_at_their_position() {
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            ("src/main.rs", "fn main() {}\n// PUBLISH_OTHER ERROR\n"),
+            ("src/other.rs", "fn x() {\n    oops();\n}\n"),
+        ],
+    );
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "problems", |ide, _| ide.problems().len() == 2);
+    let problems = f.ide.problems();
+    // Errors first: main.rs has an error, other.rs a warning.
+    assert_eq!(problems[0].open, Some(main));
+    let other = &problems[1];
+    assert!(other.path.ends_with("src/other.rs"));
+    assert_eq!(other.open, None);
+    assert_eq!(other.problems[0].message, "problem in a closed file");
+    let position = other.problems[0].position;
+    assert_eq!(
+        position,
+        Utf16Position {
+            line: 1,
+            character: 4
+        }
+    );
+    let path = other.path.clone();
+    f.ide.open_problem(&path, position);
+    poll_until(&mut f.ide, "other.rs to open", |ide, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Navigate(_)))
+            && ide.documents().any(|d| d.path == path)
+    });
+    let id = f.ide.documents().find(|d| d.path == path).unwrap().id;
+    assert_eq!(f.ide.caret_display(id), Some((2, 5)));
+}
+
+#[test]
+fn servers_without_a_capability_are_not_asked() {
+    let mut f = fixture(&[], &[("src/main.rs", MAIN)]);
+    let main = open(&mut f, "src/main.rs");
+    let err = f
+        .ide
+        .request_completion(main, CompletionTrigger::Invoked)
+        .unwrap_err();
+    assert!(err.contains("does not support completion"), "{err}");
+    assert!(f.ide.request_hover(main, 3).unwrap_err().contains("hover"));
+    assert!(f.ide.prepare_rename(main).unwrap_err().contains("rename"));
+    // Typing does not ask either.
+    caret_after(&mut f.ide, main, "    hel");
+    type_text(&mut f.ide, main, "p");
+    let end = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < end {
+        f.ide.poll(Instant::now());
+        assert!(f.ide.completion().is_none());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

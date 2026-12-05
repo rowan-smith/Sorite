@@ -4,11 +4,31 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_languages::lsp::ServerConfig;
-use ide_languages::lsp::lsp_types::Uri;
+use ide_languages::lsp::lsp_types::{Location, Position, Uri};
+use ide_languages::lsp::semantic::{SemanticRequest, SemanticResponse};
 use ide_languages::lsp::{
     LanguageServiceManager, ManagerEvent, ResourcePolicy, ServiceKey, ServiceState, path_to_uri,
 };
 use ide_text::{Document, EditCommand, Selection, Utf16Position};
+
+fn definition(
+    manager: &mut LanguageServiceManager,
+    key: &ServiceKey,
+    uri: &Uri,
+    at: Utf16Position,
+    tag: u64,
+) -> Result<u64, ide_languages::lsp::ServiceError> {
+    let position = Position::new(at.line, at.character);
+    manager.request(key, uri, &SemanticRequest::Definition { position }, tag)
+}
+
+fn locations(result: &Result<SemanticResponse, String>) -> Result<Vec<Location>, String> {
+    match result {
+        Ok(SemanticResponse::Locations(l)) => Ok(l.clone()),
+        Ok(other) => panic!("not locations: {other:?}"),
+        Err(e) => Err(e.clone()),
+    }
+}
 
 fn fake_server(args: &[&str]) -> ServerConfig {
     ServerConfig {
@@ -151,19 +171,19 @@ fn incremental_changes_and_definition() {
         assert_eq!(got_version, Some(version));
         assert_eq!(count, 1, "server saw the edit ({args:?})");
 
-        manager
-            .request_definition(
-                &key(root),
-                &u,
-                Utf16Position {
-                    line: 1,
-                    character: 14,
-                },
-                7,
-            )
-            .unwrap();
+        definition(
+            &mut manager,
+            &key(root),
+            &u,
+            Utf16Position {
+                line: 1,
+                character: 14,
+            },
+            7,
+        )
+        .unwrap();
         let locations = wait_for(&mut manager, &[(u.clone(), &doc)], |event| match event {
-            ManagerEvent::Definition { tag: 7, result, .. } => Some(result.clone()),
+            ManagerEvent::Semantic { tag: 7, result, .. } => Some(locations(result)),
             _ => None,
         })
         .unwrap();
@@ -757,16 +777,16 @@ fn requests_time_out_once_are_cancelled_and_pending_is_bounded() {
         line: 0,
         character: 3,
     };
-    manager.request_definition(&k, &u, position, 1).unwrap();
-    manager.request_definition(&k, &u, position, 2).unwrap();
-    let err = manager.request_definition(&k, &u, position, 3).unwrap_err();
+    definition(&mut manager, &k, &u, position, 1).unwrap();
+    definition(&mut manager, &k, &u, position, 2).unwrap();
+    let err = definition(&mut manager, &k, &u, position, 3).unwrap_err();
     assert!(err.to_string().contains("pending requests"), "{err}");
 
     let mut timeouts = Vec::new();
     let deadline = Instant::now() + Duration::from_millis(800);
     while Instant::now() < deadline {
         for event in manager.poll(Instant::now()) {
-            if let ManagerEvent::Definition { tag, result, .. } = event {
+            if let ManagerEvent::Semantic { tag, result, .. } = event {
                 assert!(result.is_err());
                 timeouts.push(tag);
             }
@@ -778,7 +798,7 @@ fn requests_time_out_once_are_cancelled_and_pending_is_bounded() {
     let received = std::fs::read_to_string(&record).unwrap();
     assert_eq!(received.matches("$/cancelRequest").count(), 2, "{received}");
     // Room again after the timeouts.
-    manager.request_definition(&k, &u, position, 4).unwrap();
+    definition(&mut manager, &k, &u, position, 4).unwrap();
     manager.shutdown_all(Duration::from_secs(2));
 }
 
@@ -1045,9 +1065,7 @@ fn requests_expire_at_the_scheduled_wakeup_without_continuous_polling() {
     let (mut manager, k, u) =
         ready_service(dir.path(), &["--never-answer-definition"], policy, &doc);
     let sent = Instant::now();
-    manager
-        .request_definition(&k, &u, Utf16Position::default(), 42)
-        .unwrap();
+    definition(&mut manager, &k, &u, Utf16Position::default(), 42).unwrap();
     // The only wakeup the UI would schedule is the request deadline.
     let deadline = manager.next_deadline().expect("a deadline");
     assert!(deadline <= sent + Duration::from_millis(300) + Duration::from_millis(50));
@@ -1058,7 +1076,7 @@ fn requests_expire_at_the_scheduled_wakeup_without_continuous_polling() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            ManagerEvent::Definition { tag: 42, result: Err(m), .. } if m.contains("in time")
+            ManagerEvent::Semantic { tag: 42, result: Err(m), .. } if m.contains("in time")
         )),
         "{events:?}"
     );
@@ -1070,8 +1088,8 @@ fn completions(events: &[ManagerEvent], tag: u64) -> Vec<Result<usize, String>> 
     events
         .iter()
         .filter_map(|e| match e {
-            ManagerEvent::Definition { tag: t, result, .. } if *t == tag => {
-                Some(result.clone().map(|l| l.len()))
+            ManagerEvent::Semantic { tag: t, result, .. } if *t == tag => {
+                Some(locations(result).map(|l| l.len()))
             }
             _ => None,
         })
@@ -1121,22 +1139,22 @@ fn every_accepted_request_completes_exactly_once() {
     let at = Utf16Position::default();
 
     // Cancelled.
-    manager.request_definition(&k, &u, at, 1).unwrap();
+    definition(&mut manager, &k, &u, at, 1).unwrap();
     // Overload: not accepted, so never completed.
-    assert!(manager.request_definition(&k, &u, at, 2).is_err());
-    manager.cancel_definition(&k, 1);
-    manager.cancel_definition(&k, 1); // twice: still one completion
+    assert!(definition(&mut manager, &k, &u, at, 2).is_err());
+    manager.cancel(&k, 1);
+    manager.cancel(&k, 1); // twice: still one completion
     settle(&mut manager, &mut all);
     // Timed out.
-    manager.request_definition(&k, &u, at, 3).unwrap();
+    definition(&mut manager, &k, &u, at, 3).unwrap();
     settle(&mut manager, &mut all);
     // Restarted.
-    manager.request_definition(&k, &u, at, 4).unwrap();
+    definition(&mut manager, &k, &u, at, 4).unwrap();
     manager.restart(&k).unwrap();
     ready(&mut manager, &mut all);
     settle(&mut manager, &mut all);
     // Disconnected (the server dies).
-    manager.request_definition(&k, &u, at, 5).unwrap();
+    definition(&mut manager, &k, &u, at, 5).unwrap();
     #[cfg(unix)]
     kill_server(&manager, &k);
     #[cfg(not(unix))]
@@ -1144,7 +1162,7 @@ fn every_accepted_request_completes_exactly_once() {
     ready(&mut manager, &mut all);
     settle(&mut manager, &mut all);
     // Stopped.
-    manager.request_definition(&k, &u, at, 6).unwrap();
+    definition(&mut manager, &k, &u, at, 6).unwrap();
     manager.stop(&k);
     settle(&mut manager, &mut all);
     // Shut down.
@@ -1159,7 +1177,7 @@ fn every_accepted_request_completes_exactly_once() {
         )
         .unwrap();
     ready(&mut manager, &mut all);
-    manager.request_definition(&k, &u, at, 7).unwrap();
+    definition(&mut manager, &k, &u, at, 7).unwrap();
     manager.shutdown_all(Duration::from_secs(2));
     all.extend(manager.poll(Instant::now()));
 
@@ -1188,7 +1206,7 @@ fn a_late_answer_from_a_replaced_server_is_never_delivered() {
         line: 1,
         character: 9,
     };
-    manager.request_definition(&k, &u, at, 9).unwrap();
+    definition(&mut manager, &k, &u, at, 9).unwrap();
     manager.restart(&k).unwrap();
     let mut all = Vec::new();
     let end = Instant::now() + Duration::from_millis(1000);

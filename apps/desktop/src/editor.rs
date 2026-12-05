@@ -12,11 +12,11 @@ use eframe::egui::{
     self, Align2, CornerRadius, Event, FontId, Galley, Key, Modifiers, Pos2, Rect, Sense, Stroke,
     TextFormat, Vec2, text::CCursor, text::LayoutJob,
 };
-use ide_core::Ide;
 use ide_core::decorations::DecorationKind;
 use ide_core::documents::DocumentId;
 use ide_core::text::{EditCommand, Movement, Selection};
 use ide_core::theme::Theme;
+use ide_core::{Ide, Notice};
 
 use crate::style::color;
 
@@ -30,12 +30,23 @@ pub struct ViewState {
     /// Widest line seen so far, in points; grows as the user scrolls.
     pub content_width: f32,
     pub scroll_to_caret: bool,
+    /// Screen position under the completed word (completion, hover at the
+    /// caret) and above the caret line (signature help), from the last
+    /// layout.
+    popup_below: Option<Pos2>,
+    popup_above: Option<Pos2>,
 }
 
 #[derive(Debug, Default)]
 pub struct EditorOutput {
     pub goto_definition: bool,
+    pub notice: Option<Notice>,
 }
+
+/// Pointer rest before hover information is requested.
+const HOVER_DELAY: f32 = 0.5;
+/// Completion rows visible before the list scrolls.
+const COMPLETION_ROWS: f32 = 10.0;
 
 struct VisibleLine {
     line: usize,
@@ -83,6 +94,11 @@ pub fn show(
     // Keyboard input goes to the editor only while it has focus.
     let has_focus = ui.memory(|m| m.has_focus(widget_id));
     if has_focus {
+        // While a popup is open, Escape closes it instead of leaving the
+        // editor (egui applies this filter to the next frame's keys).
+        let popup_open = ide.completion().is_some_and(|c| c.doc == id)
+            || ide.signature_help().is_some_and(|s| s.doc == id)
+            || ide.hover().is_some_and(|h| h.doc == id);
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 widget_id,
@@ -90,13 +106,13 @@ pub fn show(
                     tab: true,
                     horizontal_arrows: true,
                     vertical_arrows: true,
-                    escape: false,
+                    escape: popup_open,
                 },
             );
         });
         let events = ui.input(|i| i.events.clone());
         for event in events {
-            if handle_event(ui, ide, id, &event, page_lines) {
+            if handle_event(ui, ide, id, &event, page_lines, &mut output) {
                 view.scroll_to_caret = true;
             }
         }
@@ -256,6 +272,31 @@ pub fn show(
                 let x = text_x + v.x_of(selection.head - v.start_char);
                 Rect::from_min_size(Pos2::new(x, line_top(v.line)), Vec2::new(2.0, line_height))
             });
+            // Popups open at the start of the completed word on the caret
+            // line, using the actual laid-out glyph positions.
+            let anchor = ide
+                .completion()
+                .filter(|c| c.doc == id)
+                .map_or(selection.head, |c| c.anchor);
+            let anchor_line = visible
+                .iter()
+                .find(|v| v.line == caret_line)
+                .filter(|v| anchor >= v.start_char && anchor <= v.start_char + v.len_chars);
+            let clip = painter.clip_rect();
+            match (anchor_line, caret_rect) {
+                (Some(v), Some(_)) => {
+                    let x = (text_x + v.x_of(anchor - v.start_char)).clamp(clip.min.x, clip.max.x);
+                    let top = line_top(v.line);
+                    view.popup_below = Some(Pos2::new(x, top + line_height))
+                        .filter(|p| clip.y_range().contains(p.y));
+                    view.popup_above =
+                        Some(Pos2::new(x, top)).filter(|p| clip.y_range().contains(p.y));
+                }
+                _ => {
+                    view.popup_below = None;
+                    view.popup_above = None;
+                }
+            }
             if let Some(rect) = caret_rect
                 && has_focus
             {
@@ -336,13 +377,44 @@ pub fn show(
             }
             if let Some(hover) = response.hover_pos()
                 && let Some(offset) = char_at(hover)
-                && let Some(tooltip) = decorations
+            {
+                let decoration = decorations
                     .iter()
                     .rev()
                     .find(|d| d.tooltip.is_some() && d.range.contains(&offset))
-                    .and_then(|d| d.tooltip.clone())
+                    .and_then(|d| d.tooltip.clone());
+                // Hover information from the language server, after the
+                // pointer rests on a word.
+                let doc = ide.document(id).expect("open");
+                let word = doc.text.word_range_at(offset);
+                let semantic = ide
+                    .hover()
+                    .filter(|h| h.doc == id && !word.is_empty() && word.contains(&h.offset))
+                    .map(|h| h.text.clone());
+                let rest = ui.input(|i| i.pointer.time_since_last_movement());
+                if semantic.is_none() && !word.is_empty() && !response.dragged() {
+                    if rest >= HOVER_DELAY {
+                        // Unsupported servers simply have no hover.
+                        let _ = ide.request_hover(id, word.start);
+                    } else {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs_f32(
+                                HOVER_DELAY - rest,
+                            ));
+                    }
+                }
+                let text = match (decoration, semantic) {
+                    (Some(d), Some(s)) => Some(format!("{d}\n\n{s}")),
+                    (d, s) => d.or(s),
+                };
+                if let Some(text) = text {
+                    response.clone().on_hover_text_at_pointer(text);
+                }
+            } else if ide
+                .hover()
+                .is_some_and(|h| h.doc == id && h.offset != selection.head)
             {
-                response.clone().on_hover_text_at_pointer(tooltip);
+                ide.clear_hover();
             }
 
             if view.scroll_to_caret {
@@ -366,7 +438,154 @@ pub fn show(
                 ide.set_selection(id, selection);
             }
         });
+    popups(ui, ide, id, view, &font_id, &mut output);
     output
+}
+
+/// Completion list, signature help and keyboard hover, placed at the
+/// caret's word.
+fn popups(
+    ui: &mut egui::Ui,
+    ide: &mut Ide,
+    id: DocumentId,
+    view: &ViewState,
+    font_id: &FontId,
+    output: &mut EditorOutput,
+) {
+    let ctx = ui.ctx().clone();
+    if let Some(above) = view.popup_above
+        && let Some(signature) = ide.signature_help().filter(|s| s.doc == id).cloned()
+    {
+        egui::Area::new(egui::Id::unique(("signature-help", id)))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(above)
+            .interactable(false)
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(600.0);
+                    let mut job = LayoutJob::default();
+                    let normal = TextFormat {
+                        font_id: font_id.clone(),
+                        color: ui.visuals().text_color(),
+                        ..Default::default()
+                    };
+                    let strong = TextFormat {
+                        font_id: font_id.clone(),
+                        color: ui.visuals().strong_text_color(),
+                        underline: Stroke::new(1.0, ui.visuals().strong_text_color()),
+                        ..Default::default()
+                    };
+                    let chars: Vec<char> = signature.label.chars().collect();
+                    let active = signature.active.clone().unwrap_or(0..0);
+                    let part = |r: std::ops::Range<usize>| chars[r].iter().collect::<String>();
+                    job.append(&part(0..active.start), 0.0, normal.clone());
+                    job.append(&part(active.clone()), 0.0, strong);
+                    job.append(&part(active.end..chars.len()), 0.0, normal);
+                    ui.horizontal(|ui| {
+                        if let Some(overloads) = &signature.overloads {
+                            ui.weak(overloads);
+                        }
+                        ui.label(job);
+                    });
+                    if let Some(doc) = &signature.documentation {
+                        ui.separator();
+                        ui.label(doc);
+                    }
+                });
+            });
+    }
+    // Hover requested from the keyboard, at the caret.
+    if let Some(below) = view.popup_below
+        && let Some(hover) = ide.hover().filter(|h| {
+            h.doc == id
+                && ide
+                    .document(id)
+                    .is_some_and(|d| d.selection.head == h.offset)
+        })
+    {
+        let text = hover.text.clone();
+        egui::Area::new(egui::Id::unique(("hover", id)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(below)
+            .interactable(false)
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(600.0);
+                    ui.label(text);
+                });
+            });
+    }
+    let Some(below) = view.popup_below else {
+        return;
+    };
+    let Some(completion) = ide.completion().filter(|c| c.doc == id) else {
+        return;
+    };
+    let mut clicked = None;
+    egui::Area::new(egui::Id::unique(("completion", id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(below)
+        .show(&ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(260.0);
+                if completion.entries.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.weak("Loading suggestions…");
+                    });
+                    return;
+                }
+                let row = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+                egui::ScrollArea::vertical()
+                    .max_height(row * COMPLETION_ROWS)
+                    .show(ui, |ui| {
+                        for (index, entry) in completion.entries.iter().enumerate() {
+                            let selected = index == completion.selected;
+                            let mut text = egui::RichText::new(&entry.label).font(font_id.clone());
+                            if entry.deprecated {
+                                text = text.strikethrough();
+                            }
+                            let response = ui
+                                .horizontal(|ui| {
+                                    let r = ui.selectable_label(selected, text);
+                                    if let Some(kind) = entry.kind {
+                                        ui.weak(kind);
+                                    }
+                                    if let Some(detail) = &entry.detail {
+                                        ui.weak(detail);
+                                    }
+                                    r
+                                })
+                                .inner;
+                            if selected {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                clicked = Some(index);
+                            }
+                        }
+                    });
+                if let Some(doc) = completion
+                    .entries
+                    .get(completion.selected)
+                    .and_then(|e| e.documentation.as_ref())
+                {
+                    ui.separator();
+                    ui.set_max_width(480.0);
+                    ui.label(doc);
+                }
+                if completion.loading {
+                    ui.weak("Updating…");
+                }
+            });
+        });
+    if let Some(index) = clicked {
+        ide.completion_select(index as isize - completion.selected as isize);
+        if let Err(err) = ide.completion_accept() {
+            output.notice = Some(Notice::Warning(err));
+        }
+    }
 }
 
 fn layout_job(
@@ -444,6 +663,7 @@ fn handle_event(
     id: DocumentId,
     event: &Event,
     page_lines: usize,
+    output: &mut EditorOutput,
 ) -> bool {
     match event {
         Event::Text(text) => {
@@ -476,9 +696,56 @@ fn handle_event(
             pressed: true,
             modifiers,
             ..
-        } => handle_key(ide, id, *key, *modifiers, page_lines),
+        } => {
+            if let Some(handled) = popup_key(ide, id, *key, *modifiers, output) {
+                return handled;
+            }
+            handle_key(ide, id, *key, *modifiers, page_lines)
+        }
         _ => false,
     }
+}
+
+/// Keys for the open completion list (and Escape for signature help).
+/// `Some` means the popup used the key and the editor must not.
+fn popup_key(
+    ide: &mut Ide,
+    id: DocumentId,
+    key: Key,
+    modifiers: Modifiers,
+    output: &mut EditorOutput,
+) -> Option<bool> {
+    let completion = ide.completion().filter(|c| c.doc == id);
+    if let Some(completion) = completion
+        && !modifiers.command
+        && !modifiers.alt
+    {
+        let page = COMPLETION_ROWS as isize - 1;
+        match key {
+            Key::ArrowDown => ide.completion_select(1),
+            Key::ArrowUp => ide.completion_select(-1),
+            Key::PageDown => ide.completion_select(page),
+            Key::PageUp => ide.completion_select(-page),
+            Key::Enter | Key::Tab if !completion.entries.is_empty() && !modifiers.shift => {
+                if let Err(err) = ide.completion_accept() {
+                    output.notice = Some(Notice::Warning(err));
+                }
+                return Some(true);
+            }
+            Key::Escape => ide.completion_close(),
+            _ => return None,
+        }
+        return Some(false);
+    }
+    if key == Key::Escape && ide.signature_help().is_some_and(|s| s.doc == id) {
+        ide.close_signature_help();
+        return Some(false);
+    }
+    if key == Key::Escape && ide.hover().is_some_and(|h| h.doc == id) {
+        ide.clear_hover();
+        return Some(false);
+    }
+    None
 }
 
 fn handle_key(

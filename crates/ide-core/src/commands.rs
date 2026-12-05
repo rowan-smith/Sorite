@@ -37,6 +37,13 @@ pub mod ids {
     pub const UNDO_TRANSACTION: &str = "edit.undoLastChangeSet";
     pub const NEXT_TAB: &str = "app.nextTab";
     pub const PREVIOUS_TAB: &str = "app.previousTab";
+    pub const TRIGGER_SUGGEST: &str = "editor.triggerSuggest";
+    pub const SIGNATURE_HELP: &str = "editor.signatureHelp";
+    pub const SHOW_HOVER: &str = "editor.showHover";
+    pub const FIND_REFERENCES: &str = "language.findReferences";
+    pub const RENAME_SYMBOL: &str = "language.renameSymbol";
+    pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
+    pub const QUICK_FIX: &str = "language.quickFix";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +105,14 @@ impl CommandRegistry {
             (ids::RESTRICT_WORKSPACE, "Restrict This Workspace"),
             (ids::ALLOW_SHARING, "Allow Sharing This Folder with AI"),
             (ids::DENY_SHARING, "Turn Off Sharing This Folder with AI"),
+            (ids::TRIGGER_SUGGEST, "Trigger Suggestions"),
+            (ids::SIGNATURE_HELP, "Show Parameter Hints"),
+            (ids::SHOW_HOVER, "Show Hover"),
             (ids::GOTO_DEFINITION, "Go to Definition"),
+            (ids::FIND_REFERENCES, "Find References"),
+            (ids::RENAME_SYMBOL, "Rename Symbol…"),
+            (ids::FORMAT_DOCUMENT, "Format Document"),
+            (ids::QUICK_FIX, "Quick Fix…"),
             (ids::RESTART_SERVERS, "Restart Language Servers"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::MANAGE_EXTENSIONS, "Manage Extensions"),

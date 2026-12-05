@@ -21,13 +21,14 @@ use ide_process::framing::{
     FrameLimits, encode_frame, read_frame_body, read_frame_header, write_frame,
 };
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError};
-use lsp_types::{GotoDefinitionResponse, Location, PublishDiagnosticsParams};
+use lsp_types::PublishDiagnosticsParams;
 use serde_json::Value;
 
 use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor};
 
 use super::ServerConfig;
 use super::inbox::{Inbox, Refused, Terminal, message_cost};
+use super::semantic::{SemanticOp, SemanticResponse, decode};
 
 const STDERR_TAIL_LINES: usize = 40;
 
@@ -71,9 +72,10 @@ const EXIT_STATUS_WAIT: Duration = Duration::from_millis(500);
 pub enum PendingKind {
     Initialize,
     Shutdown,
-    /// Go-to-definition issued by the UI; `tag` correlates the answer.
-    Definition {
+    /// A semantic request issued by the UI; `tag` correlates the answer.
+    Semantic {
         tag: u64,
+        op: SemanticOp,
     },
 }
 
@@ -88,10 +90,11 @@ pub enum TransportEvent {
         kind: PendingKind,
         result: Result<Value, ResponseError>,
     },
-    /// Answer to a definition request, already decoded.
-    Definition {
+    /// Answer to a semantic request, already decoded.
+    Semantic {
         tag: u64,
-        result: Result<Vec<Location>, String>,
+        op: SemanticOp,
+        result: Result<SemanticResponse, String>,
     },
     /// `textDocument/publishDiagnostics`, already decoded.
     Diagnostics(PublishDiagnosticsParams),
@@ -478,6 +481,23 @@ impl LspClient {
         ids.iter().filter(|id| self.cancel(id)).count()
     }
 
+    /// Cancel the outstanding semantic request(s) tagged `tag`; returns the
+    /// operations that were still outstanding (completed by this call).
+    pub fn cancel_semantic(&self, tag: u64) -> Vec<SemanticOp> {
+        let found: Vec<(RequestId, SemanticOp)> = lock(&self.pending)
+            .iter()
+            .filter_map(|(id, (kind, _))| match kind {
+                PendingKind::Semantic { tag: t, op } if *t == tag => Some((id.clone(), *op)),
+                _ => None,
+            })
+            .collect();
+        found
+            .into_iter()
+            .filter(|(id, _)| self.cancel(id))
+            .map(|(_, op)| op)
+            .collect()
+    }
+
     /// Remove every outstanding request (the connection is being retired),
     /// so each can be completed exactly once by the caller.
     pub fn take_all_pending(&self) -> Vec<PendingKind> {
@@ -590,17 +610,12 @@ fn read_loop(
                 // Removing the entry is the single point that completes a
                 // request: whoever removes it reports the outcome.
                 match lock(pending).remove(&response.id) {
-                    Some((PendingKind::Definition { tag }, _)) => {
-                        let result =
-                            response
-                                .response_result
-                                .map_err(|e| e.message)
-                                .and_then(|value| {
-                                    serde_json::from_value::<Option<GotoDefinitionResponse>>(value)
-                                        .map(locations)
-                                        .map_err(|e| e.to_string())
-                                });
-                        Some(TransportEvent::Definition { tag, result })
+                    Some((PendingKind::Semantic { tag, op }, _)) => {
+                        let result = response
+                            .response_result
+                            .map_err(|e| e.message)
+                            .and_then(|value| decode(op, value));
+                        Some(TransportEvent::Semantic { tag, op, result })
                     }
                     Some((kind, _)) => Some(TransportEvent::Response {
                         id: response.id,
@@ -636,19 +651,6 @@ fn read_loop(
         {
             return None; // cancelled: nobody is listening any more
         }
-    }
-}
-
-/// Flatten every form of definition answer into locations.
-pub(crate) fn locations(response: Option<GotoDefinitionResponse>) -> Vec<Location> {
-    match response {
-        None => Vec::new(),
-        Some(GotoDefinitionResponse::Scalar(location)) => vec![location],
-        Some(GotoDefinitionResponse::Array(locations)) => locations,
-        Some(GotoDefinitionResponse::Link(links)) => links
-            .into_iter()
-            .map(|link| Location::new(link.target_uri, link.target_selection_range))
-            .collect(),
     }
 }
 

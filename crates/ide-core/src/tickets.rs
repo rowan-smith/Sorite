@@ -11,17 +11,8 @@ use ide_text::Revision;
 
 use crate::documents::DocumentId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestKind {
-    Definition,
-}
-
-impl RequestKind {
-    /// Results that depend on where the caret is.
-    pub fn is_caret_bound(self) -> bool {
-        matches!(self, RequestKind::Definition)
-    }
-}
+/// The kind of request a ticket is for.
+pub use ide_languages::lsp::semantic::SemanticOp as RequestKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestTicket {
@@ -33,7 +24,8 @@ pub struct RequestTicket {
     /// Generation of the language-service process asked.
     pub generation: u64,
     pub kind: RequestKind,
-    /// Caret offset at dispatch, for caret-bound requests.
+    /// Caret offset at dispatch, for caret-bound requests (for hover, the
+    /// pointer offset). `None` for requests that do not depend on it.
     pub caret: Option<usize>,
 }
 
@@ -59,7 +51,7 @@ impl RequestTicket {
         if revision != self.revision {
             return Some("the document changed");
         }
-        if self.kind.is_caret_bound() && now.caret != self.caret {
+        if self.caret.is_some() && now.caret != self.caret {
             return Some("the caret moved");
         }
         if now.generation != self.generation {

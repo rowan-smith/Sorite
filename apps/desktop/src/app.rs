@@ -19,7 +19,6 @@ use ide_core::languages::Capability;
 use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::search::SearchLimits;
-use ide_core::text::Selection;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus};
 
@@ -120,6 +119,12 @@ enum Dialog {
     },
     Recovery,
     Review(Box<Review>),
+    /// New name for the symbol the language server prepared.
+    RenameSymbol {
+        input: String,
+    },
+    CodeActions(Picker),
+    Definitions(Picker),
     AiPreview {
         prepared: Box<Prepared>,
     },
@@ -194,6 +199,10 @@ impl AxiomApp {
         let mut options = IdeOptions::new(config);
         options.profile = args.profile.clone();
         options.waker = Box::new(move || ctx.request_repaint());
+        #[cfg(test)]
+        {
+            options.server_overrides = args.language_servers.clone();
+        }
         let ide = Ide::new(options);
         let mut app = Self {
             ide,
@@ -705,6 +714,7 @@ impl AxiomApp {
                 IdeEvent::Notice(notice) => self.notify(notice),
                 IdeEvent::Navigate(doc) => self.show_document(doc),
                 IdeEvent::Saved(_) | IdeEvent::Changed => {}
+                IdeEvent::Review(proposal) => self.review(*proposal),
                 IdeEvent::SaveFailed {
                     id,
                     error: SaveError::Conflict { external, .. },
@@ -813,6 +823,7 @@ impl AxiomApp {
                 item(ui, ids::QUICK_OPEN, "");
                 item(ui, ids::GO_TO_LINE, "");
                 item(ui, ids::GOTO_DEFINITION, "");
+                item(ui, ids::FIND_REFERENCES, "");
                 item(ui, ids::NEXT_TAB, "");
                 item(ui, ids::PREVIOUS_TAB, "");
             });
@@ -860,7 +871,16 @@ impl AxiomApp {
                 }
             });
             ui.menu_button("Code", |ui| {
+                item(ui, ids::TRIGGER_SUGGEST, "");
+                item(ui, ids::SIGNATURE_HELP, "");
+                item(ui, ids::SHOW_HOVER, "");
+                ui.separator();
                 item(ui, ids::GOTO_DEFINITION, "");
+                item(ui, ids::FIND_REFERENCES, "");
+                item(ui, ids::RENAME_SYMBOL, "");
+                item(ui, ids::QUICK_FIX, "");
+                item(ui, ids::FORMAT_DOCUMENT, "");
+                ui.separator();
                 item(ui, ids::EXPLAIN_SELECTION, "");
             });
         });
@@ -989,46 +1009,145 @@ impl AxiomApp {
     }
 
     fn problems_panel(&mut self, ui: &mut egui::Ui) {
+        let files = self.ide.problems();
+        let count = |severity: Severity| {
+            files
+                .iter()
+                .flat_map(|f| &f.problems)
+                .filter(|p| p.severity == severity)
+                .count()
+        };
         let mut jump = None;
         ui.horizontal(|ui| {
             ui.strong("Problems");
+            ui.weak(format!(
+                "{} errors, {} warnings, {} other",
+                count(Severity::Error),
+                count(Severity::Warning),
+                count(Severity::Information) + count(Severity::Hint)
+            ));
+            if self.ide.problems_dropped() > 0 {
+                ui.weak(format!(
+                    "({} more files not shown)",
+                    self.ide.problems_dropped()
+                ));
+            }
             if ui.small_button("×").clicked() {
                 self.show_problems = false;
             }
         });
+        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
         egui::ScrollArea::vertical()
             .id_salt("problems")
             .show(ui, |ui| {
-                let mut any = false;
-                for doc in self.ide.documents() {
-                    for diagnostic in &doc.diagnostics {
-                        any = true;
-                        let position = doc.text.char_to_position(diagnostic.range.start);
-                        let icon = match diagnostic.severity {
-                            Severity::Error => "error",
-                            Severity::Warning => "warning",
-                            Severity::Information => "info",
-                            Severity::Hint => "hint",
-                        };
-                        let text = format!(
-                            "{icon} {}:{}:{}  {}",
-                            doc.file_name(),
-                            position.line + 1,
-                            position.column + 1,
-                            diagnostic.message.lines().next().unwrap_or_default()
-                        );
-                        if ui.selectable_label(false, text).clicked() {
-                            jump = Some((doc.id, diagnostic.range.start));
-                        }
-                    }
-                }
-                if !any {
+                if files.is_empty() {
                     ui.weak("No problems reported by language servers.");
                 }
+                for file in &files {
+                    let shown = root
+                        .as_ref()
+                        .and_then(|r| file.path.strip_prefix(r).ok())
+                        .unwrap_or(&file.path)
+                        .display()
+                        .to_string();
+                    egui::CollapsingHeader::new(format!("{shown} ({})", file.problems.len()))
+                        .id_salt(("problems-file", &file.path))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for problem in &file.problems {
+                                let icon = match problem.severity {
+                                    Severity::Error => "error",
+                                    Severity::Warning => "warning",
+                                    Severity::Information => "info",
+                                    Severity::Hint => "hint",
+                                };
+                                let text = format!(
+                                    "{icon} {}:{}  {}",
+                                    problem.position.line + 1,
+                                    problem.position.character + 1,
+                                    problem.message.lines().next().unwrap_or_default()
+                                );
+                                if ui.selectable_label(false, text).clicked() {
+                                    jump = Some((file.path.clone(), problem.position));
+                                }
+                            }
+                        });
+                }
             });
-        if let Some((doc, offset)) = jump {
-            self.ide.set_selection(doc, Selection::caret(offset));
-            self.show_document(doc);
+        if let Some((path, position)) = jump {
+            let events = self.ide.open_problem(&path, position);
+            self.handle_ide_events(events);
+        }
+    }
+
+    /// Events returned directly by a core call (outside `poll`).
+    fn handle_ide_events(&mut self, events: Vec<IdeEvent>) {
+        for event in events {
+            match event {
+                IdeEvent::Notice(notice) => self.notify(notice),
+                IdeEvent::Navigate(doc) => {
+                    self.show_document(doc);
+                    self.views.entry(doc).or_default().scroll_to_caret = true;
+                }
+                IdeEvent::Review(proposal) => self.review(*proposal),
+                _ => {}
+            }
+        }
+    }
+
+    /// Definitions and references from the language server.
+    fn references_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(list) = self.ide.locations().filter(|l| l.references).cloned() else {
+            return;
+        };
+        let mut open = None;
+        ui.horizontal(|ui| {
+            ui.strong(&list.title);
+            if ui.small_button("×").clicked() {
+                self.ide.close_locations();
+            }
+        });
+        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+        egui::ScrollArea::vertical()
+            .id_salt("references")
+            .show(ui, |ui| {
+                for (index, item) in list.items.iter().enumerate() {
+                    let shown = root
+                        .as_ref()
+                        .and_then(|r| item.path.strip_prefix(r).ok())
+                        .unwrap_or(&item.path)
+                        .display()
+                        .to_string();
+                    let text = format!(
+                        "{shown}:{}:{}  {}",
+                        item.position.line + 1,
+                        item.position.character + 1,
+                        item.preview.as_deref().unwrap_or("")
+                    );
+                    if ui.selectable_label(false, text).clicked() {
+                        open = Some(index);
+                    }
+                }
+            });
+        if let Some(index) = open {
+            let events = self.ide.open_location(index);
+            self.handle_ide_events(events);
+        }
+    }
+
+    /// Open dialogs for semantic results that wait for the user.
+    fn semantic_dialogs(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if let Some(target) = self.ide.rename_target() {
+            self.dialog = Some(Dialog::RenameSymbol {
+                input: target.placeholder.clone(),
+            });
+        } else if self.ide.code_actions().is_some() {
+            self.dialog = Some(Dialog::CodeActions(Picker::default()));
+        } else if self.ide.locations().is_some_and(|l| !l.references) {
+            self.dialog = Some(Dialog::Definitions(Picker::default()));
         }
     }
 
@@ -1209,6 +1328,9 @@ impl AxiomApp {
         }
         let font_size = self.ide.settings().font_size;
         let output = editor::show(ui, &mut self.ide, active, &mut self.views, font_size);
+        if let Some(notice) = output.notice {
+            self.notify(notice);
+        }
         if output.goto_definition {
             self.run_command(ids::GOTO_DEFINITION, &ui.ctx().clone());
         }
@@ -1575,6 +1697,107 @@ impl AxiomApp {
                     Picked::Chosen(i) => self.open_file(&files[i]),
                     Picked::Cancelled => {}
                     Picked::Nothing => next = Some(Dialog::QuickOpen(picker)),
+                }
+            }
+            Dialog::RenameSymbol { mut input } => {
+                let mut submit = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Rename Symbol");
+                    let response = workflows::named(
+                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(360.0)),
+                        "New name",
+                    );
+                    response.request_focus();
+                    submit = ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.weak("The changes are shown for review before anything is applied.");
+                });
+                if submit {
+                    if let Err(err) = self.ide.rename(&input) {
+                        self.notify(Notice::Warning(err));
+                    }
+                } else if escape {
+                    self.ide.cancel_rename();
+                } else {
+                    next = Some(Dialog::RenameSymbol { input });
+                }
+            }
+            Dialog::CodeActions(mut picker) => {
+                let actions = self.ide.code_actions().unwrap_or_default();
+                let labels: Vec<String> = actions
+                    .iter()
+                    .map(|a| {
+                        let mut label = a.title.clone();
+                        if a.preferred {
+                            label.push_str("  (preferred)");
+                        }
+                        if let Some(reason) = &a.disabled {
+                            label.push_str(&format!("  — unavailable: {reason}"));
+                        }
+                        label
+                    })
+                    .collect();
+                let filtered: Vec<usize> = labels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, l).is_some()
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                let shown: Vec<String> = filtered.iter().map(|&i| labels[i].clone()).collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(520.0);
+                    ui.strong("Quick Fix");
+                    picked = workflows::picker(ui, &mut picker, "Filter actions", &shown);
+                });
+                match picked {
+                    Picked::Chosen(i) => match self.ide.choose_code_action(filtered[i]) {
+                        Ok(events) => self.handle_ide_events(events),
+                        Err(err) => {
+                            self.notify(Notice::Warning(err));
+                            next = Some(Dialog::CodeActions(picker));
+                        }
+                    },
+                    Picked::Cancelled => self.ide.close_code_actions(),
+                    Picked::Nothing => next = Some(Dialog::CodeActions(picker)),
+                }
+            }
+            Dialog::Definitions(mut picker) => {
+                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+                let list = self.ide.locations().cloned();
+                let items: Vec<String> = list
+                    .iter()
+                    .flat_map(|l| &l.items)
+                    .map(|item| {
+                        let shown = root
+                            .as_ref()
+                            .and_then(|r| item.path.strip_prefix(r).ok())
+                            .unwrap_or(&item.path)
+                            .display()
+                            .to_string();
+                        format!(
+                            "{shown}:{}  {}",
+                            item.position.line + 1,
+                            item.preview.as_deref().unwrap_or("")
+                        )
+                    })
+                    .collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(560.0);
+                    ui.strong(list.as_ref().map_or("Definitions", |l| l.title.as_str()));
+                    picked = workflows::picker(ui, &mut picker, "Filter", &items);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        let events = self.ide.open_location(i);
+                        self.ide.close_locations();
+                        self.handle_ide_events(events);
+                    }
+                    Picked::Cancelled => self.ide.close_locations(),
+                    Picked::Nothing => next = Some(Dialog::Definitions(picker)),
                 }
             }
             Dialog::GoToLine { mut input } => {
@@ -2093,6 +2316,7 @@ impl eframe::App for AxiomApp {
         self.process_events(&ctx);
         self.handle_close_request(&ctx);
         self.handle_shortcuts(&ctx);
+        self.semantic_dialogs();
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -2101,6 +2325,12 @@ impl eframe::App for AxiomApp {
                 .resizable(true)
                 .default_size(160.0)
                 .show(ui, |ui| self.problems_panel(ui));
+        }
+        if self.ide.locations().is_some_and(|l| l.references) {
+            egui::Panel::bottom("references")
+                .resizable(true)
+                .default_size(160.0)
+                .show(ui, |ui| self.references_panel(ui));
         }
         if self.ai.is_some() {
             egui::Panel::right("ai")

@@ -206,6 +206,39 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - No language-aware indentation.
   - The native picker was checked by build only, not opened.
   - LSP rename and code-action UI are task 010; AI edits are tasks 018 and 019.
+  - macOS/Windows: extended run [47538443539](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47538443539) on this commit failed two desktop UI tests, both test bugs, fixed in the 010 commit (see below).
+
+### 010: Semantic editor features
+
+- **Commit:** `phase2(010): semantic editor features over negotiated LSP requests`.
+- **Paths:**
+  - `ide-languages`: new `lsp/semantic.rs`; `lsp/client.rs`, `lsp/manager.rs`, `capability.rs`; fake server split into `bin/fake_lsp.rs` and `bin/fake_lsp/semantic.rs`. New `tests/lsp_semantic.rs` (fast tier).
+  - `ide-core`: new `semantics.rs`; `session.rs`, `tickets.rs`, `documents.rs`, `transaction.rs`, `config.rs`, `commands.rs`, `keybindings.rs`. New `tests/semantics.rs` (fast tier).
+  - Desktop: `editor.rs` (popups, key routing), `app.rs` (rename, quick fix and definition pickers, references and problems panels), `main.rs`, `ui_tests.rs`.
+  - Docs: new [ADR 0017](../adr/0017-semantic-editor-features.md); [LSP semantic features and capability matrix](../architecture/lsp.md#semantic-features), running (shortcuts, settings), limitations.
+- **Delivered:**
+  - **Requests:** typed completion (list or array, trigger characters, resolve), hover, signature help, definition (location links), references, formatting, prepare rename and rename, code actions and resolve. Each is sent only if advertised; answers are decoded on the reader thread with size caps and named errors for malformed answers. A newer request of a kind cancels the older one.
+  - **Client capabilities** match what is handled: UTF-16 only, versioned `documentChanges`, no resource operations, no `workspace/applyEdit` (answered `MethodNotFound`), plain-text completion with insert/replace edits and resolve of documentation, detail and additional edits.
+  - **Completion:** popup at the real glyph position of the word start, above or below the caret; debounced automatic trigger on word characters (150 ms, configurable, can be turned off), immediate on trigger characters, Ctrl+Space by hand. Filters while typing; kind, detail and documentation; Up/Down/PageUp/PageDown/Enter/Tab/Escape; a caret move closes it. Accept resolves first when supported, re-checks every range against the current text, refuses stale or overlapping edits with a notice, expands a documented snippet subset and applies as one undo step.
+  - **Other features:** hover on pointer rest and at the caret; signature help with the active parameter; one definition opens, several open a picker; references panel; formatting as one undo step (refused if the text changed); rename and quick fixes through the review dialog, nothing saved. Command-only and disabled code actions are listed as unavailable with the reason.
+  - **Problems:** grouped by file (errors first), click goes to the position; diagnostics for closed files come from a bounded per-server store.
+- **Tests:**
+  - **`lsp_semantic.rs` (5):** unadvertised requests refused without sending; completion with UTF-16 ranges (emoji and accented text) and resolve-added edits; decoding of hover, signature help, references, formatting, rename and code actions; a superseded delayed query completes once as cancelled and its late answer is dropped; malformed and out-of-range answers become errors. Plus unit tests for decoding limits, trigger characters and snippet expansion.
+  - **`semantics.rs` (7):** completion while typing during a delayed answer, accepted as one undo; resolve-only import, snippet caret, malformed and overlapping edits refused; a caret move drops a late list; automatic and trigger-character completion; hover and signature help; references, formatting, rename and code actions through review (commands refused); problems for closed files; an unsupported server is never asked.
+  - **Desktop UI (1 new):** the real `AxiomApp` with the fake server: Ctrl+Space, filtering by typing, arrow keys not moving the caret, Enter after resolve, undo, Escape, automatic suggestions, signature help, the problems panel click and a quick fix applied through review.
+  - **What the UI test caught:** Escape released keyboard focus from the editor before the editor saw it, so it could not close the suggestion list. The editor now keeps Escape while a popup is open.
+- **Extended CI fixes for 009 (test bugs):**
+  - Windows: the review dialog and problems panel show `src\util.rs`; the tests looked for `src/util.rs`. Tests now build the label with the platform separator.
+  - Linux: the crash-recovery test treated "two files in the recovery folder" as a finished snapshot, which also matched the text file plus the metadata's temporary file. It now waits for the metadata file, which is written last.
+  - After the fixes the desktop tests ran 20 times (10 pinned to one CPU) with no failure.
+- **Commands (Linux x86_64, rustc 1.97.0):**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed: 303 tests, 1 ignored.
+  - `python3 -m unittest discover -s tools/ci` and `selection.py check-tiers` passed. Docs build passed.
+  - `semantics` and `lsp_semantic` each ran 20 times (10 pinned to one CPU) with no failure.
+- **Unverified / limits:**
+  - Only the fake server; real rust-analyzer, C# and Python behaviour is tasks 012 to 014 and 020.
+  - Insert-mode completion only; no snippet tabstop navigation; no range formatting, code lenses, inlay hints or semantic tokens.
+  - Server commands are never run, so actions needing them are unavailable.
   - macOS/Windows: pending the extended run on this commit.
 
 ## Final acceptance
