@@ -22,6 +22,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 004 | Bounded LSP and AI transport | Done |
 | 005 | Revision-safe asynchronous core | Done |
 | 004 (corrections) | Transport accounting, wakeups and completion | Done |
+| 006 | Tiered CI | Done (first Actions run: see entry) |
 
 ### 001: Safe persistence and external changes
 
@@ -79,6 +80,15 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Found while testing:** a syntax-worker race could store a result for a document closed during parsing (an intermittent test failure). Results are now kept only for a live, unchanged mailbox, and 30 consecutive runs passed. Two test helpers dropped events that arrived in the same poll as `Ready`, which made the flood and exactly-once tests intermittent. They now keep every event.
 - **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed (`ide-languages` 25 unit, lifecycle 20); the lifecycle suite passed 10× in a row after the helper fixes; docs build passed.
 - **Unverified / limits:** the byte cost is an estimate of decoded size, not measured allocation. The terminal-under-saturation test uses Unix `kill -9`; other platforms rely on the same supervisor exit hook but were not run. Network-level AI cancellation remains with tasks 008/017. Incremental UI application of large results is part of the async core (005), and no GUI run was done.
+
+### 006: Tiered CI
+
+- **Commit:** `phase2(006): tiered CI selection`.
+- **Paths:** `.github/workflows/ci.yml` (rewritten); new `tools/ci/{selection.py,test_selection.py,test-tiers.toml}`; docs: [CI strategy](../testing/ci-strategy.md#ci-tiers-in-this-repository), getting-started testing page.
+- **Delivered:** one workflow with a Plan job, tier jobs and an always-running **CI result** job to make required. Branch pushes run fast checks on affected packages. Draft PRs from this repository add nothing; fork drafts run the fast tier. Ready PRs and merge queues run the deep tier on the merge result, with desktop smoke, a macOS/Windows build and the dependency audit. `main` runs affected fast tests and the desktop smoke. The weekly or manual extended tier adds repeated timing-sensitive suites, full macOS/Windows suites and opt-in real rust-analyzer tests. Packages are selected through transitive path dependencies (including dev, build and target-specific). Shared configuration, workflows, CI tooling and unknown paths select everything, as does an unknown diff range. Integration test files are classified by target in `test-tiers.toml`, and planning fails on an unclassified file. Other properties: cancellation of superseded non-main runs, per-job timeouts, `--locked`, read-only permissions, no secrets, no path filter on `ci.yml`, no performance job.
+- **Tests:** 26 rule tests covering branch push, same-repo and fork drafts, ready PR, merge queue, main, schedule, manual (including a refused `none`), unknown event, shared-dependency and member-manifest changes, workflow and selector changes, unknown and force-pushed ranges, docs-only, inert files, mixed code and docs, transitive and dev-dependency dependants, unclassified targets and the exact commands for each tier. The CI result logic was run locally against all-skipped, passing, failed, cancelled and failed-plan inputs.
+- **Commands (Linux x86_64, Python 3.13, rustc 1.97.0):** `python3 -m unittest discover -s tools/ci` passed (26). `selection.py test --tier fast` on every package passed in about 8 s, against about 20 s for the whole workspace suite. The workflow parsed as YAML, and a script checked that every job dependency and plan output it references exists and that every job has a timeout. Docs build passed.
+- **Unverified / limits:** actionlint was not run, because running a downloaded binary was not permitted in this environment. Branch protection was not changed; a maintainer should require **CI result**. The scheduled tier only starts once the workflow is on `main`. macOS/Windows suites run only in the extended tier until they pass there. The first real Actions run is recorded below once observed.
 
 ## Final acceptance
 

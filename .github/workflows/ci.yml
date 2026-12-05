@@ -1,26 +1,89 @@
 name: CI
 
+# Tiered validation. See docs/docs/testing/ci-strategy.md.
+# tools/ci/selection.py decides what runs from the event and the changed
+# files; "CI result" is the one job to mark as required. It always reports.
 on:
   push:
     branches: ['**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+  schedule:
+    - cron: '17 3 * * 1' # weekly extended run (default branch only)
   workflow_dispatch:
+    inputs:
+      tier:
+        description: Validation tier
+        type: choice
+        options: [fast, deep, extended]
+        default: deep
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
 jobs:
-  rust-linux:
-    name: Rust checks (Linux)
+  plan:
+    name: Plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.plan.outputs.tier }}
+      reason: ${{ steps.plan.outputs.reason }}
+      rust: ${{ steps.plan.outputs.rust }}
+      packages: ${{ steps.plan.outputs.packages }}
+      desktop_smoke: ${{ steps.plan.outputs.desktop_smoke }}
+      other_os: ${{ steps.plan.outputs.other_os }}
+      other_os_tests: ${{ steps.plan.outputs.other_os_tests }}
+      real_toolchains: ${{ steps.plan.outputs.real_toolchains }}
+      dependencies: ${{ steps.plan.outputs.dependencies }}
+      docs: ${{ steps.plan.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test the selection rules
+        run: python3 -m unittest discover -s tools/ci
+      - name: Select validation
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          TIER: ${{ inputs.tier }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          args=(--event "$EVENT" --ref "$REF" --base "$BASE" --head "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT")
+          [ "$DRAFT" = "true" ] && args+=(--draft)
+          [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ] && args+=(--fork)
+          [ -n "$TIER" ] && args+=(--tier "$TIER")
+          python3 tools/ci/selection.py plan "${args[@]}" | tee plan.json
+          {
+            echo "### Validation plan"
+            echo '```json'
+            cat plan.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  rust-linux:
+    name: Rust (Linux)
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TIER: ${{ needs.plan.outputs.tier }}
+      PACKAGES: ${{ needs.plan.outputs.packages }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
@@ -28,44 +91,121 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all -- --check
-      - name: Check
-        run: cargo check --workspace --all-targets --locked
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test
-        run: cargo test --workspace --locked
+      - name: Clippy (affected packages, all targets)
+        run: |
+          args=()
+          for p in $PACKAGES; do args+=(-p "$p"); done
+          cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+      - name: Test (${{ needs.plan.outputs.tier }} tier)
+        run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
       - name: Install runtime libraries for a headless launch
+        if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri
       - name: Smoke test - launch the desktop app
+        if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
           cargo build -p axiom-desktop --locked
           AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" timeout 120 \
             xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
 
-  build-other-platforms:
-    name: Build (${{ matrix.os }})
+  other-platforms:
+    name: Rust (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.other_os == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # Compile everything, including tests. Running the suites on these
-      # platforms is tracked in the backlog (P0-1).
       - name: Build workspace and tests
         run: cargo build --workspace --all-targets --locked
+      # Full suites on these platforms run in the extended tier until they
+      # have a passing history; ready PRs build only.
+      - name: Test
+        if: needs.plan.outputs.other_os_tests == 'true'
+        run: cargo test --workspace --locked
+
+  real-toolchains:
+    name: Real toolchains (opt-in tests)
+    needs: plan
+    if: needs.plan.outputs.real_toolchains == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install rust-analyzer
+        run: rustup component add rust-analyzer
+      - uses: Swatinem/rust-cache@v2
+      - name: Opt-in tests that need real language servers
+        run: cargo test --locked -p ide-core --test session -- --ignored
 
   dependencies:
     name: Licences and advisories
+    needs: plan
+    if: needs.plan.outputs.dependencies == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+
+  docs:
+    name: Documentation build
+    needs: plan
+    if: needs.plan.outputs.docs == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  result:
+    name: CI result
+    needs: [plan, rust-linux, other-platforms, real-toolchains, dependencies, docs]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    env:
+      NEEDS: ${{ toJSON(needs) }}
+    steps:
+      - name: Every selected job passed
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          plan = needs["plan"]
+          if plan["result"] != "success":
+              sys.exit(f"plan: {plan['result']}")
+          tier = plan["outputs"].get("tier", "?")
+          failed = []
+          for job, data in needs.items():
+              status = data["result"]
+              shown = "not applicable" if status == "skipped" else status
+              print(f"{job}: {shown}")
+              if status not in ("success", "skipped"):
+                  failed.append(job)
+          print(f"tier: {tier} ({plan['outputs'].get('reason', '')})")
+          if failed:
+              sys.exit("failed: " + ", ".join(failed))
+          PY

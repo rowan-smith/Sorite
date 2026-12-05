@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Select CI validation from the triggering event and the changed files.
+
+Usage:
+  selection.py plan  --event E [--ref R] [--draft] [--fork] [--tier T]
+                  [--base SHA --head SHA | --changed FILE...] [--github-output PATH]
+  selection.py test  --tier T --packages "a b" [--dry-run]
+  selection.py check-tiers
+
+The plan is printed as JSON and, with --github-output, written as step outputs.
+Standard library only, so it runs before any toolchain is installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TIERS_FILE = Path(__file__).with_name("test-tiers.toml")
+
+# Paths that change nothing that is built or tested.
+INERT_PREFIXES = ("next-impl/", ".skills/")
+INERT_FILES = {"README.md", "AGENTS.md", "CLA.md", "CONTRIBUTING.md", "LICENSE", ".gitignore"}
+# Dependency or licence policy: the dependency audit must run.
+DEPENDENCY_FILES = {"Cargo.toml", "Cargo.lock", "deny.toml", "rust-toolchain.toml"}
+ZERO_SHA = "0" * 40
+
+TIERS = ("none", "fast", "main", "deep", "extended")
+
+
+class PlanError(Exception):
+    pass
+
+
+# --- workspace model ---------------------------------------------------------
+
+
+def load_workspace(root: Path = ROOT) -> dict:
+    """Return {package: {"dir": rel_dir, "deps": set, "tests": [names], "lib": bool}}."""
+    manifest = tomllib.loads((root / "Cargo.toml").read_text())
+    ws = manifest["workspace"]
+    path_deps = {
+        name: spec["path"]
+        for name, spec in ws.get("dependencies", {}).items()
+        if isinstance(spec, dict) and "path" in spec
+    }
+    packages = {}
+    dir_to_name = {}
+    for member in ws["members"]:
+        data = tomllib.loads((root / member / "Cargo.toml").read_text())
+        name = data["package"]["name"]
+        dir_to_name[member] = name
+        tests_dir = root / member / "tests"
+        tests = sorted(p.stem for p in tests_dir.glob("*.rs")) if tests_dir.is_dir() else []
+        packages[name] = {
+            "dir": member,
+            "raw": data,
+            "tests": tests,
+            "lib": (root / member / "src" / "lib.rs").exists(),
+        }
+    for name, pkg in packages.items():
+        deps = set()
+        for table in _dependency_tables(pkg.pop("raw")):
+            for dep, spec in table.items():
+                if not isinstance(spec, dict):
+                    continue
+                if spec.get("workspace"):
+                    member = path_deps.get(dep)  # root-relative
+                elif "path" in spec:
+                    member = os.path.normpath(os.path.join(pkg["dir"], spec["path"]))
+                else:
+                    member = None
+                if member is not None:
+                    if member not in dir_to_name:
+                        raise PlanError(f"{name}: path dependency {dep} is not a workspace member")
+                    deps.add(dir_to_name[member])
+        pkg["deps"] = deps
+    return packages
+
+
+def _dependency_tables(data: dict):
+    for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+        if key in data:
+            yield data[key]
+    for target in data.get("target", {}).values():
+        for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+            if key in target:
+                yield target[key]
+
+
+def dependants(packages: dict, changed: set) -> set:
+    """Changed packages plus everything that depends on them, transitively."""
+    result = set(changed)
+    grew = True
+    while grew:
+        grew = False
+        for name, pkg in packages.items():
+            if name not in result and pkg["deps"] & result:
+                result.add(name)
+                grew = True
+    return result
+
+
+def load_tiers(packages: dict, path: Path = TIERS_FILE) -> dict:
+    """Return {package: {"fast": [...], "deep": [...]}}; every target must be listed once."""
+    tiers = tomllib.loads(path.read_text())
+    unknown_tiers = set(tiers) - {"fast", "deep"}
+    if unknown_tiers:
+        raise PlanError(f"unknown tiers in {path.name}: {sorted(unknown_tiers)}")
+    result = {name: {"fast": [], "deep": []} for name in packages}
+    for tier in ("fast", "deep"):
+        for name, targets in tiers.get(tier, {}).items():
+            if name not in packages:
+                raise PlanError(f"{path.name}: unknown package {name}")
+            for target in targets:
+                if target not in packages[name]["tests"]:
+                    raise PlanError(f"{path.name}: {name} has no test target {target}")
+                result[name][tier].append(target)
+    for name, pkg in packages.items():
+        listed = result[name]["fast"] + result[name]["deep"]
+        missing = sorted(set(pkg["tests"]) - set(listed))
+        if missing:
+            raise PlanError(f"{path.name}: unclassified test targets in {name}: {missing}")
+        twice = sorted({t for t in listed if listed.count(t) > 1})
+        if twice:
+            raise PlanError(f"{path.name}: {name} lists {twice} in more than one tier")
+    return result
+
+
+# --- planning ----------------------------------------------------------------
+
+
+def classify(paths: list[str], packages: dict) -> dict:
+    """Map changed paths to affected packages and flags. Unknown paths widen to all."""
+    owners = sorted(((pkg["dir"] + "/", name) for name, pkg in packages.items()), reverse=True)
+    changed = set()
+    everything = False
+    docs = False
+    dependencies = False
+    for path in paths:
+        if path.startswith("docs/"):
+            docs = True
+            continue
+        if path in INERT_FILES or path.startswith(INERT_PREFIXES):
+            continue
+        if path in DEPENDENCY_FILES:
+            dependencies = True
+        owner = next((name for prefix, name in owners if path.startswith(prefix)), None)
+        if owner is not None:
+            changed.add(owner)
+            if path.endswith("/Cargo.toml"):
+                dependencies = True
+        else:
+            # Shared configuration, workflows, CI tooling, extensions or an
+            # unrecognised path: the impact is unclear, so test everything.
+            everything = True
+    affected = set(packages) if everything else dependants(packages, changed)
+    return {"packages": affected, "docs": docs or everything, "dependencies": dependencies or everything}
+
+
+def plan(
+    event: str,
+    ref: str = "",
+    draft: bool = False,
+    fork: bool = False,
+    requested_tier: str | None = None,
+    changed: list[str] | None = None,
+    packages: dict | None = None,
+) -> dict:
+    """Decide what to run. `changed=None` means the changed files are unknown."""
+    packages = packages if packages is not None else load_workspace()
+    reason = ""
+    if event == "schedule":
+        tier, reason = "extended", "scheduled run"
+    elif event == "workflow_dispatch":
+        tier = requested_tier or "deep"
+        if tier not in TIERS or tier == "none":
+            raise PlanError(f"cannot request tier {tier!r}")
+        reason = "requested run"
+    elif event in ("pull_request", "merge_group"):
+        if event == "pull_request" and draft and not fork:
+            tier, reason = "none", "draft pull request: branch pushes run fast validation on the head commit"
+        elif event == "pull_request" and draft:
+            tier, reason = "fast", "draft pull request from a fork (no branch push run here)"
+        else:
+            tier, reason = "deep", "ready pull request: merge result"
+    elif event == "push":
+        if ref == "refs/heads/main":
+            tier, reason = "main", "main branch"
+        else:
+            tier, reason = "fast", "branch push"
+    else:
+        raise PlanError(f"unsupported event {event!r}")
+
+    whole = tier == "extended" or (event == "workflow_dispatch") or changed is None
+    if whole:
+        scope = {"packages": set(packages), "docs": True, "dependencies": True}
+        if changed is None and not reason.endswith("run"):
+            reason += "; changed files unknown, testing everything"
+    else:
+        scope = classify(changed, packages)
+
+    selected = sorted(scope["packages"]) if tier != "none" else []
+    rust = bool(selected)
+    return {
+        "tier": tier,
+        "reason": reason,
+        "rust": rust,
+        "packages": " ".join(selected),
+        "desktop_smoke": rust and tier in ("main", "deep", "extended") and "axiom-desktop" in selected,
+        "other_os": rust and tier in ("deep", "extended"),
+        "other_os_tests": rust and tier == "extended",
+        "real_toolchains": tier == "extended",
+        # The advisory database changes over time, so ready PRs always audit.
+        "dependencies": tier in ("deep", "extended") or (tier != "none" and scope["dependencies"]),
+        # Pull requests and main build documentation in the docs workflows.
+        "docs": tier in ("fast", "extended") and scope["docs"],
+    }
+
+
+def changed_files(base: str, head: str) -> list[str] | None:
+    """Files changed between two commits, or None when the range is unknown."""
+    if not base or base == ZERO_SHA or not head:
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "diff", "--name-only", f"{base}...{head}"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None  # e.g. force-push removed the old head: test everything
+    return [line for line in out.splitlines() if line]
+
+
+# --- test commands -----------------------------------------------------------
+
+
+def test_commands(tier: str, selected: list[str], packages: dict | None = None) -> list[list[str]]:
+    """The exact cargo commands for a tier and package selection."""
+    packages = packages if packages is not None else load_workspace()
+    tiers = load_tiers(packages)
+    unknown = sorted(set(selected) - set(packages))
+    if unknown:
+        raise PlanError(f"unknown packages: {unknown}")
+    if not selected or tier == "none":
+        return []
+    flags = [arg for name in selected for arg in ("-p", name)]
+    if tier in ("fast", "main"):
+        commands = []
+        for name in selected:
+            cmd = ["cargo", "test", "--locked", "-p", name, "--lib", "--bins"]
+            if not packages[name]["lib"]:
+                cmd.remove("--lib")
+            for target in tiers[name]["fast"]:
+                cmd += ["--test", target]
+            commands.append(cmd)
+        return commands
+    commands = [["cargo", "test", "--locked", *flags]]
+    if tier == "extended":
+        # Repeat timing-sensitive suites to surface intermittent failures.
+        for name in selected:
+            for target in tiers[name]["deep"]:
+                for _ in range(4):
+                    commands.append(["cargo", "test", "--locked", "-p", name, "--test", target])
+    return commands
+
+
+# --- command line ------------------------------------------------------------
+
+
+def write_outputs(result: dict, path: str) -> None:
+    with open(path, "a", encoding="utf-8") as out:
+        for key, value in result.items():
+            text = str(value).lower() if isinstance(value, bool) else str(value)
+            out.write(f"{key}={text}\n")
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("--event", required=True)
+    p.add_argument("--ref", default="")
+    p.add_argument("--draft", action="store_true")
+    p.add_argument("--fork", action="store_true")
+    p.add_argument("--tier")
+    p.add_argument("--base", default="")
+    p.add_argument("--head", default="")
+    p.add_argument("--changed", nargs="*")
+    p.add_argument("--github-output")
+    t = sub.add_parser("test")
+    t.add_argument("--tier", required=True, choices=TIERS)
+    t.add_argument("--packages", required=True)
+    t.add_argument("--dry-run", action="store_true")
+    sub.add_parser("check-tiers")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "check-tiers":
+            load_tiers(load_workspace())
+            print("every integration test target is classified")
+            return 0
+        if args.command == "plan":
+            load_tiers(load_workspace())
+            changed = args.changed if args.changed is not None else changed_files(args.base, args.head)
+            result = plan(args.event, args.ref, args.draft, args.fork, args.tier or None, changed)
+            print(json.dumps(result, indent=2))
+            if args.github_output:
+                write_outputs(result, args.github_output)
+            return 0
+        commands = test_commands(args.tier, args.packages.split())
+        for cmd in commands:
+            print("+ " + " ".join(cmd), flush=True)
+            if not args.dry_run:
+                subprocess.run(cmd, cwd=ROOT, check=True)
+        if not commands:
+            print("no tests selected")
+        return 0
+    except PlanError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as error:
+        return error.returncode or 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
