@@ -1,11 +1,32 @@
-# Contributor License Agreement (draft — pending maintainer and legal review)
+# Contributor License Agreement (draft — pending legal review)
+Version 0.2
 
-Proposed agreement between the contributor and the project steward (the legal person or entity operating this repository, to be identified before adoption).
+## 1. Parties and scope
 
-1. Contribution means material intentionally submitted for inclusion in this project, excluding material expressly marked as not a contribution. You retain ownership of your contribution.
-2. You grant the steward and recipients of project software a worldwide, perpetual, non-exclusive, royalty-free, irrevocable copyright license to reproduce, modify, publicly display, perform, distribute and sublicense your contribution as part of the project under AGPL-3.0-only. This draft does not authorize proprietary relicensing.
-3. You grant those recipients a worldwide, perpetual, non-exclusive, royalty-free patent license to make, use, sell, offer for sale, import and otherwise transfer your contribution, limited to patent claims necessarily infringed by your contribution alone or in combination with the project to which it was submitted. The patent license terminates for a recipient who initiates patent litigation alleging that the contribution or project infringes a patent, to the extent permitted by law.
-4. You represent that you have the authority to make these grants, including any necessary employer authorization, and will identify third-party material and its license. Contributions are provided as is without warranties to the extent permitted by applicable law.
-5. Before adoption, the steward must identify the contracting entity, define individual and corporate acceptance procedures, and establish a durable record of agreement version, contributor identity and affirmative assent. A PR checkbox alone is not the proposed signature mechanism.
+This proposed agreement is between you (the individual or legal entity making a contribution) and the Project Owner, the main author operating the rowan-smith GitHub account and this repository, whose full legal identity must be confirmed before adoption. Contribution means original material intentionally submitted for inclusion in the project, excluding submissions expressly designated as not a contribution. You retain copyright ownership.
 
-This is a proposed agreement, not a legal opinion or an active signature workflow. No signature is requested until the steward approves a final version.
+## 2. Copyright and relicensing grant
+
+You grant the Project Owner and its successors and assigns a worldwide, perpetual, irrevocable, non-exclusive, royalty-free, fully paid-up, transferable and sublicensable license, through multiple tiers, to use, reproduce, modify, prepare derivative works of, publicly display, publicly perform, distribute and otherwise exploit your contribution, in source or object form, alone or combined with other works, for any purpose.
+
+This grant expressly permits the Project Owner to license and relicense your contribution and derivative works under any terms of its choosing, including current or future open-source licenses, proprietary or closed-source licenses, commercial licenses, and dual- or multi-licensing arrangements, with or without fees and without further permission, payment or accounting to you. No obligation to publish source code applies to the exercise of this separate grant, subject to applicable law and rights of third parties. The Project Owner may assign this grant and authorize others to exercise it.
+
+The public project is presently offered under AGPL-3.0-or-later. Nothing in this agreement revokes rights already granted to recipients under that license. Your grant to the Project Owner is independent of that public license.
+
+## 3. Patent grant
+
+You grant the Project Owner, its successors, assigns and sublicensees a worldwide, perpetual, irrevocable (except as stated below), non-exclusive, royalty-free, fully paid-up, transferable and sublicensable patent license to make, have made, use, offer to sell, sell, import and otherwise transfer your contribution and works incorporating it, under any licensing model. This grant covers patent claims you control that are necessarily infringed by your contribution alone or by its combination with the project to which it was submitted. If a recipient initiates patent litigation alleging that the contribution or project infringes a patent, its patent license under this agreement terminates to the extent permitted by law.
+
+## 4. Authority and third-party material
+
+You represent that you are legally entitled to grant these rights, including any necessary employer or corporate authorization. Identify all third-party material and its applicable terms before submission. This agreement does not grant rights you do not control; third-party material remains subject to its own license.
+
+## 5. Warranty
+
+Contributions are provided as is, without warranties to the extent permitted by applicable law, except for the express representations above.
+
+## 6. Acceptance and administration
+
+Before adoption the Project Owner must confirm its full legal identity, determine applicable law and dispute terms with counsel, and establish individual and corporate acceptance procedures and durable records of identity, authority, agreement version and affirmative assent. A PR checkbox alone is not a signature mechanism. Changes to this agreement require new assent for contributions governed by the changed terms.
+
+This draft is not an executed agreement and does not itself secure relicensing rights. No signatures are requested until a final version is approved.
