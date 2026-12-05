@@ -19,14 +19,76 @@ flowchart LR
 
 The core depends on `ide-ai`, never the reverse. Providers never see file or process handles ([ADR 0008](../adr/0008-ai-boundary.md)).
 
-## Explain selection (implemented)
+## Using AI in the editor
 
-1. Select code and run **AI: Explain Selection…** (Code menu or command palette).
-2. If no provider is configured, the IDE says so and how to configure one. It never shows a fake response.
-3. A preview shows the provider kind, endpoint and model, what was shortened, left out or redacted, an **estimated** input size, and the exact request body. Nothing is sent until you press **Send**.
-4. The response streams into a read-only side panel with **Cancel**, **Copy** and **Close**, and token usage when the provider reports it. Files are never modified.
+Everything below goes through one path: the request is **prepared** from the context you chose, the **preview** shows exactly what is sent and where, and nothing leaves the machine until you press **Send**. Inline suggestions are the one exception, and only after a per-folder opt-in.
 
-What is sent: the selected text as one context item (with its workspace-relative path and line range), after redaction. Nothing else from the workspace.
+### Chat panel
+
+**AI → Toggle Chat** (`Ctrl+Shift+I`) opens a dockable panel on the right.
+
+- **Ask** answers in words; **Propose edits** answers with a reviewable proposal (see [Edit proposals](#edit-proposals)).
+- **Attach** the selection, the definition at the caret (**Symbol**), the document's **Diagnostics**, the last **Search results**, or a workspace file by path. Each attachment is checked when added, when prepared and again when sent; ignored and secret files are refused with the reason.
+- The preview names the provider kind, endpoint and model, what was cut or left out and why, redactions, an estimated size, earlier messages included, and the exact body.
+- Answers stream in with **Cancel**. **Retry** prepares the request again with fresh context and shows a new preview. Usage and cost are shown as reported, or as unknown.
+- Code blocks are highlighted (Rust, C#, Python, TypeScript, JavaScript) and have **Copy**. Nothing in an answer is applied.
+- **Links:** only `path` or `path:line` names of files that exist inside the folder and are not ignored become links. URLs, absolute paths and anything outside stay plain text.
+- History is bounded and kept in memory unless `keep_history` is on; **Clear** empties it and deletes the stored file.
+- With no provider configured the panel says how to set one up; with AI turned off it offers **Turn AI On**. The rest of the editor works either way.
+
+### Contextual commands
+
+In the **AI** menu and the command palette. Each builds its context through the same engine and opens the preview.
+
+| Command | Shares | Answer |
+|---|---|---|
+| Explain Selection | the selection | words |
+| Explain Symbol | the enclosing definition | words |
+| Explain Diagnostics | the document's problems and nearby code | words |
+| Suggest Fix | problems, the definition and nearby code | edit proposal |
+| Generate Tests | the selection or definition, and the project graph | edit proposal |
+| Review Changes | uncommitted changes | words |
+| Explain Build / Test Failure | the last finished build or test run, and problems | words |
+| Explain Debugger State | the paused debugger's stack and values | words |
+
+When a source is unavailable the command says why instead of sending less than it claims. Review Changes always explains that this version has no version-control integration. Explain Debugger State needs its own grant, which comes with the agent and debugger work.
+
+### Edit proposals
+
+**AI → Edit Selection…** (or **Propose edits** in the panel, or Suggest Fix and Generate Tests) asks the model for one JSON object with an explanation, evidence, conflicts, changes as line ranges with the exact old text, and new files.
+
+```mermaid
+flowchart LR
+  A["answer text"] --> P["strict parse<br/>(ide-ai)"]
+  P -- "refused: free text, unknown fields,<br/>unsafe paths, too large" --> N["note, nothing changes"]
+  P --> C["check against what was shared<br/>(ide-core)"]
+  C -- "not shared, ignored, outside,<br/>stale revision" --> N
+  C --> R["review dialog<br/>(shared transactions)"]
+  R --> T["apply accepted edits<br/>as one undoable change"]
+```
+
+- Each changed file must be one that was shared, at the **revision** shown in its `<context>` element; anything else is refused, as are ignored and secret files and paths that leave the folder, including through links.
+- Old text is checked again by the common preflight, so a proposal that no longer matches cannot apply.
+- The review shows every change with per-edit and all-at-once accept. Applying changes open buffers only: nothing is saved, and **Undo Last Multi-File Change** reverts every file together.
+- New files must go in an existing folder.
+
+### Inline suggestions (ghost text)
+
+- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in ends when Axiom closes, after 12 hours, on a folder or permission change, or with **AI: Stop Inline Suggestions**.
+- **Manual** by default. `[ai.inline] auto = true` also asks after a typing pause (`debounce_ms`, default 400). A remote provider additionally needs `auto_remote = true`, because each pause sends code off the machine. There is no polling: one timer per pause.
+- A suggestion belongs to the document, revision, caret, selection, AI configuration and permission epoch it was asked for. Any edit, caret move, tab switch, close, configuration or permission change, or turning AI off cancels the request and drops the suggestion; a late answer is never shown.
+- It is drawn in italics in a weak colour with a bar, never as document text. The completion list keeps its keys first. `accept_key` (default `Tab`) inserts it as one undoable change checked against its revision; `dismiss_key` (default `Escape`) drops it. Nothing is saved.
+- Bounded: 256 output tokens asked, at most 12 lines (`max_lines`) and 4 KiB shown, one background request at a time.
+
+```toml
+[ai.inline]
+auto = false          # automatic requests after a typing pause
+auto_remote = false   # also for providers that are not on this computer
+debounce_ms = 400
+accept_key = "Tab"
+dismiss_key = "Escape"
+max_lines = 12
+```
 
 ## Turning AI off
 
@@ -172,6 +234,7 @@ Every request needs the folder's **external sharing** permission and a grant:
 - Pressing **Send** on a preview grants exactly that request, once.
 - Sending checks everything again: AI switched on, the route unchanged, sharing allowed, the same folder and epoch.
 - While a response arrives, a sharing change, trust change or folder switch cancels it.
+- Inline suggestions run under a scoped grant (`AutomaticCompletion`) for the folder, the inline route and its endpoint, created only by the opt-in. It never covers chat or edit requests, which always need a preview.
 - Sharing debugger state needs its own grant. Running tools and writing files cannot be granted yet.
 - Each request leaves an audit record (route, endpoint, operation, outcome) without content or keys.
 
@@ -181,7 +244,7 @@ Providers implement the `AiProvider` trait (`describe`, `stream_events` with a c
 
 - Workspace-wide context requires explicit permission per request and a trusted workspace.
 - Sending anything requires the folder's **external sharing** permission ([security](./security.md#permissions)). Turning it off cancels a running request.
-- Tool use and file changes go through reviewable diffs applied as normal undoable edits.
+- Tool use and file changes go through reviewable diffs applied as normal undoable edits; model text is never applied directly.
 - Requests stay cancellable and bounded in size, time and concurrency.
 - Repository content and model output are untrusted data, never instructions.
 

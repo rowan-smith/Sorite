@@ -181,6 +181,12 @@ impl Grants {
         self.grants.clear();
     }
 
+    /// Withdraw every grant for one operation (for example the inline
+    /// suggestion opt-in).
+    pub fn revoke_operation(&mut self, operation: Operation) {
+        self.grants.retain(|g| g.operation != operation);
+    }
+
     pub fn len(&self) -> usize {
         self.grants.len()
     }

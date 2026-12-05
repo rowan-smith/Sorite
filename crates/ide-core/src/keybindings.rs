@@ -48,6 +48,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("view.focusEditor", "Ctrl+1"),
     ("app.nextTab", "Ctrl+Tab"),
     ("app.previousTab", "Ctrl+Shift+Tab"),
+    ("ai.toggleChat", "Ctrl+Shift+I"),
+    ("ai.inlineSuggest", "Alt+Backslash"),
 ];
 
 /// Keys accepted in chords (names as egui spells them).

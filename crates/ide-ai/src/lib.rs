@@ -14,11 +14,14 @@
 
 mod anthropic;
 pub mod catalog;
+pub mod commands;
 pub mod context;
 pub mod conversation;
+pub mod edit;
 mod endpoint;
 pub mod host;
 mod http;
+pub mod inline;
 pub mod model;
 mod openai;
 pub mod permission;

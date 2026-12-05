@@ -2,14 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
-use ide_ai::host::ContextRequest;
-use ide_ai::registry::{AiRegistry, Purpose, default_factory};
-use ide_ai::service::{AiJobId, AiService, Prepared, SchedulerLimits};
-use ide_ai::{AiAction, AiError, AiEvent};
+use ide_ai::commands::AiCommand;
+use ide_ai::service::{AiService, Prepared};
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
@@ -131,6 +128,16 @@ enum Dialog {
     Definitions(Picker),
     AiPreview {
         prepared: Box<Prepared>,
+        pending: Box<ai_ui::Pending>,
+    },
+    /// What to change in the selection (AI: Edit Selection).
+    AiInstruction {
+        input: String,
+    },
+    /// The per-folder opt-in for inline suggestions.
+    AllowInline {
+        destination: String,
+        remote: bool,
     },
     Extensions,
     RunTask(Picker),
@@ -142,17 +149,6 @@ enum NameKind {
     NewFile,
     NewFolder,
     Rename,
-}
-
-struct AiPanel {
-    title: String,
-    sent_to: String,
-    text: String,
-    job: Option<AiJobId>,
-    status: String,
-    /// Reported usage (actual or unknown) and configured prices.
-    usage: Option<ide_ai::Usage>,
-    pricing: Option<ide_ai::Pricing>,
 }
 
 struct Perf {
@@ -177,7 +173,8 @@ pub struct AxiomApp {
     explorer: ExplorerState,
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
-    ai: Option<AiPanel>,
+    chat: ai_ui::ChatPanel,
+    inline: ai_ui::InlineState,
     /// Built on first use from the global settings; never contacts a
     /// provider until the user sends a previewed request.
     ai_service: Option<AiService>,
@@ -224,7 +221,8 @@ impl AxiomApp {
             explorer: ExplorerState::default(),
             notices: Vec::new(),
             dialog: None,
-            ai: None,
+            chat: ai_ui::ChatPanel::default(),
+            inline: ai_ui::InlineState::default(),
             ai_service: None,
             show_problems: false,
             tasks: TasksPanel::default(),
@@ -695,7 +693,36 @@ impl AxiomApp {
                     self.dialog = Some(Dialog::ConfirmTrust);
                 }
             }
-            ids::EXPLAIN_SELECTION => self.prepare_explain(ctx),
+            ids::EXPLAIN_SELECTION => self.ai_command(AiCommand::ExplainSelection, ctx),
+            ids::AI_EXPLAIN_SYMBOL => self.ai_command(AiCommand::ExplainSymbol, ctx),
+            ids::AI_EXPLAIN_DIAGNOSTIC => self.ai_command(AiCommand::ExplainDiagnostic, ctx),
+            ids::AI_SUGGEST_FIX => self.ai_command(AiCommand::SuggestFix, ctx),
+            ids::AI_GENERATE_TESTS => self.ai_command(AiCommand::GenerateTests, ctx),
+            ids::AI_REVIEW_CHANGES => self.ai_command(AiCommand::ReviewChanges, ctx),
+            ids::AI_EXPLAIN_BUILD_FAILURE => self.ai_command(AiCommand::ExplainBuildFailure, ctx),
+            ids::AI_EXPLAIN_TEST_FAILURE => self.ai_command(AiCommand::ExplainTestFailure, ctx),
+            ids::AI_EXPLAIN_DEBUGGER => self.ai_command(AiCommand::ExplainDebuggerState, ctx),
+            ids::AI_CHAT => self.toggle_chat(),
+            ids::AI_EDIT_SELECTION => {
+                self.dialog = Some(Dialog::AiInstruction {
+                    input: String::new(),
+                });
+            }
+            ids::AI_INLINE_SUGGEST => {
+                if let Err(message) = self.ensure_ai_service(ctx) {
+                    self.notify(Notice::Info(format!("AI is not set up. {message}")));
+                } else {
+                    self.request_inline(true);
+                }
+            }
+            ids::AI_ALLOW_INLINE => {
+                if let Err(message) = self.ensure_ai_service(ctx) {
+                    self.notify(Notice::Info(format!("AI is not set up. {message}")));
+                } else {
+                    self.offer_inline_opt_in();
+                }
+            }
+            ids::AI_STOP_INLINE => self.stop_inline(),
             ids::MANAGE_EXTENSIONS => self.dialog = Some(Dialog::Extensions),
             _ => match self.ide.execute_command(id, self.active) {
                 Ok(CommandOutcome::Done) => {
@@ -712,73 +739,6 @@ impl AxiomApp {
             },
         }
         ctx.request_repaint();
-    }
-
-    /// The AI service, created from the global settings the first time it
-    /// is needed. No provider is contacted here.
-    fn ensure_ai_service(&mut self, ctx: &egui::Context) -> Result<(), String> {
-        if self.ai_service.is_none() {
-            let Some(settings) = self.ide.settings().ai.clone() else {
-                return Err(format!(
-                    "AI is not configured. Add an [ai] section to {} (see the AI documentation).",
-                    self.ide.config_paths().settings().display()
-                ));
-            };
-            let config = settings.to_config().map_err(|e| e.to_string())?;
-            let registry =
-                AiRegistry::new(config, default_factory(), Arc::new(ide_ai::process_env))
-                    .map_err(|e| e.to_string())?;
-            let ctx = ctx.clone();
-            self.ai_service = Some(AiService::new(
-                registry,
-                SchedulerLimits::default(),
-                Arc::new(move || ctx.request_repaint()),
-            ));
-        }
-        Ok(())
-    }
-
-    fn prepare_explain(&mut self, ctx: &egui::Context) {
-        let Some(doc_id) = self.active else {
-            self.notify(Notice::Info(
-                "Open a document and select code to explain".into(),
-            ));
-            return;
-        };
-        if let Err(message) = self.ensure_ai_service(ctx) {
-            self.notify(Notice::Info(message));
-            return;
-        }
-        let result = match self.ai_service.as_mut() {
-            Some(service) => service.prepare(
-                &self.ide,
-                Purpose::Chat,
-                AiAction::ExplainSelection,
-                &ContextRequest::Selection {
-                    document: doc_id.as_u64(),
-                },
-            ),
-            None => return,
-        };
-        match result {
-            Ok(prepared) => {
-                self.dialog = Some(Dialog::AiPreview {
-                    prepared: Box::new(prepared),
-                });
-            }
-            Err(AiError::Disabled) => self.notify(Notice::Info(
-                "AI is turned off. Turn it on in View > AI Enabled.".into(),
-            )),
-            Err(err) => self.notify(Notice::Info(format!("AI is unavailable here: {err}"))),
-        }
-    }
-
-    /// The global AI switch: off cancels running requests at once.
-    fn set_ai_enabled(&mut self, enabled: bool) {
-        self.ide.set_ai_enabled(enabled);
-        if let Some(service) = &mut self.ai_service {
-            service.set_enabled(enabled);
-        }
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -841,34 +801,7 @@ impl AxiomApp {
         }
         // AI events. The service re-checks the workspace, permission epoch
         // and sharing permission first, and cancels work that lost them.
-        if let Some(service) = &mut self.ai_service {
-            let now = Instant::now();
-            for (job, event) in service.poll(&self.ide, now) {
-                let Some(panel) = &mut self.ai else { continue };
-                if panel.job != Some(job) {
-                    continue;
-                }
-                match event {
-                    AiEvent::Chunk(text) => panel.text.push_str(&text),
-                    AiEvent::Usage(usage) => panel.usage = Some(usage),
-                    // Not requested in this phase; the adapter validated it.
-                    AiEvent::ToolCall(_) => {}
-                    AiEvent::Stopped(ide_ai::StopReason::EndTurn) => {}
-                    AiEvent::Stopped(reason) => {
-                        panel.text.push_str(&format!("\n\n({})", reason.label()));
-                    }
-                    AiEvent::Finished => panel.status = "Done".into(),
-                    AiEvent::Cancelled => panel.status = "Cancelled".into(),
-                    AiEvent::Failed(message) => panel.status = format!("Failed: {message}"),
-                }
-                if panel.status != "Receiving…" {
-                    panel.job = None;
-                }
-            }
-            if let Some(deadline) = service.next_deadline() {
-                ctx.request_repaint_after(deadline.saturating_duration_since(now));
-            }
-        }
+        self.process_ai_events(ctx);
         // External changes are checked when the window regains focus (no polling).
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         if focused && !self.was_focused {
@@ -1018,8 +951,23 @@ impl AxiomApp {
                 item(ui, ids::RENAME_SYMBOL, "");
                 item(ui, ids::QUICK_FIX, "");
                 item(ui, ids::FORMAT_DOCUMENT, "");
+            });
+            ui.menu_button("AI", |ui| {
+                item(ui, ids::AI_CHAT, "");
+                item(ui, ids::AI_EDIT_SELECTION, "");
+                item(ui, ids::AI_INLINE_SUGGEST, "");
+                item(ui, ids::AI_ALLOW_INLINE, "");
+                item(ui, ids::AI_STOP_INLINE, "");
                 ui.separator();
                 item(ui, ids::EXPLAIN_SELECTION, "");
+                item(ui, ids::AI_EXPLAIN_SYMBOL, "");
+                item(ui, ids::AI_EXPLAIN_DIAGNOSTIC, "");
+                item(ui, ids::AI_SUGGEST_FIX, "");
+                item(ui, ids::AI_GENERATE_TESTS, "");
+                item(ui, ids::AI_REVIEW_CHANGES, "");
+                item(ui, ids::AI_EXPLAIN_BUILD_FAILURE, "");
+                item(ui, ids::AI_EXPLAIN_TEST_FAILURE, "");
+                item(ui, ids::AI_EXPLAIN_DEBUGGER, "");
             });
         });
         if let Some(id) = command {
@@ -1436,51 +1384,6 @@ impl AxiomApp {
         }
     }
 
-    fn ai_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(panel) = &mut self.ai else { return };
-        let mut close = false;
-        let mut cancel = None;
-        ui.horizontal(|ui| {
-            ui.strong(&panel.title);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Close").clicked() {
-                    close = true;
-                }
-                if panel.job.is_some() && ui.small_button("Cancel").clicked() {
-                    cancel = panel.job;
-                }
-                if !panel.text.is_empty() && ui.small_button("Copy").clicked() {
-                    ui.ctx().copy_text(panel.text.clone());
-                }
-            });
-        });
-        ui.label(RichText::new(&panel.sent_to).small().weak());
-        ui.label(RichText::new(&panel.status).small());
-        if let Some(usage) = &panel.usage {
-            ui.label(
-                RichText::new(usage.summary(panel.pricing.as_ref()))
-                    .small()
-                    .weak(),
-            );
-        }
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .id_salt("ai-response")
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(&panel.text).selectable(true).wrap());
-            });
-        if let (Some(job), Some(service)) = (
-            cancel.or(close.then_some(panel.job).flatten()),
-            &mut self.ai_service,
-        ) {
-            service.cancel(job);
-        }
-        if close {
-            self.ai = None;
-        }
-    }
-
     fn editor_area(&mut self, ui: &mut egui::Ui) {
         let Some(workspace) = self.ide.workspace() else {
             ui.vertical_centered(|ui| {
@@ -1619,8 +1522,17 @@ impl AxiomApp {
             ui.separator();
         }
         let font_size = self.ide.settings().font_size;
-        let output = editor::show(ui, &mut self.ide, active, &mut self.views, font_size);
-        if let Some(notice) = output.notice {
+        let ghost = self.ghost_view();
+        let output = editor::show(
+            ui,
+            &mut self.ide,
+            active,
+            &mut self.views,
+            font_size,
+            ghost.as_ref(),
+        );
+        self.inline_after_editor(&output, &ui.ctx().clone());
+        if let Some(notice) = output.notice.clone() {
             self.notify(notice);
         }
         if output.goto_definition {
@@ -1636,7 +1548,12 @@ impl AxiomApp {
         };
         let mut keep_open = true;
         let mut next: Option<Dialog> = None;
-        let modal = egui::Modal::new(egui::Id::unique("dialog"));
+        // One modal area per kind of dialog, so a dialog that replaces
+        // another does not inherit its size and position.
+        let modal = egui::Modal::new(egui::Id::unique((
+            "dialog",
+            std::mem::discriminant(&dialog),
+        )));
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         match dialog {
             Dialog::OpenFolder { mut input } => {
@@ -2330,18 +2247,20 @@ impl AxiomApp {
                     None => next = Some(Dialog::Review(review)),
                 }
             }
-            Dialog::AiPreview { prepared } => {
-                let route = prepared.route.route.to_string();
-                let endpoint = prepared.route.endpoint.to_string();
+            Dialog::AiPreview { prepared, pending } => {
                 let destination = prepared.destination();
                 let redactions = prepared.bundle.redactions();
+                let history = prepared.request.messages.len().saturating_sub(1);
                 let mut send = false;
                 modal.show(ctx, |ui| {
                     ui.set_width(620.0);
                     ui.heading(prepared.title.as_str());
                     ui.label(format!(
-                        "The request below is sent to {destination}, exactly as shown. Nothing else from your workspace is sent, and no file will be changed."
+                        "The request below is sent to {destination}, exactly as shown. Nothing else from your workspace is sent, and no file will be changed without your review."
                     ));
+                    if history > 0 {
+                        ui.label(format!("It includes {history} earlier message(s) of this conversation."));
+                    }
                     if redactions > 0 {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
@@ -2359,30 +2278,69 @@ impl AxiomApp {
                     });
                 });
                 if send {
-                    let title = prepared.title.clone();
-                    let pricing = prepared.route.pricing.clone();
-                    let result = match &mut self.ai_service {
-                        Some(service) => service.send(&self.ide, *prepared, Instant::now()),
-                        None => Err(AiError::Disabled),
-                    };
-                    match result {
-                        Ok(job) => {
-                            self.ai = Some(AiPanel {
-                                title,
-                                sent_to: format!("{endpoint} · {route}"),
-                                text: String::new(),
-                                job: Some(job),
-                                status: "Receiving…".into(),
-                                usage: None,
-                                pricing,
-                            });
-                        }
-                        // Sharing turned off, workspace switched, settings
-                        // changed or AI switched off while the preview was open.
-                        Err(err) => self.notify(Notice::Info(format!("Not sent: {err}"))),
-                    }
+                    self.send_prepared(*prepared, *pending);
                 } else if keep_open && !escape {
-                    next = Some(Dialog::AiPreview { prepared });
+                    next = Some(Dialog::AiPreview { prepared, pending });
+                }
+            }
+            Dialog::AiInstruction { mut input } => {
+                let mut submit = false;
+                modal.show(ctx, |ui| {
+                    ui.set_width(520.0);
+                    ui.heading("Edit with AI");
+                    ui.label("Describe the change. The answer is a proposal you review; nothing changes until you apply it.");
+                    let field = ui.add(
+                        egui::TextEdit::multiline(&mut input)
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY),
+                    );
+                    workflows::named(field.clone(), "Change to make");
+                    field.request_focus();
+                    ui.horizontal(|ui| {
+                        submit = ui.button("Preview Request…").clicked();
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if submit && !input.trim().is_empty() {
+                    self.ai_edit_selection(input.trim().to_owned(), ctx);
+                } else if keep_open && !escape {
+                    next = Some(Dialog::AiInstruction { input });
+                }
+            }
+            Dialog::AllowInline {
+                destination,
+                remote,
+            } => {
+                let mut allow = false;
+                modal.show(ctx, |ui| {
+                    ui.set_width(560.0);
+                    ui.heading("Allow inline suggestions in this folder?");
+                    ui.label(format!(
+                        "Each suggestion sends about 50 lines around the caret of the file you are editing to {destination}. Ignored and secret files are never sent, and nothing is saved."
+                    ));
+                    if remote {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            "This provider is not on this computer. Automatic suggestions also need `auto_remote = true` under [ai.inline].",
+                        );
+                    }
+                    ui.label("Ends when you close Axiom, switch folders, change permissions or choose AI: Stop Inline Suggestions.");
+                    ui.horizontal(|ui| {
+                        allow = ui.button("Allow").clicked();
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if allow {
+                    self.allow_inline();
+                } else if keep_open && !escape {
+                    next = Some(Dialog::AllowInline {
+                        destination,
+                        remote,
+                    });
                 }
             }
             Dialog::Extensions => {
@@ -2721,7 +2679,7 @@ impl eframe::App for AxiomApp {
                 .default_size(160.0)
                 .show(ui, |ui| self.references_panel(ui));
         }
-        if self.ai.is_some() {
+        if self.chat.open {
             egui::Panel::right("ai")
                 .resizable(true)
                 .default_size(360.0)
@@ -2850,6 +2808,9 @@ mod tests {
         );
     }
 }
+
+#[path = "ai_ui.rs"]
+mod ai_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

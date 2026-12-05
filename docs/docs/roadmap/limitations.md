@@ -53,7 +53,7 @@ title: Known limitations
 
 - Extensions are declarative only; no code-executing runtime, signing or marketplace.
 - Changing profile requires a restart; profiles do not configure keybindings or layout.
-- AI: the desktop still offers only Explain Selection; the chat panel, attachment and model pickers come with task 018. Adapters (OpenAI, Anthropic, compatible, local) are tested against local HTTP fixtures that follow the providers' documentation, not against the hosted services. Keys come from environment variables only. Automatic completion has a grant type but no feature or saved opt-in yet.
+- AI: adapters (OpenAI, Anthropic, compatible, local) and the desktop chat, edit proposals and inline suggestions are tested against local HTTP fixtures that follow the providers' documentation, not against the hosted services. Keys come from environment variables only. The model is chosen per purpose in `settings.toml` routes; the panel shows the route but has no model picker. The inline opt-in lasts for the session only. Chat links cover workspace files, not symbols. Edit proposals cannot create folders, rename or delete files.
 - AI context: language-server definitions and references are not context sources yet (the enclosing definition comes from the syntax tree); Git changes are unavailable; secret redaction is a heuristic; tool calls are assembled and validated but never run (task 019). Gemini is not a supported provider kind.
 
 ## Engineering

@@ -106,6 +106,53 @@ pub struct AiSettings {
     /// folder. Off by default; history is in memory only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_history: bool,
+    /// Inline (ghost text) suggestions.
+    #[serde(default, skip_serializing_if = "AiInlineSettings::is_default")]
+    pub inline: AiInlineSettings,
+}
+
+/// `[ai.inline]`: ghost text. Suggestions always need a per-folder opt-in
+/// in the editor; these settings only choose when they are asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiInlineSettings {
+    /// Ask automatically after typing pauses (manual trigger otherwise).
+    pub auto: bool,
+    /// Also ask automatically when the inline route is a remote provider.
+    /// Separate from `auto`, because each pause sends code off the machine.
+    pub auto_remote: bool,
+    /// Pause after the last keystroke before an automatic request.
+    pub debounce_ms: u64,
+    /// Key that accepts a suggestion (a key chord such as `Tab`).
+    pub accept_key: String,
+    /// Key that dismisses a suggestion.
+    pub dismiss_key: String,
+    /// Longest suggestion shown, in lines.
+    pub max_lines: usize,
+}
+
+impl Default for AiInlineSettings {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            auto_remote: false,
+            debounce_ms: 400,
+            accept_key: "Tab".into(),
+            dismiss_key: "Escape".into(),
+            max_lines: 12,
+        }
+    }
+}
+
+impl AiInlineSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The debounce, kept between 100 ms and 5 s.
+    pub fn debounce(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.debounce_ms.clamp(100, 5_000))
+    }
 }
 
 fn enabled_by_default() -> bool {
@@ -162,6 +209,7 @@ impl AiSettings {
             providers: Vec::new(),
             routes: BTreeMap::new(),
             keep_history: false,
+            inline: AiInlineSettings::default(),
         }
     }
 

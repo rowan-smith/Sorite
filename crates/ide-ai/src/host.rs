@@ -27,6 +27,10 @@ pub enum ContextRequest {
     /// The definition enclosing a line of an open document (function,
     /// method, class), found with the syntax tree.
     SymbolAt { document: u64, line: u32 },
+    /// Lines around the caret of an open document, with
+    /// [`crate::inline::CURSOR_MARKER`] at the caret (char offset), for
+    /// inline suggestions.
+    Caret { document: u64, offset: usize },
     /// Current diagnostics, for one open document or the whole folder.
     Diagnostics { document: Option<u64> },
     /// The results of the last Find in Files, bounded.
@@ -82,6 +86,7 @@ impl ContextRequest {
             ContextRequest::Diagnostics { document: Some(_) } => "the document's problems".into(),
             ContextRequest::Diagnostics { document: None } => "the folder's problems".into(),
             ContextRequest::SearchResults => "search results".into(),
+            ContextRequest::Caret { .. } => "code around the caret".into(),
             ContextRequest::DebugSnapshot => "debugger state".into(),
             ContextRequest::GitChanges => "uncommitted changes".into(),
             ContextRequest::TaskResult { run } => format!("task run {run}"),

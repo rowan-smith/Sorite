@@ -577,6 +577,11 @@ impl Ide {
         self.permission_epoch
     }
 
+    /// Whether AI is configured and switched on.
+    pub fn ai_enabled(&self) -> bool {
+        self.settings.ai.as_ref().is_some_and(|a| a.enabled)
+    }
+
     /// Turn AI on or off globally and remember the choice.
     pub fn set_ai_enabled(&mut self, enabled: bool) {
         if let Some(ai) = &mut self.settings.ai

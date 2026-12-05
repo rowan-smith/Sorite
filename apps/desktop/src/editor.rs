@@ -43,6 +43,22 @@ pub struct ViewState {
 pub struct EditorOutput {
     pub goto_definition: bool,
     pub notice: Option<Notice>,
+    /// The user typed text this frame (starts the inline debounce).
+    pub typed: bool,
+    /// The inline suggestion's accept or dismiss key was pressed.
+    pub ghost_accept: bool,
+    pub ghost_dismiss: bool,
+}
+
+/// An inline AI suggestion to draw at `offset` (the caret). It is not part
+/// of the document: drawn in italics in a weak colour, with a marker, and
+/// only while it matches the document state it was asked for.
+#[derive(Debug, Clone)]
+pub struct GhostText {
+    pub offset: usize,
+    pub text: String,
+    pub accept: egui::KeyboardShortcut,
+    pub dismiss: egui::KeyboardShortcut,
 }
 
 /// Pointer rest before hover information is requested.
@@ -72,6 +88,7 @@ pub fn show(
     id: DocumentId,
     views: &mut HashMap<DocumentId, ViewState>,
     font_size: f32,
+    ghost: Option<&GhostText>,
 ) -> EditorOutput {
     let mut output = EditorOutput::default();
     let theme: Theme = ide.theme().clone();
@@ -81,8 +98,14 @@ pub fn show(
         ui.fonts_mut(|f| (f.row_height(&font_id), f.glyph_width(&font_id, '0')));
     let widget_id = ui.scope_id().with(("editor", id));
     let view = views.entry(id).or_default();
-    if std::mem::take(&mut view.request_focus) {
-        ui.memory_mut(|m| m.request_focus(widget_id));
+    if view.request_focus {
+        // Kept until it holds: a request made while a dialog is closing is
+        // refused for that frame (the modal layer is still on top).
+        if ui.memory(|m| m.has_focus(widget_id)) {
+            view.request_focus = false;
+        } else {
+            ui.memory_mut(|m| m.request_focus(widget_id));
+        }
     }
 
     let Some(doc) = ide.document(id) else {
@@ -103,7 +126,8 @@ pub fn show(
         // editor (egui applies this filter to the next frame's keys).
         let popup_open = ide.completion().is_some_and(|c| c.doc == id)
             || ide.signature_help().is_some_and(|s| s.doc == id)
-            || ide.hover().is_some_and(|h| h.doc == id);
+            || ide.hover().is_some_and(|h| h.doc == id)
+            || ghost.is_some();
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 widget_id,
@@ -117,7 +141,7 @@ pub fn show(
         });
         let events = ui.input(|i| i.events.clone());
         for event in events {
-            if handle_event(ui, ide, id, &event, page_lines, &mut output) {
+            if handle_event(ui, ide, id, &event, page_lines, ghost, &mut output) {
                 view.scroll_to_caret = true;
             }
         }
@@ -409,6 +433,20 @@ pub fn show(
                     view.popup_below = None;
                     view.popup_above = None;
                 }
+            }
+            if let (Some(ghost), Some(rect)) = (ghost, caret_rect)
+                && ghost.offset == selection.head
+                && ide.completion().is_none_or(|c| c.doc != id)
+            {
+                paint_ghost(
+                    &painter,
+                    ghost,
+                    rect,
+                    text_x,
+                    line_height,
+                    &font_id,
+                    editor_theme,
+                );
             }
             if let Some(rect) = caret_rect
                 && has_focus
@@ -816,6 +854,59 @@ fn layout_job(
     job
 }
 
+/// Paint an inline suggestion: the first line after the caret, further
+/// lines in a box below it, italic and weak, with a bar on the left so it
+/// cannot be mistaken for document text.
+fn paint_ghost(
+    painter: &egui::Painter,
+    ghost: &GhostText,
+    caret: Rect,
+    text_x: f32,
+    line_height: f32,
+    font_id: &FontId,
+    theme: &ide_core::theme::EditorTheme,
+) {
+    let mut weak = color(theme.gutter_foreground);
+    weak = weak.gamma_multiply(0.9);
+    let format = TextFormat {
+        font_id: font_id.clone(),
+        color: weak,
+        italics: true,
+        ..Default::default()
+    };
+    let mut lines = ghost.text.split('\n');
+    let first = lines.next().unwrap_or_default();
+    let x = caret.max.x + 1.0;
+    let mut job = LayoutJob::default();
+    job.append(first, 0.0, format.clone());
+    let galley = painter.layout_job(job);
+    let first_rect = Rect::from_min_size(Pos2::new(x, caret.min.y), galley.size());
+    painter.rect_filled(first_rect, CornerRadius::ZERO, color(theme.background));
+    painter.galley(first_rect.min, galley, weak);
+    let rest: Vec<&str> = lines.collect();
+    if rest.is_empty() {
+        return;
+    }
+    let mut job = LayoutJob::default();
+    job.append(&rest.join("\n"), 0.0, format);
+    let galley = painter.layout_job(job);
+    let top = caret.min.y + line_height;
+    let block = Rect::from_min_size(
+        Pos2::new(text_x, top),
+        Vec2::new(galley.size().x + 8.0, galley.size().y),
+    );
+    painter.rect_filled(block, CornerRadius::same(2), color(theme.background));
+    painter.rect_filled(
+        Rect::from_min_size(
+            block.min - Vec2::new(4.0, 0.0),
+            Vec2::new(2.0, block.height()),
+        ),
+        CornerRadius::ZERO,
+        weak,
+    );
+    painter.galley(block.min, galley, weak);
+}
+
 fn squiggle(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
     let y = rect.max.y - 1.5;
     let step = 3.0;
@@ -837,11 +928,13 @@ fn handle_event(
     id: DocumentId,
     event: &Event,
     page_lines: usize,
+    ghost: Option<&GhostText>,
     output: &mut EditorOutput,
 ) -> bool {
     match event {
         Event::Text(text) => {
             ide.edit(id, EditCommand::Type(text.clone()));
+            output.typed = true;
             true
         }
         Event::Ime(egui::ImeEvent::Commit(text)) if !text.is_empty() => {
@@ -871,8 +964,23 @@ fn handle_event(
             modifiers,
             ..
         } => {
+            // The semantic popups own keys first; then the inline suggestion.
             if let Some(handled) = popup_key(ide, id, *key, *modifiers, output) {
                 return handled;
+            }
+            if let Some(ghost) = ghost {
+                if ghost.accept.logical_key == *key
+                    && modifiers.matches_exact(ghost.accept.modifiers)
+                {
+                    output.ghost_accept = true;
+                    return true;
+                }
+                if ghost.dismiss.logical_key == *key
+                    && modifiers.matches_exact(ghost.dismiss.modifiers)
+                {
+                    output.ghost_dismiss = true;
+                    return false;
+                }
             }
             handle_key(ide, id, *key, *modifiers, page_lines)
         }

@@ -205,6 +205,11 @@ pub enum RunState {
 }
 
 impl RunState {
+    /// The run ended (exited, failed to start or was stopped).
+    pub fn is_finished(&self) -> bool {
+        !self.is_active()
+    }
+
     pub fn is_active(&self) -> bool {
         matches!(
             self,

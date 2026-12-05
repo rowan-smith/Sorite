@@ -20,6 +20,9 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 const DOCUMENT_WINDOW_LINES: u32 = 40;
 const MAX_LISTED: usize = 200;
 const SYNTAX_LIMIT_BYTES: usize = 1024 * 1024;
+/// The window shared for an inline suggestion.
+const INLINE_LINES_BEFORE: usize = 40;
+const INLINE_LINES_AFTER: usize = 10;
 
 impl AiHost for Ide {
     fn ai_scope(&self) -> Option<WorkspaceScope> {
@@ -117,6 +120,35 @@ impl AiHost for Ide {
                     text: lines_of(&text, first, last),
                     revision: doc.revision().0,
                     lines: Some((first, last)),
+                })
+            }
+            ContextRequest::Caret { document, offset } => {
+                let id = DocumentId(*document);
+                let doc = self
+                    .document(id)
+                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                if *offset > doc.text.len_chars() {
+                    return Err(HostError::Unavailable("the caret moved".into()));
+                }
+                let line = doc.text.char_to_line(*offset);
+                let first = line.saturating_sub(INLINE_LINES_BEFORE);
+                let last = (line + INLINE_LINES_AFTER).min(doc.text.len_lines().saturating_sub(1));
+                let start = doc.text.line_to_char(first);
+                let end = if last + 1 < doc.text.len_lines() {
+                    doc.text.line_to_char(last + 1)
+                } else {
+                    doc.text.len_chars()
+                };
+                let mut text = doc.text.slice_to_string(start..*offset);
+                text.push_str(ide_ai::inline::CURSOR_MARKER);
+                text.push_str(&doc.text.slice_to_string(*offset..end));
+                Ok(ContextItem {
+                    file_name: Some(doc.file_name()),
+                    path: Some(doc.path.clone()),
+                    language: self.language_status(id).language,
+                    text,
+                    revision: doc.revision().0,
+                    lines: Some((line_number(first), line_number(last))),
                 })
             }
             ContextRequest::File { path } => self.file_context(path),

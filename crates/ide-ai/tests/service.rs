@@ -7,13 +7,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ide_ai::context::ContextBudget;
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
 use ide_ai::permission::{Operation, PathScope, WorkspaceScope};
 use ide_ai::registry::{
     AiConfig, AiProviderId, AiRegistry, ClientFactory, ModelConfig, ModelId, ModelLimits,
     ProviderConfig, ProviderKind, Purpose, Route,
 };
-use ide_ai::service::{AiJobId, AiService, SchedulerLimits};
+use ide_ai::service::{AiJobId, AiService, Answer, Instruction, JobKind, SchedulerLimits};
 use ide_ai::{
     AiAction, AiError, AiEvent, AiProvider, CancelToken, ChatMessage, Endpoint, ProviderDescription,
 };
@@ -122,6 +123,10 @@ struct Setup {
 }
 
 fn config(models: &[&str]) -> AiConfig {
+    config_for(models, &[Purpose::Chat])
+}
+
+fn config_for(models: &[&str], purposes: &[Purpose]) -> AiConfig {
     let provider = AiProviderId::new("local").unwrap();
     AiConfig {
         enabled: true,
@@ -141,17 +146,27 @@ fn config(models: &[&str]) -> AiConfig {
                 })
                 .collect(),
         }],
-        routes: BTreeMap::from([(
-            Purpose::Chat,
-            Route {
-                provider,
-                model: ModelId::new(models[0]).unwrap(),
-            },
-        )]),
+        routes: purposes
+            .iter()
+            .copied()
+            .map(|purpose| {
+                (
+                    purpose,
+                    Route {
+                        provider: provider.clone(),
+                        model: ModelId::new(models[0]).unwrap(),
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>(),
     }
 }
 
 fn setup(script: Script, limits: SchedulerLimits) -> Setup {
+    setup_for(script, limits, &[Purpose::Chat])
+}
+
+fn setup_for(script: Script, limits: SchedulerLimits, purposes: &[Purpose]) -> Setup {
     let created = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
     let (c, k) = (Arc::clone(&created), Arc::clone(&calls));
@@ -162,7 +177,12 @@ fn setup(script: Script, limits: SchedulerLimits) -> Setup {
             calls: Arc::clone(&k),
         }) as Arc<dyn AiProvider>)
     });
-    let registry = AiRegistry::new(config(&["m1", "m2"]), factory, Arc::new(|_| None)).unwrap();
+    let registry = AiRegistry::new(
+        config_for(&["m1", "m2"], purposes),
+        factory,
+        Arc::new(|_| None),
+    )
+    .unwrap();
     Setup {
         service: AiService::new(registry, limits, Arc::new(|| {})),
         created,
@@ -693,5 +713,164 @@ fn only_failures_before_output_are_retried() {
         s.calls.load(Ordering::SeqCst),
         1,
         "never retried after output"
+    );
+}
+
+#[test]
+fn inline_suggestions_run_only_under_the_scoped_opt_in() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let host = Host::new();
+    let mut s = setup_for(
+        Script {
+            chunks: vec!["x + 1"],
+            ..Script::default()
+        },
+        SchedulerLimits::default(),
+        &[Purpose::Chat, Purpose::Inline, Purpose::Edit],
+    );
+    let prepare = |s: &Setup| {
+        s.service
+            .prepare_with(
+                &host,
+                Purpose::Inline,
+                Instruction::Complete,
+                &[ContextRequest::Caret {
+                    document: 1,
+                    offset: 0,
+                }],
+                &[],
+                ContextBudget::default(),
+            )
+            .unwrap()
+    };
+    let prepared = prepare(&s);
+    assert_eq!(prepared.answer, Answer::Inline);
+    assert_eq!(prepared.kind, JobKind::Background);
+    assert_eq!(prepared.operations, vec![Operation::AutomaticCompletion]);
+    assert_eq!(prepared.request.max_output_tokens, Some(256));
+    assert!(
+        prepared
+            .request
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("<|cursor|>")
+    );
+
+    // No opt-in: refused, and nothing reaches the provider.
+    let err = s
+        .service
+        .send_granted(&host, prepared, Instant::now())
+        .unwrap_err();
+    assert!(matches!(err, AiError::Denied(_)), "{err:?}");
+    assert_eq!(s.calls.load(Ordering::SeqCst), 0);
+
+    // The folder opt-in covers later requests until it is withdrawn.
+    let route = s.service.registry().route(Purpose::Inline).unwrap();
+    s.service
+        .grant(
+            scope(1),
+            &route,
+            Operation::AutomaticCompletion,
+            PathScope::Under(PathBuf::from("/work")),
+            Instant::now() + Duration::from_secs(60),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        let job = s
+            .service
+            .send_granted(&host, prepare(&s), Instant::now())
+            .unwrap();
+        let events = run_until_terminal(&mut s.service, &host, job);
+        assert!(
+            matches!(events.last(), Some(AiEvent::Finished)),
+            "{events:?}"
+        );
+    }
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2);
+    // Opting in does not let chat requests skip their preview approval.
+    let chat = s
+        .service
+        .prepare_with(
+            &host,
+            Purpose::Chat,
+            Instruction::Ask("why?".into()),
+            &[selection()],
+            &[],
+            ContextBudget::default(),
+        )
+        .unwrap();
+    assert!(s.service.send_granted(&host, chat, Instant::now()).is_err());
+    s.service.revoke_operation(Operation::AutomaticCompletion);
+    assert!(
+        s.service
+            .send_granted(&host, prepare(&s), Instant::now())
+            .is_err()
+    );
+    // A new permission epoch also ends it.
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn edit_and_command_requests_ask_for_the_strict_format_on_their_routes() {
+    let host = Host::new();
+    let s = setup_for(
+        Script::default(),
+        SchedulerLimits::default(),
+        &[Purpose::Chat, Purpose::Inline, Purpose::Edit],
+    );
+    let edit = s
+        .service
+        .prepare_with(
+            &host,
+            Purpose::Edit,
+            Instruction::Edit("rename x".into()),
+            &[selection()],
+            &[],
+            ContextBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(edit.answer, Answer::EditPlan);
+    assert_eq!(edit.route.purpose, Purpose::Edit);
+    assert!(
+        edit.request
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("exactly one JSON object")
+    );
+    // The revision the plan must echo is in the shared context.
+    assert!(edit.body.contains("revision="));
+    assert_eq!(
+        edit.shared_files(),
+        vec![(PathBuf::from("/work/src/main.rs"), 3)]
+    );
+
+    let fix = ide_ai::commands::AiCommand::SuggestFix;
+    let site = ide_ai::commands::CommandSite {
+        document: Some(1),
+        line: Some(2),
+        has_selection: false,
+        last_run: None,
+    };
+    let prepared = s
+        .service
+        .prepare_with(
+            &host,
+            fix.purpose(),
+            Instruction::Command(fix),
+            &fix.context(&site).unwrap(),
+            &[],
+            ContextBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(prepared.answer, Answer::EditPlan);
+    let explain = ide_ai::commands::AiCommand::ExplainSelection;
+    assert!(explain.context(&site).unwrap_err().contains("select"));
+    assert!(
+        ide_ai::commands::AiCommand::ExplainBuildFailure
+            .context(&site)
+            .unwrap_err()
+            .contains("run a build")
     );
 }

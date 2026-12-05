@@ -24,6 +24,19 @@ pub mod ids {
     pub const GOTO_DEFINITION: &str = "language.gotoDefinition";
     pub const RESTART_SERVERS: &str = "language.restartServers";
     pub const EXPLAIN_SELECTION: &str = "ai.explainSelection";
+    pub const AI_CHAT: &str = "ai.toggleChat";
+    pub const AI_INLINE_SUGGEST: &str = "ai.inlineSuggest";
+    pub const AI_ALLOW_INLINE: &str = "ai.allowInline";
+    pub const AI_STOP_INLINE: &str = "ai.stopInline";
+    pub const AI_EDIT_SELECTION: &str = "ai.editSelection";
+    pub const AI_EXPLAIN_SYMBOL: &str = "ai.explainSymbol";
+    pub const AI_EXPLAIN_DIAGNOSTIC: &str = "ai.explainDiagnostic";
+    pub const AI_SUGGEST_FIX: &str = "ai.suggestFix";
+    pub const AI_GENERATE_TESTS: &str = "ai.generateTests";
+    pub const AI_REVIEW_CHANGES: &str = "ai.reviewChanges";
+    pub const AI_EXPLAIN_BUILD_FAILURE: &str = "ai.explainBuildFailure";
+    pub const AI_EXPLAIN_TEST_FAILURE: &str = "ai.explainTestFailure";
+    pub const AI_EXPLAIN_DEBUGGER: &str = "ai.explainDebuggerState";
     pub const MANAGE_EXTENSIONS: &str = "extensions.manage";
     pub const NEW_FILE: &str = "file.new";
     pub const RENAME_FILE: &str = "file.rename";
@@ -145,6 +158,22 @@ impl CommandRegistry {
             (ids::TOGGLE_DEBUG, "Toggle Debug Panel"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
+            (ids::AI_CHAT, "AI: Toggle Chat"),
+            (ids::AI_INLINE_SUGGEST, "AI: Inline Suggestion"),
+            (
+                ids::AI_ALLOW_INLINE,
+                "AI: Allow Inline Suggestions in This Folder…",
+            ),
+            (ids::AI_STOP_INLINE, "AI: Stop Inline Suggestions"),
+            (ids::AI_EDIT_SELECTION, "AI: Edit Selection…"),
+            (ids::AI_EXPLAIN_SYMBOL, "AI: Explain Symbol"),
+            (ids::AI_EXPLAIN_DIAGNOSTIC, "AI: Explain Diagnostics"),
+            (ids::AI_SUGGEST_FIX, "AI: Suggest Fix"),
+            (ids::AI_GENERATE_TESTS, "AI: Generate Tests"),
+            (ids::AI_REVIEW_CHANGES, "AI: Review Changes"),
+            (ids::AI_EXPLAIN_BUILD_FAILURE, "AI: Explain Build Failure"),
+            (ids::AI_EXPLAIN_TEST_FAILURE, "AI: Explain Test Failure"),
+            (ids::AI_EXPLAIN_DEBUGGER, "AI: Explain Debugger State"),
             (ids::MANAGE_EXTENSIONS, "Manage Extensions"),
         ];
         Self {

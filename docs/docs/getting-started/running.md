@@ -49,6 +49,8 @@ The status bar shows the language, the syntax provider (Tree-sitter) and the sem
 | Run build task / run a task | Ctrl+Shift+B / palette **Run Task…** | `tasks.build`, `tasks.runTask` |
 | Tasks panel | Ctrl+Shift+U | `view.toggleTasks` |
 | New terminal / back to the editor | Ctrl+Shift+` / Ctrl+1 | `terminal.new`, `view.focusEditor` |
+| AI chat panel | Ctrl+Shift+I | `ai.toggleChat` |
+| AI inline suggestion (accept **Tab**, dismiss **Escape**) | Alt+\ | `ai.inlineSuggest` |
 | Word movement / deletion | Ctrl+←/→, Ctrl+Backspace | |
 
 On macOS, Cmd replaces Ctrl. In the find bar, **Enter** and **Shift+Enter** go to the next and previous match and **Escape** closes it. Quick open and the command palette use the arrow keys, **Enter** and **Escape**. In the suggestion list, **Up**/**Down** and **PageUp**/**PageDown** move, **Enter** or **Tab** accepts and **Escape** closes; moving the caret also closes it. Suggestions appear by themselves 150 ms after you stop typing a word, and at once after a trigger character such as `.`; set `auto_completion = false` or `completion_delay_ms` under `[editor]` to change that.
@@ -105,12 +107,13 @@ languages = { python = false }  # per-language override
 "search.findInFiles" = "Ctrl+Alt+F"
 "go.toLine" = ""            # remove the shortcut
 
-# Optional: enables AI → Explain Selection. The key itself is read from the
-# named environment variable and never stored here.
+# Optional: enables the AI menu (chat, contextual commands, edit proposals,
+# inline suggestions). The key itself is read from the named environment
+# variable and never stored here.
 [ai]
 base_url = "http://localhost:11434/v1"
 model = "qwen2.5-coder"
 # api_key_env = "OPENAI_API_KEY"
 ```
 
-Nothing in the opened folder can change these settings. For OpenAI, Anthropic and local providers, model capabilities, prices, per-purpose routes and history, see [AI](../architecture/ai.md#providers-and-routing).
+Nothing in the opened folder can change these settings. For OpenAI, Anthropic and local providers, model capabilities, prices, per-purpose routes and history, see [AI](../architecture/ai.md#providers-and-routing). How the chat panel, edit proposals and inline suggestions work, and what each sends, is in [Using AI in the editor](../architecture/ai.md#using-ai-in-the-editor).

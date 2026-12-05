@@ -44,7 +44,7 @@ impl SourceKind {
         match request {
             ContextRequest::File { .. } => SourceKind::Attachment,
             ContextRequest::Selection { .. } => SourceKind::Selection,
-            ContextRequest::Document { .. } => SourceKind::Document,
+            ContextRequest::Document { .. } | ContextRequest::Caret { .. } => SourceKind::Document,
             ContextRequest::SymbolAt { .. } => SourceKind::Symbol,
             ContextRequest::Diagnostics { .. } => SourceKind::Diagnostics,
             ContextRequest::Projects => SourceKind::Projects,
@@ -198,6 +198,10 @@ impl ContextBundle {
             ));
             if let Some((start, end)) = p.lines {
                 out.push_str(&format!(" lines=\"{start}-{end}\""));
+            }
+            if p.path.is_some() {
+                // Echoed by edit proposals and checked against what was shared.
+                out.push_str(&format!(" revision=\"{}\"", p.revision));
             }
             if !piece.language.is_empty() {
                 out.push_str(&format!(" language=\"{}\"", attribute(&piece.language)));

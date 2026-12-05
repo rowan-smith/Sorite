@@ -9,12 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ide_core::ai::context::ContextBudget;
+use ide_core::ai::edit::parse_edit_plan;
 use ide_core::ai::host::{AiHost, ContextRequest, HostError};
 use ide_core::ai::registry::{
     AiConfig, AiProviderId, AiRegistry, ClientFactory, ModelConfig, ModelId, ModelLimits,
     ProviderConfig, ProviderKind, Purpose, Route,
 };
-use ide_core::ai::service::{AiJobId, AiService, SchedulerLimits};
+use ide_core::ai::service::{AiJobId, AiService, Answer, Instruction, SchedulerLimits};
 use ide_core::ai::{
     AiAction, AiError, AiEvent, AiProvider, CancelToken, ChatMessage, Endpoint, ProviderDescription,
 };
@@ -113,13 +115,22 @@ fn setup() -> Setup {
                 pricing: None,
             }],
         }],
-        routes: BTreeMap::from([(
-            Purpose::Chat,
-            Route {
-                provider,
-                model: ModelId::new("m").unwrap(),
-            },
-        )]),
+        routes: BTreeMap::from([
+            (
+                Purpose::Chat,
+                Route {
+                    provider: provider.clone(),
+                    model: ModelId::new("m").unwrap(),
+                },
+            ),
+            (
+                Purpose::Edit,
+                Route {
+                    provider,
+                    model: ModelId::new("m").unwrap(),
+                },
+            ),
+        ]),
     };
     let started = Arc::new(AtomicUsize::new(0));
     let saw_cancel = Arc::new(AtomicBool::new(false));
@@ -368,7 +379,14 @@ fn attached_files_stay_inside_the_workspace_and_secret_files_are_refused() {
 
     let item = ide.ai_context(&file(f.root.join("src/lib.rs"))).unwrap();
     assert_eq!(item.text, "pub fn lib() {}\n");
-    assert!(item.path.unwrap().starts_with(&f.root));
+    // Under the workspace root as the core holds it (canonical: on macOS
+    // /var is /private/var; on Windows the drive form is normalised).
+    let shared = item.path.unwrap();
+    assert!(
+        shared.starts_with(ide.workspace().unwrap().root()),
+        "{shared:?}"
+    );
+    assert!(shared.ends_with("src/lib.rs"));
     assert_eq!(item.language, "rust");
 
     let refused = |path: PathBuf| match ide.ai_context(&file(path)) {
@@ -469,4 +487,229 @@ fn an_edit_after_the_preview_stops_the_send() {
     let err = s.service.send(&ide, prepared, Instant::now()).unwrap_err();
     assert!(matches!(err, AiError::Stale(_)), "{err:?}");
     assert_eq!(s.started.load(Ordering::SeqCst), 0, "nothing was sent");
+}
+
+/// An edit plan as a model would answer, for `src/main.rs` at `revision`.
+fn plan_json(path: &str, revision: u64, old: &str, new: &str) -> String {
+    serde_json::json!({
+        "explanation": "rename the call",
+        "evidence": ["helper is undefined"],
+        "conflicts": ["tests were not run"],
+        "changes": [{
+            "path": path,
+            "revision": revision.to_string(),
+            "edits": [{"start_line": 2, "end_line": 2, "old_text": old, "new_text": new}]
+        }],
+        "new_files": [{"path": "src/new_test.rs", "text": "#[test]\nfn t() {}\n"}]
+    })
+    .to_string()
+}
+
+#[test]
+fn edit_plans_become_reviewable_proposals_only_for_shared_current_files() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let s = setup();
+    fs::write(f.root.join(".env"), "TOKEN=abc\n").unwrap();
+    fs::write(f.root.join("src/lib.rs"), "pub fn a() {}\npub fn b() {}\n").unwrap();
+    let doc = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let prepared = s
+        .service
+        .prepare_with(
+            &ide,
+            Purpose::Edit,
+            Instruction::Edit("call fixed() instead".into()),
+            &[
+                ContextRequest::Document {
+                    document: doc.as_u64(),
+                    around_line: None,
+                },
+                ContextRequest::File {
+                    path: "src/lib.rs".into(),
+                },
+            ],
+            &[],
+            ContextBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(prepared.answer, Answer::EditPlan);
+    // The strict format and the revisions are what the model is shown.
+    let system = prepared.request.system.clone().unwrap();
+    assert!(system.contains("exactly one JSON object"));
+    let revision = ide.document(doc).unwrap().revision().0;
+    assert!(
+        prepared
+            .body
+            .contains(&format!("revision=\\\"{revision}\\\""))
+    );
+    let shared = prepared.shared_files();
+    assert_eq!(shared.len(), 2);
+
+    let refused = |ide: &Ide, json: String| {
+        let plan = parse_edit_plan(&json).unwrap();
+        ide.proposal_from_plan("AI", "m", &plan, &shared)
+            .unwrap_err()
+            .join("; ")
+    };
+    // Wrong revision echoed, files never shared, secrets and build output.
+    assert!(
+        refused(
+            &ide,
+            plan_json("src/main.rs", revision + 7, "    helper();\n", "x\n")
+        )
+        .contains("revision")
+    );
+    fs::write(f.root.join("src/other.rs"), "a\nb\n").unwrap();
+    assert!(refused(&ide, plan_json("src/other.rs", 1, "b\n", "x\n")).contains("not shared"));
+    assert!(refused(&ide, plan_json(".env", 1, "x\n", "y\n")).contains("refused"));
+    let new_in_target = plan_json("src/main.rs", revision, "    helper();\n", "x\n")
+        .replace("src/new_test.rs", "target/debug/evil.rs");
+    assert!(refused(&ide, new_in_target).contains("refused"));
+    let existing = plan_json("src/main.rs", revision, "    helper();\n", "x\n")
+        .replace("src/new_test.rs", "src/other.rs");
+    assert!(refused(&ide, existing).contains("already exists"));
+    let no_folder = plan_json("src/main.rs", revision, "    helper();\n", "x\n")
+        .replace("src/new_test.rs", "tests/new_test.rs");
+    assert!(refused(&ide, no_folder).contains("does not exist"));
+
+    // Old text that does not match is caught by the common preflight.
+    let mismatch =
+        parse_edit_plan(&plan_json("src/main.rs", revision, "    other();\n", "x\n")).unwrap();
+    let proposal = ide
+        .proposal_from_plan("AI", "m", &mismatch, &shared)
+        .unwrap();
+    assert!(ide.preflight(&proposal).is_err());
+
+    // A valid plan, applied and undone through the common flow:: open document by revision, file by content, a new file.
+    let good = parse_edit_plan(&plan_json(
+        "src/main.rs",
+        revision,
+        "    helper();\n",
+        "    fixed();\n",
+    ))
+    .unwrap();
+    let proposal = ide
+        .proposal_from_plan("AI: edit", "local/m", &good, &shared)
+        .unwrap();
+    assert_eq!(proposal.changes.len(), 2);
+    assert!(
+        proposal
+            .evidence
+            .iter()
+            .any(|e| e.contains("tests were not run"))
+    );
+    ide.preflight(&proposal).unwrap();
+    let preview = ide.preview_proposal(&proposal).unwrap();
+    assert!(preview.iter().any(|p| p.is_new));
+    let tx = ide.apply_proposal(&proposal, &|_, _| true).unwrap();
+    assert_eq!(
+        ide.document(doc).unwrap().text.text(),
+        "fn main() {\n    fixed();\n}\n"
+    );
+    assert!(ide.document(doc).unwrap().is_dirty(), "applied, not saved");
+    ide.undo_transaction(tx).unwrap();
+    assert_eq!(
+        ide.document(doc).unwrap().text.text(),
+        "fn main() {\n    helper();\n}\n"
+    );
+    assert!(
+        !f.root.join("src/new_test.rs").exists(),
+        "nothing was written to disk"
+    );
+
+    // An edit after sharing makes the plan stale.
+    ide.edit(doc, EditCommand::Type("// ".into()));
+    assert!(
+        refused(
+            &ide,
+            plan_json("src/main.rs", revision, "    helper();\n", "x\n")
+        )
+        .contains("changed")
+    );
+    // So does a change on disk to a shared file that is not open.
+    let lib_revision = shared
+        .iter()
+        .find(|(p, _)| p.ends_with("src/lib.rs"))
+        .map(|(_, r)| *r)
+        .unwrap();
+    fs::write(f.root.join("src/lib.rs"), "changed\n").unwrap();
+    let lib = serde_json::json!({
+        "explanation": "x",
+        "changes": [{"path": "src/lib.rs", "revision": lib_revision.to_string(),
+            "edits": [{"start_line": 1, "end_line": 1, "old_text": "pub fn a() {}\n", "new_text": ""}]}]
+    })
+    .to_string();
+    let why = refused(&ide, lib);
+    assert!(why.contains("changed on disk"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_plans_cannot_reach_outside_through_links() {
+    let f = fixture();
+    let ide = ide(&f);
+    std::os::unix::fs::symlink(&f.other, f.root.join("linked")).unwrap();
+    fs::write(f.other.join("private.rs"), "secret\n").unwrap();
+    let plan = parse_edit_plan(
+        &serde_json::json!({
+            "explanation": "x",
+            "changes": [{"path": "linked/private.rs", "revision": "1",
+                "edits": [{"start_line": 1, "end_line": 1, "old_text": "secret\n", "new_text": ""}]}],
+            "new_files": [{"path": "linked/new.rs", "text": "x"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let shared = vec![(f.other.join("private.rs"), 1)];
+    let problems = ide
+        .proposal_from_plan("AI", "m", &plan, &shared)
+        .unwrap_err();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems.iter().all(|p| p.contains("outside")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn commands_explain_missing_capabilities_and_the_caret_window_is_marked() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let s = setup();
+    let doc = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    // Review Changes needs version control, which this version lacks.
+    let review = ide_core::ai::commands::AiCommand::ReviewChanges;
+    let requests = review
+        .context(&ide_core::ai::commands::CommandSite::default())
+        .unwrap();
+    let err = s
+        .service
+        .prepare_with(
+            &ide,
+            review.purpose(),
+            Instruction::Command(review),
+            &requests,
+            &[],
+            ContextBudget::default(),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("version-control"), "{err}");
+
+    // The inline window carries the caret marker at the caret.
+    ide.go_to_line(doc, 2, Some(5));
+    let offset = ide.document(doc).unwrap().selection.head;
+    let item = ide
+        .ai_context(&ContextRequest::Caret {
+            document: doc.as_u64(),
+            offset,
+        })
+        .unwrap();
+    assert_eq!(item.text, "fn main() {\n    <|cursor|>helper();\n}\n");
+    assert!(matches!(
+        ide.ai_context(&ContextRequest::Caret {
+            document: doc.as_u64(),
+            offset: 10_000,
+        }),
+        Err(HostError::Unavailable(_))
+    ));
 }

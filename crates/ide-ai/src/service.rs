@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::catalog::{self, Catalog};
+use crate::commands::AiCommand;
 use crate::context::{ContextBudget, ContextBundle, ContextEngine, Retrieved, UNTRUSTED_NOTE};
 use crate::host::{AiHost, ContextRequest};
 use crate::model::{Count, ModelRequest};
@@ -75,6 +76,13 @@ pub enum Instruction {
     Explain,
     /// A question in the user's words.
     Ask(String),
+    /// A contextual command (Explain Symbol, Suggest Fix, …).
+    Command(AiCommand),
+    /// Change the shared code as described; answered with a strict edit
+    /// proposal ([`crate::edit`]).
+    Edit(String),
+    /// An inline suggestion at the caret ([`crate::inline`]).
+    Complete,
 }
 
 impl Instruction {
@@ -82,9 +90,37 @@ impl Instruction {
         match self {
             Instruction::Explain => AiAction::ExplainSelection.title(),
             Instruction::Ask(_) => "Ask AI",
+            Instruction::Command(command) => command.title(),
+            Instruction::Edit(_) => "Edit with AI",
+            Instruction::Complete => "Inline suggestion",
+        }
+    }
+
+    /// What kind of answer the request expects.
+    pub fn answer(&self) -> Answer {
+        match self {
+            Instruction::Edit(_) => Answer::EditPlan,
+            Instruction::Command(c) if c.proposes_edits() => Answer::EditPlan,
+            Instruction::Complete => Answer::Inline,
+            _ => Answer::Prose,
         }
     }
 }
+
+/// How a response is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// Shown as text.
+    Prose,
+    /// Parsed strictly as an edit proposal and reviewed; never applied
+    /// directly.
+    EditPlan,
+    /// Shown as ghost text, bounded.
+    Inline,
+}
+
+/// Most output tokens asked for an inline suggestion.
+pub const INLINE_OUTPUT_TOKENS: u32 = 256;
 
 /// A request ready for the user's approval. [`Prepared::body`] is exactly
 /// what is sent.
@@ -104,6 +140,7 @@ pub struct Prepared {
     pub kind: JobKind,
     /// Locally estimated input size, labelled as an estimate.
     pub estimated_input: Count,
+    pub answer: Answer,
 }
 
 impl Prepared {
@@ -135,6 +172,21 @@ impl Prepared {
     /// The operation this request is approved as (sharing code).
     pub fn operation(&self) -> Operation {
         self.operations[0]
+    }
+
+    /// Workspace files shared with the model and the revision each was
+    /// shared at (document revision, or content fingerprint for files that
+    /// are not open). Edit proposals may only touch these.
+    pub fn shared_files(&self) -> Vec<(PathBuf, u64)> {
+        let mut files: Vec<(PathBuf, u64)> = Vec::new();
+        for source in &self.sources {
+            if let Some(path) = &source.path
+                && !files.iter().any(|(p, _)| p == path)
+            {
+                files.push((path.clone(), source.revision));
+            }
+        }
+        files
     }
 }
 
@@ -265,7 +317,13 @@ impl AiService {
         let scope = host
             .ai_scope()
             .ok_or_else(|| AiError::Denied("no workspace is open".into()))?;
-        let mut operations = vec![Operation::ShareSelection];
+        let answer = instruction.answer();
+        let mut operations = vec![if answer == Answer::Inline {
+            // Inline suggestions run only under the user's scoped opt-in.
+            Operation::AutomaticCompletion
+        } else {
+            Operation::ShareSelection
+        }];
         if context.contains(&ContextRequest::DebugSnapshot) {
             // Separate consent: checked here so the preview is not offered
             // without it, and again at send.
@@ -274,7 +332,8 @@ impl AiService {
         }
         let engine = ContextEngine::new(budget.for_window(route.capabilities.context_tokens));
         let (bundle, sources) = engine.assemble(host, &scope, context, &CancelToken::new())?;
-        if bundle.pieces.is_empty() && matches!(instruction, Instruction::Explain) {
+        let needs_context = !matches!(instruction, Instruction::Ask(_));
+        if bundle.pieces.is_empty() && needs_context {
             let why = bundle
                 .omitted
                 .iter()
@@ -294,8 +353,8 @@ impl AiService {
                 route.route
             )));
         }
-        let system = match instruction {
-            Instruction::Explain => {
+        let base = match &instruction {
+            Instruction::Explain | Instruction::Command(_) => {
                 "You explain source code to a software developer. Be concise and accurate. \
                  Do not propose file modifications unless asked."
             }
@@ -303,10 +362,22 @@ impl AiService {
                 "You are a coding assistant inside a code editor. Be concise and accurate. \
                  Do not propose file modifications unless asked."
             }
+            Instruction::Edit(_) => {
+                "You propose source code changes inside a code editor. The user reviews every \
+                 change before anything is applied."
+            }
+            Instruction::Complete => crate::inline::INLINE_SYSTEM,
+        };
+        let system = if answer == Answer::EditPlan {
+            format!("{base}\n\n{}", crate::edit::EDIT_FORMAT)
+        } else {
+            base.to_owned()
         };
         let question = match &instruction {
             Instruction::Explain => "Explain this code.".to_owned(),
-            Instruction::Ask(question) => question.trim().to_owned(),
+            Instruction::Ask(question) | Instruction::Edit(question) => question.trim().to_owned(),
+            Instruction::Command(command) => command.question().to_owned(),
+            Instruction::Complete => "Complete the code at the marker.".to_owned(),
         };
         if question.is_empty() {
             return Err(AiError::NotConfigured("type a question first".into()));
@@ -324,7 +395,16 @@ impl AiService {
             system: Some(format!("{system}\n\n{UNTRUSTED_NOTE}")),
             messages,
             tools: Vec::new(),
-            max_output_tokens: route.capabilities.output_tokens,
+            max_output_tokens: if answer == Answer::Inline {
+                Some(
+                    route
+                        .capabilities
+                        .output_tokens
+                        .map_or(INLINE_OUTPUT_TOKENS, |t| t.min(INLINE_OUTPUT_TOKENS)),
+                )
+            } else {
+                route.capabilities.output_tokens
+            },
         };
         let body = wire::body(
             route.kind,
@@ -343,8 +423,13 @@ impl AiService {
             scope,
             operations,
             sources,
-            kind: JobKind::Interactive,
+            kind: if answer == Answer::Inline {
+                JobKind::Background
+            } else {
+                JobKind::Interactive
+            },
             estimated_input,
+            answer,
         })
     }
 
@@ -500,6 +585,11 @@ impl AiService {
 
     pub fn grants(&self) -> &Grants {
         &self.grants
+    }
+
+    /// Withdraw the user's grants for `operation`.
+    pub fn revoke_operation(&mut self, operation: Operation) {
+        self.grants.revoke_operation(operation);
     }
 
     fn dispatch(&mut self, prepared: Prepared, now: Instant) -> Result<AiJobId, AiError> {

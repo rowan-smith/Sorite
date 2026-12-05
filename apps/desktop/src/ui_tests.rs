@@ -935,3 +935,615 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     frames(&mut h, 2);
     assert!(h.state().ide.terminals().is_empty());
 }
+
+// ---- AI (with a local OpenAI-compatible fake provider) -------------------------
+
+/// Builds a reply's chunks from the request body.
+type EchoFn = Box<dyn Fn(&str) -> Vec<String> + Send>;
+
+/// What the fake provider answers to one request.
+enum Reply {
+    /// Stream these text chunks, waiting `pause` before the end.
+    Stream(Vec<String>, Duration),
+    /// Build the chunks from the request body.
+    Echo(EchoFn),
+    /// An HTTP error status.
+    Status(u16),
+}
+
+struct FakeAi {
+    url: String,
+    /// Request bodies, in arrival order.
+    requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn read_http(stream: &mut std::net::TcpStream) -> String {
+    use std::io::Read;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+            let length: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            if data.len() >= end + 4 + length {
+                return String::from_utf8_lossy(&data[end + 4..end + 4 + length]).into_owned();
+            }
+        }
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return String::new(),
+            Ok(n) => data.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+/// A loopback OpenAI-compatible server answering requests in order (each
+/// connection on its own thread, so a slow answer does not block others).
+fn fake_ai(replies: Vec<Reply>) -> FakeAi {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let replies = std::sync::Arc::new(std::sync::Mutex::new(
+        replies
+            .into_iter()
+            .collect::<std::collections::VecDeque<_>>(),
+    ));
+    let seen = std::sync::Arc::clone(&requests);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let seen = std::sync::Arc::clone(&seen);
+            let replies = std::sync::Arc::clone(&replies);
+            std::thread::spawn(move || {
+                let body = read_http(&mut stream);
+                seen.lock().unwrap().push(body.clone());
+                let reply = replies.lock().unwrap().pop_front();
+                let (chunks, pause) = match reply {
+                    Some(Reply::Stream(chunks, pause)) => (chunks, pause),
+                    Some(Reply::Echo(f)) => (f(&body), Duration::ZERO),
+                    Some(Reply::Status(code)) => {
+                        let text = format!(
+                            "HTTP/1.1 {code} Error\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                        );
+                        let _ = stream.write_all(text.as_bytes());
+                        return;
+                    }
+                    None => (vec!["(no scripted reply)".into()], Duration::ZERO),
+                };
+                let mut out = String::from(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                );
+                for chunk in chunks {
+                    let event =
+                        serde_json::json!({"choices": [{"index": 0, "delta": {"content": chunk}}]});
+                    out.push_str(&format!("data: {event}\n\n"));
+                }
+                if stream.write_all(out.as_bytes()).is_err() {
+                    return;
+                }
+                let _ = stream.flush();
+                std::thread::sleep(pause);
+                let end = serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+                let _ = stream.write_all(format!("data: {end}\n\ndata: [DONE]\n\n").as_bytes());
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            });
+        }
+    });
+    FakeAi { url, requests }
+}
+
+fn ai_settings(f: &Fixture, url: &str, extra: &str) {
+    fs::create_dir_all(&f.config).unwrap();
+    fs::write(
+        f.config.join("settings.toml"),
+        format!(
+            "[ai]\n{extra}\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\n\n[ai.routes]\nchat = \"local/m\"\ninline = \"local/m\"\nedit = \"local/m\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(id, &ctx);
+    h.step();
+}
+
+fn chat_status(app: &AxiomApp) -> String {
+    app.chat.status.clone()
+}
+
+fn last_answer(app: &AxiomApp) -> String {
+    app.chat
+        .turns
+        .iter()
+        .rev()
+        .find(|t| t.role == super::ai_ui::Role::Assistant)
+        .map(|t| t.text.clone())
+        .unwrap_or_default()
+}
+
+fn notes(app: &AxiomApp) -> String {
+    app.chat
+        .turns
+        .iter()
+        .filter(|t| t.role == super::ai_ui::Role::Note)
+        .map(|t| t.text.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn without_a_provider_the_chat_explains_setup_and_editing_still_works() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("AI is not set up");
+    command(&mut h, ids::EXPLAIN_SELECTION);
+    assert!(h.state().dialog.is_none(), "nothing to preview");
+    let before = active_text(h.state());
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.get_by_label("Editor: main.rs").type_text("x");
+    frames(&mut h, 2);
+    let after = active_text(h.state());
+    assert_eq!(after.len(), before.len() + 1, "the editor is unaffected");
+
+    // Configured but switched off: the panel offers to turn it on.
+    let ai = fake_ai(vec![]);
+    let f2 = fixture();
+    ai_settings(&f2, &ai.url, "enabled = false");
+    let mut h = launch(&f2);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("AI is turned off");
+    h.get_by_label("Turn AI On").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.ai_enabled());
+    h.get_by_label("Preview and Send…");
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "nothing was contacted"
+    );
+}
+
+#[test]
+fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![
+        // Held open until cancelled.
+        Reply::Stream(vec!["Thinking".into()], Duration::from_secs(20)),
+        Reply::Status(500),
+        Reply::Status(500),
+        Reply::Stream(
+            vec![
+                "It calls `old`. ".into(),
+                "```rust\nfn old() {}\n```\n".into(),
+                "See src/util.rs:1 (not ../secret.rs or https://example.invalid/x.rs).".into(),
+            ],
+            Duration::ZERO,
+        ),
+    ]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let doc = h.state().active.unwrap();
+    h.state_mut().ide.select_all(doc);
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("Selection").click();
+    frames(&mut h, 2);
+    h.get_by_label("Remove selection");
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI")
+        .type_text("What does this call?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    frames(&mut h, 2);
+    // The preview is the exact request: destination, context and body.
+    let preview = match &h.state().dialog {
+        Some(Dialog::AiPreview { prepared, .. }) => prepared.preview(),
+        _ => panic!("no preview"),
+    };
+    assert!(
+        preview.contains(&format!("local at {}", ai.url)),
+        "{preview}"
+    );
+    assert!(preview.contains("What does this call?"));
+    assert!(preview.contains("old();"));
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "nothing sent before approval"
+    );
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "streamed text", |app| {
+        last_answer(app) == "Thinking"
+    });
+    assert_eq!(chat_status(h.state()), "Receiving…");
+    h.get_by_label("Cancel").click();
+    wait_until(&mut h, "the cancel", |app| chat_status(app) == "Cancelled");
+    let sent = ai.requests.lock().unwrap()[0].clone();
+    assert!(sent.contains("old();") && sent.contains("What does this call?"));
+
+    // A provider failure is reported (after one automatic retry); the
+    // editor keeps working.
+    h.get_by_label("Retry").click();
+    frames(&mut h, 2);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the failure", |app| {
+        chat_status(app).starts_with("Failed")
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.key_press(Key::End);
+    h.get_by_label("Editor: main.rs").type_text(" ");
+    frames(&mut h, 2);
+    assert!(h.state().ide.document(doc).unwrap().is_dirty());
+
+    // Retry prepares again with fresh context and previews again.
+    h.get_by_label("Retry").click();
+    frames(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(Dialog::AiPreview { .. })));
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the answer", |app| chat_status(app) == "Done");
+    assert!(last_answer(h.state()).contains("fn old() {}"));
+
+    h.get_by_label("Copy code block 1");
+    // Only the real workspace file is a link; it opens at the line.
+    assert!(h.query_by_label("../secret.rs").is_none());
+    assert!(h.query_by_label("https://example.invalid/x.rs").is_none());
+    h.get_by_label("src/util.rs:1").click();
+    wait_until(&mut h, "the linked file", |app| {
+        active_path(app).as_deref() == Some(&f.root.join("src/util.rs"))
+    });
+    // The answer joins the bounded history; Clear empties it.
+    assert_eq!(h.state().chat.history.len(), 1);
+    h.get_by_label("Clear").click();
+    frames(&mut h, 2);
+    assert!(h.state().chat.turns.is_empty() && h.state().chat.history.is_empty());
+}
+
+/// An edit plan for `src/main.rs`, echoing the revision the request shared.
+fn plan_reply(body: &str, path: &str, new_file: &str) -> Vec<String> {
+    let revision = body
+        .split("revision=\\\"")
+        .nth(1)
+        .and_then(|r| r.split('\\').next())
+        .unwrap_or("0")
+        .to_owned();
+    let plan = serde_json::json!({
+        "explanation": "Rename the call",
+        "evidence": ["old is renamed"],
+        "conflicts": [],
+        "changes": [{"path": path, "revision": revision, "edits": [
+            {"start_line": 2, "end_line": 2, "old_text": "    old();\n", "new_text": "    renamed();\n"}
+        ]}],
+        "new_files": [{"path": new_file, "text": "pub fn renamed() {}\n"}]
+    })
+    .to_string();
+    // Streamed in pieces, as a model would.
+    let mid = plan.len() / 2;
+    let split = (0..=mid).rev().find(|i| plan.is_char_boundary(*i)).unwrap();
+    vec![plan[..split].to_owned(), plan[split..].to_owned()]
+}
+
+fn edit_selection(h: &mut Harness<'static, AxiomApp>, instruction: &str) {
+    use ide_core::commands::ids;
+    command(h, ids::AI_EDIT_SELECTION);
+    frames(h, 2);
+    h.get_by_label("Change to make").type_text(instruction);
+    h.step();
+    h.get_by_label("Preview Request…").click();
+    // The dialog changes size; let it settle before clicking.
+    frames(h, 6);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::AiPreview { .. })),
+        "the edit request is previewed"
+    );
+    h.get_by_label("Send").click();
+    h.step();
+    h.step();
+}
+
+#[test]
+fn ai_edit_proposals_are_reviewed_partially_or_fully_and_undone_together() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![
+        Reply::Echo(Box::new(|body| {
+            plan_reply(body, "src/main.rs", "src/renamed.rs")
+        })),
+        Reply::Echo(Box::new(|body| {
+            plan_reply(body, "src/main.rs", "src/renamed.rs")
+        })),
+        // Unsafe path, unshared file, free text: all refused.
+        Reply::Echo(Box::new(|body| {
+            plan_reply(body, "../outside.rs", "src/x.rs")
+        })),
+        Reply::Echo(Box::new(|body| plan_reply(body, "src/util.rs", "src/x.rs"))),
+        Reply::Stream(vec!["Sure! I renamed it.".into()], Duration::ZERO),
+        Reply::Echo(Box::new(|body| {
+            plan_reply(body, "src/main.rs", "src/renamed.rs")
+        })),
+    ]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let doc = h.state().active.unwrap();
+    let original = active_text(h.state());
+
+    // Accept only the new file: the main.rs edit is left out.
+    h.state_mut().ide.select_all(doc);
+    edit_selection(&mut h, "rename old to renamed");
+    wait_until(&mut h, "the review", |app| {
+        matches!(app.dialog, Some(Dialog::Review(_)))
+    });
+    if let Some(Dialog::Review(review)) = &mut h.state_mut().dialog {
+        assert_eq!(review.proposal.explanation, "Rename the call");
+        assert!(matches!(
+            review.proposal.source,
+            ide_core::transaction::ProposalSource::Ai(_)
+        ));
+        review.accepted[0][0] = false;
+    }
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.document(doc).unwrap().text.text(), original);
+    let new_doc = h
+        .state()
+        .ide
+        .documents()
+        .find(|d| d.path.ends_with("src/renamed.rs"))
+        .map(|d| d.id)
+        .expect("the new file is open, unsaved");
+    assert!(!f.root.join("src/renamed.rs").exists(), "nothing saved");
+    command(&mut h, ids::UNDO_TRANSACTION);
+    frames(&mut h, 2);
+    assert!(h.state().ide.document(new_doc).is_none() || !f.root.join("src/renamed.rs").exists());
+
+    // Accept everything, then undo both files as one change.
+    h.state_mut().ide.select_all(doc);
+    edit_selection(&mut h, "rename old to renamed");
+    wait_until(&mut h, "the review", |app| {
+        matches!(app.dialog, Some(Dialog::Review(_)))
+    });
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().ide.document(doc).unwrap().text.text(),
+        "fn main() {\n    renamed();\n}\n"
+    );
+    assert!(
+        h.state()
+            .ide
+            .documents()
+            .any(|d| d.path.ends_with("src/renamed.rs"))
+    );
+    command(&mut h, ids::UNDO_TRANSACTION);
+    frames(&mut h, 2);
+    assert_eq!(h.state().ide.document(doc).unwrap().text.text(), original);
+    assert!(
+        !h.state()
+            .ide
+            .documents()
+            .any(|d| d.path.ends_with("src/renamed.rs"))
+    );
+
+    // Malicious or malformed answers never reach a review.
+    for (expect, _) in [
+        ("unsafe path", 0),
+        ("not shared", 1),
+        ("not a single JSON", 2),
+    ] {
+        h.state_mut().ide.select_all(doc);
+        edit_selection(&mut h, "rename");
+        wait_until(&mut h, "the answer", |app| chat_status(app) == "Done");
+        frames(&mut h, 2);
+        assert!(
+            !matches!(h.state().dialog, Some(Dialog::Review(_))),
+            "{expect}: no review"
+        );
+        assert!(
+            notes(h.state()).contains(expect),
+            "{expect}: {}",
+            notes(h.state())
+        );
+    }
+    assert_eq!(h.state().ide.document(doc).unwrap().text.text(), original);
+
+    // A stale answer: the document changed while the model was answering.
+    h.state_mut().ide.select_all(doc);
+    edit_selection(&mut h, "rename");
+    h.state_mut().ide.edit(
+        doc,
+        ide_core::text::EditCommand::Insert("// edited\n".into()),
+    );
+    wait_until(&mut h, "the answer", |app| chat_status(app) == "Done");
+    frames(&mut h, 2);
+    assert!(!matches!(h.state().dialog, Some(Dialog::Review(_))));
+    assert!(notes(h.state()).contains("changed since it was shared"));
+    assert_eq!(ai.requests.lock().unwrap().len(), 6);
+}
+
+#[test]
+fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper(a: i32) {}\nfn main() {\n    hel\n}\n",
+    )
+    .unwrap();
+    let ai = fake_ai(vec![
+        Reply::Stream(vec!["per(1);".into()], Duration::ZERO),
+        Reply::Stream(vec!["```rust\n(1);\n```".into()], Duration::ZERO),
+        // Still streaming when the user types.
+        Reply::Stream(vec!["late".into()], Duration::from_secs(2)),
+        Reply::Stream(vec!["auto".into()], Duration::ZERO),
+    ]);
+    ai_settings(&f, &ai.url, "[ai.inline]\nauto = true\ndebounce_ms = 100\n");
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let doc = h.state().active.unwrap();
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active.unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+    h.key_press(Key::ArrowDown);
+    h.key_press(Key::ArrowDown);
+    h.key_press(Key::End);
+    h.step();
+
+    // Without the folder opt-in nothing is sent; the trigger offers it.
+    command(&mut h, ids::AI_INLINE_SUGGEST);
+    frames(&mut h, 2);
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::AllowInline { remote: false, .. })
+    ));
+    assert!(ai.requests.lock().unwrap().is_empty());
+    h.get_by_label("Allow").click();
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+
+    let ghost = |app: &AxiomApp| app.inline.ghost.as_ref().and_then(|g| g.text.clone());
+    command(&mut h, ids::AI_INLINE_SUGGEST);
+    wait_until(&mut h, "a suggestion", |app| ghost(app).is_some());
+    assert_eq!(ghost(h.state()).as_deref(), Some("per(1);"));
+    let sent = ai.requests.lock().unwrap()[0].clone();
+    assert!(sent.contains("hel<|cursor|>"), "{sent}");
+
+    // The semantic popup owns Tab first: it accepts the completion, and
+    // the suggestion (for the old text) is dropped.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+    wait_until(&mut h, "suggestions", |app| {
+        app.ide
+            .completion()
+            .is_some_and(|c| !c.loading && !c.entries.is_empty())
+    });
+    assert!(ghost(h.state()).is_some(), "both are shown");
+    h.key_press(Key::Tab);
+    wait_until(&mut h, "the completion", |app| {
+        app.ide.completion().is_none()
+    });
+    frames(&mut h, 2);
+    assert!(
+        active_text(h.state()).contains("    helper\n"),
+        "{}",
+        active_text(h.state())
+    );
+    assert!(
+        ghost(h.state()).is_none(),
+        "the edit invalidated the suggestion"
+    );
+
+    // Tab accepts a suggestion as one undoable change; nothing is saved.
+    let before = active_text(h.state());
+    command(&mut h, ids::AI_INLINE_SUGGEST);
+    wait_until(&mut h, "a suggestion", |app| ghost(app).is_some());
+    assert_eq!(ghost(h.state()).as_deref(), Some("(1);"));
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert!(active_text(h.state()).contains("    helper(1);\n"));
+    assert!(h.state().ide.document(doc).unwrap().is_dirty());
+    assert_eq!(
+        fs::read_to_string(f.root.join("src/main.rs")).unwrap(),
+        "fn helper(a: i32) {}\nfn main() {\n    hel\n}\n"
+    );
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), before);
+
+    // Moving the caret while a request runs cancels it; its late answer
+    // is never shown.
+    command(&mut h, ids::AI_INLINE_SUGGEST);
+    wait_until(&mut h, "the request", |app| {
+        app.inline.ghost.as_ref().is_some_and(|g| g.job.is_some())
+    });
+    h.key_press(Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert!(h.state().inline.ghost.is_none());
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    while Instant::now() < deadline {
+        h.step();
+        assert!(ghost(h.state()).is_none(), "a stale answer was shown");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(h.state().ide.document(doc).unwrap().text.text(), before);
+
+    // Escape dismisses; automatic requests follow a typing pause.
+    let asked = ai.requests.lock().unwrap().len();
+    h.key_press(Key::End);
+    h.get_by_label("Editor: main.rs").type_text(";");
+    wait_until(&mut h, "an automatic suggestion", |app| {
+        ghost(app).is_some()
+    });
+    assert_eq!(
+        ai.requests.lock().unwrap().len(),
+        asked + 1,
+        "one request per pause"
+    );
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().inline.ghost.is_none());
+    assert!(!active_text(h.state()).contains("auto"));
+
+    // Stopping withdraws the opt-in.
+    command(&mut h, ids::AI_STOP_INLINE);
+    h.get_by_label("Editor: main.rs").type_text(" ");
+    let deadline = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ai.requests.lock().unwrap().len(), asked + 1);
+}

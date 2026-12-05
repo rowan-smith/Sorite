@@ -904,6 +904,35 @@ mod tests {
     }
 }
 
+/// The grammar for a Markdown code-fence tag (`rust`, `py`, `cs`, …).
+pub fn grammar_for_fence(tag: &str) -> Option<GrammarId> {
+    match tag.trim().to_ascii_lowercase().as_str() {
+        "rust" | "rs" => Some(GrammarId::Rust),
+        "python" | "py" => Some(GrammarId::Python),
+        "csharp" | "cs" | "c#" | "c_sharp" => Some(GrammarId::CSharp),
+        "typescript" | "ts" => Some(GrammarId::TypeScript),
+        "tsx" => Some(GrammarId::Tsx),
+        "javascript" | "js" | "jsx" => Some(GrammarId::JavaScript),
+        _ => None,
+    }
+}
+
+/// Highlight spans for a standalone snippet (a code block in a chat
+/// answer), with a one-off parse. Empty for snippets over `max_bytes`.
+pub fn highlight_snippet(grammar: GrammarId, source: &str, max_bytes: usize) -> Vec<HighlightSpan> {
+    if source.len() > max_bytes {
+        return Vec::new();
+    }
+    let Ok(mut tree) = SyntaxTree::new(grammar) else {
+        return Vec::new();
+    };
+    let rope = Rope::from_str(source);
+    if !tree.parse(&rope) {
+        return Vec::new();
+    }
+    tree.highlights(&rope, 0..source.len())
+}
+
 /// The 1-based inclusive line range of the innermost definition (function,
 /// method, class or similar) enclosing `line`, found with a one-off parse.
 /// `None` for sources over `max_bytes`, unparsable sources and lines
@@ -939,6 +968,15 @@ pub fn enclosing_definition(
 #[cfg(test)]
 mod definition_tests {
     use super::*;
+
+    #[test]
+    fn snippets_are_highlighted_by_fence_tag() {
+        let grammar = grammar_for_fence("rs").unwrap();
+        let spans = highlight_snippet(grammar, "fn main() { let x = 1; }", 1 << 16);
+        assert!(spans.iter().any(|s| s.class == HighlightClass::Keyword));
+        assert!(highlight_snippet(grammar, "fn a() {}", 4).is_empty());
+        assert_eq!(grammar_for_fence("cobol"), None);
+    }
 
     #[test]
     fn finds_the_enclosing_function_in_each_grammar() {

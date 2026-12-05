@@ -6,6 +6,7 @@
 //! `ide-languages` and `ide-extensions`, and on no GUI toolkit; the desktop
 //! app is one client of this API, the benchmark tool another.
 
+mod ai_edit;
 mod ai_host;
 mod background;
 pub mod commands;
