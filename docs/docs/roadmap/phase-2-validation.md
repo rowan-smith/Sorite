@@ -372,7 +372,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - MSBuild is not evaluated, `global.json` `paths` is not read, and Microsoft.Testing.Platform projects get no structured test results.
   - Extended run [47547704905](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47547704905) on this commit: Linux, macOS, licences and docs passed; `rust_real`, `session` and 3 of 4 `dotnet_real` tests passed in CI, including csharp-ls. Two failures:
     - Windows: two `ide-languages` unit tests used `/w/...` paths, which are not absolute on Windows, so assemblies and stack-trace locations were (correctly) refused. The tests now use `C:/w/...` there; fixed in task 014's commit.
-    - Real toolchains: `dotnet build` (SDK 10.0.404 on the runner; 10.0.115 here) exited with code 1 right after restore and printed nothing else. It is not reproduced here, and installing that SDK locally was not permitted. The test now adds the SDK version and the same build run directly with normal verbosity to its failure message, so the next extended run shows the cause. **Open.**
+    - Real toolchains: `dotnet build` (SDK 10.0.404 on the runner; 10.0.115 here) exited with code 1 right after restore and printed nothing else. It is not reproduced here, and installing that SDK locally was not permitted. The test now adds the SDK version and the same build run directly with normal verbosity to its failure message, so the next extended run shows the cause. Resolved without a change: it did not recur in task 014's extended run [47550189254](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47550189254), where all 4 `dotnet_real` tests passed on SDK 10.0.404. The diagnostic stays in case it is intermittent.
 
 ### 014 Python vertical slice
 
@@ -402,6 +402,9 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Unverified / limits:**
   - debugpy is not installed here; the plan test checks the refusal. Real debugging is task 015.
   - Real-tool tests run on Linux only. Conda, pyenv and Poetry environments outside the project are not listed (they can still be found on `PATH`).
+  - Extended run [47550189254](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47550189254) on this commit: Linux, macOS, licences, docs and the real-toolchains job (`python_real`, `rust_real`, `dotnet_real`, session) passed. Windows failed two tests that were not portable, both fixed in a follow-up commit:
+    - `toolchains.rs` compared `pythonPath` as a string against a path built with `py/.venv`, which Windows prints with mixed separators; it now compares paths built component by component.
+    - A Python unit test wrote the fake interpreter as `python` without `.exe`, so on Windows it was (correctly) reported missing.
 
 ### 015 Shared debugger and three real adapters
 

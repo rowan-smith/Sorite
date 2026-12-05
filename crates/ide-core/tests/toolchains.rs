@@ -74,7 +74,7 @@ impl Fixture {
             "py/.venv/pyvenv.cfg",
             &format!("home = {}\nversion = 3.13.1\n", base.display()),
         );
-        let python = venv_python(&root.join("py/.venv"));
+        let python = venv_python(&root.join("py").join(".venv"));
         fs::create_dir_all(python.parent().unwrap()).unwrap();
         fs::write(&python, "").unwrap();
         Fixture { dir, root }
@@ -190,7 +190,7 @@ fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
     assert!(before[0].get("pythonPath").is_none(), "nothing chosen yet");
 
     // Candidates come from the file system; the environment is found.
-    let venv = venv_python(&f.root.join("py/.venv"));
+    let venv = venv_python(&f.root.join("py").join(".venv"));
     let candidates = ide.toolchain_candidates(PROJECT);
     let found = candidates
         .iter()
@@ -216,8 +216,8 @@ fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
     });
     let after = configuration_answers(&f.log("python"));
     assert_eq!(
-        after[1]["pythonPath"],
-        serde_json::Value::from(venv.to_string_lossy().into_owned())
+        after[1]["pythonPath"].as_str().map(Path::new),
+        Some(venv.as_path())
     );
     assert_eq!(initializations(&f.log("python")), 2);
     assert_eq!(initializations(&f.log("rust")), 1, "Rust is untouched");
@@ -271,7 +271,7 @@ fn a_broken_environment_is_shown_and_cannot_be_chosen() {
     // The base interpreter the environment was made from is gone.
     fs::remove_dir(f.dir.path().join("base-python")).unwrap();
     let mut ide = f.ide();
-    let venv = venv_python(&f.root.join("py/.venv"));
+    let venv = venv_python(&f.root.join("py").join(".venv"));
     let candidates = ide.toolchain_candidates(PROJECT);
     let found = candidates.iter().find(|c| c.path == venv).unwrap();
     assert!(found.problem.is_some(), "{found:?}");

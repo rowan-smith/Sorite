@@ -149,7 +149,11 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
 
     // Not selected: PATH python, with a hint about the environment.
     let bin = dir.path().join("bin");
-    write(&bin, default_python(), "");
+    write(
+        &bin,
+        &format!("{}{}", default_python(), std::env::consts::EXE_SUFFIX),
+        "",
+    );
     let status = PythonToolchain::new()
         .discover_toolchain(
             &ToolchainRequest {
