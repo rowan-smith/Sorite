@@ -5,12 +5,14 @@
 //! server, released after an idle grace period, restarted after crashes.
 
 mod client;
+pub mod inbox;
 mod manager;
 mod uri;
 
 use std::path::PathBuf;
 
 pub use client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
+pub use inbox::{InboundBudget, Terminal};
 pub use manager::{
     LanguageServiceManager, ManagerEvent, ResourcePolicy, ServiceError, ServiceKey, ServiceState,
     ServiceStatus,

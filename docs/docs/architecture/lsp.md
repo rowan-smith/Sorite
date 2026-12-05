@@ -58,18 +58,31 @@ Every queue between a server and the UI is bounded, so a misbehaving server can 
 | Outbound queue | 1024 messages, 64 MiB | Document sync marked lost; server restarted and documents reopened from the current snapshot |
 | Pending requests | 64 | New request refused with `Overloaded` |
 | Events waiting for the UI | 1024 per server | Reader pauses (back-pressure on that server only) |
-| Events handled per frame | 256, within 4 ms | Remainder handled next frame; a repaint is requested |
+| Inbound bytes in flight | 128 MiB per server, 256 MiB shared by all servers | Reader pauses before reading the body; a single message larger than either budget closes the connection |
+| Events handled per frame | 256, cooperative 4 ms budget | Remainder handled next frame; a repaint is requested. The budget is checked between events, so it is not a hard frame-time guarantee |
 | stderr tail | 40 lines, bounded bytes per line | Older lines dropped |
 
 ```mermaid
 flowchart LR
   S[Server stdout] -->|framing limits| R[Reader thread]
-  R -->|bounded queue, blocks when full| Q[(Per-server events)]
+  R -->|reserve bytes, decode, publish then wake| Q[(Per-server inbox)]
+  B[(Shared byte budget)] -.- Q
+  X[Supervisor exit / reader error] -->|terminal slot, out of band| Q
   Q -->|round-robin, count and time budget| P[poll on UI thread]
   UI -->|bounded outbound queue| W[Writer thread] --> SI[Server stdin]
 ```
 
-The manager polls servers round-robin, so a flooding server cannot starve another. Process control (stop, kill, exit status) goes through the [process supervisor](./process-supervision.md), not through these queues, so it still works when a queue is full. The connection-closed event is queued after earlier events, so ordering is kept.
+The manager polls servers round-robin, so a flooding server cannot starve another. Process control (stop, kill, exit status) goes through the [process supervisor](./process-supervision.md), not through these queues, so it still works when a queue is full. Closure, start failure and protocol errors go into a separate **terminal slot** on the inbox, so they are seen even while the event queue is full.
+
+Each queued event carries a byte **reservation**, taken from the server's budget and the shared budget before the body is read. The reservation counts three times the body plus a fixed overhead to cover the decoded value. It is released when the event is handled, or when the inbox is cancelled because the server was restarted, stopped, retired or dropped. Definition and diagnostics payloads are decoded on the reader thread, so `poll` only moves typed values.
+
+The reader publishes an event before it calls the waker, so a wakeup is never lost. A reader blocked on a full queue also wakes on cancellation. `next_deadline` includes the deadlines of pending requests, so a request times out at the scheduled wakeup without the UI polling continuously.
+
+:::info[Exactly-once completion]
+
+Every accepted definition request completes once: with a result, or with an error for timeout, cancellation, server exit, restart, stop or shutdown. Completions that happen outside `poll` are held until the next `poll`. A refused request (`Overloaded`) never completes. Each server generation has its own inbox, so a late answer from a replaced server is never delivered.
+
+:::
 
 :::warning[No silent edit loss]
 

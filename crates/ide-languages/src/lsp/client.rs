@@ -17,13 +17,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use ide_process::framing::{FrameLimits, encode_frame, read_frame, write_frame};
+use ide_process::framing::{
+    FrameLimits, encode_frame, read_frame_body, read_frame_header, write_frame,
+};
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError};
+use lsp_types::{GotoDefinitionResponse, Location, PublishDiagnosticsParams};
 use serde_json::Value;
 
 use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor};
 
 use super::ServerConfig;
+use super::inbox::{Inbox, Refused, Terminal, message_cost};
 
 const STDERR_TAIL_LINES: usize = 40;
 
@@ -41,6 +45,10 @@ pub struct TransportLimits {
     /// Events read from the server and not yet consumed by the UI. When
     /// full, reading pauses (back-pressure on this server only).
     pub max_queued_events: usize,
+    /// Memory for inbound messages of this connection (queued and being
+    /// read), estimated with [`super::inbox::message_cost`]. Must exceed the
+    /// cost of the largest allowed frame.
+    pub max_inbound_bytes: usize,
 }
 
 impl Default for TransportLimits {
@@ -51,6 +59,7 @@ impl Default for TransportLimits {
             max_outbound_bytes: 64 * 1024 * 1024,
             max_pending_requests: 64,
             max_queued_events: 1024,
+            max_inbound_bytes: 128 * 1024 * 1024,
         }
     }
 }
@@ -68,26 +77,25 @@ pub enum PendingKind {
     },
 }
 
+/// A message from the server. Payloads the UI applies are decoded into
+/// typed values on the reader thread, so the UI thread only applies them.
+/// How the connection ends is reported separately ([`Terminal`]).
 #[derive(Debug)]
 pub enum TransportEvent {
+    /// Answer to a lifecycle request (`initialize`, `shutdown`).
     Response {
         id: RequestId,
         kind: PendingKind,
         result: Result<Value, ResponseError>,
     },
+    /// Answer to a definition request, already decoded.
+    Definition {
+        tag: u64,
+        result: Result<Vec<Location>, String>,
+    },
+    /// `textDocument/publishDiagnostics`, already decoded.
+    Diagnostics(PublishDiagnosticsParams),
     Notification(Notification),
-    /// stdout closed: the server exited or crashed, or sent something that
-    /// broke the protocol (`error`). `status` describes the exit, if it was
-    /// known shortly after.
-    Closed {
-        status: Option<String>,
-        error: Option<String>,
-    },
-    /// The process could not be started (for example, not installed).
-    /// Not retried automatically.
-    StartFailed {
-        message: String,
-    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -264,7 +272,7 @@ impl LspClient {
         supervisor: &Supervisor,
         generation: u64,
         limits: TransportLimits,
-        sink: impl Fn(TransportEvent) -> bool + Send + 'static,
+        inbox: Arc<Inbox>,
     ) -> Result<Self, ClientError> {
         let command = config.command.display().to_string();
         let mut spec = ProcessSpec::new(
@@ -306,7 +314,24 @@ impl LspClient {
         thread::Builder::new()
             .name(format!("lsp-write-{name}"))
             .spawn(move || {
-                let mut handle = match supervisor.spawn(spec, None) {
+                // The process ending is reported out of band too, so it is
+                // seen even while the reader waits for queue room.
+                let exit_watch: Arc<std::sync::OnceLock<ide_process::ExitWatcher>> = Arc::default();
+                let on_exit: Arc<dyn Fn() + Send + Sync> = {
+                    let inbox = Arc::clone(&inbox);
+                    let exit_watch = Arc::clone(&exit_watch);
+                    Arc::new(move || {
+                        let status = exit_watch
+                            .get()
+                            .and_then(|w| w.wait_timeout(Duration::ZERO))
+                            .map(|r| r.status);
+                        inbox.set_terminal(Terminal::Closed {
+                            status,
+                            error: None,
+                        });
+                    })
+                };
+                let mut handle = match supervisor.spawn(spec, Some(on_exit)) {
                     Ok(handle) => handle,
                     Err(err) => {
                         let error = match err {
@@ -322,7 +347,7 @@ impl LspClient {
                             },
                         };
                         slot.set(SlotState::Failed);
-                        sink(TransportEvent::StartFailed {
+                        inbox.set_terminal(Terminal::StartFailed {
                             message: error.to_string(),
                         });
                         return;
@@ -331,25 +356,39 @@ impl LspClient {
                 let stdin = handle.take_stdin().expect("stdin is piped");
                 let stdout = handle.take_stdout().expect("stdout is piped");
                 let watcher = handle.watcher();
+                let _ = exit_watch.set(handle.watcher());
                 if !slot.set(SlotState::Running(handle)) {
                     return; // killed while starting; the handle was killed
                 }
+                let reader_inbox = Arc::clone(&inbox);
                 let reader = thread::Builder::new()
                     .name(format!("lsp-read-{reader_name}"))
                     .spawn(move || {
                         let mut reader = BufReader::new(stdout);
-                        let error =
-                            read_loop(&mut reader, &limits.frame, &reader_pending, &reply, &sink);
+                        let error = read_loop(
+                            &mut reader,
+                            &limits.frame,
+                            &reader_pending,
+                            &reply,
+                            &reader_inbox,
+                        );
                         if let Some(error) = &error {
                             log::warn!("closing language server connection: {error}");
                         }
+                        if reader_inbox.is_cancelled() {
+                            return; // the manager already retired this connection
+                        }
                         // Off the UI thread: wait briefly for the exit status.
                         let status = watcher.wait_timeout(EXIT_STATUS_WAIT).map(|r| r.status);
-                        sink(TransportEvent::Closed { status, error });
+                        reader_inbox.set_terminal(Terminal::Closed { status, error });
                     });
                 if let Err(err) = reader {
                     log::error!("could not start the language server reader: {err}");
                     slot.kill();
+                    inbox.set_terminal(Terminal::Closed {
+                        status: None,
+                        error: Some(format!("could not start the reader: {err}")),
+                    });
                     return;
                 }
                 write_loop(stdin, &outgoing_rx, &bytes);
@@ -419,23 +458,38 @@ impl LspClient {
 
     /// Cancel an outstanding request (`$/cancelRequest`). Any late response
     /// is dropped.
-    pub fn cancel(&self, id: &RequestId) {
+    pub fn cancel(&self, id: &RequestId) -> bool {
         if lock(&self.pending).remove(id).is_some() {
             let id_value = serde_json::to_value(id).unwrap_or(Value::Null);
             let _ = self.notify("$/cancelRequest", serde_json::json!({ "id": id_value }));
+            return true;
         }
+        false
     }
 
-    /// Cancel the outstanding request(s) of `kind`.
-    pub fn cancel_kind(&self, kind: PendingKind) {
+    /// Cancel the outstanding request(s) of `kind`. Returns how many were
+    /// still outstanding (and so are completed by this call).
+    pub fn cancel_kind(&self, kind: PendingKind) -> usize {
         let ids: Vec<RequestId> = lock(&self.pending)
             .iter()
             .filter(|(_, (k, _))| *k == kind)
             .map(|(id, _)| id.clone())
             .collect();
-        for id in ids {
-            self.cancel(&id);
-        }
+        ids.iter().filter(|id| self.cancel(id)).count()
+    }
+
+    /// Remove every outstanding request (the connection is being retired),
+    /// so each can be completed exactly once by the caller.
+    pub fn take_all_pending(&self) -> Vec<PendingKind> {
+        lock(&self.pending)
+            .drain()
+            .map(|(_, (kind, _))| kind)
+            .collect()
+    }
+
+    /// When the oldest outstanding request was sent.
+    pub fn oldest_pending(&self) -> Option<Instant> {
+        lock(&self.pending).values().map(|(_, sent)| *sent).min()
     }
 
     /// Remove and return requests older than `timeout`, telling the server
@@ -446,7 +500,7 @@ impl LspClient {
             let mut pending = lock(&self.pending);
             let expired: Vec<_> = pending
                 .iter()
-                .filter(|(_, (_, sent))| now.duration_since(*sent) > timeout)
+                .filter(|(_, (_, sent))| now.duration_since(*sent) >= timeout)
                 .map(|(id, (kind, _))| (id.clone(), *kind))
                 .collect();
             for (id, _) in &expired {
@@ -498,29 +552,57 @@ fn write_loop(mut stdin: ChildStdin, outgoing: &Receiver<Vec<u8>>, bytes: &Atomi
     }
 }
 
-/// Read frames until end of stream or a protocol error (returned).
+/// Read frames until end of stream or a protocol error (returned). Memory
+/// for each message is reserved before its body is read.
 fn read_loop(
     reader: &mut impl std::io::BufRead,
     limits: &FrameLimits,
     pending: &Pending,
     reply: &Outbound,
-    sink: &impl Fn(TransportEvent) -> bool,
+    inbox: &Arc<Inbox>,
 ) -> Option<String> {
     loop {
-        let body = match read_frame(reader, limits) {
-            Ok(Some(body)) => body,
+        let length = match read_frame_header(reader, limits) {
+            Ok(Some(length)) => length,
             Ok(None) => return None,
+            Err(err) => return Some(format!("invalid message framing: {err}")),
+        };
+        let reservation = match inbox.reserve(message_cost(length)) {
+            Ok(reservation) => reservation,
+            Err(Refused::Cancelled) => return None,
+            Err(Refused::TooLarge { cost, limit }) => {
+                return Some(format!(
+                    "a {length} byte message needs {cost} bytes of buffer, over the {limit} byte budget"
+                ));
+            }
+        };
+        let body = match read_frame_body(reader, length) {
+            Ok(body) => body,
             Err(err) => return Some(format!("invalid message framing: {err}")),
         };
         let message: Message = match serde_json::from_slice(&body) {
             Ok(message) => message,
             Err(err) => return Some(format!("invalid JSON-RPC message: {err}")),
         };
-        let delivered = match message {
+        drop(body);
+        let event = match message {
             Message::Response(response) => {
-                let entry = lock(pending).remove(&response.id);
-                match entry {
-                    Some((kind, _)) => sink(TransportEvent::Response {
+                // Removing the entry is the single point that completes a
+                // request: whoever removes it reports the outcome.
+                match lock(pending).remove(&response.id) {
+                    Some((PendingKind::Definition { tag }, _)) => {
+                        let result =
+                            response
+                                .response_result
+                                .map_err(|e| e.message)
+                                .and_then(|value| {
+                                    serde_json::from_value::<Option<GotoDefinitionResponse>>(value)
+                                        .map(locations)
+                                        .map_err(|e| e.to_string())
+                                });
+                        Some(TransportEvent::Definition { tag, result })
+                    }
+                    Some((kind, _)) => Some(TransportEvent::Response {
                         id: response.id,
                         kind,
                         result: response.response_result,
@@ -528,21 +610,45 @@ fn read_loop(
                     None => {
                         // Unknown, cancelled or timed-out request.
                         log::debug!("ignoring response to unknown request {}", response.id);
-                        true
+                        None
                     }
                 }
             }
-            Message::Notification(notification) => sink(TransportEvent::Notification(notification)),
+            Message::Notification(notification)
+                if notification.method == "textDocument/publishDiagnostics" =>
+            {
+                serde_json::from_value::<PublishDiagnosticsParams>(notification.params)
+                    .map_err(|err| log::debug!("ignoring malformed diagnostics: {err}"))
+                    .ok()
+                    .map(TransportEvent::Diagnostics)
+            }
+            Message::Notification(notification) => Some(TransportEvent::Notification(notification)),
             Message::Request(request) => {
                 if let Err(err) = reply.send(&Message::Response(answer_server_request(&request))) {
                     return Some(format!("could not answer a server request: {err}"));
                 }
-                true
+                None
             }
         };
-        if !delivered {
-            return None; // nobody is listening any more
+        // Events not published release their reservation here.
+        if let Some(event) = event
+            && !inbox.publish(event, reservation)
+        {
+            return None; // cancelled: nobody is listening any more
         }
+    }
+}
+
+/// Flatten every form of definition answer into locations.
+pub(crate) fn locations(response: Option<GotoDefinitionResponse>) -> Vec<Location> {
+    match response {
+        None => Vec::new(),
+        Some(GotoDefinitionResponse::Scalar(location)) => vec![location],
+        Some(GotoDefinitionResponse::Array(locations)) => locations,
+        Some(GotoDefinitionResponse::Link(links)) => links
+            .into_iter()
+            .map(|link| Location::new(link.target_uri, link.target_selection_range))
+            .collect(),
     }
 }
 

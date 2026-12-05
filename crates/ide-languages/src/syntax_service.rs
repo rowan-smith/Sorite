@@ -337,6 +337,7 @@ fn take_job(state: &mut State) -> Option<Job> {
     mailbox.edits_from = mailbox.revision;
     if job.closed {
         state.docs.remove(&doc);
+        state.results.remove(&doc);
     }
     Some(job)
 }
@@ -361,8 +362,14 @@ fn worker_loop(shared: &Shared) {
         };
         let update = run_job(shared, &mut trees, job.doc, &job);
         let mut state = lock(shared);
+        // A document closed (or reopened) while this job ran must not
+        // receive its result.
+        let current = state
+            .docs
+            .get(&job.doc)
+            .is_some_and(|m| !m.closed && Arc::ptr_eq(&m.latest, &job.latest));
         if let Some(update) = update
-            && state.docs.contains_key(&job.doc)
+            && current
         {
             state.results.insert(job.doc, update);
             drop(state);

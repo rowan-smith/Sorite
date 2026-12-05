@@ -21,6 +21,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 003 | Owned process lifecycle | Done |
 | 004 | Bounded LSP and AI transport | Done |
 | 005 | Revision-safe asynchronous core | Done |
+| 004 (corrections) | Transport accounting, wakeups and completion | Done |
 
 ### 001: Safe persistence and external changes
 
@@ -68,6 +69,16 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Flood fairness:** covered by the task 004 lifecycle test; not repeated here.
 - **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` passed; `ide-core` integration suites 8× and `ide-languages` 5× without failure; docs build passed.
 - **Unverified / limits:** opening a workspace still reads its root directory synchronously, and Compare reads the disk version synchronously. Close/quit saves stay synchronous by design. Reload still copies the new text once for the language-server change. Typing and open latency were not re-measured (advisory). Desktop behaviour checked by build only, no GUI run.
+
+### 004 corrections
+
+- **Commit:** `phase2(004): corrective transport accounting and completion` (after 005).
+- **Paths:** new `crates/ide-languages/src/lsp/inbox.rs`; `src/lsp/{client,manager,mod}.rs`, `src/syntax_service.rs`, `src/bin/fake_lsp.rs`, `tests/lsp_lifecycle.rs`; `crates/ide-process/src/framing.rs` (header and body reads split so the body is read only after a reservation); docs: LSP architecture, [ADR 0013](../adr/0013-bounded-transports.md). ADR 0013 and its bounded architecture are kept.
+- **Delivered:** a per-connection inbox with byte reservations against a per-connection budget (128 MiB) and a shared application budget (256 MiB). Each reservation is `body × 3 + 512` bytes, taken before the body is read, held while the event is queued and released when it is handled, cancelled, retired or dropped. Request deadlines are now part of `next_deadline`. Events are published, then the waker runs, and blocked readers wake on cancellation. Exit, start failure and protocol errors use an out-of-band terminal slot. Every accepted definition request completes exactly once, through a single `retire` path at every kill site (restart, stop, stop deadline, sync loss, init failure or timeout, encoding refusal) and a manager outbox for completions produced outside `poll`. Each generation has its own inbox, so late answers from replaced servers cannot be read. Definition and diagnostics are decoded on the reader thread, and the poll budget is documented as cooperative, not a frame-time guarantee.
+- **Tests:** 5 inbox unit tests with tiny injected limits: shared budget exhausted across two connections and released on drop; over-budget message refused rather than waited for; cancel releases queued events and wakes a blocked reader; terminal visible while the queue is full; wakeup follows publication (the waker asserts that the event is already queued). 5 new lifecycle tests: inbound bytes bounded across two flooding services (application budget 8 KiB, connection 6 KiB) and back to zero after stop; a `kill -9`ed server seen while its queue is full, with its memory released; timeout delivered at the scheduled wakeup after a single sleep, without polling; exactly-once completion across cancel (twice), overload refusal, timeout, restart, disconnection, stop and shutdown; a late answer from a replaced server is never delivered. The resynchronisation test now edits the canonical document, makes the server stop reading once, and checks from the replacement server's recorded input that its `didOpen` carries the latest text and version.
+- **Found while testing:** a syntax-worker race could store a result for a document closed during parsing (an intermittent test failure). Results are now kept only for a live, unchanged mailbox, and 30 consecutive runs passed. Two test helpers dropped events that arrived in the same poll as `Ready`, which made the flood and exactly-once tests intermittent. They now keep every event.
+- **Commands (Linux x86_64, rustc 1.97.0):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline` passed (`ide-languages` 25 unit, lifecycle 20); the lifecycle suite passed 10× in a row after the helper fixes; docs build passed.
+- **Unverified / limits:** the byte cost is an estimate of decoded size, not measured allocation. The terminal-under-saturation test uses Unix `kill -9`; other platforms rely on the same supervisor exit hook but were not run. Network-level AI cancellation remains with tasks 008/017. Incremental UI application of large results is part of the async core (005), and no GUI run was done.
 
 ## Final acceptance
 

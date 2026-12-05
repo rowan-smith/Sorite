@@ -63,6 +63,19 @@ pub fn read_frame(
     reader: &mut impl BufRead,
     limits: &FrameLimits,
 ) -> Result<Option<Vec<u8>>, FrameError> {
+    match read_frame_header(reader, limits)? {
+        Some(length) => read_frame_body(reader, length).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Read and validate one header block, returning the body length (already
+/// checked against the limit). Callers that account memory reserve it
+/// before calling [`read_frame_body`].
+pub fn read_frame_header(
+    reader: &mut impl BufRead,
+    limits: &FrameLimits,
+) -> Result<Option<usize>, FrameError> {
     let mut header_bytes = 0usize;
     let mut headers = 0usize;
     let mut length: Option<u64> = None;
@@ -113,7 +126,13 @@ pub fn read_frame(
             limit: limits.max_body_bytes,
         });
     }
-    let length = usize::try_from(length).map_err(|_| FrameError::InvalidLength)?;
+    usize::try_from(length)
+        .map(Some)
+        .map_err(|_| FrameError::InvalidLength)
+}
+
+/// Read a body of `length` bytes announced by [`read_frame_header`].
+pub fn read_frame_body(reader: &mut impl BufRead, length: usize) -> Result<Vec<u8>, FrameError> {
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).map_err(|err| {
         if err.kind() == io::ErrorKind::UnexpectedEof {
@@ -122,7 +141,7 @@ pub fn read_frame(
             FrameError::Io(err)
         }
     })?;
-    Ok(Some(body))
+    Ok(body)
 }
 
 fn parse_length(value: &str) -> Result<u64, FrameError> {

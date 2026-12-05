@@ -14,7 +14,9 @@
 //!   `oversized`, `bad-json`, `truncated` and `bad-header` write a broken
 //!   frame; `flood:<n>` sends `n` diagnostics notifications; `unknown` sends
 //!   a response to an unknown id and a `workspace/applyEdit` request;
-//!   `stop-reading` stops reading stdin;
+//!   `stop-reading` stops reading stdin; `stop-reading-once:<file>` does so
+//!   only if `<file>` does not exist yet (creating it), so a restarted
+//!   server behaves normally;
 //! - `--never-answer-definition` ignores definition requests;
 //! - `--record <file>` appends every message received from the client;
 //! - `--position-encoding <kind>` announces that position encoding;
@@ -212,6 +214,19 @@ fn misbehave(action: &str, stdout: &mut io::Stdout, reader: &mut impl io::BufRea
             let _ = reader;
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        }
+        once if once.starts_with("stop-reading-once:") => {
+            let marker = &once["stop-reading-once:".len()..];
+            if std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(marker)
+                .is_ok()
+            {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
             }
         }
         flood if flood.starts_with("flood:") => {
