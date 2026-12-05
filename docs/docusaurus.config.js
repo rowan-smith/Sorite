@@ -10,7 +10,7 @@ module.exports = {
   markdown: { mermaid: true },
   themes: ['@docusaurus/theme-mermaid'],
   presets: [['classic', {
-    docs: { routeBasePath: '/', sidebarPath: './sidebars.js' },
+    docs: { routeBasePath: 'docs', sidebarPath: './sidebars.js' },
     blog: false,
     theme: { customCss: './src/css/custom.css' },
   }]],
@@ -20,15 +20,17 @@ module.exports = {
       title: 'IDE Platform',
       logo: { alt: 'IDE Platform mark', src: 'img/mark.svg' },
       items: [
-        { type: 'docSidebar', sidebarId: 'main', position: 'left', label: 'Documentation' },
+        { to: '/', position: 'left', label: 'Home', exact: true },
+        { type: 'docSidebar', sidebarId: 'main', position: 'left', label: 'Docs' },
+        { to: '/downloads', position: 'left', label: 'Downloads' },
         { href: 'https://github.com/rowan-smith/legendary-rotary-phone', label: 'GitHub', position: 'right' },
       ],
     },
     footer: {
       style: 'dark',
       links: [
-        { title: 'Explore', items: [{ label: 'Vision', to: '/vision' }, { label: 'Architecture', to: '/architecture' }, { label: 'Performance', to: '/performance' }] },
-        { title: 'Project', items: [{ label: 'GitHub', href: 'https://github.com/rowan-smith/legendary-rotary-phone' }, { label: 'Contributing', href: 'https://github.com/rowan-smith/legendary-rotary-phone/blob/main/CONTRIBUTING.md' }] },
+        { title: 'Explore', items: [{ label: 'Vision', to: '/docs/vision' }, { label: 'Architecture', to: '/docs/architecture' }, { label: 'Performance', to: '/docs/performance' }] },
+        { title: 'Project', items: [{ label: 'Downloads', to: '/downloads' }, { label: 'GitHub', href: 'https://github.com/rowan-smith/legendary-rotary-phone' }, { label: 'Contributing', href: 'https://github.com/rowan-smith/legendary-rotary-phone/blob/main/CONTRIBUTING.md' }] },
       ],
       copyright: 'IDE Platform · Community project · AGPL-3.0-or-later',
     },
