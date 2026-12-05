@@ -18,9 +18,10 @@ regex.workspace = true
 dirs.workspace = true
 thiserror.workspace = true
 log.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [lints]
 workspace = true

@@ -28,10 +28,10 @@ Opening a folder must never run its code. Many developer tools do: rust-analyzer
 | Repository changes IDE settings or extensions | Settings, profiles, trust and extensions come only from the user config directory. | Anyone who can write the user config directory controls the IDE. |
 | Malicious extension | Format 1 is declarative; regexes are linear time and size-limited; themes cannot restyle chrome. | Misleading command titles; no signing or marketplace review yet. |
 | Untrusted language-server output | Positions clamped, stale versions dropped, unknown server requests rejected, bounded stderr capture. | Servers run with full user privileges; they are not sandboxed. |
-| Data loss | Conflict-checked atomic saves; confirmations for closing or quitting with unsaved work. | Same-size changes within timestamp resolution can be missed. |
+| Data loss | Content-checked atomic saves; overwrite only of an acknowledged external version; confirmation before reload, close or quit discards work. | Outside Linux, a writer racing the final rename can lose its change. |
 | Leaking code or secrets to AI providers | User-initiated requests, exact preview, secret-pattern warnings, file name only. | Warnings are heuristics; the user decides. |
 | Credential exposure | Keys only via environment variables; redacted from debug output; no logging of request bodies. | Environment variables are visible to other processes of the same user. |
-| Path tricks | Canonical paths; symlinked targets saved in place; symlink cycles not followed. | |
+| Path tricks | Paths resolved and pinned at open; saves refuse targets or folders that became links; exclusive random temp files; reads refuse links, pipes and devices; symlink cycles not followed. | Hard links are split by a save. |
 | Dependencies | `cargo deny` checks advisories, licences and sources in CI. | Advisory databases lag new issues. |
 
 :::warning[Process isolation is not sandboxing]

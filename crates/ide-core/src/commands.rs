@@ -9,6 +9,7 @@ pub mod ids {
     pub const OPEN_FOLDER: &str = "file.openFolder";
     pub const SAVE: &str = "file.save";
     pub const SAVE_ALL: &str = "file.saveAll";
+    pub const SAVE_AS: &str = "file.saveAs";
     pub const CLOSE: &str = "file.close";
     pub const UNDO: &str = "edit.undo";
     pub const REDO: &str = "edit.redo";
@@ -54,10 +55,11 @@ pub struct CommandRegistry {
 
 impl CommandRegistry {
     pub fn with_builtins() -> Self {
-        let builtins: [(&str, &str, Option<&'static str>); 16] = [
+        let builtins: [(&str, &str, Option<&'static str>); 17] = [
             (ids::OPEN_FOLDER, "Open Folder…", Some("Ctrl+O")),
             (ids::SAVE, "Save", Some("Ctrl+S")),
             (ids::SAVE_ALL, "Save All", Some("Ctrl+Alt+S")),
+            (ids::SAVE_AS, "Save As…", Some("Ctrl+Shift+S")),
             (ids::CLOSE, "Close Editor", Some("Ctrl+W")),
             (ids::UNDO, "Undo", Some("Ctrl+Z")),
             (ids::REDO, "Redo", Some("Ctrl+Shift+Z")),

@@ -25,8 +25,8 @@ use crate::decorations::{
     Decoration, DecorationProvider, PatternDecorationProvider, diagnostic_decorations,
 };
 use crate::documents::{
-    DiskState, DocumentDiagnostic, DocumentId, OpenDocument, OpenError, SaveError, Severity,
-    atomic_write, disk_changed, read_document,
+    DiskState, DocumentDiagnostic, DocumentId, ExternalVersion, OpenDocument, OpenError, SaveError,
+    Severity, open_error, read_document,
 };
 use crate::profile::Profile;
 use crate::theme::{self, Theme, ThemeVariant};
@@ -173,6 +173,8 @@ pub struct Ide {
     pending_definition: Option<(u64, DocumentId)>,
     next_tag: u64,
     notices: Vec<Notice>,
+    /// Largest file opened, reloaded or compared, in bytes.
+    max_document_bytes: usize,
 }
 
 impl std::fmt::Debug for Ide {
@@ -258,6 +260,7 @@ impl Ide {
             commands: CommandRegistry::with_builtins(),
             trust,
             workspace: None,
+            max_document_bytes: ide_text::MAX_DOCUMENT_BYTES,
             documents: BTreeMap::new(),
             next_document: 0,
             reported_failures: HashSet::new(),
@@ -420,7 +423,7 @@ impl Ide {
         if let Some(doc) = self.documents.values().find(|d| d.path == canonical) {
             return Ok(doc.id);
         }
-        let (text, fingerprint) = read_document(&canonical)?;
+        let (text, fingerprint) = read_document(&canonical, self.max_document_bytes)?;
         let language = self.languages.detect(&canonical);
         let syntax = language
             .grammar
@@ -449,6 +452,8 @@ impl Ide {
             service: None,
             fingerprint: Some(fingerprint),
             disk_state: DiskState::InSync,
+            external: None,
+            acknowledged: None,
         };
         if document.text.had_mixed_line_endings() {
             self.notices.push(Notice::Warning(format!(
@@ -577,25 +582,153 @@ impl Ide {
         }
     }
 
-    /// Save a document. Without `force`, refuses to overwrite a file that
-    /// changed on disk.
-    pub fn save(&mut self, id: DocumentId, force: bool) -> Result<(), SaveError> {
-        let Some(doc) = self.documents.get_mut(&id) else {
+    /// Limit the size of files opened, reloaded or compared. Clamped to
+    /// [`ide_text::MAX_DOCUMENT_BYTES`].
+    pub fn set_max_document_bytes(&mut self, limit: usize) {
+        self.max_document_bytes = limit.min(ide_text::MAX_DOCUMENT_BYTES);
+    }
+
+    /// Save a document. Refuses to overwrite a file whose content changed on
+    /// disk unless the user acknowledged that exact version (see
+    /// [`Ide::overwrite`] and [`Ide::keep_buffer_over_disk`]).
+    pub fn save(&mut self, id: DocumentId) -> Result<(), SaveError> {
+        let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
-        if !force && disk_changed(&doc.path, doc.fingerprint) == Some(DiskState::ModifiedOnDisk) {
-            doc.disk_state = DiskState::ModifiedOnDisk;
-            return Err(SaveError::Conflict {
-                path: doc.path.clone(),
-            });
+        let mut allowed = vec![
+            doc.fingerprint
+                .map_or(ExternalVersion::Missing, ExternalVersion::Present),
+            // Recreating a deleted file cannot lose anyone's data.
+            ExternalVersion::Missing,
+        ];
+        allowed.extend(doc.acknowledged);
+        let path = doc.path.clone();
+        let bytes = doc.text.to_bytes();
+        let revision = doc.revision();
+        let result = crate::fsio::save_checked(
+            &path,
+            &bytes,
+            &allowed,
+            self.max_document_bytes.max(bytes.len()),
+        );
+        let doc = self.documents.get_mut(&id).expect("checked above");
+        match result {
+            Ok(fingerprint) => {
+                doc.fingerprint = Some(fingerprint);
+                doc.disk_state = DiskState::InSync;
+                doc.external = None;
+                doc.acknowledged = None;
+                if doc.revision() == revision {
+                    doc.text.mark_saved();
+                }
+                if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
+                    self.services.save_document(key, uri);
+                }
+                Ok(())
+            }
+            Err(crate::fsio::WriteError::Conflict(external)) => {
+                doc.acknowledged = None;
+                doc.external = external;
+                doc.disk_state = match external {
+                    Some(ExternalVersion::Missing) => DiskState::DeletedOnDisk,
+                    _ => DiskState::ModifiedOnDisk,
+                };
+                Err(SaveError::Conflict { path, external })
+            }
+            Err(crate::fsio::WriteError::Unsafe(reason)) => {
+                doc.disk_state = DiskState::ReplacedOnDisk;
+                Err(SaveError::Unsafe { path, reason })
+            }
+            Err(crate::fsio::WriteError::Io(err)) => Err(SaveError::Io {
+                path,
+                message: crate::fsio::describe(&err),
+            }),
         }
-        let fingerprint = atomic_write(&doc.path, &doc.text.to_bytes())?;
+    }
+
+    /// Save, replacing exactly the external version the user saw (for
+    /// example the one reported by [`SaveError::Conflict`]). If the file
+    /// changed again since, this is another conflict.
+    pub fn overwrite(
+        &mut self,
+        id: DocumentId,
+        external: ExternalVersion,
+    ) -> Result<(), SaveError> {
+        if let Some(doc) = self.documents.get_mut(&id) {
+            doc.acknowledged = Some(external);
+        }
+        self.save(id)
+    }
+
+    /// Save the buffer to a new file and continue editing it there. The
+    /// target must not exist yet; the original file is left untouched.
+    pub fn save_as(&mut self, id: DocumentId, target: &Path) -> Result<(), SaveError> {
+        let Some(doc) = self.documents.get(&id) else {
+            return Ok(());
+        };
+        let unsafe_err = |reason: String| SaveError::Unsafe {
+            path: target.to_path_buf(),
+            reason,
+        };
+        let name = target
+            .file_name()
+            .ok_or_else(|| unsafe_err("no file name given".into()))?;
+        let parent = match target.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let parent = crate::workspace::canonicalize(parent).map_err(|err| SaveError::Io {
+            path: target.to_path_buf(),
+            message: crate::fsio::describe(&err),
+        })?;
+        let resolved = parent.join(name);
+        let bytes = doc.text.to_bytes();
+        let revision = doc.revision();
+        let fingerprint = crate::fsio::save_checked(
+            &resolved,
+            &bytes,
+            &[ExternalVersion::Missing],
+            self.max_document_bytes.max(bytes.len()),
+        )
+        .map_err(|err| match err {
+            crate::fsio::WriteError::Conflict(_) => {
+                unsafe_err("a file with that name already exists".into())
+            }
+            crate::fsio::WriteError::Unsafe(reason) => unsafe_err(reason),
+            crate::fsio::WriteError::Io(err) => SaveError::Io {
+                path: resolved.clone(),
+                message: crate::fsio::describe(&err),
+            },
+        })?;
+
+        // Re-register under the new path and language.
+        let doc = self.documents.get_mut(&id).expect("checked above");
+        if let (Some(key), Some(uri)) = (doc.service.take(), &doc.uri) {
+            self.services.close_document(&key, uri);
+        }
+        let language = self.languages.detect(&resolved);
+        let doc = self.documents.get_mut(&id).expect("checked above");
+        if doc.language != language.id {
+            doc.language = language.id.clone();
+            doc.syntax = language
+                .grammar
+                .and_then(|grammar| SyntaxTree::new(grammar).ok())
+                .map(|mut tree| {
+                    tree.parse(doc.text.rope());
+                    tree
+                });
+        }
+        doc.uri = path_to_uri(&resolved);
+        doc.path = resolved;
         doc.fingerprint = Some(fingerprint);
         doc.disk_state = DiskState::InSync;
-        doc.text.mark_saved();
-        if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
-            self.services.save_document(key, uri);
+        doc.external = None;
+        doc.acknowledged = None;
+        doc.diagnostics.clear();
+        if doc.revision() == revision {
+            doc.text.mark_saved();
         }
+        self.attach_service(id);
         Ok(())
     }
 
@@ -609,18 +742,32 @@ impl Ide {
             .collect();
         dirty
             .into_iter()
-            .filter_map(|id| self.save(id, false).err())
+            .filter_map(|id| self.save(id).err())
             .collect()
     }
 
+    /// The current file content, for comparing with the buffer. Uses the
+    /// same bounded reader as open and reload.
+    pub fn disk_text(&self, id: DocumentId) -> Result<String, OpenError> {
+        let Some(doc) = self.documents.get(&id) else {
+            return Ok(String::new());
+        };
+        let (text, _) = read_document(&doc.path, self.max_document_bytes)?;
+        Ok(text.text())
+    }
+
     /// Replace the buffer with the file on disk, discarding unsaved edits.
+    /// On failure the buffer, history and dirty state are untouched.
     pub fn reload(&mut self, id: DocumentId) -> Result<(), OpenError> {
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
         };
-        let bytes = std::fs::read(&doc.path).map_err(|err| OpenError::Io {
+        let (bytes, fingerprint) = crate::fsio::read_bounded(&doc.path, self.max_document_bytes)
+            .map_err(|err| open_error(&doc.path, err))?;
+        // Decode first so a failure leaves the buffer as it was.
+        ide_text::Document::from_bytes(&bytes).map_err(|source| OpenError::Unsupported {
             path: doc.path.clone(),
-            message: err.to_string(),
+            source,
         })?;
         let change =
             doc.text
@@ -629,58 +776,108 @@ impl Ide {
                     path: doc.path.clone(),
                     source,
                 })?;
-        doc.fingerprint = disk_changed_fingerprint(&doc.path);
+        doc.fingerprint = Some(fingerprint);
         doc.disk_state = DiskState::InSync;
+        doc.external = None;
+        doc.acknowledged = None;
         doc.selection = doc.selection.clamped(doc.text.len_chars());
         doc.diagnostics.clear();
         self.after_changes(id, &[change]);
         Ok(())
     }
 
-    /// Keep the buffer and treat the on-disk version as acknowledged; the next
-    /// save will overwrite it.
+    /// Keep the buffer: the external version that was reported becomes the
+    /// one the next save may overwrite. If that version could not be read,
+    /// the next save reports a fresh conflict instead.
     pub fn keep_buffer_over_disk(&mut self, id: DocumentId) {
         if let Some(doc) = self.documents.get_mut(&id) {
-            doc.fingerprint = disk_changed_fingerprint(&doc.path);
+            doc.acknowledged = doc.external.take();
             doc.disk_state = DiskState::InSync;
         }
+    }
+
+    /// The differing on-disk version last observed for a document.
+    pub fn external_version(&self, id: DocumentId) -> Option<ExternalVersion> {
+        self.documents.get(&id).and_then(|d| d.external)
     }
 
     /// Detect external modifications. Clean documents reload automatically;
     /// dirty ones are flagged and left untouched.
     pub fn check_external_changes(&mut self) -> Vec<IdeEvent> {
+        use crate::fsio::Probe;
         let mut events = Vec::new();
         let ids: Vec<_> = self.documents.keys().copied().collect();
         for id in ids {
             let doc = &self.documents[&id];
-            let Some(state) = disk_changed(&doc.path, doc.fingerprint) else {
+            let Some(known) = doc.fingerprint else {
                 continue;
             };
-            if doc.disk_state == state {
+            // An acknowledged version is not reported again.
+            let probe = match doc.acknowledged {
+                Some(ExternalVersion::Present(ack)) => {
+                    match crate::fsio::probe(&doc.path, &ack, self.max_document_bytes) {
+                        Probe::Unchanged | Probe::Refreshed(_) => continue,
+                        _ => crate::fsio::probe(&doc.path, &known, self.max_document_bytes),
+                    }
+                }
+                _ => crate::fsio::probe(&doc.path, &known, self.max_document_bytes),
+            };
+            let name = doc.file_name();
+            let dirty = doc.is_dirty();
+            let previous = doc.disk_state;
+            let doc = self.documents.get_mut(&id).expect("exists");
+            let (state, external, message) = match probe {
+                Probe::Unchanged => {
+                    if previous != DiskState::InSync && doc.acknowledged.is_none() {
+                        doc.disk_state = DiskState::InSync;
+                        doc.external = None;
+                    }
+                    continue;
+                }
+                Probe::Refreshed(current) => {
+                    doc.fingerprint = Some(current);
+                    continue;
+                }
+                Probe::Modified(Some(_)) if !dirty => {
+                    match self.reload(id) {
+                        Ok(()) => events.push(IdeEvent::Notice(Notice::Info(format!(
+                            "{name} changed on disk and was reloaded"
+                        )))),
+                        Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
+                    }
+                    continue;
+                }
+                Probe::Modified(current) => (
+                    DiskState::ModifiedOnDisk,
+                    current.map(ExternalVersion::Present),
+                    format!(
+                        "{name} changed on disk and has unsaved changes here; choose Reload, Compare or Keep mine"
+                    ),
+                ),
+                Probe::Deleted => (
+                    DiskState::DeletedOnDisk,
+                    Some(ExternalVersion::Missing),
+                    format!("{name} was deleted on disk; saving will recreate it"),
+                ),
+                Probe::Replaced => (
+                    DiskState::ReplacedOnDisk,
+                    None,
+                    format!(
+                        "{name} was replaced by a link, folder or special file; saving there is refused, use Save As"
+                    ),
+                ),
+                Probe::Inaccessible(reason) => (
+                    DiskState::Inaccessible,
+                    None,
+                    format!("{name} can no longer be read ({reason})"),
+                ),
+            };
+            if previous == state && doc.external == external {
                 continue; // already reported
             }
-            let name = doc.file_name();
-            match state {
-                DiskState::ModifiedOnDisk if !doc.is_dirty() => match self.reload(id) {
-                    Ok(()) => events.push(IdeEvent::Notice(Notice::Info(format!(
-                        "{name} changed on disk and was reloaded"
-                    )))),
-                    Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
-                },
-                DiskState::ModifiedOnDisk => {
-                    self.documents.get_mut(&id).expect("exists").disk_state = state;
-                    events.push(IdeEvent::Notice(Notice::Warning(format!(
-                        "{name} changed on disk and has unsaved changes here; choose Reload or Keep mine"
-                    ))));
-                }
-                DiskState::DeletedOnDisk => {
-                    self.documents.get_mut(&id).expect("exists").disk_state = state;
-                    events.push(IdeEvent::Notice(Notice::Warning(format!(
-                        "{name} was deleted on disk; saving will recreate it"
-                    ))));
-                }
-                DiskState::InSync => {}
-            }
+            doc.disk_state = state;
+            doc.external = external;
+            events.push(IdeEvent::Notice(Notice::Warning(message)));
         }
         events
     }
@@ -1099,7 +1296,7 @@ impl Ide {
         match id {
             ids::SAVE => {
                 let doc = need()?;
-                self.save(doc, false).map_err(|e| e.to_string())?;
+                self.save(doc).map_err(|e| e.to_string())?;
             }
             ids::SAVE_ALL => {
                 let errors = self.save_all();
@@ -1278,12 +1475,4 @@ fn to_utf16(position: ide_languages::lsp::lsp_types::Position) -> Utf16Position 
         line: position.line,
         character: position.character,
     }
-}
-
-fn disk_changed_fingerprint(path: &Path) -> Option<crate::documents::Fingerprint> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some(crate::documents::Fingerprint {
-        len: meta.len(),
-        modified: meta.modified().ok(),
-    })
 }

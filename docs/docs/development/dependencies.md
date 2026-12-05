@@ -21,6 +21,13 @@ Current exceptions and notes:
 | `self_cell` | Apache-2.0 OR GPL-2.0-only | Used under Apache-2.0. |
 | `r-efi` | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Used under MIT/Apache-2.0. |
 
+Direct dependencies with a security role:
+
+| Crate | Licence | Why |
+|---|---|---|
+| `tempfile` (`ide-core`) | MIT OR Apache-2.0 | Exclusively created, randomly named temporary files and atomic publish, including no-clobber creation. Already used by tests. |
+| `rustix` (`ide-core`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens and Linux `renameat2` exchange, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
+
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 
 ## Adding or updating a dependency

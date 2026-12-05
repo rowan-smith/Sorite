@@ -30,6 +30,7 @@ Caret movement and columns count scalar values, so a flag emoji or an accented l
 - Files are decoded as UTF-8. A UTF-8 byte-order mark is remembered and written back.
 - CRLF files are normalised to `\n` in memory and converted back on save. Files with mixed endings are flagged when opened; saving normalises them to the dominant style.
 - Binary and non-UTF-8 files are refused with a message. Other encodings are not supported yet.
+- `ide-text` decodes bytes it is given; it never touches the filesystem. Reading and writing files, with their size limit and safety checks, belongs to `ide-core` (see [document lifecycle](./lifecycle.md#documents)). A reload replaces the whole text as one change, clears undo history and leaves the document clean; a reload that fails decoding changes nothing.
 
 ## Edits, undo and dirty state
 

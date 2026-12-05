@@ -30,23 +30,43 @@ stateDiagram-v2
   [*] --> Clean: open
   Clean --> Dirty: edit
   Dirty --> Clean: save, or undo to saved text
-  Dirty --> Conflict: changed on disk
-  Conflict --> Clean: reload
-  Conflict --> Dirty: keep mine
+  Dirty --> Conflict: changed, deleted, replaced or unreadable on disk
+  Conflict --> Clean: reload (after confirmation) or Save As
+  Conflict --> Dirty: keep mine (acknowledges that version)
   Clean --> [*]: close
   Dirty --> [*]: close after confirmation
 ```
 
 A clean document that changes on disk simply reloads and stays clean.
 
-- **Opening** reads the whole file once, rejects binary (NUL byte in the first 8 KiB), non-UTF-8 and files over 64 MiB with a clear message, and opens an already-open file only once.
-- **Editing** applies a transaction to the rope, then updates the syntax tree incrementally, shifts diagnostics, and forwards the change to the language server (incremental sync when supported).
-- **Saving** checks the on-disk fingerprint (size and modification time) first. If the file changed since it was loaded or saved, the save is refused until the user chooses to overwrite or reload. Writes go to a temporary file in the same directory, are flushed, then renamed over the target. Symlinks and permissions are preserved.
-- **External changes** are checked when the window regains focus. Clean documents reload; dirty ones show a banner and are never changed silently.
+- **Opening** and **reloading** use one bounded reader. It opens the path without following a final symbolic link, refuses folders, pipes, devices and sockets without blocking, reads at most the limit plus one byte, and fails if the file grows, shrinks or is replaced during the read. Binary (NUL byte in the first 8 KiB), non-UTF-8 and files over 64 MiB are rejected with a clear message. A failed reload leaves the buffer, its undo history and its dirty state untouched. An already-open file opens only once.
+- **Editing** applies a transaction to the rope, then updates the syntax tree incrementally, shifts diagnostics, and forwards the change to the language server (incremental sync when supported). A successful reload is sent to the server as an ordinary change.
+- **Saving** re-reads the file and compares its content (length and a 64-bit hash) with the last loaded or saved version, even without a watcher. If it differs, the save is refused with a conflict that carries the version found. See [safe saving](#safe-saving).
+- **External changes** are checked when the window regains focus. Metadata (size, modification time, Unix status-change time and inode) decides whether to re-read; content decides whether it changed. The states are *modified*, *deleted*, *replaced* (now a link, folder or special file) and *inaccessible*. Clean documents reload; dirty ones show a banner with **Compare**, **Reload from disk…** (asks before discarding), **Keep mine** and **Save As…**, and are never changed silently.
 - **Closing** a dirty document asks Save / Discard / Cancel. Closing unregisters it from its language service, which may then become idle.
 
-:::warning[Fingerprint limits]
+## Safe saving
 
-Change detection compares size and modification time. A same-size write within the filesystem's timestamp resolution can go unnoticed. There is no file watcher yet; see the [backlog](../roadmap/backlog.md).
+```mermaid
+flowchart LR
+  A[Check folder still resolves to itself] --> B[Re-read target, compare content]
+  B -->|not an allowed version| C[Conflict]
+  B -->|allowed| D[Exclusive random temp file, 0600]
+  D --> E[Write, copy permissions and owner, fsync]
+  E --> F[Atomic publish]
+  F -->|Linux: displaced file differs| G[Swap back, conflict]
+```
+
+- The document's path is resolved once, at open. A file opened through a symbolic link is saved to that pinned target; if the target or one of its folders later becomes a link, the save is refused and **Save As** is offered.
+- **Overwrite** and **Keep mine** acknowledge one exact external version. If the file changes again before the save, that is a new conflict.
+- The temporary file is created exclusively with a random name, so a planted file or link is never followed or reused. It is removed on every failure.
+- Publishing is an atomic rename; there is no remove-then-rename fallback. On Linux it is an atomic exchange: the displaced file is checked and, if a writer slipped in, swapped back. Creating a missing file never replaces one that appeared meanwhile.
+- A document is marked saved only when the write succeeded for the revision that was written.
+
+:::warning[What saving cannot guarantee]
+
+- On macOS, Windows and other systems a portable rename is not a compare-and-swap. A program that writes between the final check and the rename can lose its change. On Linux filesystems without exchange support the same fallback applies.
+- Replacing a file breaks hard links (other names keep the old content) and does not copy ACLs, extended attributes or creation time. Permissions are copied; on Unix owner and group are kept, and the save fails rather than silently changing ownership.
+- The content hash detects accidental changes, not deliberate collisions. Durability depends on the filesystem honouring `fsync`; the folder is flushed on Unix only.
 
 :::

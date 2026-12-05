@@ -12,7 +12,7 @@ use ide_ai::{
 };
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
-use ide_core::documents::{DiskState, DocumentId, SaveError, Severity};
+use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
 use ide_core::extensions::ExtensionState;
 use ide_core::languages::Capability;
 use ide_core::languages::lsp::ServiceState;
@@ -27,13 +27,50 @@ use crate::{Args, style};
 const NOTICE_TTL: Duration = Duration::from_secs(8);
 const MEMORY_REFRESH: Duration = Duration::from_secs(2);
 
+enum ConflictAction {
+    Overwrite(ExternalVersion),
+    Compare,
+    Reload,
+    SaveAs,
+}
+
+/// One line describing how the disk version differs from the buffer.
+fn compare_summary(disk: &str, mine: &str) -> String {
+    if disk == mine {
+        return "The contents are identical.".into();
+    }
+    let first = disk
+        .lines()
+        .zip(mine.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| disk.lines().count().min(mine.lines().count()));
+    format!(
+        "First difference at line {}. On disk: {} lines, yours: {} lines.",
+        first + 1,
+        disk.lines().count(),
+        mine.lines().count()
+    )
+}
+
 enum Dialog {
     OpenFolder {
         input: String,
     },
     ConfirmClose(DocumentId),
     ConfirmExit,
-    SaveConflict(DocumentId),
+    SaveConflict {
+        id: DocumentId,
+        external: Option<ExternalVersion>,
+    },
+    ConfirmReload(DocumentId),
+    Compare {
+        id: DocumentId,
+        disk: String,
+    },
+    SaveAs {
+        id: DocumentId,
+        input: String,
+    },
     Palette {
         query: String,
     },
@@ -190,10 +227,10 @@ impl AxiomApp {
     }
 
     fn save(&mut self, id: DocumentId) -> bool {
-        match self.ide.save(id, false) {
+        match self.ide.save(id) {
             Ok(()) => true,
-            Err(SaveError::Conflict { .. }) => {
-                self.dialog = Some(Dialog::SaveConflict(id));
+            Err(SaveError::Conflict { external, .. }) => {
+                self.dialog = Some(Dialog::SaveConflict { id, external });
                 false
             }
             Err(err) => {
@@ -201,6 +238,22 @@ impl AxiomApp {
                 false
             }
         }
+    }
+
+    fn open_compare(&mut self, id: DocumentId) {
+        match self.ide.disk_text(id) {
+            Ok(disk) => self.dialog = Some(Dialog::Compare { id, disk }),
+            Err(err) => self.notify(Notice::Error(err.to_string())),
+        }
+    }
+
+    fn open_save_as(&mut self, id: DocumentId) {
+        let input = self
+            .ide
+            .document(id)
+            .map(|d| d.path.display().to_string())
+            .unwrap_or_default();
+        self.dialog = Some(Dialog::SaveAs { id, input });
     }
 
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
@@ -216,6 +269,11 @@ impl AxiomApp {
             ids::SAVE => {
                 if let Some(doc) = self.active {
                     self.save(doc);
+                }
+            }
+            ids::SAVE_AS => {
+                if let Some(doc) = self.active {
+                    self.open_save_as(doc);
                 }
             }
             ids::CLOSE => {
@@ -291,7 +349,7 @@ impl AxiomApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let shortcuts: [(Modifiers, Key, &str); 13] = [
+        let shortcuts: [(Modifiers, Key, &str); 14] = [
             (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z, ids::REDO),
             (
                 Modifiers::COMMAND.plus(Modifiers::SHIFT),
@@ -307,6 +365,11 @@ impl AxiomApp {
                 Modifiers::COMMAND.plus(Modifiers::ALT),
                 Key::S,
                 ids::SAVE_ALL,
+            ),
+            (
+                Modifiers::COMMAND.plus(Modifiers::SHIFT),
+                Key::S,
+                ids::SAVE_AS,
             ),
             (Modifiers::COMMAND, Key::S, ids::SAVE),
             (Modifiers::COMMAND, Key::Z, ids::UNDO),
@@ -412,6 +475,7 @@ impl AxiomApp {
             ui.menu_button("File", |ui| {
                 item(ui, ids::OPEN_FOLDER, "Open Folder…   Ctrl+O");
                 item(ui, ids::SAVE, "Save   Ctrl+S");
+                item(ui, ids::SAVE_AS, "Save As…   Ctrl+Shift+S");
                 item(ui, ids::SAVE_ALL, "Save All   Ctrl+Alt+S");
                 item(ui, ids::CLOSE, "Close Editor   Ctrl+W");
             });
@@ -736,6 +800,8 @@ impl AxiomApp {
             let theme = self.ide.theme().app.clone();
             let mut reload = false;
             let mut keep = false;
+            let mut compare = false;
+            let mut save_as = false;
             egui::Frame::new()
                 .fill(style::color(theme.warning_banner))
                 .inner_margin(6)
@@ -743,21 +809,39 @@ impl AxiomApp {
                     ui.horizontal_wrapped(|ui| match doc.disk_state {
                         DiskState::ModifiedOnDisk => {
                             ui.label("This file changed on disk and you have unsaved changes.");
-                            reload = ui.button("Reload from disk (discard mine)").clicked();
+                            compare = ui.button("Compare").clicked();
+                            reload = ui.button("Reload from disk…").clicked();
                             keep = ui.button("Keep mine").clicked();
+                            save_as = ui.button("Save As…").clicked();
                         }
                         DiskState::DeletedOnDisk => {
                             ui.label("This file was deleted on disk. Saving will recreate it.");
                             keep = ui.button("Dismiss").clicked();
                         }
+                        DiskState::ReplacedOnDisk => {
+                            ui.label(
+                                "This path is now a link, folder or special file. Saving there is refused.",
+                            );
+                            save_as = ui.button("Save As…").clicked();
+                        }
+                        DiskState::Inaccessible => {
+                            ui.label("This file can no longer be read. Your buffer is kept.");
+                            save_as = ui.button("Save As…").clicked();
+                        }
                         DiskState::InSync => {}
                     });
                 });
-            if reload && let Err(err) = self.ide.reload(active) {
-                self.notify(Notice::Error(err.to_string()));
+            if reload {
+                self.dialog = Some(Dialog::ConfirmReload(active));
+            }
+            if compare {
+                self.open_compare(active);
             }
             if keep {
                 self.ide.keep_buffer_over_disk(active);
+            }
+            if save_as {
+                self.open_save_as(active);
             }
         }
         let font_size = self.ide.settings().font_size;
@@ -865,25 +949,85 @@ impl AxiomApp {
                     next = Some(Dialog::ConfirmExit);
                 }
             }
-            Dialog::SaveConflict(id) => {
+            Dialog::SaveConflict { id, external } => {
                 let name = self
                     .ide
                     .document(id)
                     .map(|d| d.file_name())
                     .unwrap_or_default();
+                let mut action = None;
                 modal.show(ctx, |ui| {
                     ui.heading("File changed on disk");
                     ui.label(format!(
                         "{name} was modified by another program since it was opened."
                     ));
                     ui.horizontal(|ui| {
-                        if ui.button("Overwrite with my version").clicked() {
-                            keep_open = false;
-                            if let Err(err) = self.ide.save(id, true) {
-                                self.notify(Notice::Error(err.to_string()));
-                            }
+                        if let Some(external) = external
+                            && ui.button("Overwrite that version").clicked()
+                        {
+                            action = Some(ConflictAction::Overwrite(external));
+                        }
+                        if ui.button("Compare").clicked() {
+                            action = Some(ConflictAction::Compare);
                         }
                         if ui.button("Reload (discard mine)").clicked() {
+                            action = Some(ConflictAction::Reload);
+                        }
+                        if ui.button("Save As…").clicked() {
+                            action = Some(ConflictAction::SaveAs);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                match action {
+                    Some(ConflictAction::Overwrite(external)) => {
+                        keep_open = false;
+                        match self.ide.overwrite(id, external) {
+                            Ok(()) => {}
+                            // Changed again: ask about the new version.
+                            Err(SaveError::Conflict { external, .. }) => {
+                                next = Some(Dialog::SaveConflict { id, external });
+                            }
+                            Err(err) => self.notify(Notice::Error(err.to_string())),
+                        }
+                    }
+                    Some(ConflictAction::Compare) => {
+                        keep_open = false;
+                        self.open_compare(id);
+                        next = self.dialog.take();
+                    }
+                    Some(ConflictAction::Reload) => {
+                        keep_open = false;
+                        if let Err(err) = self.ide.reload(id) {
+                            self.notify(Notice::Error(err.to_string()));
+                        }
+                    }
+                    Some(ConflictAction::SaveAs) => {
+                        keep_open = false;
+                        self.open_save_as(id);
+                        next = self.dialog.take();
+                    }
+                    None => {}
+                }
+                if keep_open {
+                    next = Some(Dialog::SaveConflict { id, external });
+                }
+            }
+            Dialog::ConfirmReload(id) => {
+                let name = self
+                    .ide
+                    .document(id)
+                    .map(|d| d.file_name())
+                    .unwrap_or_default();
+                modal.show(ctx, |ui| {
+                    ui.heading("Discard your changes?");
+                    ui.label(format!(
+                        "Reloading {name} replaces your unsaved changes with the version on disk."
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Reload and discard mine").clicked() {
                             keep_open = false;
                             if let Err(err) = self.ide.reload(id) {
                                 self.notify(Notice::Error(err.to_string()));
@@ -895,7 +1039,69 @@ impl AxiomApp {
                     });
                 });
                 if keep_open {
-                    next = Some(Dialog::SaveConflict(id));
+                    next = Some(Dialog::ConfirmReload(id));
+                }
+            }
+            Dialog::Compare { id, disk } => {
+                let mine = self
+                    .ide
+                    .document(id)
+                    .map(|d| d.text.text())
+                    .unwrap_or_default();
+                modal.show(ctx, |ui| {
+                    ui.heading("Compare with disk");
+                    ui.label(compare_summary(&disk, &mine));
+                    ui.columns(2, |columns| {
+                        for (ui, (title, text)) in columns
+                            .iter_mut()
+                            .zip([("On disk", disk.as_str()), ("Yours", mine.as_str())])
+                        {
+                            ui.strong(title);
+                            egui::ScrollArea::both()
+                                .id_salt(title)
+                                .max_height(420.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(text).monospace())
+                                            .extend(),
+                                    );
+                                });
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        keep_open = false;
+                    }
+                });
+                if keep_open {
+                    next = Some(Dialog::Compare { id, disk });
+                }
+            }
+            Dialog::SaveAs { id, mut input } => {
+                let mut submit = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Save As");
+                    ui.label("New file path (must not exist yet):");
+                    let response =
+                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(480.0));
+                    response.request_focus();
+                    let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() || enter {
+                            submit = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if submit {
+                    match self.ide.save_as(id, &expand_home(input.trim())) {
+                        Ok(()) => keep_open = false,
+                        Err(err) => self.notify(Notice::Error(err.to_string())),
+                    }
+                }
+                if keep_open {
+                    next = Some(Dialog::SaveAs { id, input });
                 }
             }
             Dialog::Palette { mut query } => {
@@ -1344,5 +1550,26 @@ impl eframe::App for AxiomApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.ide.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compare_summary;
+
+    #[test]
+    fn compare_summary_reports_the_first_differing_line() {
+        assert_eq!(
+            compare_summary("a\nb\n", "a\nb\n"),
+            "The contents are identical."
+        );
+        assert_eq!(
+            compare_summary("a\nb\nc\n", "a\nX\nc\n"),
+            "First difference at line 2. On disk: 3 lines, yours: 3 lines."
+        );
+        assert_eq!(
+            compare_summary("a\n", "a\nb\n"),
+            "First difference at line 2. On disk: 1 lines, yours: 2 lines."
+        );
     }
 }

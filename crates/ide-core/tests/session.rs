@@ -128,7 +128,7 @@ fn restricted_workspace_edits_and_highlights_without_starting_servers() {
     ide.move_caret(main, Movement::DocumentEnd, false);
     type_text(&mut ide, main, "// edited");
     assert!(ide.document(main).unwrap().is_dirty());
-    ide.save(main, false).unwrap();
+    ide.save(main).unwrap();
     assert!(!ide.document(main).unwrap().is_dirty());
     assert!(
         fs::read_to_string(f.root.join("src/main.rs"))
@@ -311,17 +311,20 @@ fn never_silently_loses_edits() {
             .starts_with("// mine"),
         "buffer untouched"
     );
-    assert!(matches!(
-        ide.save(lib, false),
-        Err(SaveError::Conflict { .. })
-    ));
+    let Err(SaveError::Conflict {
+        external: Some(theirs),
+        ..
+    }) = ide.save(lib)
+    else {
+        panic!("expected a conflict with a readable external version");
+    };
     assert!(
         fs::read_to_string(&path).unwrap().contains("theirs"),
         "disk untouched"
     );
 
-    // Explicit overwrite.
-    ide.save(lib, true).unwrap();
+    // Explicit overwrite of exactly the version that was reported.
+    ide.overwrite(lib, theirs).unwrap();
     assert!(fs::read_to_string(&path).unwrap().starts_with("// mine"));
 
     // A clean document follows external changes automatically.
@@ -574,4 +577,186 @@ fn slow_reparses_are_deferred_and_finished_later() {
         !ide.syntax_spans(id, 0..5).is_empty(),
         "highlighting is current"
     );
+}
+
+fn plain_ide(fixture: &Fixture) -> Ide {
+    Ide::new(IdeOptions::new(ConfigPaths::at(&fixture.config)))
+}
+
+#[test]
+fn stale_acknowledgement_does_not_overwrite_a_newer_external_version() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let path = f.root.join("app.ts");
+    let doc = ide.open_file(&path).unwrap();
+    type_text(&mut ide, doc, "// mine\n");
+    fs::write(&path, "// theirs v1\n").unwrap();
+    let Err(SaveError::Conflict {
+        external: Some(v1), ..
+    }) = ide.save(doc)
+    else {
+        panic!("expected conflict");
+    };
+    fs::write(&path, "// theirs v2, written after the user looked\n").unwrap();
+    assert!(matches!(
+        ide.overwrite(doc, v1),
+        Err(SaveError::Conflict { .. })
+    ));
+    assert!(fs::read_to_string(&path).unwrap().contains("v2"));
+    assert!(ide.document(doc).unwrap().is_dirty(), "still unsaved");
+
+    // Keep mine acknowledges the version that was last reported (v2).
+    ide.keep_buffer_over_disk(doc);
+    ide.save(doc).unwrap();
+    assert!(fs::read_to_string(&path).unwrap().starts_with("// mine"));
+    assert!(!ide.document(doc).unwrap().is_dirty());
+}
+
+#[test]
+fn deleted_and_inaccessible_files_are_distinguished() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let lib = ide.open_file(&f.root.join("src/lib.rs")).unwrap();
+    let ts = ide.open_file(&f.root.join("app.ts")).unwrap();
+    fs::remove_file(f.root.join("app.ts")).unwrap();
+    // `src` becomes a file: lib.rs is unreachable, not deleted.
+    fs::remove_dir_all(f.root.join("src")).unwrap();
+    fs::write(f.root.join("src"), "").unwrap();
+    ide.check_external_changes();
+    assert_eq!(
+        ide.document(ts).unwrap().disk_state,
+        DiskState::DeletedOnDisk
+    );
+    assert_eq!(
+        ide.document(lib).unwrap().disk_state,
+        DiskState::Inaccessible
+    );
+    // Reported once.
+    assert!(ide.check_external_changes().is_empty());
+    // Recreating a deleted file is allowed.
+    ide.save(ts).unwrap();
+    assert!(f.root.join("app.ts").exists());
+}
+
+#[test]
+fn failed_reload_keeps_the_dirty_buffer_and_history() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let path = f.root.join("app.ts");
+    let doc = ide.open_file(&path).unwrap();
+    type_text(&mut ide, doc, "x");
+    let before = ide.document(doc).unwrap().text.text();
+    ide.set_max_document_bytes(8);
+    fs::write(&path, "// far more than eight bytes\n").unwrap();
+    assert!(ide.reload(doc).is_err());
+    assert_eq!(ide.document(doc).unwrap().text.text(), before);
+    assert!(ide.document(doc).unwrap().is_dirty());
+    fs::write(&path, [0u8, 1, 2]).unwrap();
+    assert!(ide.reload(doc).is_err(), "binary is rejected");
+    assert_eq!(ide.document(doc).unwrap().text.text(), before);
+    ide.undo(doc);
+    assert_eq!(
+        ide.document(doc).unwrap().text.text(),
+        "const answer: number = 42;\n",
+        "undo history survives a failed reload"
+    );
+
+    // A successful reload is clean and starts a new history.
+    ide.set_max_document_bytes(usize::MAX);
+    fs::write(&path, "let reloaded = 1;\n").unwrap();
+    type_text(&mut ide, doc, "y");
+    ide.reload(doc).unwrap();
+    assert_eq!(
+        ide.document(doc).unwrap().text.text(),
+        "let reloaded = 1;\n"
+    );
+    assert!(!ide.document(doc).unwrap().is_dirty());
+    ide.undo(doc);
+    assert_eq!(
+        ide.document(doc).unwrap().text.text(),
+        "let reloaded = 1;\n"
+    );
+}
+
+#[test]
+fn crlf_and_bom_round_trip_through_save() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let path = f.root.join("win.txt");
+    fs::write(&path, b"\xEF\xBB\xBFone\r\ntwo\r\n").unwrap();
+    let doc = ide.open_file(&path).unwrap();
+    ide.set_selection(doc, Selection::caret(0));
+    type_text(&mut ide, doc, "zero\n");
+    ide.save(doc).unwrap();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        b"\xEF\xBB\xBFzero\r\none\r\ntwo\r\n"
+    );
+}
+
+#[test]
+fn save_as_moves_the_document_and_never_replaces_existing_files() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let original = f.root.join("app.ts");
+    let doc = ide.open_file(&original).unwrap();
+    type_text(&mut ide, doc, "// copy\n");
+    assert!(matches!(
+        ide.save_as(doc, &f.root.join("src/lib.rs")),
+        Err(SaveError::Unsafe { .. })
+    ));
+    let copy = f.root.join("copy.rs");
+    ide.save_as(doc, &copy).unwrap();
+    let d = ide.document(doc).unwrap();
+    assert!(d.path.ends_with("copy.rs"));
+    assert_eq!(d.language.as_str(), "rust");
+    assert!(!d.is_dirty());
+    assert!(fs::read_to_string(&copy).unwrap().starts_with("// copy"));
+    assert_eq!(
+        fs::read_to_string(&original).unwrap(),
+        "const answer: number = 42;\n",
+        "original untouched"
+    );
+}
+
+#[test]
+fn compare_reads_the_disk_version() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let path = f.root.join("app.ts");
+    let doc = ide.open_file(&path).unwrap();
+    fs::write(&path, "theirs\n").unwrap();
+    assert_eq!(ide.disk_text(doc).unwrap(), "theirs\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn files_opened_through_a_link_save_to_the_pinned_target() {
+    let f = fixture();
+    let mut ide = plain_ide(&f);
+    let target = f.root.join("app.ts");
+    let link = f.root.join("link.ts");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let doc = ide.open_file(&link).unwrap();
+    assert_eq!(
+        ide.document(doc).unwrap().path,
+        ide_core::workspace::canonicalize(&target).unwrap()
+    );
+    type_text(&mut ide, doc, "// via link\n");
+    ide.save(doc).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(
+        fs::read_to_string(&target)
+            .unwrap()
+            .starts_with("// via link")
+    );
+
+    // If the pinned target is later swapped for a link, saving is refused.
+    let sentinel = f.root.join("sentinel");
+    fs::write(&sentinel, "untouched").unwrap();
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink(&sentinel, &target).unwrap();
+    type_text(&mut ide, doc, "more");
+    assert!(matches!(ide.save(doc), Err(SaveError::Unsafe { .. })));
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
 }

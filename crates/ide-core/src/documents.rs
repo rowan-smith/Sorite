@@ -1,50 +1,38 @@
 //! Open documents and their relationship to files on disk.
 //!
-//! Safety rules:
-//! - A save never overwrites a file that changed on disk since it was
-//!   loaded or last saved, unless the caller explicitly forces it.
-//! - Saves are atomic: write a temporary file in the same directory, flush,
-//!   then rename over the target. Symlinks are resolved so the link itself
-//!   is preserved.
+//! Safety rules (implemented in [`crate::fsio`]):
+//! - A save never overwrites a file whose content changed on disk since it
+//!   was loaded or last saved, unless the user acknowledged that exact
+//!   external version.
+//! - Saves are atomic and go to the resolved path pinned at open time; a
+//!   target or folder that later became a symbolic link is refused.
 //! - External changes to a clean document reload it; external changes to a
-//!   dirty document are reported as a conflict and never applied silently.
+//!   dirty document are reported and never applied silently.
 
-use std::fs;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use ide_languages::lsp::ServiceKey;
 use ide_languages::lsp::lsp_types::{DiagnosticSeverity, Uri};
 use ide_languages::{LanguageId, SyntaxTree};
 use ide_text::{Document, DocumentError, Revision, Selection};
 
+pub use crate::fsio::{ExternalVersion, Fingerprint};
+use crate::fsio::{ReadError, read_bounded};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocumentId(pub(crate) u64);
-
-/// What we last knew about the file on disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fingerprint {
-    pub len: u64,
-    pub modified: Option<SystemTime>,
-}
-
-impl Fingerprint {
-    fn of(path: &Path) -> io::Result<Self> {
-        let meta = fs::metadata(path)?;
-        Ok(Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-        })
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiskState {
     InSync,
-    /// Changed on disk while the buffer has unsaved edits.
+    /// Content changed on disk while the buffer has unsaved edits (or the
+    /// change could not be loaded).
     ModifiedOnDisk,
     DeletedOnDisk,
+    /// The path now names a symbolic link, folder or special file.
+    ReplacedOnDisk,
+    /// The file exists but cannot be read (permissions, broken folder).
+    Inaccessible,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,8 +76,13 @@ pub struct OpenDocument {
     pub(crate) uri: Option<Uri>,
     /// Language service this document is registered with, if any.
     pub(crate) service: Option<ServiceKey>,
+    /// The version last loaded or saved; `None` before the first save.
     pub(crate) fingerprint: Option<Fingerprint>,
     pub disk_state: DiskState,
+    /// The differing version last seen on disk, if it could be read.
+    pub(crate) external: Option<ExternalVersion>,
+    /// An external version the user chose to overwrite.
+    pub(crate) acknowledged: Option<ExternalVersion>,
 }
 
 impl OpenDocument {
@@ -146,42 +139,31 @@ pub enum OpenError {
     },
     #[error("{path} is a directory")]
     IsDirectory { path: PathBuf },
+    #[error("{path} is a {kind}, not a regular file")]
+    NotRegular { path: PathBuf, kind: &'static str },
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
-    #[error("{path} changed on disk since it was opened; reload or overwrite explicitly")]
-    Conflict { path: PathBuf },
+    /// The file changed on disk. `external` is the version found, when it
+    /// could be read; pass it to `Ide::overwrite` to replace exactly it.
+    #[error("{path} changed on disk since it was opened; reload, compare or overwrite explicitly")]
+    Conflict {
+        path: PathBuf,
+        external: Option<ExternalVersion>,
+    },
+    #[error("refusing to save {path}: {reason}")]
+    Unsafe { path: PathBuf, reason: String },
     #[error("could not save {path}: {message}")]
     Io { path: PathBuf, message: String },
 }
 
-pub(crate) fn read_document(path: &Path) -> Result<(Document, Fingerprint), OpenError> {
-    let io_err = |err: io::Error| OpenError::Io {
-        path: path.to_path_buf(),
-        message: match err.kind() {
-            io::ErrorKind::PermissionDenied => "permission denied".into(),
-            io::ErrorKind::NotFound => "file not found".into(),
-            _ => err.to_string(),
-        },
-    };
-    let meta = fs::metadata(path).map_err(io_err)?;
-    if meta.is_dir() {
-        return Err(OpenError::IsDirectory {
-            path: path.to_path_buf(),
-        });
-    }
-    if meta.len() as usize > ide_text::MAX_DOCUMENT_BYTES {
-        return Err(OpenError::Unsupported {
-            path: path.to_path_buf(),
-            source: DocumentError::TooLarge {
-                size: meta.len() as usize,
-                limit: ide_text::MAX_DOCUMENT_BYTES,
-            },
-        });
-    }
-    let bytes = fs::read(path).map_err(io_err)?;
-    let fingerprint = Fingerprint::of(path).map_err(io_err)?;
+/// Read and decode a document through the single bounded reader.
+pub(crate) fn read_document(
+    path: &Path,
+    limit: usize,
+) -> Result<(Document, Fingerprint), OpenError> {
+    let (bytes, fingerprint) = read_bounded(path, limit).map_err(|err| open_error(path, err))?;
     let document = Document::from_bytes(&bytes).map_err(|source| OpenError::Unsupported {
         path: path.to_path_buf(),
         source,
@@ -189,116 +171,64 @@ pub(crate) fn read_document(path: &Path) -> Result<(Document, Fingerprint), Open
     Ok((document, fingerprint))
 }
 
-/// Compare the file on disk with what we last saw.
-pub(crate) fn disk_changed(path: &Path, known: Option<Fingerprint>) -> Option<DiskState> {
-    match (Fingerprint::of(path), known) {
-        (Err(err), _) if err.kind() == io::ErrorKind::NotFound => Some(DiskState::DeletedOnDisk),
-        (Err(_), _) => None, // transient errors are not treated as changes
-        (Ok(current), Some(known)) if current == known => None,
-        (Ok(_), _) => Some(DiskState::ModifiedOnDisk),
+pub(crate) fn open_error(path: &Path, err: ReadError) -> OpenError {
+    let path = path.to_path_buf();
+    match err {
+        ReadError::NotRegular("directory") => OpenError::IsDirectory { path },
+        ReadError::NotRegular(kind) => OpenError::NotRegular { path, kind },
+        ReadError::TooLarge { size, limit } => OpenError::Unsupported {
+            path,
+            source: DocumentError::TooLarge {
+                size: usize::try_from(size).unwrap_or(usize::MAX),
+                limit,
+            },
+        },
+        other => OpenError::Io {
+            path,
+            message: other.to_string(),
+        },
     }
-}
-
-/// Write `bytes` to `path` atomically, preserving permissions and symlinks.
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<Fingerprint, SaveError> {
-    let io_err = |err: io::Error| SaveError::Io {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    };
-    // Write through symlinks: replace the target, not the link.
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let dir = target.parent().ok_or_else(|| SaveError::Io {
-        path: path.to_path_buf(),
-        message: "path has no parent directory".into(),
-    })?;
-    let file_name = target
-        .file_name()
-        .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
-    let tmp = dir.join(format!(".{file_name}.axiom-save-{}", std::process::id()));
-    let permissions = fs::metadata(&target).ok().map(|m| m.permissions());
-
-    let result = (|| -> io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        if let Some(permissions) = permissions {
-            fs::set_permissions(&tmp, permissions)?;
-        }
-        fs::rename(&tmp, &target)
-    })();
-    if let Err(err) = result {
-        let _ = fs::remove_file(&tmp);
-        return Err(io_err(err));
-    }
-    Fingerprint::of(&target).map_err(io_err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
-    fn atomic_write_replaces_content_and_leaves_no_temp_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.txt");
-        fs::write(&path, "old").unwrap();
-        atomic_write(&path, b"new").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn atomic_write_preserves_symlinks_and_permissions() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real.sh");
-        fs::write(&real, "echo old").unwrap();
-        fs::set_permissions(&real, fs::Permissions::from_mode(0o750)).unwrap();
-        let link = dir.path().join("link.sh");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        atomic_write(&link, b"echo new").unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(fs::read_to_string(&real).unwrap(), "echo new");
-        assert_eq!(
-            fs::metadata(&real).unwrap().permissions().mode() & 0o777,
-            0o750
-        );
-    }
-
-    #[test]
-    fn detects_disk_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.txt");
-        fs::write(&path, "one").unwrap();
-        let known = Fingerprint::of(&path).ok();
-        assert_eq!(disk_changed(&path, known), None);
-        fs::write(&path, "three").unwrap();
-        assert_eq!(disk_changed(&path, known), Some(DiskState::ModifiedOnDisk));
-        fs::remove_file(&path).unwrap();
-        assert_eq!(disk_changed(&path, known), Some(DiskState::DeletedOnDisk));
-    }
-
-    #[test]
-    fn read_document_rejects_directories_and_binary() {
+    fn read_document_rejects_directories_binary_and_oversize() {
         let dir = tempfile::tempdir().unwrap();
         assert!(matches!(
-            read_document(dir.path()),
+            read_document(dir.path(), 1024),
             Err(OpenError::IsDirectory { .. })
         ));
         let bin = dir.path().join("x.bin");
         fs::write(&bin, [0u8, 1, 2]).unwrap();
-        let err = read_document(&bin).unwrap_err();
+        let err = read_document(&bin, 1024).unwrap_err();
         assert!(err.to_string().contains("binary"), "{err}");
         assert!(matches!(
-            read_document(&dir.path().join("nope")),
+            read_document(&dir.path().join("nope"), 1024),
             Err(OpenError::Io { .. })
         ));
+        let big = dir.path().join("big.txt");
+        fs::write(&big, "0123456789").unwrap();
+        assert!(matches!(
+            read_document(&big, 4),
+            Err(OpenError::Unsupported {
+                source: DocumentError::TooLarge { .. },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn read_document_preserves_crlf_and_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("w.txt");
+        fs::write(&path, b"\xEF\xBB\xBFa\r\nb\r\n").unwrap();
+        let (doc, fingerprint) = read_document(&path, 1024).unwrap();
+        assert_eq!(doc.text(), "a\nb\n");
+        assert_eq!(doc.to_bytes(), b"\xEF\xBB\xBFa\r\nb\r\n");
+        assert_eq!(fingerprint.len, 9);
     }
 }

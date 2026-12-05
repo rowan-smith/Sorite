@@ -123,15 +123,7 @@ impl Settings {
 }
 
 pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigError> {
-    let write = || -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, text)?;
-        fs::rename(&tmp, path)
-    };
-    write().map_err(|source| ConfigError::Write {
+    crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|source| ConfigError::Write {
         path: path.to_path_buf(),
         source,
     })

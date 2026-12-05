@@ -21,7 +21,9 @@ title: Known limitations
 
 ## Workspace and files
 
-- No file watcher: external changes are detected when the window regains focus or on save. Same-size changes within timestamp resolution can be missed.
+- No file watcher: external changes are detected when the window regains focus or on save. Saves compare content, so same-size edits are caught at save time.
+- Saving replaces the file: hard links are split and ACLs or extended attributes are not copied. See [safe saving](../architecture/lifecycle.md#safe-saving).
+- **Save As** takes a typed path and never replaces an existing file.
 - No file creation, rename or delete from the explorer; **Refresh Explorer** re-reads the tree.
 - One folder per window; no multi-root workspaces.
 - The **Open Folder** dialog takes a typed path; no native file picker.

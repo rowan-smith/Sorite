@@ -10,6 +10,7 @@ pub mod commands;
 pub mod config;
 pub mod decorations;
 pub mod documents;
+mod fsio;
 pub mod metrics;
 pub mod profile;
 mod session;
