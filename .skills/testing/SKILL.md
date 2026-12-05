@@ -2,11 +2,12 @@
 name: testing
 description: Plan, implement or review tests and regression coverage.
 ---
-# testing
+# Testing strategy
 
-- Inspect existing test conventions and CI. Define observable acceptance criteria and risk-based coverage before choosing test layers.
-- Prefer focused deterministic unit tests, integration tests for contracts, and end-to-end tests for critical user workflows. Add a failing regression test for bugs when practical.
-- Cover malformed input, errors, cancellation, concurrency, stale state and boundary cases as relevant. Use controlled fixtures and temporary directories; avoid secrets and external services by default.
-- Avoid arbitrary sleeps and flaky timing assumptions. Separate reproducible performance benchmarks from functional tests.
-- Run the smallest relevant suite first, then broader checks when justified. Record exact commands, environment, pass/fail results and skipped checks.
-- Do not weaken assertions or silently disable failing tests. Report blockers and residual coverage gaps; document reusable test guidance under /docs/docs/.
+- Inspect actual test conventions, CI and acceptance criteria. Select risk-based coverage with the test-selection skill; use specialized skills only when relevant.
+- Prefer deterministic unit tests, focused integration tests and E2E smoke tests for critical user workflows. Add regression tests for bugs where practical. Include appropriate tests or explain why they are not needed.
+- Cover malformed input, errors, cancellation, concurrency, stale state and boundaries as applicable. Use controlled fixtures and isolated workspaces; avoid secrets, external services and arbitrary sleeps.
+- Follow /docs/docs/testing/ci-strategy.md: fast branch validation, deeper ready-PR validation, extended scheduled or requested checks. Draft PRs normally defer expensive suites.
+- Build and run relevant tests before claiming verification. Report commands, results, skipped checks, residual risk and blockers. Never fabricate results or weaken assertions to make a failure pass.
+- Required functional checks must pass before merge; performance targets and benchmarks are advisory only. Do not create hard performance CI or release gates.
+- Use the skill index for unit, integration, E2E, property-based, fuzz, concurrency, visual, accessibility, cross-platform, performance and CI guidance. Keep reusable documentation under /docs/docs/.

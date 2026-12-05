@@ -47,6 +47,11 @@ module.exports = {
     },
     {
       type: 'category',
+      label: 'Testing',
+      items: ['testing/index', 'testing/ci-strategy'],
+    },
+    {
+      type: 'category',
       label: 'Roadmap',
       items: ['roadmap/mvp', 'roadmap/limitations', 'roadmap/milestones', 'roadmap/backlog'],
     },

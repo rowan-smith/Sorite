@@ -106,3 +106,7 @@ A syntax tree costs roughly 40 bytes per source byte, which set the 1 MiB syntax
 - No measurements yet on macOS, Windows or real GPUs.
 
 See the [backlog](./roadmap/backlog.md).
+
+## Release assessments
+
+Performance budgets are engineering targets, not automated acceptance thresholds. Prepare a human-reviewed assessment before release. Benchmark results and benchmark job status must not block merges, CI, deployments or releases. See the [testing and CI strategy](./testing/ci-strategy.md).
