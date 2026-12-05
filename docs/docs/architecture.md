@@ -1,0 +1,3 @@
+# Architecture
+
+Current design direction, not a finalized implementation: shared editing, rendering, workspace, indexing, search, Git, tasks, debugging and extension infrastructure; language modules supply semantic analysis, refactoring, testing and build intelligence. Prefer Rust for core components. Evaluate LSP, DAP, Tree-sitter and compiler integrations. Activate language services lazily with bounded resource lifetimes; preserve correctness across languages. Separate application UI theme, editor syntax theme and extension-provided decorations. Keep AI tools behind explicit permission and workspace trust boundaries. Rendering, process model, extension runtime and first language remain open decisions.
