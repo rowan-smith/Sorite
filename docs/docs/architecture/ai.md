@@ -269,10 +269,27 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 ### Context safety
 
 - **Never shared**: version-control, build and dependency folders (`.git`, `target`, `node_modules`, `bin`, `obj`, `.venv`, …) and files that typically hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials*`, `secrets.*`, …). Attached files are read through the [workspace-anchored reader](./security.md#workspace-anchored-reads): a path outside the folder, or one that goes through any link, is refused.
-- **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys become `[REDACTED]`. This is a heuristic; the preview says how many values were replaced.
+- **Your exclusions**: `[ai] exclude` in `settings.toml` adds paths that are never shared, on top of the built-in list (see [below](#ai-exclusions)).
+- **One path policy**: chat, inline, attached files, diagnostics, search results, task results, project information, edit plans and every agent tool ask the same core check. It applies the folder's nearest sharing decision, the built-in list and your exclusions, and refuses by name before a file is opened. Names are compared case-insensitively on every platform.
+- **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys (including typed declarations such as `PASSWORD: &str = "…"`) become `[REDACTED]`. The same redaction runs on every agent tool result before the model sees it, and the run's audit says how many values were replaced. This is a heuristic, not secret detection: the preview says how many values were replaced, and it can miss secrets in other forms.
 - **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. A closing tag inside the content is escaped.
 - **Debugger state** needs its own grant (`ShareDebuggerState`), separate from sharing code, checked when preparing and again when sending. Only values read without running debuggee code are included. Environment variables are never part of context.
 - **No time-of-check gap**: when you press **Send**, every item is read again; if any revision or content changed, the request is refused as stale and must be prepared again.
+
+### AI exclusions
+
+```toml
+[ai]
+exclude = ["private", "*.sqlite", "docs/internal/", "/data/**/raw"]
+```
+
+- A pattern without `/` matches any folder or file name anywhere in the path; a pattern with `/` is anchored at the folder root and covers everything below it.
+- `*` matches within one name, `?` one character, `**` any number of folders. A trailing `/` is ignored. Negation (`!`) is not supported, so a pattern can only exclude more.
+- Matching is case-insensitive everywhere, so `Private` and `PRIVATE` are excluded too.
+
+:::info Not yet `.gitignore`-aware
+The editor has no version-control integration until Phase 3, so `.gitignore` is not read. The built-in list and `[ai] exclude` are the whole rule set today. The single core check (`Ide::ai_exclusion`) is where ignore-file rules will be added.
+:::
 
 ### Conversation history
 
@@ -283,7 +300,7 @@ Earlier turns can be sent with a follow-up question. History is bounded (turns a
 Every request needs the folder's **external sharing** permission and a grant:
 
 - A grant names the folder and its permission epoch, the provider and model, the endpoint, the operation, the files and an expiry.
-- Pressing **Send** on a preview grants exactly that request, once.
+- Pressing **Send** on a preview grants exactly that request, once. The prepared request is sealed when the preview is built: its body, provider kind, endpoint, model, configuration generation, folder and epoch, operations and files. A request that differs from its seal, or whose message list no longer serializes to the previewed body, is refused before any connection is made.
 - Sending checks everything again: AI switched on, the route unchanged, sharing allowed, the same folder and epoch.
 - While a response arrives, a sharing change, trust change or folder switch cancels it.
 - Inline suggestions run under a scoped grant (`AutomaticCompletion`) for the folder, the inline route and its endpoint, created only by the opt-in. It never covers chat or edit requests, which always need a preview.

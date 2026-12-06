@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ide_ai::context::{fingerprint, ignored_reason};
+use ide_ai::context::{excluded_by, fingerprint, ignored_reason};
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
 use ide_ai::permission::WorkspaceScope;
 
@@ -274,11 +274,38 @@ impl Ide {
     /// Whether content at `path` may be shared: inside the open folder and
     /// the nearest sharing decision for it (a restricted nested folder
     /// included) allows it.
+    ///
+    /// This is the one outbound path policy: chat, inline, attached files,
+    /// diagnostics, search results, task results and agent tools all ask
+    /// it. Built-in ignored and secret-file names are refused, and so is
+    /// anything the user's `[ai] exclude` patterns match, whichever way the
+    /// path is spelled (both rules compare names case-insensitively).
     pub(crate) fn share_path(&self, path: &Path) -> Result<(), HostError> {
         self.scope_check(Permission::ExternalSharing)
             .ok_or(HostError::NoWorkspace)?
             .allows_path(path)
-            .map_err(HostError::Denied)
+            .map_err(HostError::Denied)?;
+        match self.relative_display(path) {
+            Some(relative) => self
+                .ai_exclusion(&relative)
+                .map_or(Ok(()), |reason| Err(HostError::Unavailable(reason))),
+            None => Ok(()),
+        }
+    }
+
+    /// Why a workspace-relative path is excluded from AI by name: the
+    /// built-in rules, then the user's `[ai] exclude` patterns.
+    pub(crate) fn ai_exclusion(&self, relative: &str) -> Option<String> {
+        if let Some(reason) = ignored_reason(relative) {
+            return Some(reason.into());
+        }
+        let patterns = self
+            .settings()
+            .ai
+            .as_ref()
+            .map_or(&[][..], |ai| ai.exclude.as_slice());
+        excluded_by(patterns, relative)
+            .map(|pattern| format!("excluded from AI by the `{pattern}` setting"))
     }
 
     fn workspace_root(&self) -> Result<PathBuf, HostError> {
@@ -314,8 +341,8 @@ impl Ide {
             .relative(path)
             .map_err(|_| HostError::Unavailable("outside the workspace".into()))?;
         let shown = rel.display();
-        if let Some(reason) = ignored_reason(&shown) {
-            return Err(HostError::Unavailable(reason.into()));
+        if let Some(reason) = self.ai_exclusion(&shown) {
+            return Err(HostError::Unavailable(reason));
         }
         let inside = files.join(&rel);
         self.share_path(&inside)?;

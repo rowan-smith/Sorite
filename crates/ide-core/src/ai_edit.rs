@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ide_ai::context::{fingerprint, ignored_reason};
+use ide_ai::context::fingerprint;
 use ide_ai::edit::{EditPlan, LineEdit, check_relative};
 
 use crate::Ide;
@@ -54,7 +54,7 @@ impl Ide {
                 problems.push(e.to_string());
                 continue;
             }
-            if let Some(reason) = ignored_reason(path) {
+            if let Some(reason) = self.ai_exclusion(path) {
                 problems.push(format!("{path}: refused ({reason})"));
                 continue;
             }
@@ -107,7 +107,7 @@ impl Ide {
         file: &ide_ai::edit::PlannedFile,
     ) -> Result<FileChange, String> {
         check_relative(&file.path).map_err(|e| e.to_string())?;
-        if let Some(reason) = ignored_reason(&file.path) {
+        if let Some(reason) = self.ai_exclusion(&file.path) {
             return Err(format!("refused ({reason})"));
         }
         // Resolved like a shared file: lexically inside the workspace, no

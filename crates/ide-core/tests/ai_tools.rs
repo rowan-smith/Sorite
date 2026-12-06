@@ -220,6 +220,62 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
 }
 
 #[test]
+fn agent_tools_honour_the_users_ai_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir_all(root.join("src/Private")).unwrap();
+    fs::write(root.join("src/lib.rs"), "fn add() {}\n").unwrap();
+    fs::write(
+        root.join("src/Private/keys.rs"),
+        "fn add_private_canary() {}\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/cache.SQLITE"), "add sqlite_canary\n").unwrap();
+    let config = dir.path().join("config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.toml"),
+        "[ai]\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\nexclude = [\"private/\", \"*.sqlite\"]\n",
+    )
+    .unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+    ide.open_workspace(&root).unwrap();
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut ide,
+        tools: &mut tools,
+    };
+    let listed = done(call(&mut s, 1, "axiom__list_files__v1", json!({})));
+    assert_eq!(
+        listed.lines().collect::<Vec<_>>(),
+        vec!["src/lib.rs"],
+        "{listed}"
+    );
+    let hits = done(call(
+        &mut s,
+        2,
+        "axiom__search_text__v1",
+        json!({"query": "add"}),
+    ));
+    assert!(hits.contains("src/lib.rs:1:"), "{hits}");
+    assert!(!hits.contains("canary"), "{hits}");
+    for path in [
+        "src/private/keys.rs",
+        "src/Private/keys.rs",
+        "src/cache.SQLITE",
+    ] {
+        let err = call(
+            &mut s,
+            3,
+            "axiom__read_range__v1",
+            json!({"path": path, "start_line": 1, "end_line": 1}),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("excluded from AI"), "{path}: {err:?}");
+    }
+}
+
+#[test]
 fn proposals_wait_for_review_and_only_cover_what_was_read() {
     let mut f = fixture();
     let mut tools = AgentTools::new("local/m");

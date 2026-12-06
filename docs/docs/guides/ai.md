@@ -43,5 +43,6 @@ The agent works towards an objective you type, in steps you can see:
 ## Permissions and turning it off
 
 - Sharing a folder's content is a [workspace permission](../architecture/ai.md#permissions-and-grants); sharing the debugger's state is a separate one.
+- Keep paths out of every AI request with `exclude = ["private", "*.sqlite"]` under `[ai]`; see [AI exclusions](../architecture/ai.md#ai-exclusions). `.gitignore` is not read yet.
 - **View → AI Enabled** turns AI off everywhere. Running requests are cancelled; editing, language features, tasks and debugging carry on unchanged.
 - If the provider is down, the request fails with a reason and **Retry**; nothing else is affected.

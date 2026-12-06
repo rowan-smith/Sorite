@@ -115,3 +115,28 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
 
 **Limitations.** Revoking a nested folder's decision is only possible by opening it (the UI changes decisions for the open folder); the check applies from the next start. A tool started legitimately at an allowed scope may still read files outside it (no sandbox). Debug and launch folders outside the workspace are not scope-checked (they carry no decision).
+
+## 005 — AI context privacy and approval binding
+
+**Findings.**
+
+- *Confirmed, reproduced.* Agent tool results (file reads, search hits, task output, debugger values) reached the model without redaction; only chat and inline context went through the redactor (`tool_output_is_redacted_before_the_model_sees_it` failed before the change).
+- *Confirmed.* A `Prepared` request's public `request`, `body` and `operations` could be changed after its preview was built. Send checked the route, scope and sources, but not that the message list still matched the previewed body; the provider serializes `request`, so a changed message would have been sent unpreviewed.
+- *Confirmed.* Built-in ignored folders were matched case-sensitively (`Target/`, `.GIT/` were shared), and there was no way for a user to exclude paths.
+- *Confirmed.* The redactor missed typed declarations such as `const PASSWORD: &str = "…"` (found by the new wire test).
+- *Reviewed, already correct.* Endpoint validation and redirects (`max_redirects(0)`, URL credentials refused, plain HTTP only on loopback), keys only in the provider header and redacted from `Debug`; no request or response bodies in logs or error messages; disabled AI, sharing revocation and provider change refuse a prepared request; retries resend the previewed bytes; history is redacted before it is stored; debugger snapshots are bound to the suspend generation and agent task approvals to configuration fingerprint and epoch.
+
+**Change.** One outbound path policy in the core (`share_path` / `Ide::ai_exclusion`): nearest sharing decision, built-in list and new `[ai] exclude` patterns, checked by name before anything is opened, used by every AI context, agent tool and edit plan. Folder names compare case-insensitively. Agent tool output is bounded, redacted, then bounded again, and the audit records the count. `Prepared` carries a private seal (body, provider kind, endpoint, model, generation, scope, operations, files) checked in `send`, `send_granted` and `dispatch`, together with a re-serialization of the request against the previewed body. The redactor handles typed declarations.
+
+**Tests.** New `crates/ide-core/tests/ai_privacy.rs` (fast tier) against a loopback HTTP fixture with the production client: the captured body equals the preview byte for byte and contains no synthetic secret from a selection or attached file, and no `Authorization` header is sent without a key; built-in, user-excluded (any case), build-folder and nested-restricted files never reach the wire; a changed body, message, operation list or model is refused with no connection; disabled AI, a provider change and revoked sharing send nothing. Agent tools honour exclusions for list, search and read. Unit tests for exclusion patterns, case-insensitive folders and typed-declaration redaction.
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test ai_privacy` | 4 passed (new) |
+| `cargo test -p ide-core --test ai_tools` | 6 passed (1 new) |
+| `cargo test -p ide-ai` | all pass (agent: 1 new; context unit: 3 new) |
+| `cargo test -p ide-core`, `cargo test -p axiom-desktop` | all pass |
+| `python3 tools/ci/selection.py check-tiers` | classified |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+
+**Limitations.** Redaction is a heuristic and is documented as such. `.gitignore` is not read (version control is Phase 3); `Ide::ai_exclusion` is the integration point. Exclusions are global settings, not per folder. The seal protects against in-process changes to a prepared request; it is not a cryptographic signature. Hosted-provider smoke tests remain opt-in with the user's own credentials; CI contacts no hosted service.

@@ -16,7 +16,6 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ide_ai::context::ignored_reason;
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
 use ide_ai::permission::WorkspaceScope;
 use ide_ai::tools::{
@@ -277,7 +276,8 @@ impl ToolSession<'_> {
                     EntryKind::Dir
                         if excluded.contains(name.as_ref())
                             || name == ".git"
-                            || !shareable(&files_fs.join(rel)) =>
+                            || !shareable(&files_fs.join(rel))
+                            || self.ide.ai_exclusion(&rel.display()).is_some() =>
                     {
                         Visit::Skip
                     }
@@ -287,7 +287,7 @@ impl ToolSession<'_> {
                             return Visit::Stop;
                         }
                         let shown = rel.display();
-                        if ignored_reason(&shown).is_none() {
+                        if self.ide.ai_exclusion(&shown).is_none() {
                             files.push(shown);
                         }
                         Visit::Continue
@@ -396,10 +396,11 @@ impl ToolSession<'_> {
         references: bool,
     ) -> Result<ToolStart, ToolError> {
         let root = self.root()?;
-        if let Some(reason) = ignored_reason(path) {
+        if let Some(reason) = self.ide.ai_exclusion(path) {
             return Err(ToolError::new(ToolErrorKind::Denied, reason));
         }
         let full = root.join(path);
+        self.ide.share_path(&full).map_err(unavailable)?;
         let doc = self
             .ide
             .documents()
@@ -453,9 +454,9 @@ impl ToolSession<'_> {
                         .collect::<Vec<_>>()
                         .join("/")
                 });
-            let Some(shown) = shown
-                .filter(|s| ignored_reason(s).is_none() && self.ide.share_path(&item.path).is_ok())
-            else {
+            let Some(shown) = shown.filter(|s| {
+                self.ide.share_path(&item.path).is_ok() && self.ide.ai_exclusion(s).is_none()
+            }) else {
                 outside += 1;
                 continue;
             };
