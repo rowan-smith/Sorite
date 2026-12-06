@@ -1,4 +1,4 @@
-//! Axiom desktop application.
+//! Sorite desktop application.
 //!
 //! This crate is the presentation layer only: it turns input into core API
 //! calls and paints core state. Editing, files, languages, extensions and
@@ -128,7 +128,7 @@ fn main() -> std::process::ExitCode {
     install_panic_hint();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Axiom")
+            .with_title("Sorite")
             .with_app_id("axiom")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),
@@ -136,7 +136,7 @@ fn main() -> std::process::ExitCode {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Axiom",
+        "Sorite",
         options,
         Box::new(move |cc| Ok(Box::new(app::AxiomApp::new(cc, args, process_start)))),
     );
