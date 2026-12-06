@@ -1570,6 +1570,9 @@ mod tests {
         assert_eq!(kept_versions(dir.path()), ["version A"]);
     }
 
+    // Only where publication exchanges the files (the hook stage does not
+    // exist on the portable path).
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     #[test]
     fn write_into_the_published_file_after_exchange_is_not_lost() {
         let dir = canonical_tempdir();

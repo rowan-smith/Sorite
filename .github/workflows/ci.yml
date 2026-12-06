@@ -289,7 +289,11 @@ jobs:
           # Windows: netcoredbg's win64 build. No pinned lldb-dap package, so
           # Rust debugging is not attempted there.
           if [ "$RUNNER_OS" = macOS ]; then
-            dirname "$(xcrun --find lldb-dap)" >> "$GITHUB_PATH"
+            # Only lldb-dap: Xcode's tool folder also holds a python3 that
+            # would shadow the one set up above.
+            mkdir -p "$RUNNER_TEMP/lldb"
+            ln -s "$(xcrun --find lldb-dap)" "$RUNNER_TEMP/lldb/lldb-dap"
+            echo "$RUNNER_TEMP/lldb" >> "$GITHUB_PATH"
           else
             curl -sSfL -o "$RUNNER_TEMP/netcoredbg.zip" \
               https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-win64.zip
@@ -332,7 +336,9 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p axiom-desktop
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" timeout 120 target/debug/axiom --perf-startup README.md
+          # No `timeout` on macOS: perl's alarm bounds the run instead.
+          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/axiom --perf-startup README.md
 
   dependencies:
     name: Licences and advisories

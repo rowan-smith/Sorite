@@ -576,7 +576,8 @@ mod tests {
     fn permissions_are_independent() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = TrustStore::load(&dir.path().join("t.toml")).unwrap();
-        let root = Path::new("/p");
+        // Absolute on every platform (`/p` is not absolute on Windows).
+        let root = &dir.path().join("p");
         assert!(store.resolve(root, SHARE).is_granted(), "sharing default");
         store.deny(root, SHARE).unwrap();
         store.grant(root, EXEC).unwrap();
@@ -632,7 +633,7 @@ mod tests {
         let path = dir.path().join("trust.toml");
         fs::write(&path, "garbage = [").unwrap();
         let mut store = TrustStore::unavailable(&path, "unreadable".into());
-        let root = Path::new("/p");
+        let root = &dir.path().join("p");
         assert_eq!(store.state(root), TrustState::Restricted);
         assert!(!store.resolve(root, SHARE).is_granted());
         assert!(store.grant(root, EXEC).is_err());
@@ -653,7 +654,7 @@ mod tests {
         );
         let mut store = TrustStore::load(&dir.path().join("fresh.toml")).unwrap();
         store.path = blocker.join("trust.toml");
-        let root = Path::new("/p");
+        let root = &dir.path().join("p");
         assert!(store.grant(root, EXEC).is_err());
         assert_eq!(store.state(root), TrustState::Restricted, "not trusted");
 

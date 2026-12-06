@@ -80,7 +80,7 @@ Revocation stops services immediately, but full process-tree termination and per
 
 Content that leaves the editor or is gathered in bulk is read through one shared reader (`ide-core` `workspace_fs`): AI file attachments, agent `read_range`, `list_files` and `search_text`, files planned by an AI edit, Find in Files and the quick-open list. Opening a file the user picked is not restricted this way; the user may edit any file they can read.
 
-- **Lexical resolution.** A path is taken relative to the workspace root. `..`, absolute paths elsewhere and drive prefixes are refused before the disk is touched.
+- **Lexical resolution.** A path is taken relative to the workspace root. `..`, absolute paths elsewhere and drive prefixes are refused. An absolute path that spells the root differently (macOS `/var` for `/private/var`, a Windows short name such as `RUNNER~1`) is matched by canonicalising its ancestors, shortest first, until one is the root; everything below that stays lexical.
 - **No links anywhere.** No component is followed through a symbolic link or reparse point, including parent folders and links that point back inside the folder.
 - **Regular files only, bounded.** Special files are refused before they are opened; a file is opened non-blocking in case it was swapped for a pipe. At most the configured number of bytes is read, whatever the metadata claims, and a file that changes during the read is refused.
 - **Bounded traversal.** Listings count every entry they look at (folders and skipped entries too), limit depth and entries kept per folder, and check cancellation or the deadline for every entry.

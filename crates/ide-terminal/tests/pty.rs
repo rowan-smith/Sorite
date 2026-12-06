@@ -173,7 +173,7 @@ fn threads() -> usize {
 }
 
 /// Pids printed by the shell as `<tag>=<pid>`.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn printed_pid(term: &Terminal, tag: &str) -> u32 {
     let marker = format!("{tag}=");
     wait(tag, || {

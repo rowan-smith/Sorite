@@ -161,11 +161,17 @@ impl WorkspaceFs {
     }
 
     /// Resolve `path` (absolute inside the root, or relative to it)
-    /// lexically. Does not touch the disk.
+    /// lexically. An absolute path that names the root by another
+    /// spelling (macOS `/var` for `/private/var`, a Windows short name or
+    /// drive form) is matched by canonicalising its ancestors, shortest
+    /// first, until one is the root; the rest stays lexical and is opened
+    /// without following links.
     pub(crate) fn relative(&self, path: &Path) -> Result<RelPath, AccessError> {
         let relative = if path.is_absolute() {
-            path.strip_prefix(&self.root)
-                .map_err(|_| AccessError::Outside)?
+            match path.strip_prefix(&self.root) {
+                Ok(rest) => rest,
+                Err(_) => self.strip_root_alias(path)?,
+            }
         } else {
             path
         };
@@ -180,6 +186,16 @@ impl WorkspaceFs {
             }
         }
         Ok(RelPath(parts))
+    }
+
+    fn strip_root_alias<'p>(&self, path: &'p Path) -> Result<&'p Path, AccessError> {
+        let mut ancestors: Vec<&Path> = path.ancestors().collect();
+        ancestors.reverse();
+        ancestors
+            .into_iter()
+            .find(|a| crate::workspace::canonicalize(a).is_ok_and(|c| c == self.root))
+            .and_then(|a| path.strip_prefix(a).ok())
+            .ok_or(AccessError::Outside)
     }
 
     /// The absolute path of `rel` under the root (for display and
@@ -884,6 +900,53 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         #[test]
+        fn another_spelling_of_the_root_resolves_but_links_below_do_not() {
+            let f = fixture();
+            let ws = WorkspaceFs::open(&f.root).unwrap();
+            // An alias of the root itself, outside it (like macOS /var).
+            let alias = f.outside.join("alias");
+            symlink(&f.root, &alias).unwrap();
+            let rel = ws.relative(&alias.join("src/a.txt")).unwrap();
+            assert_eq!(ws.join(&rel), f.root.join("src/a.txt"));
+            assert!(ws.read(&rel, LIMIT, &never).is_ok());
+            // A link below the root is still not followed.
+            symlink(&f.outside, f.root.join("out")).unwrap();
+            let rel = ws.relative(&f.root.join("out/a.txt")).unwrap();
+            assert_eq!(ws.read(&rel, LIMIT, &never), Err(AccessError::Link));
+            // A path that only reaches the root through a link inside it
+            // is not an alias of the root.
+            let rel = ws.relative(&alias.join("out/a.txt")).unwrap();
+            assert_eq!(ws.read(&rel, LIMIT, &never), Err(AccessError::Link));
+            // Elsewhere stays outside.
+            assert_eq!(
+                ws.relative(&f.outside.join("a.txt")).unwrap_err(),
+                AccessError::Outside
+            );
+        }
+
+        /// rustix has no `mknodat` on Apple platforms; use the `mkfifo`
+        /// tool there.
+        fn make_fifo(path: &Path) {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            rustix::fs::mknodat(
+                rustix::fs::CWD,
+                path,
+                rustix::fs::FileType::Fifo,
+                rustix::fs::Mode::from_raw_mode(0o600),
+                0,
+            )
+            .unwrap();
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(path)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        #[test]
         fn final_and_parent_links_are_refused() {
             let f = fixture();
             let ws = WorkspaceFs::open(&f.root).unwrap();
@@ -909,14 +972,7 @@ mod tests {
         fn special_files_are_refused_without_blocking() {
             let f = fixture();
             let ws = WorkspaceFs::open(&f.root).unwrap();
-            rustix::fs::mknodat(
-                rustix::fs::CWD,
-                f.root.join("pipe"),
-                rustix::fs::FileType::Fifo,
-                rustix::fs::Mode::from_raw_mode(0o600),
-                0,
-            )
-            .unwrap();
+            make_fifo(&f.root.join("pipe"));
             assert_eq!(
                 ws.read(&rel(&ws, "pipe"), LIMIT, &never),
                 Err(AccessError::NotRegular("named pipe"))
@@ -997,14 +1053,7 @@ mod tests {
             let mut hook = |stage| {
                 if stage == Stage::BeforeOpen {
                     fs::remove_file(&target).unwrap();
-                    rustix::fs::mknodat(
-                        rustix::fs::CWD,
-                        &target,
-                        rustix::fs::FileType::Fifo,
-                        rustix::fs::Mode::from_raw_mode(0o600),
-                        0,
-                    )
-                    .unwrap();
+                    make_fifo(&target);
                 }
             };
             assert_eq!(
