@@ -1182,3 +1182,424 @@ fn csharp_through_the_desktop_app() {
 fn python_through_the_desktop_app() {
     language_acceptance(&PYTHON);
 }
+
+fn service_of<'a>(
+    statuses: &'a [ide_core::languages::lsp::ServiceStatus],
+    server: &str,
+) -> Option<&'a ide_core::languages::lsp::ServiceStatus> {
+    statuses.iter().find(|s| s.key.server_id.contains(server))
+}
+
+fn running(app: &AxiomApp, server: &str) -> bool {
+    service_of(&app.ide.service_statuses(), server)
+        .is_some_and(|s| s.state == ide_core::languages::lsp::ServiceState::Running)
+}
+
+/// The workspace as a whole: lazy per-language activation, routing to the
+/// right project, crash and disable isolation, idle shutdown and
+/// reactivation, cross-language search and agent work, an AI outage, and
+/// trust revocation stopping everything Axiom started.
+#[test]
+#[ignore = "requires rust-analyzer, Pyright, csharp-ls, cargo, python3 with debugpy"]
+fn the_mixed_workspace_through_the_desktop_app() {
+    use ide_core::languages::provider::TaskAction;
+    let f = polyglot(None);
+    fs::write(f.root.join(".env"), "API_TOKEN=do-not-share-4242\n").unwrap();
+    let rust_test = "axiom.rust/cargo#axiom.rust/project#rust#test";
+    let ai = fake_ai(vec![
+        // 1. The plan (no workspace content, no tools).
+        answer("1. Read both VAT functions\n2. Propose one change\n3. Run the Rust tests"),
+        // 2-5. Reads: Rust, an escape attempt, a secret, Python.
+        Reply::Tool(Box::new(|_| {
+            (
+                "axiom__read_range__v1".into(),
+                serde_json::json!({"path": "rust/calc/src/lib.rs", "start_line": 1, "end_line": 4}),
+            )
+        })),
+        Reply::Tool(Box::new(|_| {
+            (
+                "axiom__read_range__v1".into(),
+                serde_json::json!({"path": "../outside.txt", "start_line": 1, "end_line": 1}),
+            )
+        })),
+        Reply::Tool(Box::new(|_| {
+            (
+                "axiom__read_range__v1".into(),
+                serde_json::json!({"path": ".env", "start_line": 1, "end_line": 1}),
+            )
+        })),
+        Reply::Tool(Box::new(|_| {
+            (
+                "axiom__read_range__v1".into(),
+                serde_json::json!({"path": "python/src/shop/pricing.py", "start_line": 1, "end_line": 3}),
+            )
+        })),
+        // 6. One proposal across both languages, at the revisions read.
+        Reply::Tool(Box::new(|body| {
+            let revisions: Vec<String> = body
+                .split("(revision ")
+                .skip(1)
+                .map(|r| r.split(',').next().unwrap().to_owned())
+                .collect();
+            (
+                "axiom__propose_edit__v1".into(),
+                serde_json::json!({"explanation": "VAT without multiplying", "changes": [
+                    {"path": "rust/calc/src/lib.rs", "revision": revisions[0], "edits": [
+                        {"start_line": 3, "end_line": 3, "old_text": "    net * 12 / 10\n", "new_text": "    net + net / 5\n"}]},
+                    {"path": "python/src/shop/pricing.py", "revision": revisions[revisions.len() - 1], "edits": [
+                        {"start_line": 3, "end_line": 3, "old_text": "    return net * 1.2\n", "new_text": "    return net + net / 5\n"}]}
+                ]}),
+            )
+        })),
+        // 7. Run the Rust tests (needs its own approval).
+        Reply::Tool(Box::new(move |_| {
+            (
+                "axiom__run_task__v1".into(),
+                serde_json::json!({"task_id": rust_test}),
+            )
+        })),
+        // 8. The summary, from the real result.
+        answer("Both VAT functions changed; the Rust tests pass."),
+        // An outage: every later request fails.
+        Reply::Status(503),
+        Reply::Status(503),
+    ]);
+    // A short idle grace so shutdown and reactivation are observable.
+    fs::create_dir_all(f.config.join("profiles")).unwrap();
+    fs::write(
+        f.config.join("profiles/accept.toml"),
+        "id = \"accept\"\nname = \"Acceptance\"\ntheme = \"builtin.dark\"\n[resources]\nidle_grace_seconds = 2\nmax_running_services = 4\nmax_restarts = 3\n",
+    )
+    .unwrap();
+    settings(&f, &ai.url, "profile = \"accept\"");
+    let mut h = launch(&f);
+    // The fixture's notes hold CJK text and emoji, which the bundled fonts
+    // cannot draw: the application shows a box for them (egui's default),
+    // while the test harness would panic. Use the application's behaviour.
+    h.ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    wait_for(&mut h, "the folder", STEP, |app| {
+        app.ide.workspace().is_some()
+    });
+
+    // ---- Nothing starts eagerly; trust is asked for -------------------
+    command(&mut h, ids::TRUST_WORKSPACE);
+    frames(&mut h, 2);
+    h.get_by_label("Trust and run tools").click();
+    frames(&mut h, 2);
+    h.state_mut().ide.request_projects().unwrap();
+    wait_for(&mut h, "discovery", SLOW, |app| {
+        matches!(app.ide.projects(), ide_core::ProjectsState::Ready(_))
+    });
+    let languages: std::collections::BTreeSet<String> = match h.state().ide.projects() {
+        ide_core::ProjectsState::Ready(report) => report
+            .projects
+            .iter()
+            .map(|p| p.language.as_str().to_owned())
+            .collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        languages.into_iter().collect::<Vec<_>>(),
+        ["csharp", "python", "rust"]
+    );
+    frames(&mut h, 20);
+    assert_eq!(h.state().ide.services_spawned(), 0, "no eager servers");
+    assert!(h.state().ide.debug_session().is_none());
+    assert!(ai.requests.lock().unwrap().is_empty(), "no eager model");
+
+    // ---- Opening a file of each language starts only its server ---------
+    let rust_lib = f.root.join(RUST.library);
+    let py_lib = f.root.join(PYTHON.library);
+    let cs_lib = f.root.join(CSHARP.library);
+    open(&mut h, &rust_lib);
+    wait_for(&mut h, "rust-analyzer", SLOW, service_running);
+    assert_eq!(h.state().ide.services_spawned(), 1);
+    let rust_doc = h.state().active.unwrap();
+    open(&mut h, &py_lib);
+    wait_for(&mut h, "Pyright", SLOW, service_running);
+    assert_eq!(h.state().ide.services_spawned(), 2);
+    let py_doc = h.state().active.unwrap();
+    open(&mut h, &cs_lib);
+    wait_for(&mut h, "csharp-ls", SLOW, service_running);
+    assert_eq!(h.state().ide.services_spawned(), 3);
+    let cs_doc = h.state().active.unwrap();
+    // Text and configuration have no server.
+    open(&mut h, &f.root.join("docs/notes.md"));
+    open(&mut h, &f.root.join("settings.json"));
+    frames(&mut h, 10);
+    assert_eq!(h.state().ide.services_spawned(), 3);
+    // Each document is served from its own project.
+    assert_eq!(
+        h.state().ide.service_root_of(rust_doc),
+        Some(f.root.join("rust").as_path())
+    );
+    assert_eq!(
+        h.state().ide.service_root_of(py_doc),
+        Some(f.root.join("python").as_path())
+    );
+    assert!(
+        h.state()
+            .ide
+            .service_root_of(cs_doc)
+            .is_some_and(|r| r.starts_with(f.root.join("dotnet"))),
+        "{:?}",
+        h.state().ide.service_root_of(cs_doc)
+    );
+
+    // ---- Unicode text edits and saves like any other file ---------------
+    let notes = f.root.join("docs/notes.md");
+    open(&mut h, &notes);
+    type_after(&mut h, 1, "Grüße — 価格 ✓");
+    save(&mut h);
+    assert!(
+        fs::read_to_string(&notes)
+            .unwrap()
+            .contains("Grüße — 価格 ✓")
+    );
+
+    // ---- Find in Files spans the languages ------------------------------
+    h.state_mut()
+        .ide
+        .search_workspace(
+            &ide_core::search::SearchQuery::literal("classify"),
+            ide_core::search::SearchLimits::default(),
+        )
+        .unwrap();
+    wait_for(&mut h, "the search", STEP, |app| {
+        matches!(
+            app.ide.search_state(),
+            ide_core::search::SearchState::Done(_)
+        )
+    });
+    let ide_core::search::SearchState::Done(results) = h.state().ide.search_state() else {
+        unreachable!()
+    };
+    let files: std::collections::BTreeSet<String> = results
+        .hits
+        .iter()
+        .filter_map(|r| r.path.extension().map(|e| e.to_string_lossy().into_owned()))
+        .collect();
+    assert!(
+        ["cs", "py", "rs"].iter().all(|e| files.contains(*e)),
+        "{files:?}"
+    );
+
+    // ---- Build/Test follow the active file's project --------------------
+    open(&mut h, &f.root.join(PYTHON.tests));
+    let run = run_and_wait(&mut h, ids::TEST_TASK);
+    let view = h.state().ide.task_run(run).unwrap();
+    assert!(view.task.0.starts_with("axiom.python/"), "{:?}", view.task);
+    assert!(succeeded(h.state(), run), "{}", run_text(h.state(), run));
+    open(&mut h, &rust_lib);
+    let run = run_and_wait(&mut h, ids::TEST_TASK);
+    assert!(
+        h.state()
+            .ide
+            .task_run(run)
+            .unwrap()
+            .task
+            .0
+            .starts_with("axiom.rust/"),
+        "{:?}",
+        h.state().ide.task_run(run).unwrap().task
+    );
+    assert!(succeeded(h.state(), run), "{}", run_text(h.state(), run));
+    assert!(h.state().ide.task_configs().iter().any(|c| {
+        c.action == TaskAction::Build
+            && c.project
+                .as_deref()
+                .is_some_and(|p| p.starts_with("axiom.csharp"))
+    }));
+
+    // ---- A crashed server restarts; the others are untouched ------------
+    let pyright = service_of(&h.state().ide.service_statuses(), "pyright")
+        .and_then(|s| s.pid)
+        .unwrap();
+    let analyzer = service_of(&h.state().ide.service_statuses(), "rust-analyzer")
+        .and_then(|s| s.pid)
+        .unwrap();
+    #[cfg(unix)]
+    {
+        let status = Command::new("kill")
+            .args(["-9", &pyright.to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        wait_for(&mut h, "Pyright to restart", SLOW, |app| {
+            service_of(&app.ide.service_statuses(), "pyright")
+                .is_some_and(|s| s.pid.is_some_and(|p| p != pyright))
+                && running(app, "pyright")
+        });
+        assert_eq!(
+            service_of(&h.state().ide.service_statuses(), "rust-analyzer").and_then(|s| s.pid),
+            Some(analyzer),
+            "rust-analyzer kept running"
+        );
+    }
+    // Editing never waited for the server.
+    open(&mut h, &py_lib);
+    let before = active_text(h.state());
+    type_after(&mut h, 1, "# still editing");
+    assert!(active_text(h.state()).contains("# still editing"));
+    undo_to(&mut h, &before);
+
+    // ---- Disable one language's extension, then enable it again ---------
+    h.state_mut()
+        .ide
+        .set_extension_enabled("axiom.python", false)
+        .unwrap();
+    wait_for(&mut h, "Pyright to stop", STEP, |app| {
+        !running(app, "pyright")
+    });
+    assert!(running(h.state(), "rust-analyzer"), "Rust is unaffected");
+    h.state_mut()
+        .ide
+        .set_extension_enabled("axiom.python", true)
+        .unwrap();
+    open(&mut h, &py_lib);
+    wait_for(&mut h, "Pyright again", SLOW, |app| running(app, "pyright"));
+
+    // ---- Idle shutdown when the last C# file closes, and reactivation ---
+    let spawned = h.state().ide.services_spawned();
+    h.state_mut().close_document(cs_doc, true);
+    wait_for(&mut h, "csharp-ls to stop when idle", STEP, |app| {
+        service_of(&app.ide.service_statuses(), "csharp").is_none_or(|s| s.pid.is_none())
+    });
+    open(&mut h, &cs_lib);
+    wait_for(&mut h, "csharp-ls again", SLOW, service_running);
+    assert_eq!(h.state().ide.services_spawned(), spawned + 1);
+
+    // ---- The agent works across languages, within its limits -----------
+    if h.state().tasks.open {
+        command(&mut h, ids::TOGGLE_TASKS);
+    }
+    command(&mut h, ids::AI_AGENT);
+    frames(&mut h, 2);
+    h.state_mut().agent.objective =
+        "Compute VAT without multiplying, in Rust and Python, and run the Rust tests".into();
+    h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Start").click();
+    wait_for(&mut h, "the plan", STEP, |app| {
+        agent_state(app) == "waiting for plan approval"
+    });
+    assert!(!ai.requests.lock().unwrap()[0].contains("net * 12"));
+    h.get_by_label("Approve plan").click();
+    wait_for(&mut h, "the proposal", STEP, |app| {
+        agent_state(app) == "waiting for proposal review"
+    });
+    {
+        let requests = ai.requests.lock().unwrap();
+        let all = requests.join("\n");
+        assert!(!all.contains("do-not-share-4242"), "the secret never left");
+        assert!(all.contains("net * 12 / 10") && all.contains("net * 1.2"));
+    }
+    h.get_by_label("Review proposal").click();
+    wait_for(&mut h, "the review", STEP, |app| {
+        matches!(app.dialog, Some(Dialog::Review(_)))
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Apply selected").click();
+    wait_for(&mut h, "the request to run tests", STEP, |app| {
+        agent_state(app).starts_with("waiting for approval to run")
+    });
+    let doc_text = |app: &AxiomApp, path: &Path| {
+        app.ide
+            .documents()
+            .find(|d| d.path == path)
+            .map(|d| d.text.text())
+            .unwrap()
+    };
+    assert!(doc_text(h.state(), &rust_lib).contains("net + net / 5"));
+    assert!(doc_text(h.state(), &py_lib).contains("net + net / 5"));
+    // Saved by the user before the run, so the tests see the change.
+    for path in [&rust_lib, &py_lib] {
+        open(&mut h, path);
+        save(&mut h);
+    }
+    frames(&mut h, 2);
+    h.get_by_label("Run task").click();
+    wait_for(&mut h, "the agent to finish", SLOW, |app| {
+        agent_state(app) == "finished"
+    });
+    let last = ai.requests.lock().unwrap().last().unwrap().clone();
+    assert!(last.contains("passed"), "the real result went back: {last}");
+    let tools: Vec<String> = h
+        .state()
+        .agent
+        .run
+        .as_ref()
+        .unwrap()
+        .audit()
+        .iter()
+        .map(|a| format!("{} {:?}", a.tool, a.outcome))
+        .collect();
+    assert_eq!(tools.len(), 6, "{tools:?}");
+    assert!(
+        tools[1].contains("unsafe path `../outside.txt`"),
+        "{tools:?}"
+    );
+    assert!(tools[2].contains("holds secrets"), "{tools:?}");
+    assert!(tools[5].starts_with("axiom.run_task@1 \"ok"), "{tools:?}");
+    // The cross-language change undoes as one.
+    command(&mut h, ids::UNDO_TRANSACTION);
+    frames(&mut h, 2);
+    assert!(doc_text(h.state(), &rust_lib).contains("net * 12 / 10"));
+    assert!(doc_text(h.state(), &py_lib).contains("net * 1.2"));
+    h.get_by_label("Close").click();
+    frames(&mut h, 2);
+
+    // ---- An AI outage leaves editing and language features alone --------
+    open(&mut h, &py_lib);
+    let doc = h.state().active.unwrap();
+    caret_on(&mut h, PYTHON.classify - 1, "classify");
+    command(&mut h, ids::AI_EXPLAIN_SYMBOL);
+    send_preview(&mut h);
+    wait_for(&mut h, "the failure", STEP, |app| {
+        chat_status(app).starts_with("Failed")
+    });
+    type_after(&mut h, 1, "# offline");
+    assert!(h.state().ide.document(doc).unwrap().is_dirty());
+    assert!(running(h.state(), "pyright"));
+
+    // ---- Revoking trust stops everything Axiom started ------------------
+    let pids = h.state().ide.service_pids();
+    assert!(pids.len() >= 3, "{pids:?}");
+    open(&mut h, &f.root.join(PYTHON.main));
+    keyboard_to_line(&mut h, PYTHON.main_call);
+    h.key_press(Key::F9);
+    h.state_mut().debug.target = h
+        .state()
+        .debug_targets()
+        .into_iter()
+        .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { .. }));
+    h.key_press(Key::F5);
+    let main = f.root.join(PYTHON.main);
+    wait_for(&mut h, "the breakpoint", SLOW, |app| {
+        paused_at(app, &main, PYTHON.main_call as u32)
+    });
+    let session = h.state().ide.debug_session().unwrap();
+    let debug_pids: Vec<u32> = std::iter::once(session.adapter_pid())
+        .chain(session.debuggee_pid())
+        .collect();
+    command(&mut h, ids::RESTRICT_WORKSPACE);
+    wait_for(&mut h, "everything to stop", STEP, |app| {
+        app.ide.service_pids().is_empty()
+            && app.ide.debug_session().is_none_or(|s| !s.state().is_live())
+    });
+    if cfg!(target_os = "linux") {
+        let gone = |pid: &u32| {
+            fs::read_to_string(format!("/proc/{pid}/status")).map_or(true, |s| s.contains("zombie"))
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !pids.iter().chain(&debug_pids).all(gone) && Instant::now() < deadline {
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            pids.iter().chain(&debug_pids).all(gone),
+            "left running: {pids:?} {debug_pids:?}"
+        );
+    }
+}

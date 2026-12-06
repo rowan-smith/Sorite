@@ -624,8 +624,15 @@ impl ToolRegistry {
             }
         };
         for path in input.paths() {
-            check_relative(path)
-                .map_err(|e| ToolError::new(ToolErrorKind::InvalidInput, e.to_string()))?;
+            check_relative(path).map_err(|e| {
+                let message = match e {
+                    crate::edit::EditPlanError::UnsafePath(path, why) => {
+                        format!("unsafe path `{path}`: {why}")
+                    }
+                    other => other.to_string(),
+                };
+                ToolError::new(ToolErrorKind::InvalidInput, message)
+            })?;
         }
         Ok((def, input))
     }
