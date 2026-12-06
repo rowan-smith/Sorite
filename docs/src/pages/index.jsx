@@ -17,7 +17,7 @@ export default function Home() {
               <div className="product-status"><span/> Open source · In development</div>
               <h1>The IDE for<br/><em>your next idea.</em></h1>
               <p className="product-lead">Deep language intelligence. A modular foundation. Designed to keep you in your flow, not waiting on your tools.</p>
-              <div className="product-actions"><Link className="button button--primary button--lg" to="/downloads">Download Axiom ↓</Link><Link className="button button--outline button--secondary button--lg" to="/docs">Explore documentation →</Link></div>
+              <div className="product-actions"><Link className="button button--primary button--lg" to="/downloads">Download {brand.name} ↓</Link><Link className="button button--outline button--secondary button--lg" to="/docs">Explore documentation →</Link></div>
               <p className="product-meta">AGPL-3.0-or-later · No public builds yet</p>
               <div className="ax-hero-editor"><EditorConcept/></div>
             </div>
@@ -36,7 +36,7 @@ export default function Home() {
             <div className="ax-feature-copy"><div className="product-kicker">PERFORMANCE BY DESIGN</div><h2>Power without the overhead.</h2><p>One reusable foundation, with language capabilities activated when needed. Fast startup, low resource use and responsive editing are design requirements.</p><p>We will measure these goals against real workloads rather than claim performance we haven't demonstrated.</p><Link to="/docs/performance">Read our performance approach →</Link></div>
           </div>
         </section>
-        <section className="ax-band ax-open" data-reveal><div className="product-container ax-open-inner"><div className="product-kicker">BUILD IN THE OPEN</div><h2>Help shape a better IDE.</h2><p>Follow the engineering decisions, explore the architecture and contribute to the project from the beginning.</p><div className="product-actions"><Link className="button button--primary button--lg" to="/docs">Read the docs</Link><Link className="button button--outline button--secondary button--lg" href="https://github.com/rowan-smith/Sorite">View GitHub ↗</Link></div><small>{brand.name} is a provisional identity for the project.</small></div></section>
+        <section className="ax-band ax-open" data-reveal><div className="product-container ax-open-inner"><div className="product-kicker">BUILD IN THE OPEN</div><h2>Help shape a better IDE.</h2><p>Follow the engineering decisions, explore the architecture and contribute to the project from the beginning.</p><div className="product-actions"><Link className="button button--primary button--lg" to="/docs">Read the docs</Link><Link className="button button--outline button--secondary button--lg" href="https://github.com/rowan-smith/Sorite">View GitHub ↗</Link></div><small>{brand.name} is an open-source IDE in development.</small></div></section>
       </ScrollEffects>
     </main>
   </Layout>;
