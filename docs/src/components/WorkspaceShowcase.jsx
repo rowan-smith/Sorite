@@ -37,7 +37,7 @@ const scenes = [
 
 export function EditorConcept({scene = scenes[0]}) {
   return <figure className="ax-editor" aria-label={scene.label + ' illustrative editor concept'}>
-    <div className="ax-window"><span className="ax-dots" aria-hidden="true">● ● ●</span><span>axiom / workspace</span><span>CONCEPT</span></div>
+    <div className="ax-window"><span className="ax-dots" aria-hidden="true">● ● ●</span><span>sorite / workspace</span><span>CONCEPT</span></div>
     <div className="ax-editor-body">
       <div className="ax-rail" aria-hidden="true"><span>▤</span><span>⌕</span><span>⑂</span><span>▷</span><span>▦</span></div>
       <aside className="ax-files"><b>EXPLORER</b><div>⌄ workspace</div><div>　⌄ src</div><div className="ax-selected">　　◆ {scene.filename}</div><div>　　◇ lib.rs</div><div>　▤ Cargo.toml</div><div>　▤ README.md</div></aside>
