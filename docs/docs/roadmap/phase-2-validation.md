@@ -37,7 +37,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 017 | Model adapters and shared context engine | Done |
 | 018 | Chat, ghost text and reviewable editing | Done |
 | 019 | Typed tools, bounded agent and debugger assistance | Done |
-| 020 | Polyglot verification and delivery | See entry and [final acceptance](#final-acceptance) |
+| 020 | Polyglot verification and delivery | Done (see [final acceptance](#final-acceptance)) |
 
 ### 001: Safe persistence and external changes
 
@@ -568,7 +568,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - 019 extended run [47583532576](https://github.com/rowan-smith/sorite/actions/runs/47583532576) (`0c1197f`): all jobs passed.
   - Extended run [47588125069](https://github.com/rowan-smith/sorite/actions/runs/47588125069) (`586a7e9`): Linux, macOS, Windows, docs and licences passed. Real toolchains: the three per-language acceptance tests passed, **including C# with netcoredbg 3.1.3**; the older `dotnet_real` build test failed on the runner's default .NET SDK 11.0.100 (below).
   - Push runs [47588582930](https://github.com/rowan-smith/sorite/actions/runs/47588582930) (`37e4014`) passed.
-CI_FINAL
+  - Extended run [47607626609](https://github.com/rowan-smith/sorite/actions/runs/47607626609) (`11f2c93`, the evidence commit): **all jobs passed** (Linux, macOS, Windows, docs, licences, real toolchains). Real toolchains: all four acceptance tests passed (`rust_`, `csharp_` with netcoredbg 3.1.3, `python_` and `the_mixed_workspace_through_the_desktop_app`), as did `dotnet_real` (4), `debug_real` (6, including netcoredbg) and the other real-tool suites. The runner used .NET SDK 10.0.404, so the SDK 11 case below was not exercised.
 - **Unverified / limits:**
   - **.NET SDK 11.0.100:** Axiom's first `dotnet build Shop.slnx -nologo` of the `dotnet_real` fixture printed only the restore lines and exited 1; the same build run directly, before and after, succeeded. Not reproduced here (no SDK 11 package; downloading one was not permitted). With SDK 10 (run 47557539849 and the polyglot fixture's `global.json`) every build passes. The new diagnostics should isolate environment versus process setup on the next SDK 11 run.
   - Real tools are verified on Linux x86_64 only; the macOS and Windows jobs run the fast and extended suites with fake tools (backlog P1-7).
