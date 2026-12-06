@@ -115,10 +115,22 @@ The explorer's context menu and header offer **New File…**, **New Folder…**,
 
 While a document has unsaved changes, a copy is written to the user config directory (`recovery/`), at most every 2 s per document, off the UI thread.
 
-- The directory is private (`0700`) and each entry is a private file (`0600`) created atomically. An entry records the workspace, path (or *untitled*), the content fingerprint of the disk version it was based on, and the time.
-- Saving, discarding on close, or undoing back to the saved text removes the entry. A crash leaves it.
-- Opening the folder again offers **Recover** or **Discard** for its entries. Recovering never writes to disk. If the file still has the version the copy was based on, it opens with the recovered text as unsaved changes. If the file changed since, the copy opens as a new untitled buffer with a warning, so both versions can be compared.
-- The store is bounded: 64 entries, 16 MiB per entry, and 14 days. Older or excess entries are pruned at startup.
+- Each copy is **one record** (`<key>.rec`): a header with the workspace, path (or *untitled*), the content fingerprint of the disk version it was based on, the time, and the text's length and hash, followed by the text. It is published by one atomic rename, so metadata and text always agree; a record whose text does not match its hash is refused as damaged. Records from the previous two-file format are still recovered.
+- The directory is private (`0700`, refused if it is a link) and each record a private file (`0600`).
+- **Ordered per record.** A write or removal starts only after the previous job for that record finished, so a slow worker can never bring back a copy that was discarded later. A failed write is reported once and retried; the copy on disk stays until a newer one is written.
+- Saving, discarding on close, or undoing back to the saved text removes the record. A crash leaves it.
+- Opening the folder again offers **Recover** or **Discard** for its records. Recovering never writes to disk. If the file still has the version the copy was based on, it opens with the recovered text as unsaved changes. If the file changed since, the copy opens as a new untitled buffer with a warning, so both versions can be compared.
+- **Bounded.** 64 records, 16 MiB each, 256 MiB in total and 14 days for earlier sessions' records, pruned at startup (oldest first). When this session's own copies would exceed the total, newer copies are not written and a warning says so; existing copies are kept. Listing reads at most 64 KiB of each record and 4 096 directory entries; recovering one reads at most its size limit.
+
+### Several windows
+
+Each running instance owns its records (keyed by its session) and holds `recovery/<session>.lock` while it runs. Another instance never offers, prunes or removes a running instance's records; when that instance exits or crashes the operating system releases the lock and its records become recoverable. Two windows editing the same file therefore keep separate copies, and the user chooses which to recover.
+
+Trust decisions are re-read under a lock (`trust.lock`) and merged before every change, and re-read when a folder opens, so one window never silently restores a permission another revoked. A denial made in a running window stays in effect there until that folder is explicitly allowed again in that window, even if another window allows it; revocation does not reach a window that is already open on that folder until its next trust change or folder open. Settings and AI history are last-writer-wins between windows.
+
+### Saves in flight
+
+While a background save of a document is running, saving it again synchronously (Save, Save As, Overwrite) and renaming or deleting it or a folder containing it are refused with "still being saved"; a further background save is queued after it. This keeps a running save from publishing out of order or recreating a file at its old path.
 
 ## Workspace search and replace
 

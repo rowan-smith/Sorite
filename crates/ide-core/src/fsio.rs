@@ -192,6 +192,17 @@ fn read_bounded_with(
     Ok((bytes, fingerprint))
 }
 
+/// The first `max` bytes of a regular file (no link followed), and its
+/// full size. For headers of application-owned files.
+pub(crate) fn read_prefix(path: &Path, max: usize) -> Result<(Vec<u8>, u64), ReadError> {
+    let file = open_no_follow(path)?;
+    let meta = file.metadata()?;
+    check_regular(&meta)?;
+    let mut bytes = Vec::with_capacity(max.min(usize::try_from(meta.len()).unwrap_or(max)));
+    (&file).take(max as u64).read_to_end(&mut bytes)?;
+    Ok((bytes, meta.len()))
+}
+
 /// The version currently at `path`, compared by full content.
 pub(crate) fn observe(path: &Path, limit: usize) -> Result<ExternalVersion, ReadError> {
     match read_bounded(path, limit) {

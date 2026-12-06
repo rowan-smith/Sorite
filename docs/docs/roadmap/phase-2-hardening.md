@@ -14,6 +14,7 @@ A targeted source review of merged Phase 2 (`9cc2c89`) proposed twelve hardening
 |---|---|---|
 | 001 | Workspace-safe file access | Done |
 | 002 | Save publication and rollback integrity | Done (Windows residual documented) |
+| 003 | Save, recovery and multi-window consistency | Done (live cross-window revocation documented as a limitation) |
 
 ## Environment
 
@@ -66,3 +67,27 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 **Not tested here.** Owner/permission failures (container runs as root); exchange-back failure; filesystems without exchange (portable path exercised only by review and by CI platforms without `renameat2`); macOS `RENAME_SWAP` and Windows run in CI only.
 
 **Residual risks.** Windows and other non-exchange paths: a writer racing the final rename can still lose its change, and file identity is not compared (no stable file ID or handle-relative rename in safe stable Rust). Saves split hard links and do not copy ACLs or extended attributes. A kept conflict copy is a hidden file next to the target.
+
+## 003 — Save, recovery and multi-window consistency
+
+**Findings.**
+
+- *Confirmed.* Recovery wrote text and metadata as two separate atomic files; a crash in between paired new text with old metadata.
+- *Confirmed (race by construction).* Writes and removals of one key went to a multi-worker pool independently; a removal could finish before an earlier write, which then resurrected discarded text. A queue-overload removal ran synchronously while a write might still be running. Tracked revisions were marked at submission, so a failed write was never retried and only logged.
+- *Confirmed.* Named-document keys were derived from workspace and path only, shared between instances: one window's discard deleted the other window's only copy, and a running window's copy was offered to another window as "recoverable".
+- *Confirmed, reproduced.* Trust store last-writer-wins: instance B, still holding a grant in memory, re-granted a folder instance A had revoked when B saved an unrelated decision (`another_instances_revocation_is_never_undone`).
+- *Confirmed.* A synchronous Save/Save As/Overwrite while a background save was running could publish out of order; renaming or deleting a file with a save in flight let the save recreate it at the old path.
+- *Reviewed.* Reads of recovery files were unbounded and followed links; pruning had no byte bound.
+
+**Change.** Single-record recovery format 2 with text length and hash (legacy format read and removed); per-record job serialisation with completion tracking (`queued`/`committed` revision, warning once, retry); per-instance ownership with `<session>.lock` liveness (OS lock released on exit or crash); byte-bounded store and own-session budget with a warning; bounded, no-link reads. Trust store grant/deny re-read and merge under `trust.lock`, never undoing a denial in effect, and refresh on folder open. Sync save paths return `SaveError::InProgress` and file operations `FileOpError::Saving` while a background save runs. `Ide::abandon_for_tests` simulates a crash (lock released as the OS would).
+
+**Tests.** Discard right after a write, 20 rounds on 4 workers, never leaves a record; two instances keep separate copies, a running instance's copy is not offered, one's discard leaves the other's; failed write reported and retried; damaged record refused, legacy record recovered and removed; byte limit warns and keeps nothing new; save in flight refuses sync save, rename and delete, then rename succeeds; two trust stores never re-grant a revocation; an unsaved denial survives a later grant. Existing recovery tests adapted to one record per copy (a test-only change of file count, not of assertions about content).
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test files` | 14 passed (6 new) |
+| `cargo test -p ide-core --lib trust` | 9 passed (2 new) |
+| `cargo test -p ide-core`, `cargo test -p axiom-desktop` | all pass (desktop crash-recovery UI test updated to the record format) |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+
+**Limitations.** Revocation in one window does not stop services already running in another window on the same folder until that window's next trust change or folder open (no file watcher; Phase 3 candidate). Settings and AI history remain last-writer-wins. Listing the store on folder open still runs on the UI thread, bounded by 4 096 entries and 64 KiB per record. Queued snapshots are rope clones sharing structure with the live document; at most one is in flight per document and they are not counted in the save-byte budget.

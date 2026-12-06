@@ -294,7 +294,11 @@ enum PendingJob {
         epoch: u64,
         op: fileops::FileOp,
     },
-    Recovery,
+    Recovery {
+        key: String,
+        /// A write of this document at this revision (`None`: a removal).
+        write: Option<(DocumentId, ide_text::Revision)>,
+    },
     Search {
         epoch: u64,
         /// Text searches: which one (older ones are dropped).
@@ -312,7 +316,7 @@ impl PendingJob {
             | PendingJob::List { .. }
             | PendingJob::Discover { .. }
             | PendingJob::FileOp { .. }
-            | PendingJob::Recovery
+            | PendingJob::Recovery { .. }
             | PendingJob::Search { .. } => None,
         }
     }
@@ -743,6 +747,8 @@ impl Ide {
         if self.has_unsaved_documents() {
             return Err(OpenWorkspaceError::UnsavedDocuments);
         }
+        // Decisions another running instance saved since this one started.
+        self.trust.refresh();
         let trust = &self.trust;
         let workspace = Workspace::open(
             path,
@@ -1250,6 +1256,11 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        if self.is_saving(id) {
+            return Err(SaveError::InProgress {
+                path: doc.path.clone(),
+            });
+        }
         if doc.untitled {
             return Err(SaveError::Unsafe {
                 path: doc.path.clone(),
@@ -1390,6 +1401,11 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        if self.is_saving(id) {
+            return Err(SaveError::InProgress {
+                path: doc.path.clone(),
+            });
+        }
         let unsafe_err = |reason: String| SaveError::Unsafe {
             path: target.to_path_buf(),
             reason,
@@ -2136,6 +2152,9 @@ impl Ide {
                 continue; // cancelled
             };
             match (pending, outcome) {
+                (PendingJob::Recovery { key, write }, Outcome::Skipped) => {
+                    self.finish_recovery_job(key, write, Err("cancelled".into()));
+                }
                 (_, Outcome::Skipped) => {}
                 (PendingJob::Discover { epoch, providers }, Outcome::Discovered(result)) => {
                     if epoch != self.workspace_epoch || providers != self.providers_generation {
@@ -2247,11 +2266,10 @@ impl Ide {
                 (PendingJob::Search { epoch, generation }, Outcome::Searched(output)) => {
                     self.finish_search(epoch, generation, output, events);
                 }
-                (PendingJob::Recovery, Outcome::FileOpDone(result)) => {
-                    if let Err(message) = result {
-                        log::warn!("recovery snapshot: {message}");
-                    }
+                (PendingJob::Recovery { key, write }, Outcome::FileOpDone(result)) => {
+                    self.finish_recovery_job(key, write, result);
                 }
+
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),
             }
         }

@@ -301,7 +301,10 @@ impl TrustStore {
     }
 
     /// Grant `permission` for exactly `root`. Persisted first: if the
-    /// decision cannot be saved, nothing is granted.
+    /// decision cannot be saved, nothing is granted. The file is re-read
+    /// under a lock and only this decision changed, so decisions another
+    /// running instance saved meanwhile (including revocations) are kept,
+    /// never overwritten with this instance's older view.
     pub fn grant(&mut self, root: &Path, permission: Permission) -> Result<(), ConfigError> {
         if let Some(reason) = &self.unavailable {
             return Err(ConfigError::Parse {
@@ -309,7 +312,11 @@ impl TrustStore {
                 message: format!("{reason}; fix or remove it before granting trust"),
             });
         }
-        let mut next = self.decisions.clone();
+        let _lock = self.lock()?;
+        let mut next = Self::load(&self.path)?.decisions;
+        // Denials in effect here (even unsaved ones) are never undone by
+        // granting something else.
+        self.keep_denials(&mut next);
         next.entry(root.to_path_buf())
             .or_default()
             .set(permission, Decision::Granted);
@@ -321,7 +328,7 @@ impl TrustStore {
 
     /// Deny `permission` for exactly `root`. Takes effect immediately even
     /// if it cannot be saved; the error says the decision will not survive
-    /// a restart.
+    /// a restart. Merged with the file like [`TrustStore::grant`].
     pub fn deny(&mut self, root: &Path, permission: Permission) -> Result<(), ConfigError> {
         self.decisions
             .entry(root.to_path_buf())
@@ -330,9 +337,72 @@ impl TrustStore {
         if self.unavailable.is_some() {
             return Ok(()); // already fails closed; never overwrite the file
         }
-        self.persist(&self.decisions)?;
+        let _lock = self.lock()?;
+        // An unreadable file is left untouched for the user to inspect.
+        let mut next = Self::load(&self.path)?.decisions;
+        next.entry(root.to_path_buf())
+            .or_default()
+            .set(permission, Decision::Denied);
+        self.persist(&next)?;
+        // Adopt what other instances saved, keeping every denial in effect
+        // here (whatever the file says).
+        self.keep_denials(&mut next);
+        self.decisions = next;
         self.migrated = false;
         Ok(())
+    }
+
+    /// Re-read decisions saved by other instances (when a folder is
+    /// opened). An unreadable file makes the store unavailable: every
+    /// folder restricted, sharing off.
+    pub fn refresh(&mut self) {
+        if self.unavailable.is_some() {
+            return;
+        }
+        let loaded = self.lock().and_then(|_lock| Self::load(&self.path));
+        match loaded {
+            Ok(fresh) => {
+                let mut next = fresh.decisions;
+                self.keep_denials(&mut next);
+                self.decisions = next;
+                self.migrated = fresh.migrated;
+            }
+            Err(err) => *self = Self::unavailable(&self.path, err.to_string()),
+        }
+    }
+
+    /// Copy every denial in effect in this instance into `next`.
+    fn keep_denials(&self, next: &mut BTreeMap<PathBuf, Entry>) {
+        for (path, entry) in &self.decisions {
+            for p in [Permission::WorkspaceExecution, Permission::ExternalSharing] {
+                if entry.get(p) == Some(Decision::Denied) {
+                    next.entry(path.clone())
+                        .or_default()
+                        .set(p, Decision::Denied);
+                }
+            }
+        }
+    }
+
+    /// Exclusive lock serialising read-modify-write of the file between
+    /// instances (held briefly; released when dropped).
+    fn lock(&self) -> Result<fs::File, ConfigError> {
+        let lock_path = self.path.with_extension("lock");
+        let write_err = |source| ConfigError::Write {
+            path: lock_path.clone(),
+            source,
+        };
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(write_err)?;
+        }
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .map_err(write_err)?;
+        file.lock().map_err(write_err)?;
+        Ok(file)
     }
 
     fn persist(&self, decisions: &BTreeMap<PathBuf, Entry>) -> Result<(), ConfigError> {
@@ -502,5 +572,57 @@ mod tests {
         store.path = blocker.join("trust.toml");
         assert!(store.deny(root, EXEC).is_err(), "failure is reported");
         assert_eq!(store.state(root), TrustState::Restricted, "revoked anyway");
+    }
+
+    #[test]
+    fn another_instances_revocation_is_never_undone() {
+        // Two instances load the same file. One revokes; the other, still
+        // holding the old grant in memory, then grants something else.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.toml");
+        let x = dir.path().join("x");
+        let y = dir.path().join("y");
+        let mut first = TrustStore::load(&path).unwrap();
+        first.grant(&x, EXEC).unwrap();
+        let mut second = TrustStore::load(&path).unwrap();
+        assert!(second.resolve(&x, EXEC).is_granted());
+        first.deny(&x, EXEC).unwrap();
+        second.grant(&y, EXEC).unwrap();
+        let reloaded = TrustStore::load(&path).unwrap();
+        assert!(
+            !reloaded.resolve(&x, EXEC).is_granted(),
+            "silently re-granted"
+        );
+        assert!(reloaded.resolve(&y, EXEC).is_granted());
+        // The second instance adopted the revocation as well.
+        assert!(!second.resolve(&x, EXEC).is_granted());
+        // And a refresh picks up decisions saved elsewhere.
+        first.refresh();
+        assert!(first.resolve(&y, EXEC).is_granted());
+    }
+
+    #[test]
+    fn an_unsaved_denial_is_not_undone_by_a_later_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.toml");
+        let x = dir.path().join("x");
+        let y = dir.path().join("y");
+        let mut store = TrustStore::load(&path).unwrap();
+        store.grant(&x, EXEC).unwrap();
+        // Another program grants x in the file behind this instance's back
+        // after this instance denied it without being able to save.
+        store
+            .decisions
+            .entry(x.clone())
+            .or_default()
+            .set(EXEC, Decision::Denied);
+        store.grant(&y, EXEC).unwrap();
+        assert!(!store.resolve(&x, EXEC).is_granted());
+        assert!(
+            !TrustStore::load(&path)
+                .unwrap()
+                .resolve(&x, EXEC)
+                .is_granted()
+        );
     }
 }
