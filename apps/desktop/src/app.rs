@@ -665,7 +665,7 @@ impl AxiomApp {
         let Some(workspace) = self.ide.workspace() else {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.35);
-                ui.heading("Axiom");
+                ui.heading("Sorite");
                 ui.label("Open a folder to start editing.");
                 if ui.button("Open Folder…").clicked() {
                     self.run_command(ids::OPEN_FOLDER, &ui.ctx().clone());
