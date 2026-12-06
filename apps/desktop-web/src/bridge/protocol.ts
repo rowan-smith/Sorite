@@ -15,13 +15,16 @@ export interface Hello {
   generation: string;
   workspace: { name: string; trusted: boolean } | null;
   notices: string[];
+  initialFile: string | null;
   perfStartup: boolean;
+  perfTyping: number | null;
+  selftest: boolean;
 }
 
 export type BridgeEvent =
   | { type: "changed" }
   | { type: "documentChanged"; doc: string; revision: string }
-  | { type: "saved"; doc: string }
+  | { type: "saved"; doc: string; state: WireState | null }
   | { type: "saveFailed"; doc: string; message: string }
   | { type: "notice"; level: "info" | "warning" | "error"; text: string }
   | { type: "closeRequested" };
@@ -30,4 +33,63 @@ export type QuitReply = { status: "unsaved"; paths: string[] } | { status: "quit
 
 export function isBridgeError(value: unknown): value is BridgeError {
   return typeof value === "object" && value !== null && "kind" in value;
+}
+
+export interface WireState {
+  revision: string;
+  lenUtf16: number;
+  dirty: boolean;
+  selection: [number, number];
+}
+
+export interface OpenedDocument {
+  doc: string;
+  path: string;
+  language: string;
+  text: string;
+  state: WireState;
+}
+
+export interface WireChange {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+export type WireHint = "typing" | "deleting" | "standalone";
+
+export interface WireUpdate {
+  changes: WireChange[];
+  hint: WireHint;
+  seal: boolean;
+  selection: [number, number] | null;
+}
+
+export interface WireFeedEntry {
+  revision: string;
+  from: number;
+  to: number;
+  insert: string;
+}
+
+export type SyncReply =
+  | { status: "applied"; state: WireState }
+  | { status: "behind"; changes: WireFeedEntry[]; state: WireState }
+  | { status: "changes"; changes: WireFeedEntry[]; state: WireState }
+  | { status: "resync"; text: string; state: WireState }
+  | { status: "saving"; state: WireState };
+
+export interface SpansReply {
+  revision: string;
+  spans: [number, number, string][];
+}
+
+/** The document operations the editor needs; Host implements it over IPC. */
+export interface DocumentTransport {
+  sync(doc: string, base: string, updates: WireUpdate[]): Promise<SyncReply>;
+  undo(doc: string, base: string): Promise<SyncReply>;
+  redo(doc: string, base: string): Promise<SyncReply>;
+  save(doc: string, base: string): Promise<SyncReply>;
+  spans(doc: string, fromLine: number, toLine: number): Promise<SpansReply>;
+  snapshot(doc: string): Promise<{ text: string; state: WireState }>;
 }

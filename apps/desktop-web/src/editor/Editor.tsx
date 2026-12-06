@@ -1,0 +1,122 @@
+// CodeMirror mounted imperatively: React never holds the document text and
+// does not re-render on editor transactions.
+import { defaultKeymap } from "@codemirror/commands";
+import { EditorState, Prec } from "@codemirror/state";
+import {
+  drawSelection,
+  EditorView,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
+import { useEffect, useRef } from "react";
+import type { DocumentTransport, OpenedDocument } from "../bridge/protocol";
+import { setSpans, spanDecorations, spansField } from "./highlight";
+import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
+
+export interface EditorHandle {
+  view: EditorView;
+  sync: DocumentSync;
+}
+
+interface Props {
+  opened: OpenedDocument;
+  transport: DocumentTransport;
+  observer: SyncObserver;
+  onCaret?: (line: number, column: number) => void;
+  onReady?: (handle: EditorHandle) => void;
+  /** Keeps unconfirmed edits across a WebView reload. */
+  journal?: { store: JournalStore; prefix: string };
+}
+
+export function Editor({ opened, transport, observer, onCaret, onReady, journal }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  // Callbacks may change identity; the editor is created once per document.
+  const callbacks = useRef({ onCaret, onReady });
+  callbacks.current = { onCaret, onReady };
+
+  useEffect(() => {
+    const parent = host.current;
+    if (!parent) return;
+    const sync = new DocumentSync(
+      opened.doc,
+      transport,
+      opened.state,
+      {
+        ...observer,
+        state: (s) => {
+          observer.state?.(s);
+          requestSpans();
+        },
+      },
+      journal ? { store: journal.store, key: `${journal.prefix}${opened.path}` } : null,
+    );
+    let spanTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+    const requestSpans = () => {
+      if (spanTimer || disposed) return;
+      spanTimer = setTimeout(() => {
+        spanTimer = null;
+        const { from, to } = view.viewport;
+        const fromLine = view.state.doc.lineAt(from).number - 1;
+        const toLine = Math.min(view.state.doc.lineAt(to).number + 1, fromLine + 1000);
+        void transport.spans(opened.doc, fromLine, toLine).then((reply) => {
+          if (disposed || reply.revision !== sync.confirmedRevision) return;
+          const set = spanDecorations(view.state, reply.spans, sync.confirmedLen);
+          if (set) view.dispatch({ effects: setSpans.of(set) });
+        }, () => undefined);
+      }, 30);
+    };
+    const coreKeys = Prec.highest(
+      keymap.of([
+        { key: "Mod-z", run: () => (sync.undo(), true) },
+        { key: "Mod-y", run: () => (sync.redo(), true) },
+        { key: "Mod-Shift-z", run: () => (sync.redo(), true) },
+        { key: "Mod-s", run: () => (sync.save(), true), preventDefault: true },
+      ]),
+    );
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: opened.text,
+        selection: { anchor: opened.state.selection[0], head: opened.state.selection[1] },
+        extensions: [
+          sync.extensions(),
+          coreKeys,
+          // No history(): the core owns undo.
+          keymap.of(defaultKeymap),
+          lineNumbers(),
+          drawSelection(),
+          highlightActiveLine(),
+          spansField,
+          EditorView.updateListener.of((update) => {
+            sync.observe(update.transactions);
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head;
+              const line = update.state.doc.lineAt(head);
+              callbacks.current.onCaret?.(line.number, head - line.from + 1);
+            }
+            if (update.viewportChanged) requestSpans();
+          }),
+          EditorView.domEventHandlers({ blur: () => sync.flushSelection() }),
+          // As in the egui editor: pasted CRLF becomes LF (the file's line
+          // ending is restored on save).
+          EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n/g, "\n")),
+        ],
+      }),
+    });
+    sync.attach(view);
+    requestSpans();
+    view.focus();
+    callbacks.current.onReady?.({ view, sync });
+    return () => {
+      disposed = true;
+      sync.close();
+      view.destroy();
+    };
+    // One editor per opened document.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened.doc, transport]);
+
+  return <div className="editor-host" ref={host} />;
+}

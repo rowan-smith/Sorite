@@ -161,6 +161,8 @@ pub struct OpenDocument {
     pub(crate) acknowledged: Option<ExternalVersion>,
     /// Created with File → New and never saved: it has no real path yet.
     pub untitled: bool,
+    /// Recent changes for editor replicas that are behind.
+    pub(crate) feed: crate::session::replica::ChangeFeed,
 }
 
 impl OpenDocument {

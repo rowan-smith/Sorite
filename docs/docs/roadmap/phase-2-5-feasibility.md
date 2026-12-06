@@ -14,7 +14,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue. The egui app is unchanged an
 |---|---|---|
 | 001 | Architecture review, dependency review, ADR, benchmark plan | Done |
 | 002 | Minimal Tauri 2 + React host on the real core | Done |
-| 003 | CodeMirror replica with revision-aware sync | Pending |
+| 003 | CodeMirror replica with revision-aware sync | Done |
 | 004 | Bridge correctness, measurements, recommendation | Pending |
 
 ## 001 — Architecture and baseline review
@@ -145,7 +145,47 @@ These numbers come from a VM without a GPU, like the existing [performance basel
 
 ## 003 — CodeMirror replica
 
-Pending.
+**Delivered.** A CodeMirror 6 editor in the candidate, backed by the real Rust document ([protocol](../architecture/desktop-web.md#document-sync)):
+
+- `ide-text`: `AppliedChange` carries absolute UTF-16 offsets; `len_utf16`, `char_to_utf16_offset`, strict `checked_utf16_offset_to_char` (refuses offsets past the end or inside a surrogate pair).
+- `ide-core::replica`: `Ide::sync_replica` (validate a whole batch on a scratch rope, then apply each update through `Document::apply` and the normal `after_changes` path), a bounded per-document change feed recorded in `after_changes`, `replica_changes_since`, `replica_snapshot`, `replica_state`.
+- Host: `open_document`, `sync_document`, `undo`, `redo`, `save_document` (asynchronous safe save, `saved` event with the resulting state), `document_snapshot`, `document_state`, `close_document`, `syntax_spans` (viewport lines, UTF-16 offsets, tagged with the revision).
+- Frontend: `DocumentSync` (one request in flight, rebasing through `@codemirror/collab`, core undo/redo/save queued behind edits, divergence check, bounded backlog, reload journal), the editor component (mounted imperatively, no CodeMirror history, `lineSeparator: "\n"`), Tree-sitter highlights from the core drawn as marks, a file list, tab, status bar (trust, caret, language, dirty, core revision, sync state), unsaved-changes prompt on close.
+- `--perf-typing N FILE` and `--selftest` modes (task 004 uses them).
+
+**Decisions.**
+
+- Use `@codemirror/collab` only for its client-side rebasing; the core stays the only authority and does no rebasing (it answers `behind`). No CRDT or operational transform on the Rust side.
+- The client sends each CodeMirror transaction as its own update with an undo hint, so the core's existing typing groups (words, caret-move boundaries) decide undo steps. Feasibility shows they match the egui editor's behaviour (*gated undo* case below).
+- CodeMirror's own auto-close and auto-indent are not enabled, and the core's `execute_with` conveniences are not used by the replica path. Choosing one owner is left to task 007.
+- Only the main selection is sent; multi-cursor stays disabled until the core supports it (task 005).
+- Highlights: spans for the confirmed revision, mapped through unconfirmed edits, then mapped by CodeMirror. One `syntax_spans` request per confirmation, coalesced to 30 ms.
+
+**Tests.**
+
+| Suite | Where | Covers |
+|---|---|---|
+| `ide-text` unit | `document.rs` | UTF-16 offsets with astral characters, strict conversion, offsets reported by apply, undo and reload |
+| `ide-core` `replica` (fast tier, 12 tests) | `crates/ide-core/tests/replica.rs` | Typing at base and one-step undo, seal boundaries, multi-change updates, `behind` with backend undo, future base, atomic refusal (surrogate split, past end, reversed, overlap, order, bad selection), size limits, feed overflow to `resync`, reload as one change, CRLF/BOM/lone CR through a save, selection-only updates, model-based convergence (40 seeds × 150 steps with backend undo/redo) |
+| Host (3 + 7 tests) | `src-tauri/tests/documents.rs`, `owner.rs`, `capabilities.rs` | Wire format through the owner thread, catch-up for undo, malformed ids and revisions, spans range limit, save reported through the event channel with bytes checked on disk |
+| Vitest (9 tests) | `apps/desktop-web/tests/` | Client queue against an in-memory model of the core: incremental typing, rebase over a backend edit, randomised convergence with delayed replies (20 seeds), request splitting, undo queued behind edits, divergence resync, journal replay after reload |
+| WebView self-test (15 checks) | `src/perf/selftest.ts`, `scripts/selftest.py` | The real app under Xvfb, through real IPC, against the real core (task 004 lists the cases) |
+
+**Commands and results** (same environment as 002):
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-text --locked` | 43 passed |
+| `cargo test -p ide-core --locked --test replica` | 12 passed |
+| `python3 tools/ci/selection.py test --tier fast --packages "ide-text ide-core axiom-desktop axiom-perf"` | all passed (egui app included) |
+| `cargo clippy --locked -p ide-text -p ide-core -p axiom-desktop -p axiom-perf --all-targets -- -D warnings` | clean |
+| `npm run check && npm test && npm run build` | clean; 9 passed; 528 KB JS (168 KB gzip) including the self-test code |
+| `cargo clippy --release --all-targets -- -D warnings && cargo test --release` (in `src-tauri`) | clean; 10 passed |
+| `python3 scripts/selftest.py` under Xvfb, three consecutive runs | 15/15 checks passed each time |
+
+A manual check with real X11 key events (`xdotool`) typed into the editor, undid with **Ctrl+Z** in word steps and saved with **Ctrl+S**; the file on disk matched each time. `xdotool type` could not send non-ASCII text in this container (locale), so real non-ASCII key input is covered only by the transaction-level self-test.
+
+**Limitations.** The core's typing conveniences and the language-server "typed" hooks (`semantics_typed`) are not triggered by replica edits, so completion triggers and signature help would need wiring (task 007). Pasted CRLF is converted to LF by a clipboard filter, as the egui editor does; programmatic inserts are not normalised. Tauri deserialises a request before the host's size checks run, so the bound on a single IPC message is Tauri's, not ours. Syntax spans are requested for the visible lines only; no semantic tokens yet.
 
 ## 004 — Bridge correctness and recommendation
 

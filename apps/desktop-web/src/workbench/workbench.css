@@ -23,3 +23,20 @@ body { background: var(--bg); color: var(--fg); font: 13px var(--font-ui); }
 .banner { background: #5c4a1a; padding: 6px 10px; }
 .banner.error { background: #6b2323; }
 .empty { margin: auto; color: var(--muted); }
+.cm-editor { background: var(--bg); color: var(--fg); font-size: 13px; }
+.cm-scroller { font-family: var(--font-code); line-height: 1.5; }
+.cm-editor .cm-gutters { background: var(--bg); color: var(--muted); border-right: 1px solid var(--border); }
+.cm-activeLine { background: #26282e; }
+.cm-cursor { border-left-color: var(--fg); }
+.cm-selectionBackground, .cm-focused .cm-selectionBackground { background: #214283 !important; }
+.tok-keyword { color: #cf8e6d; }
+.tok-string { color: #6aab73; }
+.tok-comment { color: #7a7e85; font-style: italic; }
+.tok-number, .tok-constant { color: #2aacb8; }
+.tok-function { color: #56a8f5; }
+.tok-type, .tok-constructor { color: #c77dbb; }
+.tok-macro, .tok-attribute { color: #b3ae60; }
+.tok-property { color: #c77dbb; }
+.tok-escape { color: #cf8e6d; }
+.status .dirty { color: #e0b252; }
+.tabs { display: flex; background: var(--panel); border-bottom: 1px solid var(--border); min-height: 28px; align-items: center; padding: 0 8px; gap: 8px; }

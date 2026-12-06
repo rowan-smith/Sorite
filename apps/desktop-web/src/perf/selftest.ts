@@ -1,0 +1,366 @@
+// --selftest: bridge correctness scenarios run inside the real WebView
+// against the real Rust core through the real Tauri IPC. The harness
+// (scripts/selftest.sh) prepares the folder, runs the app and checks the
+// files on disk afterwards. Each case records ok/detail; the report's "ok"
+// sets the exit status.
+import { defaultKeymap } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+import type { Host } from "../bridge/host";
+import type { DocumentTransport, OpenedDocument, WireUpdate } from "../bridge/protocol";
+import { isBridgeError } from "../bridge/protocol";
+import { DocumentSync, MAX_UNCONFIRMED, type JournalStore } from "../editor/sync";
+import { nextFrame } from "./stats";
+
+interface Case {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+const PHASE_KEY = "sorite.selftest.phase";
+const RESULTS_KEY = "sorite.selftest.results";
+
+/** A transport that can hold replies, to simulate slow acknowledgements. */
+class GatedTransport implements DocumentTransport {
+  private held: (() => void)[] = [];
+  gate = false;
+  delayMs = 0;
+  calls = 0;
+  constructor(private readonly host: Host) {}
+  private async pass<T>(f: () => Promise<T>): Promise<T> {
+    this.calls++;
+    if (this.gate) await new Promise<void>((r) => this.held.push(r));
+    if (this.delayMs) await new Promise((r) => setTimeout(r, Math.random() * this.delayMs));
+    return f();
+  }
+  release(): void {
+    this.gate = false;
+    for (const r of this.held.splice(0)) r();
+  }
+  sync = (d: string, b: string, u: WireUpdate[]) => this.pass(() => this.host.sync(d, b, u));
+  undo = (d: string, b: string) => this.pass(() => this.host.undo(d, b));
+  redo = (d: string, b: string) => this.pass(() => this.host.redo(d, b));
+  save = (d: string, b: string) => this.pass(() => this.host.save(d, b));
+  spans = (d: string, f: number, t: number) => this.host.spans(d, f, t);
+  snapshot = (d: string) => this.host.snapshot(d);
+}
+
+const memoryJournal = (): JournalStore => {
+  const m = new Map<string, string>();
+  return { get: (k) => m.get(k) ?? null, set: (k, v) => void m.set(k, v), remove: (k) => void m.delete(k) };
+};
+
+const sessionJournal: JournalStore = {
+  get: (k) => sessionStorage.getItem(k),
+  set: (k, v) => sessionStorage.setItem(k, v),
+  remove: (k) => sessionStorage.removeItem(k),
+};
+
+interface Mounted {
+  view: EditorView;
+  sync: DocumentSync;
+  transport: GatedTransport;
+  opened: OpenedDocument;
+  destroy(): void;
+}
+
+async function mount(host: Host, path: string, journal: JournalStore = memoryJournal()): Promise<Mounted> {
+  const opened = await host.open(path);
+  const transport = new GatedTransport(host);
+  const sync = new DocumentSync(opened.doc, transport, opened.state, {}, { store: journal, key: `st.${host.generation}.${path}` });
+  const parent = document.createElement("div");
+  parent.style.height = "200px";
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: opened.text,
+      extensions: [sync.extensions(), keymap.of(defaultKeymap), EditorView.updateListener.of((u) => sync.observe(u.transactions))],
+    }),
+  });
+  sync.attach(view);
+  return {
+    view,
+    sync,
+    transport,
+    opened,
+    destroy() {
+      sync.close();
+      view.destroy();
+      parent.remove();
+    },
+  };
+}
+
+function type(view: EditorView, text: string, at = view.state.selection.main.head): void {
+  let pos = at;
+  for (const ch of text) {
+    view.dispatch({ changes: { from: pos, insert: ch }, selection: { anchor: pos + ch.length }, userEvent: "input.type" });
+    pos += ch.length;
+  }
+}
+
+async function coreText(host: Host, doc: string): Promise<string> {
+  return (await host.snapshot(doc)).text;
+}
+
+async function expectError(p: Promise<unknown>, kind: string): Promise<string | null> {
+  try {
+    await p;
+    return `expected ${kind}, got success`;
+  } catch (err) {
+    if (isBridgeError(err) && err.kind === kind) return null;
+    return `expected ${kind}, got ${JSON.stringify(err)}`;
+  }
+}
+
+export async function runSelftest(host: Host): Promise<void> {
+  const phase = sessionStorage.getItem(PHASE_KEY);
+  const results: Case[] = JSON.parse(sessionStorage.getItem(RESULTS_KEY) ?? "[]") as Case[];
+  const check = async (name: string, f: () => Promise<string | null>) => {
+    await host.perfMark(name.slice(0, 60));
+    try {
+      const problem = await f();
+      results.push({ name, ok: problem === null, detail: problem ?? "" });
+    } catch (err) {
+      results.push({ name, ok: false, detail: err instanceof Error ? `${err.message}` : JSON.stringify(err) });
+    }
+  };
+
+  if (phase === "after-reload") {
+    await afterReload(host, check);
+    sessionStorage.removeItem(PHASE_KEY);
+    sessionStorage.removeItem(RESULTS_KEY);
+    await host.report({ metric: "selftest", ok: results.every((r) => r.ok), results });
+    return;
+  }
+
+  await check("workspace is restricted and paths stay inside it", async () => {
+    if (host.hello.workspace?.trusted !== false) return "new folder should be restricted";
+    return (
+      (await expectError(host.open("../outside.txt"), "invalid")) ??
+      (await expectError(host.open("/etc/passwd"), "invalid"))
+    );
+  });
+
+  await check("malformed and stale requests are refused", async () => {
+    const opened = await host.open("plain.txt");
+    const bad = [
+      await expectError(host.sync(opened.doc, "abc", []), "invalid"),
+      await expectError(host.sync(opened.doc, "-1", []), "invalid"),
+      await expectError(host.sync(opened.doc, "999999999999999999999999", []), "invalid"),
+      await expectError(host.sync("424242", opened.state.revision, []), "notFound"),
+      await expectError(host.sync(opened.doc, "18446744073709551615", []), "invalid"),
+      await expectError(host.raw("sync_document", { generation: "0000000000000000", doc: opened.doc, base: "0", updates: [] }), "staleSession"),
+      await expectError(
+        host.sync(opened.doc, opened.state.revision, [{ changes: [{ from: 0, to: 1_000_000, insert: "" }], hint: "standalone", seal: false, selection: null }]),
+        "invalid",
+      ),
+      await expectError(
+        host.sync(opened.doc, opened.state.revision, Array.from({ length: 1025 }, () => ({ changes: [], hint: "standalone" as const, seal: false, selection: null }))),
+        "invalid",
+      ),
+    ].filter((x) => x !== null);
+    const after = await host.snapshot(opened.doc);
+    if (after.text !== opened.text) bad.push("text changed by refused requests");
+    return bad.length ? bad.join("; ") : null;
+  });
+
+  await check("unicode: astral, combining, RTL and surrogate-split refusal", async () => {
+    const m = await mount(host, "unicode.txt");
+    try {
+      type(m.view, "😀éאב", 0);
+      m.view.dispatch({ changes: { from: 2, to: 4, insert: "🚀" } }); // replace "e"+U+0301
+      await m.sync.settled();
+      const core = await coreText(host, m.opened.doc);
+      if (core !== m.view.state.doc.toString()) return `diverged: ${JSON.stringify(core)} vs ${JSON.stringify(m.view.state.doc.toString())}`;
+      const split = await expectError(
+        host.sync(m.opened.doc, m.sync.confirmedRevision, [{ changes: [{ from: 1, to: 1, insert: "x" }], hint: "standalone", seal: false, selection: null }]),
+        "invalid",
+      );
+      if (split) return `surrogate split: ${split}`;
+      return (await coreText(host, m.opened.doc)) === core ? null : "refused split changed the text";
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("lone CR stays one character, CRLF file shows LF", async () => {
+    const cr = await host.open("lone-cr.txt");
+    const crlf = await host.open("crlf.txt");
+    const st = EditorState.create({ doc: cr.text, extensions: [EditorState.lineSeparator.of("\n")] });
+    if (st.doc.length !== cr.state.lenUtf16) return `lone CR length ${st.doc.length} vs core ${cr.state.lenUtf16}`;
+    if (st.doc.lines !== 2) return `expected 2 lines, got ${st.doc.lines}`;
+    return crlf.text.includes("\r") ? "CRLF leaked into the replica" : null;
+  });
+
+  await check("rapid typing (2000 keystrokes, no waiting) converges", async () => {
+    const m = await mount(host, "rapid.txt");
+    try {
+      for (let i = 0; i < 2000; i++) {
+        const pos = (i * 7919) % (m.view.state.doc.length + 1);
+        // Never between the halves of a surrogate pair.
+        const before = pos > 0 ? m.view.state.doc.sliceString(pos - 1, pos).charCodeAt(0) : 0;
+        const at = before >= 0xd800 && before <= 0xdbff ? pos + 1 : pos;
+        m.view.dispatch({ changes: { from: at, insert: i % 50 === 0 ? "😀" : "k" }, userEvent: "input.type" });
+      }
+      await m.sync.settled();
+      const core = await coreText(host, m.opened.doc);
+      return core === m.view.state.doc.toString() ? null : "diverged after rapid typing";
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("delayed acknowledgements (random 0-40 ms) converge", async () => {
+    const m = await mount(host, "delayed.txt");
+    try {
+      m.transport.delayMs = 40;
+      for (let i = 0; i < 200; i++) {
+        type(m.view, i % 2 ? "ab" : "c", m.view.state.doc.length);
+        if (i % 10 === 0) await nextFrame();
+        if (i % 37 === 0) m.view.dispatch({ changes: { from: 0, to: Math.min(2, m.view.state.doc.length) }, userEvent: "delete.backward" });
+      }
+      await m.sync.settled();
+      const core = await coreText(host, m.opened.doc);
+      return core === m.view.state.doc.toString() ? null : "diverged with delays";
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("backend edit while local edits are unconfirmed: both kept, no loss", async () => {
+    const m = await mount(host, "conflict.txt");
+    try {
+      // Confirmed state "base\n". Hold the editor's next request.
+      m.transport.gate = true;
+      type(m.view, "LOCAL", m.view.state.doc.length);
+      await new Promise((r) => setTimeout(r, 20));
+      // Another writer (stands in for an AI edit, rename or second view)
+      // changes the core at the confirmed revision.
+      const other = await host.sync(m.opened.doc, m.opened.state.revision, [
+        { changes: [{ from: 0, to: 0, insert: "REMOTE " }], hint: "standalone", seal: false, selection: null },
+      ]);
+      if (other.status !== "applied") return `remote write not applied: ${other.status}`;
+      m.transport.release();
+      await m.sync.settled();
+      const core = await coreText(host, m.opened.doc);
+      const local = m.view.state.doc.toString();
+      if (core !== local) return `diverged: ${JSON.stringify(core)} vs ${JSON.stringify(local)}`;
+      return core === "REMOTE base\nLOCAL" ? null : `unexpected merge ${JSON.stringify(core)}`;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("undo and redo run in the core after pending edits", async () => {
+    const m = await mount(host, "undo.txt");
+    try {
+      type(m.view, "hello", 0);
+      m.sync.undo(); // queued behind the unconfirmed typing
+      await m.sync.settled();
+      const afterUndo = m.view.state.doc.toString();
+      if (afterUndo !== (await coreText(host, m.opened.doc))) return "diverged after undo";
+      if (afterUndo !== "") return `typing should undo as one step, got ${JSON.stringify(afterUndo)}`;
+      m.sync.redo();
+      await m.sync.settled();
+      if (m.view.state.doc.toString() !== "hello") return "redo did not restore";
+      // Undo while the core is ahead: typing held, undo after it.
+      m.transport.gate = true;
+      m.view.dispatch({ selection: { anchor: 5 } });
+      type(m.view, " world", 5);
+      m.sync.undo();
+      m.transport.release();
+      await m.sync.settled();
+      // The core groups typing by word: " world" is undone as "world",
+      // then " " (the same steps the egui editor gives).
+      const t = m.view.state.doc.toString();
+      if (t !== (await coreText(host, m.opened.doc)) || t !== "hello ") return `after gated undo: ${JSON.stringify(t)}`;
+      m.sync.undo();
+      await m.sync.settled();
+      const t2 = m.view.state.doc.toString();
+      return t2 === "hello" && t2 === (await coreText(host, m.opened.doc)) ? null : `second undo: ${JSON.stringify(t2)}`;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("save waits for pending edits; CRLF and BOM kept", async () => {
+    const m = await mount(host, "crlf.txt");
+    try {
+      type(m.view, "zero\n", 0);
+      m.sync.save(); // before the typing is confirmed
+      await m.sync.settled();
+      for (let i = 0; i < 100; i++) {
+        const s = await host.state(m.opened.doc);
+        if (!s.dirty) return null;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return "document still dirty after save";
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("unconfirmed edits are bounded: typing pauses, nothing is lost", async () => {
+    const m = await mount(host, "bounded.txt");
+    try {
+      m.transport.gate = true;
+      // Each dispatch is its own unconfirmed update.
+      for (let i = 0; i <= MAX_UNCONFIRMED; i++) m.view.dispatch({ changes: { from: 0, insert: "b" }, userEvent: "input.paste" });
+      await new Promise((r) => setTimeout(r, 30));
+      const frozen = m.view.state.readOnly;
+      m.transport.release();
+      await m.sync.settled();
+      await nextFrame();
+      const core = await coreText(host, m.opened.doc);
+      if (!frozen) return "editor did not pause at the limit";
+      if (m.view.state.readOnly) return "editor stayed read-only after draining";
+      return core.length === MAX_UNCONFIRMED + 1 ? null : `lost edits: core has ${core.length}`;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("syntax spans are tagged with the core revision", async () => {
+    const opened = await host.open("main.rs");
+    for (let i = 0; i < 50; i++) {
+      const reply = await host.spans(opened.doc, 0, 10);
+      if (reply.spans.length > 0) {
+        if (reply.revision !== opened.state.revision) return "revision mismatch";
+        return reply.spans.some(([, , k]) => k === "keyword") ? null : "no keyword span";
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return "no spans from the core within 1 s";
+  });
+
+  // Reload phase: leave an unconfirmed edit in the session journal, then
+  // reload the WebView. The next page load replays it.
+  await check("prepare reload with an unconfirmed edit", async () => {
+    const m = await mount(host, "reload.txt", sessionJournal);
+    m.transport.gate = true;
+    type(m.view, "kept across reload ", 0);
+    await new Promise((r) => setTimeout(r, 20)); // journal written in a microtask
+    return sessionStorage.getItem(`st.${host.generation}.reload.txt`) ? null : "journal not written";
+  });
+  sessionStorage.setItem(RESULTS_KEY, JSON.stringify(results));
+  sessionStorage.setItem(PHASE_KEY, "after-reload");
+  location.reload();
+}
+
+async function afterReload(host: Host, check: (name: string, f: () => Promise<string | null>) => Promise<void>) {
+  await check("frontend reload: same session, journaled edit replayed", async () => {
+    const m = await mount(host, "reload.txt", sessionJournal);
+    try {
+      await m.sync.settled();
+      const core = await coreText(host, m.opened.doc);
+      if (core !== m.view.state.doc.toString()) return "diverged after reload";
+      return core.startsWith("kept across reload ") ? null : `edit lost: ${JSON.stringify(core)}`;
+    } finally {
+      m.destroy();
+    }
+  });
+}
+

@@ -31,7 +31,7 @@ mod selection;
 
 pub use document::{
     AppliedChange, Document, DocumentError, Edit, LineEnding, MAX_DOCUMENT_BYTES, Revision,
-    SaveMarker, TextEncoding, TextSnapshot,
+    SaveMarker, TextEncoding, TextSnapshot, checked_utf16_offset_to_char,
 };
 pub use editing::{EditCommand, EditOptions};
 pub use history::EditGroupHint;

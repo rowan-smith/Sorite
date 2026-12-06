@@ -41,18 +41,18 @@ Each host start gets a random **session generation**. Every command must carry i
 
 ## Document sync
 
-Revisions are the core's `Revision` counter (one step per primitive change) and travel as decimal strings so JavaScript never rounds them.
+Revisions are the core's `Revision` counter (one step per primitive change) and travel as decimal strings so JavaScript never rounds them. The core side is `ide_core::replica` (`Ide::sync_replica`, `replica_changes_since`, `replica_snapshot`); the client is `apps/desktop-web/src/editor/sync.ts`.
 
 ```mermaid
 sequenceDiagram
   participant C as CodeMirror
-  participant B as bridge client
+  participant B as sync client
   participant R as Rust owner
   C->>C: local transaction (shown at once)
   B->>R: sync(base = confirmed, updates)
   alt base is current
     R->>R: validate all, apply each update via Document::apply
-    R-->>B: applied(revision, length)
+    R-->>B: applied(state)
     B->>C: confirm own updates
   else core changed since base
     R-->>B: behind(changes since base)
@@ -61,13 +61,23 @@ sequenceDiagram
   end
 ```
 
-- **One request in flight per document.** Edits made meanwhile wait as unconfirmed updates and go in the next request. Typing is never blocked on IPC.
-- **Updates** are lists of `{fromUtf16, toUtf16, insert}` in the coordinates of the document before that update (CodeMirror `ChangeSet` order), plus an undo hint (`typing`, `deleting`, `standalone`), whether a caret move sealed the undo group first, and the selection after.
-- **Validation before change.** The owner converts and checks every update against a scratch copy of the rope (structure-sharing clone): ranges ascending and non-overlapping, inside the document, not splitting a surrogate pair, limited count and bytes. One bad update rejects the request and changes nothing.
-- **Backend-originated changes** (undo, redo, reload, proposals, AI edits) go through the core as before. The core keeps a bounded **change feed** per document (revision, UTF-16 range, inserted text). A `behind` answer carries the feed since the client's base. When the feed no longer reaches back that far, the answer is `resync` with a snapshot.
-- **Unconfirmed edits are never dropped silently.** On `resync` with local edits, the client keeps them aside and shows a reconciliation banner instead of discarding them.
-- **Undo and redo** are requests like any other: the client flushes its unconfirmed edits first, then asks the core, and applies the result as backend changes. CodeMirror's history is not loaded.
-- **Save** waits for the queue to drain, then saves the confirmed revision through the existing safe-save path. The answer names the revision written; the client reports *saved* only if nothing was typed since.
+| Answer | Meaning | Client does |
+|---|---|---|
+| `applied` | Every update in the request was applied | Confirms them; new base |
+| `behind` | The document moved since the base; nothing was done | Applies the changes, rebases its edits, retries (also for undo, redo and save) |
+| `changes` | Undo or redo ran; these are its changes | Applies them, restores the core's selection |
+| `resync` | The feed no longer reaches the base | Replaces the text; local edits that could not be rebased are kept and shown |
+| `saving` | A save of the base revision started | Waits for the `saved` event, whose state says whether the text is still dirty |
+
+- **One request in flight per document.** Edits made meanwhile wait as unconfirmed updates (`@codemirror/collab` tracks and rebases them) and go in the next request, at most 512 updates or 4 MiB per request. Typing never waits for IPC.
+- **Updates** are lists of `{from, to, insert}` in UTF-16 offsets of the text before that update, an undo hint from the CodeMirror user event (`typing`, `deleting`, `standalone`), a `seal` flag when the caret moved since the previous edit (a new undo step, as in the egui editor), and the selection after the last update.
+- **Validation before change.** The core checks every update on a structure-sharing clone of the rope: ascending, non-overlapping ranges inside the text, no offset inside a surrogate pair, at most 1 024 updates, 16 384 changes and 16 MiB of text per request. One bad update refuses the whole request.
+- **Change feed.** `after_changes` records every change (user, undo, redo, reload, proposals, AI) with its UTF-16 range in a per-document feed bounded to 4 096 entries and 4 MiB. Older revisions fall off and get `resync`.
+- **Backend-originated edits** need nothing special: they change the document through the core as before, the host notices the revision moved and sends `documentChanged`, and the client pulls with an empty sync.
+- **Undo and redo** queue behind unconfirmed edits and run in the core; CodeMirror's history extension is not loaded. Typing groups are the core's (words, as in the egui editor).
+- **Divergence check.** Every answer carries the core's UTF-16 length; once nothing is unconfirmed the replica must have the same length, or the client resyncs from a snapshot.
+- **Bounded backlog.** Above 5 000 unconfirmed updates (the core unreachable or very slow) typing pauses until the backlog drains; nothing is dropped. Failed requests retry with backoff up to 2 s.
+- **WebView reload.** Unconfirmed edits are journaled in `sessionStorage` (per session generation and path, up to 1 MiB) as one composed change set with its base revision. After a reload the client asks for the changes since that base, rebases the journal over them and sends it.
 
 ## Coordinates
 

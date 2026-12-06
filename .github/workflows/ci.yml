@@ -406,6 +406,12 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+      - name: Bridge self-test in the real WebView (Xvfb)
+        env:
+          SORITE_WEB: src-tauri/target/debug/sorite-web
+        run: |
+          (cd src-tauri && cargo build --locked)
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/selftest.py
 
   result:
     name: CI result

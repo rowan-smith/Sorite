@@ -110,6 +110,10 @@ pub struct AppliedChange {
     pub new_end_position: ByteTextPosition,
     pub start_utf16: Utf16Position,
     pub old_end_utf16: Utf16Position,
+    /// Absolute UTF-16 code-unit offsets of `start` and `old_end` in the
+    /// document before the change (the coordinates of a WebView editor).
+    pub start_utf16_offset: usize,
+    pub old_end_utf16_offset: usize,
     pub inserted_text: String,
 }
 
@@ -248,6 +252,7 @@ impl Document {
         let old_end_position = position::char_to_byte_position(&self.rope, end);
         let old_end_utf16 = position::char_to_utf16_position(&self.rope, end);
         let old_end_byte = self.rope.len_bytes();
+        let old_end_utf16_offset = self.rope.len_utf16_cu();
         self.rope = fresh.rope;
         self.revision.0 += 1;
         self.line_ending = fresh.line_ending;
@@ -268,6 +273,8 @@ impl Document {
             new_end_position: position::char_to_byte_position(&self.rope, new_end_char),
             start_utf16: Utf16Position::default(),
             old_end_utf16,
+            start_utf16_offset: 0,
+            old_end_utf16_offset,
             inserted_text: self.rope.to_string(),
         }
     }
@@ -367,6 +374,23 @@ impl Document {
     /// processes: `None` instead of clamping an invalid position.
     pub fn checked_utf16_to_char(&self, position: Utf16Position) -> Option<usize> {
         position::checked_utf16_position_to_char(&self.rope, position)
+    }
+
+    /// Length in UTF-16 code units.
+    pub fn len_utf16(&self) -> usize {
+        self.rope.len_utf16_cu()
+    }
+
+    /// Absolute UTF-16 code-unit offset of a char offset (clamped).
+    pub fn char_to_utf16_offset(&self, char_offset: usize) -> usize {
+        self.rope
+            .char_to_utf16_cu(char_offset.min(self.rope.len_chars()))
+    }
+
+    /// Strict conversion of an absolute UTF-16 offset from another process:
+    /// `None` past the end or inside a surrogate pair. Never clamps.
+    pub fn checked_utf16_offset_to_char(&self, offset: usize) -> Option<usize> {
+        checked_utf16_offset_to_char(&self.rope, offset)
     }
 
     pub fn char_to_byte_position(&self, char_offset: usize) -> ByteTextPosition {
@@ -518,6 +542,8 @@ impl Document {
         let old_end_position = position::char_to_byte_position(&self.rope, end);
         let start_utf16 = position::char_to_utf16_position(&self.rope, start);
         let old_end_utf16 = position::char_to_utf16_position(&self.rope, end);
+        let start_utf16_offset = self.rope.char_to_utf16_cu(start);
+        let old_end_utf16_offset = self.rope.char_to_utf16_cu(end);
 
         if start < end {
             self.rope.remove(start..end);
@@ -540,9 +566,22 @@ impl Document {
             new_end_position: position::char_to_byte_position(&self.rope, new_end_char),
             start_utf16,
             old_end_utf16,
+            start_utf16_offset,
+            old_end_utf16_offset,
             inserted_text: text.to_owned(),
         }
     }
+}
+
+/// [`Document::checked_utf16_offset_to_char`] for any rope (for example a
+/// scratch copy used to validate a batch before applying it).
+pub fn checked_utf16_offset_to_char(rope: &Rope, offset: usize) -> Option<usize> {
+    if offset > rope.len_utf16_cu() {
+        return None;
+    }
+    let char_idx = rope.utf16_cu_to_char(offset);
+    // Inside a surrogate pair `utf16_cu_to_char` rounds down; detect it.
+    (rope.char_to_utf16_cu(char_idx) == offset).then_some(char_idx)
 }
 
 struct Decoded {
@@ -602,6 +641,37 @@ mod tests {
         let end = at + text.chars().count();
         doc.apply(vec![Edit::insert(at, text)], caret(at), caret(end), hint)
             .unwrap();
+    }
+
+    #[test]
+    fn absolute_utf16_offsets_count_surrogate_pairs() {
+        // "a😀b\né": 😀 is two UTF-16 units and one char.
+        let mut doc = Document::from_text("a\u{1F600}b\n\u{e9}");
+        assert_eq!(doc.len_utf16(), 6);
+        assert_eq!(doc.char_to_utf16_offset(2), 3);
+        assert_eq!(doc.checked_utf16_offset_to_char(3), Some(2));
+        assert_eq!(doc.checked_utf16_offset_to_char(2), None, "inside the pair");
+        assert_eq!(doc.checked_utf16_offset_to_char(6), Some(5));
+        assert_eq!(doc.checked_utf16_offset_to_char(7), None, "past the end");
+        let changes = doc
+            .apply(
+                vec![Edit::replace(2..3, "\u{1F680}!")],
+                caret(2),
+                caret(4),
+                EditGroupHint::Standalone,
+            )
+            .unwrap();
+        assert_eq!(changes[0].start_utf16_offset, 3);
+        assert_eq!(changes[0].old_end_utf16_offset, 4);
+        let (undone, _) = doc.undo().unwrap();
+        // Undo reports offsets in the text it changes (after the redo state).
+        assert_eq!(undone[0].start_utf16_offset, 3);
+        assert_eq!(undone[0].old_end_utf16_offset, 6);
+        let reload = doc.reload_from(Document::from_text("x"));
+        assert_eq!(
+            (reload.start_utf16_offset, reload.old_end_utf16_offset),
+            (0, 6)
+        );
     }
 
     #[test]

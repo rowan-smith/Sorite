@@ -1,50 +1,183 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Host } from "../bridge/host";
-import type { BridgeEvent } from "../bridge/protocol";
+import type { BridgeEvent, OpenedDocument, WireState } from "../bridge/protocol";
+import { Editor, type EditorHandle } from "../editor/Editor";
+import type { SyncObserver, SyncStatus } from "../editor/sync";
+import { runPerfTyping } from "../perf/typing";
+import { runSelftest } from "../perf/selftest";
+
+interface Notice {
+  level: string;
+  text: string;
+}
 
 export function App() {
   const [host, setHost] = useState<Host | null>(null);
   const [files, setFiles] = useState<string[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [opened, setOpened] = useState<OpenedDocument | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [status, setStatus] = useState<SyncStatus>({ kind: "synced" });
+  const [core, setCore] = useState<WireState | null>(null);
+  const [caret, setCaret] = useState<[number, number]>([1, 1]);
+  const [unsaved, setUnsaved] = useState<string[] | null>(null);
+  const editor = useRef<EditorHandle | null>(null);
+  const hostRef = useRef<Host | null>(null);
+
+  const quit = useCallback(async (force: boolean) => {
+    const h = hostRef.current;
+    if (!h) return;
+    // Flush pending edits so the core decides on the real state.
+    await editor.current?.sync.settled();
+    const reply = await h.quit(force);
+    if (reply.status === "unsaved") setUnsaved(reply.paths);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const onEvent = (event: BridgeEvent) => {
-      if (event.type === "notice") setNotice(event.text);
-      if (event.type === "closeRequested") void host?.quit(true);
+      const current = editor.current;
+      switch (event.type) {
+        case "notice":
+          setNotice({ level: event.level, text: event.text });
+          break;
+        case "closeRequested":
+          void quit(false);
+          break;
+        case "documentChanged":
+          if (current && current.sync.doc === event.doc) current.sync.backendChanged(event.revision);
+          break;
+        case "saved":
+          if (current && current.sync.doc === event.doc && event.state) setCore(event.state);
+          break;
+        case "saveFailed":
+          setNotice({ level: "error", text: `Save failed: ${event.message}` });
+          break;
+        case "changed":
+          break;
+      }
     };
     Host.connect(onEvent).then(
       async (h) => {
         if (cancelled) return;
+        hostRef.current = h;
         setHost(h);
-        setFiles(h.hello.workspace ? await h.listFiles() : []);
-        requestAnimationFrame(() => requestAnimationFrame(() => void h.perfMark("ready")));
+        for (const n of h.hello.notices) setNotice({ level: "warning", text: n });
+        if (h.hello.workspace) setFiles(await h.listFiles());
+        if (h.hello.selftest) {
+          void runSelftest(h);
+          return;
+        }
+        if (h.hello.initialFile) setOpened(await h.open(h.hello.initialFile));
+        else markReady(h);
       },
-      (err: unknown) => setNotice(`could not connect to the core: ${JSON.stringify(err)}`),
+      (err: unknown) => setNotice({ level: "error", text: `Could not connect to the core: ${JSON.stringify(err)}` }),
     );
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [quit]);
+
+  const open = async (path: string) => {
+    if (!host) return;
+    await editor.current?.sync.settled();
+    try {
+      setOpened(await host.open(path));
+    } catch (err) {
+      setNotice({ level: "error", text: `Could not open ${path}: ${JSON.stringify(err)}` });
+    }
+  };
+
+  const observer: SyncObserver = {
+    status: setStatus,
+    state: setCore,
+  };
+
+  const onReady = (handle: EditorHandle) => {
+    editor.current = handle;
+    const h = hostRef.current;
+    if (!h) return;
+    if (h.hello.perfTyping) void runPerfTyping(h, handle, h.hello.perfTyping);
+    else markReady(h);
+  };
 
   const workspace = host?.hello.workspace;
+  const dirty = (core?.dirty ?? false) || status.kind === "pending";
   return (
     <div className="workbench">
       <nav className="sidebar" aria-label="Files">
         <h2>{workspace?.name ?? "No folder"}</h2>
         {files.map((f) => (
-          <button key={f} type="button">
+          <button key={f} type="button" aria-current={opened?.path === f} onClick={() => void open(f)}>
             {f}
           </button>
         ))}
       </nav>
       <main className="main">
-        {notice && <div className="banner">{notice}</div>}
-        <div className="empty">Open a file</div>
+        {opened && (
+          <div className="tabs" role="tablist">
+            <span role="tab" aria-selected="true">
+              {opened.path}
+              {dirty ? " •" : ""}
+            </span>
+          </div>
+        )}
+        {notice && (
+          <div className={`banner ${notice.level === "error" ? "error" : ""}`} role="status">
+            {notice.text} <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
+          </div>
+        )}
+        {status.kind === "conflict" && (
+          <div className="banner error" role="alert">
+            The core's copy changed in a way your unsynchronised edits could not be merged into. Your
+            version is kept: <button type="button" onClick={() => void navigator.clipboard.writeText(status.localText)}>Copy my version</button>
+          </div>
+        )}
+        {status.kind === "stalled" && <div className="banner">Waiting for the core: {status.reason}</div>}
+        {unsaved && (
+          <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+            Unsaved changes in {unsaved.join(", ")}.{" "}
+            <button type="button" onClick={() => void quit(true)}>Quit without saving</button>{" "}
+            <button type="button" onClick={() => setUnsaved(null)}>Cancel</button>
+          </div>
+        )}
+        {opened && host ? (
+          <Editor
+            key={opened.doc}
+            opened={opened}
+            transport={host}
+            observer={observer}
+            onCaret={(line, col) => setCaret([line, col])}
+            onReady={onReady}
+            journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.` }}
+          />
+        ) : (
+          <div className="empty">Open a file</div>
+        )}
       </main>
       <footer className="status">
         <span>{workspace ? (workspace.trusted ? "Trusted" : "Restricted") : ""}</span>
+        {opened && (
+          <>
+            <span>
+              Ln {caret[0]}, Col {caret[1]}
+            </span>
+            <span>{opened.language}</span>
+            <span className={dirty ? "dirty" : ""}>{dirty ? "Modified" : "Saved"}</span>
+            <span title="Core revision">r{core?.revision ?? opened.state.revision}</span>
+            <span>{status.kind === "pending" ? `syncing ${status.updates}` : status.kind}</span>
+          </>
+        )}
       </footer>
     </div>
   );
+}
+
+const sessionJournal = {
+  get: (k: string) => sessionStorage.getItem(k),
+  set: (k: string, v: string) => sessionStorage.setItem(k, v),
+  remove: (k: string) => sessionStorage.removeItem(k),
+};
+
+function markReady(h: Host) {
+  requestAnimationFrame(() => requestAnimationFrame(() => void h.perfMark("ready")));
 }

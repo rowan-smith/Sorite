@@ -90,14 +90,11 @@ impl OwnerHandle {
                     known: HashMap::new(),
                     quit: false,
                     shut_down: false,
+                    initial_file: None,
                     notices: Vec::new(),
                 };
-                if let Some(path) = &options.workspace
-                    && let Err(err) = owner.ide.open_workspace(path)
-                {
-                    owner
-                        .notices
-                        .push(format!("could not open {}: {err}", path.display()));
+                if let Some(path) = &options.workspace {
+                    owner.open_path(path);
                 }
                 let _ = ready_tx.send(());
                 owner.run(rx);
@@ -167,6 +164,7 @@ pub struct Owner {
     quit: bool,
     shut_down: bool,
     notices: Vec<String>,
+    initial_file: Option<String>,
 }
 
 impl std::fmt::Debug for Owner {
@@ -181,6 +179,8 @@ impl std::fmt::Debug for Owner {
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
     pub generation: String,
+    /// File given on the command line, relative to the workspace.
+    pub initial_file: Option<String>,
     pub workspace: Option<WorkspaceInfo>,
     pub notices: Vec<String>,
 }
@@ -226,6 +226,7 @@ impl Owner {
                 IdeEvent::Saved(id) => {
                     self.emit(Event::Saved {
                         doc: id.as_u64().to_string(),
+                        state: self.ide.replica_state(id).map(Into::into),
                     });
                 }
                 IdeEvent::SaveFailed { id, error } => {
@@ -302,8 +303,30 @@ impl Owner {
         self.quit = true;
     }
 
+    /// Open a folder, or a file's project folder and remember the file
+    /// for the frontend to open (as the egui app does).
+    fn open_path(&mut self, path: &Path) {
+        let (folder, file) = if path.is_file() {
+            (self.ide.project_root_for(path), Some(path.to_path_buf()))
+        } else {
+            (path.to_path_buf(), None)
+        };
+        if let Err(err) = self.ide.open_workspace(&folder) {
+            self.notices
+                .push(format!("could not open {}: {err}", folder.display()));
+            return;
+        }
+        if let (Some(file), Some(ws)) = (file, self.ide.workspace())
+            && let Ok(canonical) = ide_core::workspace::canonicalize(&file)
+            && let Ok(relative) = canonical.strip_prefix(ws.root())
+        {
+            self.initial_file = Some(relative.to_string_lossy().into_owned());
+        }
+    }
+
     pub fn hello(&mut self) -> Hello {
         Hello {
+            initial_file: self.initial_file.clone(),
             generation: self.generation.clone(),
             workspace: self.ide.workspace().map(|w| WorkspaceInfo {
                 name: w.name().to_owned(),

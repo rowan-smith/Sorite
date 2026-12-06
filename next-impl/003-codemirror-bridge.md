@@ -1,5 +1,0 @@
-# 003 — CodeMirror on the Rust document engine
-Depends: 002. Skills: rust-engineering, unit-testing, property-based-testing, concurrency-testing.
-Existing: Document::apply (char ranges, EditGroupHint), revision per primitive, undo/redo returning AppliedChange, syntax_spans(lines). Missing: apply-at-base-revision API, absolute UTF-16 offsets, change feed for backend-originated edits.
-Implement: ide-text absolute UTF-16 offsets on AppliedChange and strict utf16 offset conversion (reject surrogate splits); ide-core replica sync (apply updates at base revision atomically, bounded change feed, behind/resync answers, selection of record); CodeMirror with lineSeparator "\n", no history extension, undo/redo routed to Rust, one push in flight, rebase of unconfirmed edits over backend changes (@codemirror/collab), save after flush, revision-tagged syntax spans.
-Tests: Rust unit/integration and property tests for convergence; Vitest for the client queue; tests through the real Tauri host and WebView.

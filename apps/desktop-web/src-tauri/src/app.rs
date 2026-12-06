@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, State, WindowEvent};
 
+use crate::documents::{OpenedDocument, Snapshot, SpansReply, SyncReply, WireState, WireUpdate};
 use crate::owner::{Hello, OwnerHandle, OwnerOptions};
 use crate::protocol::{BridgeError, Event};
 
@@ -23,6 +24,8 @@ pub struct Args {
     pub config: Option<PathBuf>,
     pub perf_startup: bool,
     pub perf_idle_memory: Option<u64>,
+    pub perf_typing: Option<usize>,
+    pub selftest: bool,
 }
 
 pub const USAGE: &str = "\
@@ -34,6 +37,8 @@ Options:
   --config <DIR>            Configuration directory (default: as the egui app)
   --perf-startup            Print startup timing as JSON once the editor is painted, then exit
   --perf-idle-memory <SECS> Print process-tree memory after SECS seconds, then exit
+  --perf-typing <N>         Type N characters into the opened FILE, print timings, exit (no save)
+  --selftest                Run the bridge self-test in the real WebView against the real core, exit
   -h, --help                Show this help
 ";
 
@@ -48,6 +53,11 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = iter.next().ok_or("--perf-idle-memory needs a value")?;
                 out.perf_idle_memory = Some(v.parse().map_err(|_| "whole seconds expected")?);
             }
+            "--perf-typing" => {
+                let v = iter.next().ok_or("--perf-typing needs a value")?;
+                out.perf_typing = Some(v.parse().map_err(|_| "a positive number expected")?);
+            }
+            "--selftest" => out.selftest = true,
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => out.path = Some(s.into()),
@@ -81,6 +91,8 @@ pub struct HelloReply {
     #[serde(flatten)]
     pub hello: Hello,
     pub perf_startup: bool,
+    pub perf_typing: Option<usize>,
+    pub selftest: bool,
 }
 
 #[tauri::command]
@@ -90,6 +102,8 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
     Ok(HelloReply {
         hello,
         perf_startup: host.args.perf_startup,
+        perf_typing: host.args.perf_typing,
+        selftest: host.args.selftest,
     })
 }
 
@@ -111,6 +125,115 @@ async fn subscribe(
 }
 
 #[tauri::command]
+async fn open_document(
+    host: State<'_, Host>,
+    generation: String,
+    path: String,
+) -> Result<OpenedDocument, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.open_document(&path))
+        .await
+}
+
+#[tauri::command]
+async fn close_document(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    force: bool,
+) -> Result<(), BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.close_document(&doc, force))
+        .await
+}
+
+#[tauri::command]
+async fn sync_document(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    base: String,
+    updates: Vec<WireUpdate>,
+) -> Result<SyncReply, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.sync_document(&doc, &base, updates))
+        .await
+}
+
+#[tauri::command]
+async fn undo(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    base: String,
+) -> Result<SyncReply, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.history(&doc, &base, false))
+        .await
+}
+
+#[tauri::command]
+async fn redo(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    base: String,
+) -> Result<SyncReply, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.history(&doc, &base, true))
+        .await
+}
+
+#[tauri::command]
+async fn save_document(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    base: String,
+) -> Result<SyncReply, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.save_document(&doc, &base))
+        .await
+}
+
+#[tauri::command]
+async fn document_snapshot(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+) -> Result<Snapshot, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.document_snapshot(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn document_state(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+) -> Result<WireState, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.document_state(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn syntax_spans(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    from_line: usize,
+    to_line: usize,
+) -> Result<SpansReply, BridgeError> {
+    host.owner
+        .call(&generation, move |o| {
+            o.syntax_spans(&doc, from_line, to_line)
+        })
+        .await
+}
+
+#[tauri::command]
 async fn list_files(host: State<'_, Host>, generation: String) -> Result<Vec<String>, BridgeError> {
     host.owner.call(&generation, |o| o.list_files()).await
 }
@@ -127,6 +250,13 @@ async fn perf_mark(
         return Err(BridgeError::invalid("mark name too long"));
     }
     let ms = host.process_start.elapsed().as_secs_f64() * 1000.0;
+    if host.args.selftest {
+        // Progress of the self-test, so a hang shows where it stopped.
+        println!(
+            "{{\"progress\":{},\"ms\":{ms:.0}}}",
+            serde_json::Value::String(name.clone())
+        );
+    }
     let mut marks = host.marks.lock().map_err(|_| BridgeError::SessionEnded)?;
     marks.push((name.clone(), ms));
     if host.args.perf_startup && name == "ready" {
@@ -147,6 +277,27 @@ async fn perf_mark(
         );
         app.exit(0);
     }
+    Ok(())
+}
+
+/// A JSON report from the frontend's perf or self-test mode: printed as
+/// one line on stdout, then the app exits (status 1 if it says `"ok":false`).
+#[tauri::command]
+async fn selftest_report(
+    app: tauri::AppHandle,
+    host: State<'_, Host>,
+    report: serde_json::Value,
+) -> Result<(), BridgeError> {
+    if !(host.args.selftest || host.args.perf_typing.is_some()) {
+        return Err(BridgeError::Refused("not in a test mode".into()));
+    }
+    let line = report.to_string();
+    if line.len() > 1024 * 1024 {
+        return Err(BridgeError::invalid("report too large"));
+    }
+    println!("{line}");
+    let failed = report.get("ok") == Some(&serde_json::Value::Bool(false));
+    app.exit(i32::from(failed));
     Ok(())
 }
 
@@ -204,7 +355,21 @@ pub fn run(args: Args, process_start: Instant) {
     let app = tauri::Builder::default()
         .manage(host)
         .invoke_handler(tauri::generate_handler![
-            hello, subscribe, list_files, perf_mark, quit
+            hello,
+            subscribe,
+            list_files,
+            open_document,
+            close_document,
+            sync_document,
+            undo,
+            redo,
+            save_document,
+            document_state,
+            document_snapshot,
+            syntax_spans,
+            perf_mark,
+            selftest_report,
+            quit
         ])
         .setup(move |app| {
             app.state::<Host>().mark("host_setup");

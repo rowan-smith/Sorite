@@ -52,8 +52,11 @@ pub enum Event {
         doc: String,
         revision: String,
     },
+    /// An asynchronous save finished; `state.dirty` says whether edits
+    /// arrived after the saved revision.
     Saved {
         doc: String,
+        state: Option<crate::documents::WireState>,
     },
     SaveFailed {
         doc: String,

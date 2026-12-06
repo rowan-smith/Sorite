@@ -77,6 +77,8 @@ mod toolchains;
 pub mod debug;
 #[path = "prediction.rs"]
 pub mod prediction;
+#[path = "replica.rs"]
+pub mod replica;
 
 use semantics::SemanticState;
 
@@ -1009,6 +1011,7 @@ impl Ide {
         let language = self.languages.detect(&canonical);
         self.next_document += 1;
         let id = DocumentId(self.next_document);
+        let text_revision = text.revision();
         let document = OpenDocument {
             id,
             uri: path_to_uri(&canonical),
@@ -1027,6 +1030,7 @@ impl Ide {
             external: None,
             acknowledged: None,
             untitled: false,
+            feed: replica::ChangeFeed::new(text_revision),
         };
         if document.text.had_mixed_line_endings() {
             self.notices.push(Notice::Warning(format!(
@@ -1195,6 +1199,7 @@ impl Ide {
             return;
         };
         let revision = doc.revision().0;
+        doc.feed.record(changes, doc.revision());
         if let Some(syntax) = &mut doc.syntax {
             // Never parses here: the worker gets a snapshot and the edits.
             let edits: Vec<SyntaxEdit> = changes.iter().map(SyntaxEdit::from).collect();

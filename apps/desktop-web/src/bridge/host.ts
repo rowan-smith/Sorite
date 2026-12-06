@@ -1,8 +1,18 @@
 // The only module that talks to Tauri. Everything else receives a Host.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { BridgeEvent, Hello, QuitReply } from "./protocol";
+import type {
+  BridgeEvent,
+  DocumentTransport,
+  Hello,
+  OpenedDocument,
+  QuitReply,
+  SpansReply,
+  SyncReply,
+  WireState,
+  WireUpdate,
+} from "./protocol";
 
-export class Host {
+export class Host implements DocumentTransport {
   private constructor(readonly hello: Hello) {}
 
   static async connect(onEvent: (event: BridgeEvent) => void): Promise<Host> {
@@ -21,8 +31,54 @@ export class Host {
     return invoke<string[]>("list_files", { generation: this.generation });
   }
 
+  open(path: string): Promise<OpenedDocument> {
+    return invoke<OpenedDocument>("open_document", { generation: this.generation, path });
+  }
+
+  close(doc: string, force: boolean): Promise<void> {
+    return invoke("close_document", { generation: this.generation, doc, force });
+  }
+
+  sync(doc: string, base: string, updates: WireUpdate[]): Promise<SyncReply> {
+    return invoke<SyncReply>("sync_document", { generation: this.generation, doc, base, updates });
+  }
+
+  undo(doc: string, base: string): Promise<SyncReply> {
+    return invoke<SyncReply>("undo", { generation: this.generation, doc, base });
+  }
+
+  redo(doc: string, base: string): Promise<SyncReply> {
+    return invoke<SyncReply>("redo", { generation: this.generation, doc, base });
+  }
+
+  save(doc: string, base: string): Promise<SyncReply> {
+    return invoke<SyncReply>("save_document", { generation: this.generation, doc, base });
+  }
+
+  snapshot(doc: string): Promise<{ text: string; state: WireState }> {
+    return invoke("document_snapshot", { generation: this.generation, doc });
+  }
+
+  state(doc: string): Promise<WireState> {
+    return invoke<WireState>("document_state", { generation: this.generation, doc });
+  }
+
+  spans(doc: string, fromLine: number, toLine: number): Promise<SpansReply> {
+    return invoke<SpansReply>("syntax_spans", { generation: this.generation, doc, fromLine, toLine });
+  }
+
   perfMark(name: string): Promise<void> {
     return invoke("perf_mark", { name });
+  }
+
+  /** Perf and self-test modes only: print a JSON report and exit. */
+  report(report: unknown): Promise<void> {
+    return invoke("selftest_report", { report });
+  }
+
+  /** Raw call for self-tests of the bridge's input validation. */
+  raw<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    return invoke<T>(command, args);
   }
 
   quit(force: boolean): Promise<QuitReply> {
