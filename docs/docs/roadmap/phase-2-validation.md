@@ -12,6 +12,8 @@ Phase 2 extends the MVP into a Rust, C# and Python IDE with shared language serv
 
 ## Evidence log
 
+Commit SHAs below were renumbered when the branch history was rewritten on 2026-12-06 (contents unchanged); the linked CI runs show the earlier SHAs.
+
 Append one concise entry per task: ID, changed paths, commit subject or SHA, requirement coverage, commands and actual results, environment and tools, unverified cases and blockers. Do not record secrets or raw logs.
 
 | Task | Scope | Status |
@@ -162,7 +164,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 - **Re-run 47534570340 (extended):** Linux, docs, licences and real toolchains passed. With `--no-fail-fast` each other platform showed one remaining failure. All earlier ones were gone.
   - **Windows:** `deleted_and_inaccessible_files_are_distinguished` hit the same "not found" semantics. The test now expects `DeletedOnDisk` there.
   - **macOS:** `the_scheduler_queues_bounds_and_enforces_the_total_deadline` exposed a real race. A user's cancel could be reported as "took too long" when the deadline passed before the job reported back. `AiService::cancel` now clears the job's deadline. The new test `a_cancel_is_reported_as_cancelled_even_after_the_deadline` fails without the fix and passes with it.
-- **Second extended run 47536264087 (at `270ec66`):** Linux, macOS, docs, licences and real toolchains passed. Windows had one failure: `inbound_memory_is_bounded_across_services_and_fully_released` timed out waiting for 3,000 flooded messages.
+- **Second extended run 47536264087 (at `d610e32`):** Linux, macOS, docs, licences and real toolchains passed. Windows had one failure: `inbound_memory_is_bounded_across_services_and_fully_released` timed out waiting for 3,000 flooded messages.
   - **Cause (test, not product):** reproduced locally by pinning the test to one CPU (`taskset -c 0`), where it failed 28 of 30 times. At the timeout 2,994 messages had arrived, the shared budget was back to 0 and nothing was queued. The 6 missing ones had been delivered while the helper waited for the second server to start, and the helper discarded them uncounted.
   - **Fix:** `poll_until_ready` now returns the flood messages it saw and the test counts them. The memory bound and full-release assertions are unchanged. After the fix: 0 of 30 single-CPU runs and 0 of 20 full-suite runs failed.
 
@@ -251,7 +253,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - Only the fake server; real rust-analyzer, C# and Python behaviour is tasks 012 to 014 and 020.
   - Insert-mode completion only; no snippet tabstop navigation; no range formatting, code lenses, inlay hints or semantic tokens.
   - Server commands are never run, so actions needing them are unavailable.
-  - macOS/Windows: extended run [47540991380](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47540991380) on `087c919` passed on Linux, macOS and Windows.
+  - macOS/Windows: extended run [47540991380](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47540991380) on `76d294c` passed on Linux, macOS and Windows.
 
 ### 011: Shared task execution and terminal
 
@@ -439,7 +441,7 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - `sessions`, `debugger`, `toolchains`, `tasks`, `session`, the `ide-debug` unit tests and the desktop tests ran 20 times each (10 pinned to one CPU) with no failure.
   - `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` and the docs build passed.
 - **Unverified / limits:**
-  - netcoredbg could not be installed here (downloading the adapter binary was not permitted). CI installs netcoredbg 3.1.3-1062 from its GitHub release: in extended run [47552479553](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47552479553) (commit `96ae595`, which also carries the 014 Windows fixes) all three `debug_real` tests passed, netcoredbg included, along with Linux, macOS, Windows, licences and docs.
+  - netcoredbg could not be installed here (downloading the adapter binary was not permitted). CI installs netcoredbg 3.1.3-1062 from its GitHub release: in extended run [47552479553](https://github.com/rowan-smith/legendary-rotary-phone/actions/runs/47552479553) (commit `78636c3`, which also carries the 014 Windows fixes) all three `debug_real` tests passed, netcoredbg included, along with Linux, macOS, Windows, licences and docs.
   - Gutter clicks are not covered by a UI test (F9 is). Real adapters are verified on Linux only.
   - One session at a time; no attach, conditional breakpoints, logpoints or exception filter choice.
 
@@ -565,10 +567,10 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - Docs: `npm ci` and `npm run build` passed (no broken links); the debugging guide's Mermaid chart rendered in light and dark colour schemes in Chromium with no error.
   - Performance: `axiom-perf --polyglot fixtures/polyglot --iterations 20` (twice), and `axiom --perf-startup` / `--perf-idle-memory 10` under Xvfb for this branch and baseline `b9d76b89`.
 - **CI:**
-  - 019 extended run [47583532576](https://github.com/rowan-smith/sorite/actions/runs/47583532576) (`0c1197f`): all jobs passed.
-  - Extended run [47588125069](https://github.com/rowan-smith/sorite/actions/runs/47588125069) (`586a7e9`): Linux, macOS, Windows, docs and licences passed. Real toolchains: the three per-language acceptance tests passed, **including C# with netcoredbg 3.1.3**; the older `dotnet_real` build test failed on the runner's default .NET SDK 11.0.100 (below).
-  - Push runs [47588582930](https://github.com/rowan-smith/sorite/actions/runs/47588582930) (`37e4014`) passed.
-  - Extended run [47607626609](https://github.com/rowan-smith/sorite/actions/runs/47607626609) (`11f2c93`, the evidence commit): **all jobs passed** (Linux, macOS, Windows, docs, licences, real toolchains). Real toolchains: all four acceptance tests passed (`rust_`, `csharp_` with netcoredbg 3.1.3, `python_` and `the_mixed_workspace_through_the_desktop_app`), as did `dotnet_real` (4), `debug_real` (6, including netcoredbg) and the other real-tool suites. The runner used .NET SDK 10.0.404, so the SDK 11 case below was not exercised.
+  - 019 extended run [47583532576](https://github.com/rowan-smith/sorite/actions/runs/47583532576) (`aa2bdf6`): all jobs passed.
+  - Extended run [47588125069](https://github.com/rowan-smith/sorite/actions/runs/47588125069) (`c8a70d8`): Linux, macOS, Windows, docs and licences passed. Real toolchains: the three per-language acceptance tests passed, **including C# with netcoredbg 3.1.3**; the older `dotnet_real` build test failed on the runner's default .NET SDK 11.0.100 (below).
+  - Push runs [47588582930](https://github.com/rowan-smith/sorite/actions/runs/47588582930) (`4e29823`) passed.
+  - Extended run [47607626609](https://github.com/rowan-smith/sorite/actions/runs/47607626609) (`76c6b3b`, the evidence commit): **all jobs passed** (Linux, macOS, Windows, docs, licences, real toolchains). Real toolchains: all four acceptance tests passed (`rust_`, `csharp_` with netcoredbg 3.1.3, `python_` and `the_mixed_workspace_through_the_desktop_app`), as did `dotnet_real` (4), `debug_real` (6, including netcoredbg) and the other real-tool suites. The runner used .NET SDK 10.0.404, so the SDK 11 case below was not exercised.
 - **Unverified / limits:**
   - **.NET SDK 11.0.100:** Axiom's first `dotnet build Shop.slnx -nologo` of the `dotnet_real` fixture printed only the restore lines and exited 1; the same build run directly, before and after, succeeded. Not reproduced here (no SDK 11 package; downloading one was not permitted). With SDK 10 (run 47557539849 and the polyglot fixture's `global.json`) every build passes. The new diagnostics should isolate environment versus process setup on the next SDK 11 run.
   - Real tools are verified on Linux x86_64 only; the macOS and Windows jobs run the fast and extended suites with fake tools (backlog P1-7).
