@@ -109,7 +109,7 @@
 @media (max-width: 996px) { .product-hero-grid { grid-template-columns: 1fr; } .product-preview { max-width: 680px; } .product-features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 580px) { .product-container { width: calc(100% - 2rem); } .product-features { grid-template-columns: 1fr; } .product-hero-grid { padding-block: 3rem; } .product-site h1 { font-size: clamp(2.45rem, 11vw, 3.6rem); } }
 
-/* Axiom: provisional visual identity. Homepage-only pointer decoration. */
+/* Sorite: visual identity. Homepage-only pointer decoration. */
 .brand-wordmark { font-size: clamp(1.15rem, 2vw, 1.5rem); font-weight: 750; letter-spacing: -.04em; margin-top: 1.75rem; color: var(--ifm-heading-color); }
 .brand-wordmark span { font: .72rem var(--ifm-font-family-monospace); color: var(--ide-muted); letter-spacing: .12em; }
 .product-home { --pointer-light: rgba(8, 121, 107, .12); --pointer-grid: rgba(8, 121, 107, .32); }
