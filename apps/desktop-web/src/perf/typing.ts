@@ -12,6 +12,14 @@ export async function runPerfTyping(host: Host, editor: EditorHandle, count: num
   const dispatch: number[] = [];
   const frame: number[] = [];
   for (let i = 0; i < 3; i++) await nextFrame();
+  // Frame cadence with no edits, to separate the WebView's frame interval
+  // from the cost of an edit.
+  const idleFrame: number[] = [];
+  for (let i = 0; i < 60; i++) {
+    const f0 = performance.now();
+    await nextFrame();
+    idleFrame.push(performance.now() - f0);
+  }
   view.dispatch({ selection: { anchor: 0 } });
   for (let i = count; i > 0; i--) {
     const ch = i % 6 === 0 ? " " : "x";
@@ -45,6 +53,7 @@ export async function runPerfTyping(host: Host, editor: EditorHandle, count: num
     document_lines: view.state.doc.lines,
     js_transaction: stats(dispatch),
     to_next_frame: stats(frame),
+    idle_frame_interval: stats(idleFrame),
     ipc_round_trip: stats(roundTrip),
     drain_after_last_ms: Math.round(drain * 1000) / 1000,
     converged: state.lenUtf16 === view.state.doc.length && sync.unconfirmed() === 0,

@@ -15,7 +15,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue. The egui app is unchanged an
 | 001 | Architecture review, dependency review, ADR, benchmark plan | Done |
 | 002 | Minimal Tauri 2 + React host on the real core | Done |
 | 003 | CodeMirror replica with revision-aware sync | Done |
-| 004 | Bridge correctness, measurements, recommendation | Pending |
+| 004 | Bridge correctness, measurements, recommendation | Done; awaiting decision |
 
 ## 001 — Architecture and baseline review
 
@@ -189,4 +189,102 @@ A manual check with real X11 key events (`xdotool`) typed into the editor, undid
 
 ## 004 — Bridge correctness and recommendation
 
-Pending.
+### Recommendation
+
+**Revise, then proceed: the bridge is viable, but on this evidence the WebView costs more than the problem it solves until desktop hardware confirms the costs.**
+
+- **Correctness: viable.** The replica model works against the real core through real IPC. Every correctness case below passed, with no lost edits, a single undo history in Rust, and safe saving intact. The core change was small: UTF-16 offsets and a bounded change feed. `Document::apply`, history, trust and persistence are reused unchanged.
+- **Performance on this VM: clearly worse than egui.**
+  - Startup is 7–8× slower, about 0.8–1.0 s against 0.11 s.
+  - Memory is 2.4–3.4× higher: 252–359 MiB against 106 MiB PSS idle.
+  - With WebKitGTK's default renderer, the web process uses CPU while idle and a keystroke takes two frames to paint.
+  - Most of that cost is the GPU-less DMA-BUF path of this VM. Disabling it gives one-frame typing and near-zero idle CPU. Real desktop GPUs, WKWebView and WebView2 have not been measured.
+- **Security: acceptable.** Only the app's own commands are exposed; there is no Tauri plugin and no filesystem, shell or network access from JavaScript. Every input is validated and bounded. The trust boundary is new and must stay narrow.
+- **Licensing: acceptable.** All runtime dependencies are permissive. Four MPL-2.0 Rust crates come in via Tauri's HTML tooling and one MPL-2.0 npm build tool (`lightningcss`, build-time only, not shipped). MPL-2.0 is file-level copyleft and compatible with AGPL-3.0-or-later and commercial relicensing.
+- **Complexity: significant but bounded.** The candidate adds a second toolchain (npm), a second Cargo workspace, a client sync queue with rebasing, and three WebView engines to test. Tasks 005–014 re-implement the whole egui workbench.
+
+**Proposed next step (needs approval):** before 006–014, add one evidence task that measures the candidate and egui on real desktop hardware (Linux with a GPU, macOS, Windows) and checks IME and a screen reader in the WebView. Migrate only if startup and memory are acceptable there and IME/accessibility actually work. Those are the reasons to switch. Otherwise retain egui and keep this candidate as a record. Task 005 (production bridge) can proceed in parallel because it only hardens code that exists.
+
+Alternatives: proceed with 005–014 as queued (accepts the measured cost now), or retain egui and close Phase 2.5 (keeps the fast frontend and leaves IME, bidi and accessibility to hand-written code).
+
+### Correctness evidence
+
+The **WebView self-test** (`sorite-web --selftest` driven by `scripts/selftest.py`, real app under Xvfb, real IPC, real `Ide`) runs 13 in-app checks and 2 on-disk checks:
+
+| Check | Result |
+|---|---|
+| Workspace starts restricted; paths stay inside it | pass |
+| Malformed and stale requests (bad ids, revisions, generations, ranges) refused | pass |
+| Unicode: astral, combining, RTL; a change splitting a surrogate pair refused | pass |
+| Lone CR stays one character; CRLF file shows LF | pass |
+| Rapid typing (2000 keystrokes without waiting) converges | pass |
+| Delayed acknowledgements (random 0–40 ms) converge | pass |
+| Backend edit while local edits are unconfirmed: both kept | pass |
+| Undo and redo run in the core after pending edits | pass |
+| Save waits for pending edits; CRLF and BOM kept on disk | pass |
+| Unconfirmed edits bounded: typing pauses, nothing lost | pass |
+| Syntax spans tagged with the core revision | pass |
+| Frontend reload: same session, journaled edit replayed | pass |
+| Saved bytes on disk; file outside the workspace untouched | pass |
+
+Release build, 15/15 in each of four runs (three in task 003, one here); debug build in CI. The model-based tests (`ide-core` `replica`, 40 seeds; Vitest, 20 seeds with delayed replies) cover the same protocol without a WebView.
+
+**Not verified:** IME composition with a real input method (the container cannot send it), screen readers, macOS and Windows WebViews, AI proposals applied while the replica has unconfirmed edits (same `behind` path as backend undo, but not exercised; the candidate has no AI UI).
+
+### Measurements
+
+Same environment as 002 (VM, 4 vCPU, Xvfb, Mesa llvmpipe, release builds). Both apps were run by `scripts/compare.py --runs 10`, with a fresh configuration directory per launch. Memory is PSS summed over the whole process tree (the candidate has 3 processes, egui has 1).
+
+| Workload | egui | Candidate | Candidate, `WEBKIT_DISABLE_DMABUF_RENDERER=1` |
+|---|---|---|---|
+| Startup to first frame / ready, empty folder (median, n = 10) | 110 ms | 812 ms | — |
+| Startup with a small Rust file open (n = 10) | 125 ms | 926 ms | 793 ms¹ |
+| Startup with a 1 MB / 10 MB text file (n = 3) | 116 / 110 ms | 928 / 1055 ms | — |
+| Startup with one 1 MB line (n = 3) | 111 ms | 878 ms | — |
+| PSS at ready, small file | 106 MiB | 370 MiB | 233 MiB¹ |
+| PSS at ready, 10 MB file | 114 MiB | 470 MiB | — |
+| Idle memory after 5 s, small file | 106 MiB | 359 MiB (host 100, web 238, network 22) | 252 MiB¹ |
+| Idle CPU over 10 s, file open | 0.00 s | 2.17 s | 0.13 s¹ |
+
+¹ 100 KB Rust file, n = 5 for startup, n = 1 for memory and idle CPU.
+
+**Typing** (`--perf-typing 300`, one keystroke per frame at the start of the file, three runs each, medians of the run medians):
+
+| | egui frame CPU (median / p95) | Candidate JS transaction (median / p95) | Candidate keystroke to next frame (median / p95) |
+|---|---|---|---|
+| 100 KB Rust | 1.4 / 2.1 ms | 1 / 3 ms | 35 / 44 ms (idle frame interval 16 ms) |
+| 900 KB Rust² | 1.2 / 1.4 ms | 1 / 4 ms | 34 / 42 ms |
+| 100 KB Rust, DMA-BUF renderer off | — | 1 / 3 ms | 13 / 17 ms |
+
+² Run by hand three times after the harness fix below (`axiom --perf-typing 300`, fresh configuration each time). egui reported no syntax reparse time for this file in any run; its typing metric reads the worker's latest parse. The cause was not investigated.
+
+The columns are not the same quantity. egui reports CPU for the frame it renders. The candidate reports CodeMirror's transaction (state and DOM update, timer resolution 1 ms in WebKit), then the time until the next animation frame, which includes WebKit's layout, paint and compositing. Across 100 calls the bridge's IPC round trip had a median under 1 ms and a p95 of 1–3 ms. Every run converged with the core, and the queue drained within 2 ms of the last keystroke.
+
+**What the numbers say.** The app's own work per keystroke is about 1 ms in both. On this VM, with WebKitGTK's default renderer, an edit makes the WebView miss a frame and the idle editor costs about 20% of a core. In a diagnostic build, turning CodeMirror's caret blink off halved the web process's idle CPU, and turning the DMA-BUF renderer off removed nearly all of it. Startup cost is the WebView process and page load (first JavaScript runs at about 760 ms); Sorite's own setup takes about 110 ms in both apps.
+
+:::warning[Software rendering]
+
+Everything here ran without a GPU. The renderer findings in particular may not hold on desktop hardware, and WKWebView (macOS) and WebView2 (Windows) were not measured. Neither app's numbers are a gate.
+
+:::
+
+**Harness fix.** egui's `--perf-typing` reported "open a file" when a large file had not finished opening in the background by the first frame (the 900 KB case failed in every run). It now waits up to 30 s for the file. This changes only the measurement mode.
+
+### Dependency and licence check
+
+| Command | Result |
+|---|---|
+| `cargo deny --config deny.toml check` (in `src-tauri`, full graph) | advisories, bans, licences, sources ok |
+| `npm audit --omit=dev` | 0 vulnerabilities |
+| `package-lock.json` licences | runtime: 16 MIT, 1 Apache-2.0 OR MIT; build-only: MIT, Apache-2.0, ISC, BSD-3-Clause, MPL-2.0 (`lightningcss` and its platform packages, used by Vite, not shipped) |
+
+### Commands and results
+
+| Command | Result |
+|---|---|
+| `DISPLAY=:99 python3 apps/desktop-web/scripts/compare.py --runs 10` | completed (run twice; egui's 900 KB typing failed in both because of the harness race below, so that row was run by hand after the fix) |
+| `python3 scripts/selftest.py` (release, in `apps/desktop-web`) | 15/15 |
+| `npm test` | 9 passed |
+| `cargo clippy --locked -p axiom-desktop --all-targets -- -D warnings`, `cargo fmt --all -- --check` | clean |
+
+**Limitations.** One VM and one run of the comparison. Idle CPU and memory with the DMA-BUF renderer off were single runs. Only Linux was measured. IME and accessibility, which are the main reasons to consider a WebView, are not yet verified.

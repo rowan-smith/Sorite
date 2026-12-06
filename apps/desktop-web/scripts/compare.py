@@ -61,6 +61,8 @@ def text_file(path: Path, target_bytes: int) -> None:
 def run_json(cmd, env, timeout=120):
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     lines = [json.loads(l) for l in proc.stdout.splitlines() if l.startswith("{") and '"metric"' in l]
+    if not lines:
+        lines = [{"metric": "none", "error": f"no measurement (exit {proc.returncode})"}]
     return lines
 
 
@@ -134,10 +136,23 @@ def main() -> int:
         text_file(ws / "t1m.txt", 1_000_000)
         text_file(ws / "t10m.txt", 10_000_000)
         (ws / "longline.txt").write_text("x" * 1_000_000 + "\n")
-        env = dict(os.environ, AXIOM_CONFIG_DIR=str(base / "cfg-egui"))
+        # Every launch gets a fresh, empty configuration directory, so no run
+        # restores a session left by the previous one.
+        env = dict(os.environ)
+        configs = iter(range(1_000_000))
+
+        def fresh_config(app: str) -> str:
+            path = base / f"cfg-{app}-{next(configs)}"
+            path.mkdir()
+            return str(path)
+
+        def egui_cmd(*a):
+            env["AXIOM_CONFIG_DIR"] = fresh_config("egui")
+            return [str(EGUI), *a]
+
         apps = {
-            "egui": lambda *a: [str(EGUI), *a],
-            "web": lambda *a: [str(WEB), "--config", str(base / "cfg-web"), *a],
+            "egui": egui_cmd,
+            "web": lambda *a: [str(WEB), "--config", fresh_config("web"), *a],
         }
         if args.only:
             apps = {args.only: apps[args.only]}

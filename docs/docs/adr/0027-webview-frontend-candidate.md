@@ -38,4 +38,6 @@ Build a separate, reversible candidate in `apps/desktop-web` and decide on migra
 
 ## Validation
 
-Tasks 001–004 of the Phase 2.5 queue. Evidence and the recommendation are in [Phase 2.5 feasibility](../roadmap/phase-2-5-feasibility.md).
+Tasks 001–004 of the Phase 2.5 queue. Evidence and the recommendation are in [Phase 2.5 feasibility](../roadmap/phase-2-5-feasibility.md#recommendation).
+
+Outcome of task 004: the replica bridge is correct against the real core. On a GPU-less VM the candidate starts 7–8× slower and uses 2.4–3.4× the memory of egui. The recommendation is to measure on desktop hardware and verify IME and accessibility before migrating. This ADR stays Proposed until the owner decides.

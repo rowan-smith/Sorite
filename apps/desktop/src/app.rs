@@ -2569,6 +2569,12 @@ impl AxiomApp {
         }
         if let Some(remaining) = self.perf.typing {
             if self.active.is_none() {
+                // Files are opened in the background; give a large file
+                // time to arrive before reporting that none was opened.
+                if self.perf.process_start.elapsed() < Duration::from_secs(30) {
+                    ctx.request_repaint();
+                    return;
+                }
                 println!(
                     "{{\"metric\":\"typing\",\"error\":\"open a file: axiom --perf-typing N FILE\"}}"
                 );
