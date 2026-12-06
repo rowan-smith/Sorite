@@ -866,7 +866,10 @@ mod tests {
             max_concurrent_jobs: 1,
             ..AiLimits::default()
         };
-        let first = AiJob::spawn_with_limits(waiting.clone(), &request(), limits, || {});
+        // Other tests in this binary (and this test's first job, whose
+        // thread releases its slot just after its last event) share the
+        // process-wide count: start only when a slot is free.
+        let first = spawn_when_free(waiting.clone(), limits);
         let second = AiJob::spawn_with_limits(waiting.clone(), &request(), limits, || {});
         assert!(matches!(
             second.next_timeout(Duration::from_secs(5)),
@@ -875,17 +878,31 @@ mod tests {
         first.cancel();
         assert_eq!(collect(&first), vec![AiEvent::Cancelled]);
         // The slot is released once the thread ends.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while RUNNING_JOBS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let third = AiJob::spawn_with_limits(
-            Arc::new(MockProvider::new(&["ok"])),
-            &request(),
-            limits,
-            || {},
-        );
+        let third = spawn_when_free(Arc::new(MockProvider::new(&["ok"])), limits);
         assert_eq!(collect(&third).last(), Some(&AiEvent::Finished));
+    }
+
+    /// Start a job once the process-wide count leaves a slot free, retrying
+    /// while a concurrently running test takes it first.
+    fn spawn_when_free(provider: Arc<MockProvider>, limits: AiLimits) -> AiJob {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            while RUNNING_JOBS.load(Ordering::SeqCst) >= limits.max_concurrent_jobs
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let job = AiJob::spawn_with_limits(provider.clone(), &request(), limits, || {});
+            // A refusal is set synchronously by `spawn`; look without
+            // consuming any event.
+            let refused = matches!(
+                &job.outcome.lock().unwrap_or_else(|p| p.into_inner()).event,
+                Some(AiEvent::Failed(m)) if m.contains("already running")
+            );
+            if !refused || std::time::Instant::now() >= deadline {
+                return job;
+            }
+        }
     }
 
     /// A transport that does not notice cancellation (a read the platform
