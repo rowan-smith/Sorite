@@ -4,9 +4,9 @@ title: Phase 2 validation
 
 # Phase 2 validation
 
-:::note[Planned, not implemented]
+:::note[Implemented on Linux]
 
-Phase 2 extends the existing MVP into a Rust, C# and Python IDE with shared language services, tasks, debugging, deterministic predictive analysis and AI-native capabilities. Baseline: `b9d76b8962d9db1a837315c666db285bd93b5e60`. The temporary implementation queue is operational, not evidence of completed functionality.
+Phase 2 extends the MVP into a Rust, C# and Python IDE with shared language services, tasks, debugging, deterministic predictive analysis and AI-native capabilities. Baseline: `b9d76b8962d9db1a837315c666db285bd93b5e60`. Every task below has an entry; the [final acceptance](#final-acceptance) maps the requirement areas to their evidence, with real tools verified on Linux only.
 
 :::
 
@@ -26,6 +26,18 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
 | 007 | Versioned language architecture | Done |
 | 008 | AI host boundary and permissions | Done |
 | — | Cross-platform fixes found by the first extended CI runs | Done (second re-run pending) |
+| 009 | Editor workflows and shared transaction engine | Done |
+| 010 | Semantic editor features | Done |
+| 011 | Shared task execution and terminal | Done |
+| 012 | Rust vertical slice | Done |
+| 013 | .NET and C# vertical slice | Done |
+| 014 | Python vertical slice | Done |
+| 015 | Shared debugger and three real adapters | Done |
+| 016 | Deterministic predictive debugging | Done |
+| 017 | Model adapters and shared context engine | Done |
+| 018 | Chat, ghost text and reviewable editing | Done |
+| 019 | Typed tools, bounded agent and debugger assistance | Done |
+| 020 | Polyglot verification and delivery | See entry and [final acceptance](#final-acceptance) |
 
 ### 001: Safe persistence and external changes
 
@@ -532,6 +544,68 @@ Append one concise entry per task: ID, changed paths, commit subject or SHA, req
   - Language providers contribute no tools yet; definitions and references need the file open; tools run one at a time; limits are fixed defaults.
   - Frame-change staleness is covered by the revision formula; the fake adapter has one frame, so only resume and stop are exercised end to end.
 
+### 020 Polyglot verification and delivery
+
+- **Delivered:**
+  - **Fixture** `fixtures/polyglot/` (no binaries, environments or secrets): a Cargo workspace (`calc` library with integration test, `app` binary), a .NET solution in `.slnx` form (`Shop.Core`, `Shop.App`, xUnit `Shop.Tests`, `global.json` pinning SDK 10 with `latestFeature` roll-forward), a src-layout Python package with pytest tests (the venv is created by the test), and plain Markdown (with CJK and emoji), JSON and README files.
+  - **Acceptance through the desktop app** (`apps/desktop/src/acceptance_tests.rs`, opt-in, real tools): one test per language and one mixed-workspace test, all driven through the egui app's own intents, keys, panels and dialogs.
+  - **Fixes found by acceptance:** build and test commands route to the innermost project containing the active file (`run_task_action_for`); AI Explain Symbol on top-level code sends the surrounding lines instead of failing, and a request with nothing to share says "Nothing to send" (`AiError::NoContext`) instead of a misleading provider error; Python debugging of src-layout packages sets `PYTHONPATH` to the `src` folder; agent tool path errors name the unsafe path.
+  - **Advisory performance:** `axiom-perf --polyglot DIR` (activation, keystrokes during activation, settled process-tree memory, idle shutdown and reactivation, mixed memory, AI context, loopback streaming overhead, cancel, typing during streaming, debugger step and prediction), and desktop startup and idle memory measured against baseline `b9d76b89`. Results and method in [performance](../performance.md#polyglot-phase-2).
+  - **Docs:** user guides ([setup and capabilities](../guides/setup-and-capabilities.md), [tasks](../guides/tasks.md), [debugging](../guides/debugging.md), [AI](../guides/ai.md)), testing page section, architecture notes for routing, Python src-layout and AI context, limitations, backlog (P1-7 to P1-9, P2-5), milestones and README status.
+  - **CI:** the real-toolchains job runs the acceptance tests (`cargo test --locked -p axiom-desktop acceptance -- --ignored --test-threads=1`) with each real-tool step reporting on its own (`if: !cancelled()`).
+- **Tests** (opt-in; CI real-toolchains job):
+  - `rust_through_the_desktop_app`, `csharp_through_the_desktop_app`, `python_through_the_desktop_app`, each: tool versions checked; hover and go to definition; a saved type error in Problems and a build failure navigated from the Tasks panel (Rust, C#); completion accepted and undone in one step; AI Explain Symbol through the preview (local fixture server); an AI edit reviewed, applied and undone as one transaction; a failing test navigated, fixed and passing; build, F9 breakpoints, F5 with the real adapter and verified source match; predictions at the call (unknown, "calls") and inside `classify(9, 2)` (`c = 16`, condition true, path, return 5) checked against Locals (`a = 9`) with the suspend generation unchanged; Explain Prediction behind the debugger-sharing dialog, the request labelled observed and predicted; F10 steps matching the prediction; the `divide` failure predicted and then observed; Shift+F5 leaving no process; AI turned off and hover, completion and build still working with no request sent.
+  - `the_mixed_workspace_through_the_desktop_app`: trust dialog; discovery of Rust, C# and Python with no server, adapter or model started; servers started lazily one per language with correct roots; Unicode typing and save; Find in Files across the three languages; test routing by active file; pyright killed with `kill -9` restarts while rust-analyzer keeps its pid; the Python provider disabled and re-enabled; csharp-ls stopped after its idle grace and reactivated; the agent plans, reads Rust and Python files, is refused `../outside.txt` and `.env`, proposes one edit across both files that is reviewed and applied, runs the test task only after approval and reports "passed", with 6 audit entries and one-step undo; a 503 AI outage leaves editing working; a Python debug session and the servers end when the folder is restricted, their processes gone.
+  - Unit tests for the fixes: task routing (`tasks.rs`), top-level AI context (`ai.rs`), src-layout `PYTHONPATH` (`python/tests.rs`).
+  - `dotnet_real`: on a failed build the message now includes a build started Axiom's way (own process group, no stdin, same arguments, with and without the secret-name filter) and the withheld variable names, to isolate the SDK 11 failure below.
+- **Commands (Linux x86_64; rustc 1.97.0, rust-analyzer 1.97.0, lldb-dap 18.1.3, .NET SDK 10.0.115, csharp-ls 0.28.0, Python 3.13 with Pyright 1.1.414 and debugpy 1.8.22):**
+  - `cargo test -p axiom-desktop --offline acceptance -- --ignored --test-threads=1`: Rust, Python and mixed pass; C# passes up to debugging, which needs netcoredbg (not installable here; see CI).
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` and `cargo test --workspace --offline --no-fail-fast` passed: 473 tests, 23 ignored (opt-in real-tool tests).
+  - `cargo test -p ide-core --offline --test dotnet_real -- --ignored`: 4 passed (SDK 10.0.115). `python3 tools/ci/selection.py check-tiers` and `python3 -m unittest discover -s tools/ci` passed.
+  - Docs: `npm ci` and `npm run build` passed (no broken links); the debugging guide's Mermaid chart rendered in light and dark colour schemes in Chromium with no error.
+  - Performance: `axiom-perf --polyglot fixtures/polyglot --iterations 20` (twice), and `axiom --perf-startup` / `--perf-idle-memory 10` under Xvfb for this branch and baseline `b9d76b89`.
+- **CI:**
+  - 019 extended run [47583532576](https://github.com/rowan-smith/sorite/actions/runs/47583532576) (`0c1197f`): all jobs passed.
+  - Extended run [47588125069](https://github.com/rowan-smith/sorite/actions/runs/47588125069) (`586a7e9`): Linux, macOS, Windows, docs and licences passed. Real toolchains: the three per-language acceptance tests passed, **including C# with netcoredbg 3.1.3**; the older `dotnet_real` build test failed on the runner's default .NET SDK 11.0.100 (below).
+  - Push runs [47588582930](https://github.com/rowan-smith/sorite/actions/runs/47588582930) (`37e4014`) passed.
+CI_FINAL
+- **Unverified / limits:**
+  - **.NET SDK 11.0.100:** Axiom's first `dotnet build Shop.slnx -nologo` of the `dotnet_real` fixture printed only the restore lines and exited 1; the same build run directly, before and after, succeeded. Not reproduced here (no SDK 11 package; downloading one was not permitted). With SDK 10 (run 47557539849 and the polyglot fixture's `global.json`) every build passes. The new diagnostics should isolate environment versus process setup on the next SDK 11 run.
+  - Real tools are verified on Linux x86_64 only; the macOS and Windows jobs run the fast and extended suites with fake tools (backlog P1-7).
+  - C# debugging is verified in CI only (netcoredbg cannot be installed here). No hosted AI provider was called: AI acceptance uses a local OpenAI-compatible server.
+  - Performance is one VM with software rendering; activation rows are single samples per run, and the cold startup comparison with the baseline is one sample each. The C# debugger is not measured (no netcoredbg here).
+
 ## Final acceptance
 
 Track real Rust, C# and Python desktop and debugger workflows, mixed workspace, AI-disabled operation, permission and resource safety. Mock providers and controlled HTTP fixtures are valid for deterministic AI testing; real language/debug providers are required for language acceptance. Record verification and remaining limitations here. Performance assessment is advisory, not a CI or release gate.
+
+The numbered Phase 2 specification (§2–24) is not in this repository. The map below therefore follows the requirement areas of the implementation queue and its shared invariants, each traced to the entry above that holds its tests and commands. **Verified** means exercised by automated tests with the real integration the area needs (real tools for languages and debugging, local HTTP fixtures for AI); **partial** names what is missing.
+
+| Area | Evidence | Status |
+|---|---|---|
+| Safe persistence, recovery and external changes | [001](#001-safe-persistence-and-external-changes), editor UI tests (009) | Verified |
+| Persistent trust, revocation, execution gating | [002](#002-persistent-trust-and-revocation); mixed acceptance (trust dialog, restrict kills servers and debugger) | Verified |
+| Owned processes and cleanup | [003](#003-owned-process-lifecycle); every acceptance test checks that processes are gone | Verified on Linux; Windows job objects and macOS groups by the fake-process suites in CI |
+| Bounded LSP, DAP and AI transport | [004](#004-bounded-lsp-and-ai-transport), [corrections](#004-corrections), 015 | Verified |
+| Revision-safe asynchronous core, no UI blocking | [005](#005-revision-safe-asynchronous-core); perf keystrokes during activation and streaming | Verified |
+| Tiered CI and OS matrix | [006](#006-tiered-ci); Linux, macOS and Windows jobs on every extended run | Verified for fast and extended tiers; real tools on Linux only (**partial**) |
+| Versioned language architecture and extensions | [007](#007-versioned-language-architecture); provider disabled and re-enabled in the mixed test | Verified |
+| AI boundary, permissions, secrets | [008](#008-ai-host-boundary); agent refuses `..` and `.env`, audit, AI off sends nothing | Verified |
+| Editor workflows and transactions (file, save as, recovery, conflicts, find and replace, search, Unicode, keyboard, accessible names) | [009](#009-editor-workflows-and-shared-transaction-engine); mixed test (Unicode, Find in Files) | Verified; CJK and emoji drawn as boxes, editor text not exposed to screen readers (**partial**, see limitations) |
+| Semantic features (completion, hover, diagnostics, definition) | [010](#010-semantic-editor-features); per-language acceptance with rust-analyzer, csharp-ls, Pyright | Verified |
+| Tasks, output navigation and terminal | [011](#011-shared-task-execution-and-terminal); acceptance build and test failures navigated | Verified |
+| Rust slice | [012](#012-rust-vertical-slice); `rust_through_the_desktop_app` | Verified |
+| C# slice | [013](#013-net-and-c-vertical-slice); `csharp_through_the_desktop_app` (debugging in CI with netcoredbg) | Verified with SDK 10; first build under SDK 11.0.100 failed once in `dotnet_real`, cause open (**partial**) |
+| Python slice | [014](#014-python-vertical-slice); `python_through_the_desktop_app` | Verified |
+| Shared debugger with lldb-dap, netcoredbg, debugpy | [015](#015-shared-debugger-and-three-real-adapters); acceptance F5, F9, F10, Shift+F5, Locals, source match | Verified on Linux |
+| Deterministic prediction (assignment, branch, return, failure, unknown, no debuggee change, stale hidden) | [016](#016-deterministic-predictive-debugging); acceptance predictions compared with stepping | Verified |
+| Model adapters and context engine | [017](#017-model-adapters-and-shared-context-engine) | Verified against wire fixtures; no hosted provider called by design |
+| Chat, inline suggestions, reviewable edits, AI off | [018](#018-chat-ghost-text-and-reviewable-editing); acceptance Explain Symbol, AI edit and undo, AI off | Verified |
+| Typed tools, bounded agent, debugger sharing | [019](#019-typed-tools-bounded-agent-and-debugger-assistance); mixed agent run, Explain Prediction with permission dialog | Verified |
+| Mixed workspace (recognition, lazy activation, idle shutdown, crash isolation, routing, outage) | `the_mixed_workspace_through_the_desktop_app` | Verified |
+| Advisory performance | [performance](../performance.md#polyglot-phase-2) | Recorded; advisory only, no gate |
+| Documentation | Docs build; guides, capability matrix, architecture, limitations, backlog | Verified |
+
+Out of scope, as the queue states: JetBrains parity or symbolic execution, remote or distributed debugging, every framework, a general code-running extension runtime or marketplace, remote development, unbounded or multi-agent runs, model training, vector or cloud indexes, automatic upload, installers and updates.
+
+**Outcome:** every functional area passes with real tools on Linux. Two items stay open and are tracked as limitations rather than blockers: real tools on macOS and Windows (backlog P1-7), and the unexplained SDK 11 first-build failure.

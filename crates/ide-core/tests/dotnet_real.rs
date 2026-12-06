@@ -270,13 +270,83 @@ fn direct_build(f: &Fixture) -> String {
     };
     let fresh = tempfile::tempdir().unwrap();
     copy_sources(&f.root, fresh.path());
+    let like_axiom_env = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, like_axiom_env.path());
+    let like_axiom_group = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, like_axiom_group.path());
+    let dropped: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.to_str().map(str::to_owned))
+        .filter(|name| looks_secret(name))
+        .collect();
     format!(
-        "dotnet --version: {}\ndotnet --list-sdks: {}\ncold build of a fresh copy: {}\ndotnet build again in the fixture: {}",
+        "dotnet --version: {}\ndotnet --list-sdks: {}\ncold build of a fresh copy: {}\ndotnet build again in the fixture: {}\nvariables Axiom withholds (names only): {dropped:?}\nfresh copy, Axiom's arguments and environment: {}\nfresh copy, Axiom's arguments, full environment, own process group, no stdin: {}",
         run(&f.root, &["--version"]),
         run(&f.root, &["--list-sdks"]),
         run(fresh.path(), &["build", "Shop.slnx", "-nologo", "-v:n"]),
-        run(&f.root, &["build", "Shop.slnx", "-nologo", "-v:n"])
+        run(&f.root, &["build", "Shop.slnx", "-nologo", "-v:n"]),
+        like_axiom(like_axiom_env.path(), true),
+        like_axiom(like_axiom_group.path(), false),
     )
+}
+
+/// The supervisor's secret-name markers (ide-process `SECRET_MARKERS`).
+fn looks_secret(name: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "API_KEY",
+        "APIKEY",
+        "PRIVATE_KEY",
+        "ACCESS_KEY",
+        "CREDENTIAL",
+        "AUTH",
+        "SESSION",
+        "COOKIE",
+    ];
+    let upper = name.to_ascii_uppercase();
+    MARKERS.iter().any(|m| upper.contains(m))
+}
+
+/// `dotnet build Shop.slnx -nologo` started the way the task runner starts
+/// it: its own process group, no stdin, the provider's variables, and (when
+/// `filtered`) the inherited environment without secret-like names.
+fn like_axiom(cwd: &std::path::Path, filtered: bool) -> String {
+    let mut command = std::process::Command::new("dotnet");
+    command
+        .args(["build", "Shop.slnx", "-nologo"])
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    if filtered {
+        command.env_clear();
+        command.envs(
+            std::env::vars_os()
+                .filter(|(name, _)| name.to_str().is_some_and(|name| !looks_secret(name))),
+        );
+    }
+    command
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .env("MSBUILDTERMINALLOGGER", "off");
+    command
+        .output()
+        .map(|o| {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            let lines: Vec<&str> = text.lines().collect();
+            let tail = lines[lines.len().saturating_sub(40)..].join("\n");
+            format!("({}) {tail}", o.status)
+        })
+        .unwrap_or_else(|e| e.to_string())
 }
 
 /// Copy a source tree without build output.
