@@ -18,5 +18,5 @@ ide-terminal = ["pty"]
 [deep]
 # rust_real, dotnet_real, python_real, debug_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
-ide-core = ["async_core", "debug_real", "dotnet_real", "python_real", "rust_real"]
+ide-core = ["async_core", "debug_real", "dotnet_real", "hardening_acceptance", "python_real", "rust_real"]
 ide-languages = ["lsp_lifecycle"]
