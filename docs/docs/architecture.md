@@ -4,11 +4,11 @@ title: Architecture overview
 
 # Architecture overview
 
-Axiom is one Rust process with a native UI, plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core; the desktop app paints core state and turns input into core calls.
+Sorite is one Rust process with a native UI, plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core; the desktop app paints core state and turns input into core calls.
 
 ```mermaid
 flowchart TB
-  subgraph Process["axiom process"]
+  subgraph Process["Sorite process"]
     UI["apps/desktop<br/>egui/eframe UI"]
     Core["ide-core<br/>session, workspace, documents,<br/>trust, profiles, themes, commands"]
     Text["ide-text<br/>rope, edits, undo"]

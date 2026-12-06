@@ -13,6 +13,6 @@ Source pages live in docs/docs/ relative to repository root; accepted decisions 
 
 GitHub Actions builds on every push to main and publishes only docs/build as a Pages artifact. No generated files or deployment branch are committed. Enable Settings > Pages > Source > GitHub Actions once, then run the Documentation workflow manually if needed.
 
-Site: https://rowan-smith.github.io/legendary-rotary-phone/
+Site: https://sorite.dev/
 
 Commit docs/package-lock.json after a verified installation; CI uses npm ci when it exists and npm install otherwise.
