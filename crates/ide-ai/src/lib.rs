@@ -250,6 +250,10 @@ pub enum AiError {
     NotConfigured(String),
     #[error("AI is turned off")]
     Disabled,
+    /// The request has nothing to send (no shareable context, or too
+    /// much); the provider itself may be fine.
+    #[error("{0}")]
+    NoContext(String),
     #[error("not allowed: {0}")]
     Denied(String),
     #[error("{0}")]

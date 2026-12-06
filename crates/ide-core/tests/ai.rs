@@ -423,6 +423,23 @@ fn symbols_windows_and_other_sources_come_from_core_state() {
     assert_eq!(symbol.lines, Some((1, 3)));
     assert_eq!(symbol.text, "fn main() {\n    helper();\n}\n");
 
+    // Top-level code (a script) has no enclosing definition: the lines
+    // around it are shared instead of nothing.
+    fs::write(
+        f.root.join("script.py"),
+        "import os\n\nvalue = os.sep\nprint(value)\n",
+    )
+    .unwrap();
+    let script = ide.open_file(&f.root.join("script.py")).unwrap();
+    let around = ide
+        .ai_context(&ContextRequest::SymbolAt {
+            document: script.as_u64(),
+            line: 3,
+        })
+        .unwrap();
+    assert_eq!(around.lines, Some((1, 4)));
+    assert_eq!(around.text, "import os\n\nvalue = os.sep\nprint(value)\n");
+
     let window = ide
         .ai_context(&ContextRequest::Document {
             document: doc.as_u64(),

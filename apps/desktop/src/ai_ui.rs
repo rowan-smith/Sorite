@@ -717,6 +717,9 @@ impl AxiomApp {
             Err(AiError::Disabled) => self.notify(Notice::Info(
                 "AI is turned off. Turn it on in View > AI Enabled.".into(),
             )),
+            Err(AiError::NoContext(why)) => {
+                self.notify(Notice::Info(format!("Nothing to send: {why}")))
+            }
             Err(err) => self.notify(Notice::Info(format!("AI is unavailable here: {err}"))),
         }
     }

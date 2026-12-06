@@ -19,6 +19,8 @@ use crate::trust::Permission;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const DOCUMENT_WINDOW_LINES: u32 = 40;
 const MAX_LISTED: usize = 200;
+/// Lines either side of top-level code shared in place of a definition.
+const TOP_LEVEL_LINES: u32 = 10;
 const SYNTAX_LIMIT_BYTES: usize = 1024 * 1024;
 /// The window shared for an inline suggestion.
 const INLINE_LINES_BEFORE: usize = 40;
@@ -106,13 +108,22 @@ impl AiHost for Ide {
                         HostError::Unavailable("this language has no syntax tree".into())
                     })?;
                 let text = doc.text.text();
+                // Top-level code (a script, C# top-level statements) has no
+                // enclosing definition: the lines around it stand in.
                 let (first, last) = ide_languages::syntax::enclosing_definition(
                     grammar,
                     &text,
                     *line,
                     SYNTAX_LIMIT_BYTES,
                 )
-                .ok_or_else(|| HostError::Unavailable("no definition encloses that line".into()))?;
+                .unwrap_or_else(|| {
+                    let total = u32::try_from(text.lines().count().max(1)).unwrap_or(u32::MAX);
+                    let line = (*line).clamp(1, total);
+                    (
+                        line.saturating_sub(TOP_LEVEL_LINES).max(1),
+                        line.saturating_add(TOP_LEVEL_LINES).min(total),
+                    )
+                });
                 Ok(ContextItem {
                     file_name: Some(doc.file_name()),
                     path: Some(doc.path.clone()),

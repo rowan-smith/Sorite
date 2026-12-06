@@ -497,4 +497,24 @@ fn debug_plans_need_a_python_file_and_debugpy() {
         .unwrap();
     assert_eq!(plan.adapter.program, python);
     assert_eq!(plan.adapter.args, ["-m", "debugpy.adapter"]);
+    assert!(plan.arguments.get("env").is_none(), "a plain script");
+
+    // A module of a src-layout package gets `src` on its import path.
+    write(dir.path(), "pyproject.toml", "[project]\nname = \"shop\"\n");
+    write(dir.path(), "src/shop/__init__.py", "");
+    write(dir.path(), "src/shop/__main__.py", "from shop import x\n");
+    let plan = debug
+        .debug_plan(&config(dir.path().join("src/shop/__main__.py")))
+        .unwrap();
+    let path = plan.arguments["env"]["PYTHONPATH"].as_str().unwrap();
+    assert!(
+        path.starts_with(dir.path().join("src").to_str().unwrap()),
+        "{path}"
+    );
+    // Not for a file directly in `src`, or without a project file.
+    write(dir.path(), "src/loose.py", "");
+    let plan = debug
+        .debug_plan(&config(dir.path().join("src/loose.py")))
+        .unwrap();
+    assert!(plan.arguments.get("env").is_none());
 }

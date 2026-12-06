@@ -1,0 +1,5 @@
+{
+  "name": "polyglot",
+  "languages": ["rust", "csharp", "python"],
+  "note": "configuration text only; nothing reads it"
+}

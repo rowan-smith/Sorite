@@ -655,7 +655,11 @@ impl AxiomApp {
                 } else {
                     ide_core::languages::provider::TaskAction::Test
                 };
-                match self.ide.run_task_action(action) {
+                let file = self
+                    .active
+                    .and_then(|d| self.ide.document(d))
+                    .map(|d| d.path.clone());
+                match self.ide.run_task_action_for(action, file.as_deref()) {
                     Ok(run) => self.show_run(run),
                     Err(err) => self.notify(Notice::Warning(err)),
                 }

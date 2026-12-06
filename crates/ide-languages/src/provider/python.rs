@@ -951,6 +951,22 @@ pub(crate) fn parse_junit(text: &str) -> Result<Vec<TestResult>, String> {
 
 // ---- debugging ----------------------------------------------------------------------------
 
+/// The `src` folder above `program` when it belongs to a `src`-layout
+/// project (`src` next to `pyproject.toml`, `setup.py` or `setup.cfg`) and
+/// sits in a package below it.
+fn src_layout_root(program: &Path) -> Option<PathBuf> {
+    let src = program
+        .ancestors()
+        .skip(2)
+        .take(8)
+        .find(|dir| dir.file_name().is_some_and(|n| n == "src"))?;
+    let project = src.parent()?;
+    ["pyproject.toml", "setup.py", "setup.cfg"]
+        .iter()
+        .any(|m| project.join(m).is_file())
+        .then(|| src.to_path_buf())
+}
+
 #[derive(Debug)]
 pub(crate) struct PythonDebug {
     id: ProviderId,
@@ -1009,7 +1025,7 @@ impl LanguageProvider for PythonDebug {
         };
         // debugpy's documented launch configuration: output comes back as
         // protocol events, and only the user's code is stepped into.
-        let arguments = json!({
+        let mut arguments = json!({
             "name": config.name,
             "type": "debugpy",
             "request": "launch",
@@ -1022,6 +1038,16 @@ impl LanguageProvider for PythonDebug {
             "justMyCode": true,
             "showReturnValue": false,
         });
+        // A module of a `src`-layout package imports the package as tasks
+        // run it: with `src` on the import path.
+        if let Some(src) = src_layout_root(program) {
+            let mut path = src.to_string_lossy().into_owned();
+            if let Some(existing) = std::env::var_os("PYTHONPATH").filter(|p| !p.is_empty()) {
+                path.push(if cfg!(windows) { ';' } else { ':' });
+                path.push_str(&existing.to_string_lossy());
+            }
+            arguments["env"] = json!({ "PYTHONPATH": path });
+        }
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: interpreter,

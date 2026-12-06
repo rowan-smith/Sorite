@@ -340,7 +340,7 @@ impl AiService {
                 .map(|o| format!("{} ({})", o.what, o.reason))
                 .collect::<Vec<_>>()
                 .join("; ");
-            return Err(AiError::NotConfigured(if why.is_empty() {
+            return Err(AiError::NoContext(if why.is_empty() {
                 "select some text first".into()
             } else {
                 format!("nothing can be shared: {why}")
@@ -348,7 +348,7 @@ impl AiService {
         }
         let rendered = bundle.render();
         if rendered.chars().count() > route.limits.max_context_chars {
-            return Err(AiError::NotConfigured(format!(
+            return Err(AiError::NoContext(format!(
                 "the context is larger than {} allows",
                 route.route
             )));
@@ -380,7 +380,7 @@ impl AiService {
             Instruction::Complete => "Complete the code at the marker.".to_owned(),
         };
         if question.is_empty() {
-            return Err(AiError::NotConfigured("type a question first".into()));
+            return Err(AiError::NoContext("type a question first".into()));
         }
         let mut messages = history.to_vec();
         messages.push(ChatMessage {

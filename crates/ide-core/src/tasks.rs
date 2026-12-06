@@ -701,11 +701,30 @@ impl Ide {
 
     /// Run the first task of `action` (for "Build" and "Test" shortcuts).
     pub fn run_task_action(&mut self, action: TaskAction) -> Result<RunId, String> {
-        let id = self
-            .tasks
-            .configs
-            .iter()
-            .find(|c| c.action == action)
+        self.run_task_action_for(action, None)
+    }
+
+    /// Like [`Ide::run_task_action`], but in a workspace with several
+    /// projects the task of the innermost discovered project containing
+    /// `file` (the active file) wins over the first configured one.
+    pub fn run_task_action_for(
+        &mut self,
+        action: TaskAction,
+        file: Option<&std::path::Path>,
+    ) -> Result<RunId, String> {
+        let owner = file.and_then(|file| match &self.projects {
+            crate::ProjectsState::Ready(report) => report
+                .projects
+                .iter()
+                .filter(|p| file.starts_with(&p.root))
+                .max_by_key(|p| p.root.components().count())
+                .map(|p| p.id.clone()),
+            _ => None,
+        });
+        let candidates = || self.tasks.configs.iter().filter(|c| c.action == action);
+        let id = owner
+            .and_then(|owner| candidates().find(|c| c.project.as_deref() == Some(owner.as_str())))
+            .or_else(|| candidates().next())
             .map(|c| c.id.clone())
             .ok_or_else(|| format!("no {} task is configured", action.label().to_lowercase()))?;
         self.run_task(&id)

@@ -1737,3 +1737,6 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
 fn notes_text(app: &AxiomApp) -> String {
     format!("{:?}", app.notices)
 }
+
+#[path = "acceptance_tests.rs"]
+mod acceptance;
