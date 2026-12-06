@@ -47,6 +47,7 @@ sequenceDiagram
   - trust is checked when the task is queued and again just before the process starts.
 - **Environment.** The inherited environment minus variables whose names look like secrets ([process supervision](./process-supervision.md)), plus the task's own variables. Build tools need their toolchain variables (`CARGO_HOME`, `DOTNET_ROOT`, …), which the language-server allowlist would drop.
 - **Ownership.** Each task runs under the process supervisor, which owns its whole process tree. **Cancel** asks the tree to stop and kills it after 2 s. Revoking trust or opening another folder kills it at once. Quitting kills every task.
+- **No build daemons.** Whatever a task leaves in its process group is killed when the task's program exits, so a build process that would outlive it is turned off rather than shared: .NET tasks set `DOTNET_CLI_USE_MSBUILD_SERVER=false` (the MSBuild server is on by default from SDK 11) and `MSBUILDDISABLENODEREUSE=1`. Otherwise a build in one task could connect to another task's server or worker node and fail when that task ends.
 - **Results come only from output.** The exit code is shown as such. Diagnostics and test results exist only if the provider's parser read them; a line that looked like a result but could not be read is listed as unreadable. A panic in a parser loses that line's results, not the run.
 - **Paths are checked.** A reported file is opened only if it resolves inside the workspace. Others are listed but not navigable.
 

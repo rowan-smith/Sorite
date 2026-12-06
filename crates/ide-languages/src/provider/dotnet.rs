@@ -770,11 +770,22 @@ impl DotnetTasks {
 
 /// No telemetry, no banner, and the classic logger whose lines the parser
 /// reads.
+///
+/// No build process outlives the task: a task owns its process group, and
+/// everything left in it is killed when `dotnet` exits. A reusable MSBuild
+/// worker node or the MSBuild server (on by default from SDK 11) started by
+/// one task could otherwise be used by a concurrent build in another task,
+/// which then fails when the first task ends and its group is killed.
 fn dotnet_env() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("DOTNET_CLI_TELEMETRY_OPTOUT".to_owned(), "1".to_owned()),
         ("DOTNET_NOLOGO".to_owned(), "1".to_owned()),
         ("MSBUILDTERMINALLOGGER".to_owned(), "off".to_owned()),
+        (
+            "DOTNET_CLI_USE_MSBUILD_SERVER".to_owned(),
+            "false".to_owned(),
+        ),
+        ("MSBUILDDISABLENODEREUSE".to_owned(), "1".to_owned()),
     ])
 }
 
