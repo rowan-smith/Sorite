@@ -42,10 +42,27 @@ sequenceDiagram
 :::warning[What ownership cannot cover]
 
 - A descendant that deliberately leaves the tree (a daemon that starts its own session on Unix, or breaks away from the job on Windows) is not tracked.
-- On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape.
+- On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape. Closing this gap needs a suspended start (`CREATE_SUSPENDED` then resume, or `PROC_THREAD_ATTRIBUTE_JOB_LIST`), which needs `unsafe` Win32 calls; the repository forbids `unsafe` and no safe wrapper in use offers it. The gap is accepted and recorded.
+- If waiting for the root fails, no signal is sent to its group any more: the root may already be gone and its id reused.
 - Linux and the supervisor tests use the real kernel; macOS, FreeBSD and Windows code is type-checked in CI-equivalent cross builds but not yet run (see [Phase 2 validation](../roadmap/phase-2-validation.md)).
 
 :::
+
+## Terminal sessions
+
+Terminals are spawned by `portable-pty`, whose shell leads a new session. `ide_process::session::SessionTree` owns it with the same rule as the supervisor: signals only while the leader is unreaped.
+
+| Platform | Closing | After the shell exits |
+|---|---|---|
+| Linux | Kill the shell's group | Every process of the session is killed (found in `/proc`, re-checked and signalled through a pidfd), then the shell is reaped |
+| macOS, FreeBSD | Kill the shell's group | The shell's group again; other job groups only get the hang-up |
+| Windows | Close the kill-on-close job | Close the job |
+
+Input still queued for a program that never reads it is discarded once the session is gone, so no writer thread stays blocked. Starting fails closed if the session cannot be owned, and a later start-up failure kills the shell before returning.
+
+## Environment
+
+Tasks and debug adapters inherit the environment without variables whose names look like secrets (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, `AUTH`, `SESSION`, …); language servers get only an allowlist of toolchain and system variables. Variables set explicitly in a task's or server's configuration are passed as given. Terminals inherit everything, because they are the user's own shell.
 
 ## Language servers
 

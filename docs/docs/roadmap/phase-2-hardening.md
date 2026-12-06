@@ -165,3 +165,25 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 **Advisory measurement** (`cargo run --release -p axiom-perf -- --iterations 10`, this container, generated sample workspace; not a gate): agent `list_files` median 1.0 ms, no-match `search_text` median 22.3 ms, process RSS 71 MiB afterwards.
 
 **Limitations.** Chat context preparation and the agent's `read_range` still read their (one, ≤ 256 KiB) file on the UI thread through the anchored reader; a stalled network share can block that single read. Moving `AiHost` reads to the pool needs an asynchronous host interface and is left for review. A cancelled scan stuck in a kernel call holds the only scan worker until the call returns; later scans queue behind it (bounded by the shared in-flight cap). Symbol context still parses the whole document (bounded by the syntax size limit).
+
+## 007 — Process and terminal ownership
+
+**Findings.**
+
+- *Confirmed, reproduced.* Closing a terminal sent `SIGHUP` to the shell's pid only (`portable-pty`'s killer), outside the supervisor. A background job that ignores the hang-up, and its child, outlived the terminal (`closing_removes_background_jobs_that_ignore_the_hangup` failed before the change), as did a `nohup` job after a plain `exit` (`a_normal_exit_removes_leftover_jobs`). A shell that trapped `SIGHUP` was not killed at all.
+- *Confirmed, reproduced.* A terminal closed while its program was not reading input left its writer thread blocked forever: five stranded `terminal-write` threads after ten open/close rounds (`noisy_or_blocked_terminals_close_and_leave_no_threads`).
+- *Confirmed.* A terminal whose start-up failed after the shell was spawned (reader, writer or thread creation) returned an error and left the shell running.
+- *Confirmed (by inspection).* When `waitid` failed for a supervised root, the supervisor still killed the process group and kept accepting kills, so a reused group id could have been signalled.
+- *Reviewed.* Windows: job assignment after spawn leaves a small escape window; a suspended start needs `unsafe` Win32 calls, which the repository forbids. Environment: tasks and adapters drop secret-named variables, servers get an allowlist, explicit overrides pass as given; terminals inherit everything (documented as the user's own surface). Process-memory accounting walks descendants of the IDE, which now include every terminal process until it is removed. Exit reports are produced once by the monitor; language-service and task results carry generations.
+
+**Change.** `ide_process::session::SessionTree` and `Reaped`: own a session started by someone else, signal only while the leader is unreaped, and on the wait thread wait with `waitid(WNOWAIT)`, remove the rest of the session (Linux: `/proc` scan, pid re-checked with its start time after `pidfd_open`, signalled through the pidfd; other Unix: the leader's group; Windows: kill-on-close job), then reap. `Terminal` uses it: kill is one group signal on the caller's thread, the sweep runs on the wait thread, adoption failure fails closed, later start-up failures kill the shell, and input still pending after the session is gone is discarded from the slave device so the writer returns. Supervisor: no group signal after a failed `waitid`, and the blocking wait then runs without the state lock.
+
+**Tests.** `crates/ide-terminal/tests/pty.rs` (Linux, real shell): background job and grandchild ignoring `SIGHUP` removed on close while an unrelated process survives; `nohup` leftover removed after a normal exit; noisy (`yes`) and input-blocked terminals, open/close ten times, end and leave no threads. All three fail on the previous code. Tests in that file now run one at a time.
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-terminal -p ide-process` | all pass (3 new) |
+| `cargo test -p ide-core`, `cargo test -p axiom-desktop` | all pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+
+**Limitations.** macOS/BSD terminals: background jobs in other process groups that ignore the hang-up survive (no safe session enumeration without `/proc`). Windows terminal and session code is type-checked here (`cargo clippy --target x86_64-pc-windows-gnu -p ide-process -p ide-terminal --all-targets`, clean after fixing one Unix-only field) but not run; extended CI runs it. Daemons that start their own session, and Windows processes that break away from the job, escape. Tasks remain group-owned, not session-owned (`setsid` needs `unsafe` or an unstable API). No process is sandboxed.

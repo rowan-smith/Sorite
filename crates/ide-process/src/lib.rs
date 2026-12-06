@@ -20,6 +20,7 @@
 pub mod framing;
 mod output;
 mod platform;
+pub mod session;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
