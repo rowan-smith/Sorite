@@ -13,6 +13,7 @@ A targeted source review of merged Phase 2 (`9cc2c89`) proposed twelve hardening
 | Task | Scope | Status |
 |---|---|---|
 | 001 | Workspace-safe file access | Done |
+| 002 | Save publication and rollback integrity | Done (Windows residual documented) |
 
 ## Environment
 
@@ -42,3 +43,26 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `npm run build` (docs) | success |
 
 **Residual risks.** Outside Unix, parent folders are checked by path before the open and after the read; a swap undone in between is not detected (no safe handle-relative open in `std`, and the workspace forbids `unsafe`). A hard link inside the folder to an outside file is read like any file. Cancellation cannot interrupt a blocked kernel call.
+
+## 002 — Save publication and rollback integrity
+
+**Findings.**
+
+- *Confirmed, reproduced.* On a conflict the Linux exchange path swapped back unconditionally, and the temporary file's drop deleted by name. A writer that replaced our just-published file before the rollback had its version moved to the temporary name and deleted. Reproduced deterministically with a hook (`third_version_written_during_rollback_is_never_deleted`); with the new protocol both other versions survive.
+- *Confirmed.* Parent checks were path-based; temporary-file creation, exchange and removal all went through paths.
+- *Confirmed (portable path).* `publish_rename` compared metadata only (on Windows: length and modification time), not content.
+- *Reviewed, unchanged.* Owner/group preservation fails closed; new files are never clobbered. Directory `fsync` failures after publishing are logged only (the content is already in place).
+
+**Change.** `fsio::save_checked` follows the protocol in [ADR 0010](../adr/0010-safe-document-persistence.md#publication-protocol-hardening-002): on Unix the parent folder is opened once and every create/link/exchange/remove is relative to it; the folder path is re-verified before publishing; exchange is used on Linux and macOS; files are only removed after an identity check, and our own copy only while it still holds our bytes; anything else is kept and its location reported as a save error (the document stays dirty). The portable path re-reads and compares content before renaming. The temporary suffix is now `.sorite-save` (transient; nothing reads it).
+
+**Tests (new, deterministic stage hooks).** Third version during rollback; in-place write into our copy after rollback; normal rollback leaves only the other version; in-place write into the published file after the exchange is kept and detected; folder replaced by a link before publish writes nowhere and removes the temporary file; same size and timestamp, different content, is a conflict. Existing save, permission, link and no-clobber tests unchanged and passing.
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --lib fsio` | 26 passed (6 new) |
+| `cargo test -p ide-core` | all pass |
+| `cargo clippy -p ide-core --all-targets --locked -- -D warnings` | clean |
+
+**Not tested here.** Owner/permission failures (container runs as root); exchange-back failure; filesystems without exchange (portable path exercised only by review and by CI platforms without `renameat2`); macOS `RENAME_SWAP` and Windows run in CI only.
+
+**Residual risks.** Windows and other non-exchange paths: a writer racing the final rename can still lose its change, and file identity is not compared (no stable file ID or handle-relative rename in safe stable Rust). Saves split hard links and do not copy ACLs or extended attributes. A kept conflict copy is a hidden file next to the target.
