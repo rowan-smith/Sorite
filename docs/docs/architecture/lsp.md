@@ -109,9 +109,9 @@ Each feature is sent only if the server advertises it (an explicit `false` count
 | Quick fix | `codeAction`, `codeAction/resolve` | Picker, preferred first | After review |
 | Diagnostics | `publishDiagnostics` | Squiggles, problems panel grouped by file | None |
 
-Where Axiom differs from what servers may offer:
+Where Sorite differs from what servers may offer:
 
-| Server offers | Axiom does |
+| Server offers | Sorite does |
 |---|---|
 | Commands (`command` on code actions, `workspace/executeCommand`) | Never runs them; command-only actions are listed as unavailable. |
 | Resource operations in a `WorkspaceEdit` (create, rename, delete files) | Refuses the whole edit. |

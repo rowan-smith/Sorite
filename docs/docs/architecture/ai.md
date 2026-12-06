@@ -76,7 +76,7 @@ flowchart LR
 
 ### Inline suggestions (ghost text)
 
-- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in ends when Axiom closes, after 12 hours, on a folder or permission change, or with **AI: Stop Inline Suggestions**.
+- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in ends when Sorite closes, after 12 hours, on a folder or permission change, or with **AI: Stop Inline Suggestions**.
 - **Manual** by default. `[ai.inline] auto = true` also asks after a typing pause (`debounce_ms`, default 400). A remote provider additionally needs `auto_remote = true`, because each pause sends code off the machine. There is no polling: one timer per pause.
 - A suggestion belongs to the document, revision, caret, selection, AI configuration and permission epoch it was asked for. Any edit, caret move, tab switch, close, configuration or permission change, or turning AI off cancels the request and drops the suggestion; a late answer is never shown.
 - It is drawn in italics in a weak colour with a bar, never as document text. The completion list keeps its keys first. `accept_key` (default `Tab`) inserts it as one undoable change checked against its revision; `dismiss_key` (default `Escape`) drops it. Nothing is saved.
@@ -96,8 +96,8 @@ max_lines = 12
 
 Debugger state is never shared automatically. The first debugger command asks **Allow sharing debugger state with AI?**, naming every provider that could receive it; **AI: Stop Sharing Debugger State** withdraws it. Each request is still previewed.
 
-- The snapshot holds only the **selected, paused** stop: the stack, the selected frame's values that were read without running program code, and Axiom's deterministic prediction. Values that might run code (getters) are left out.
-- It is split into **Observed** (from the debug adapter, with the suspend generation) and **Predicted** (computed by Axiom, labelled as not observed). Answers must label anything else as the AI's **hypothesis**; the panel says so.
+- The snapshot holds only the **selected, paused** stop: the stack, the selected frame's values that were read without running program code, and Sorite's deterministic prediction. Values that might run code (getters) are left out.
+- It is split into **Observed** (from the debug adapter, with the suspend generation) and **Predicted** (computed by Sorite, labelled as not observed). Answers must label anything else as the AI's **hypothesis**; the panel says so.
 - Its revision is the suspend generation, thread and selected frame. A resume, a new stop, another frame or the end of the session makes it out of date: a previewed request is refused, and an answer already shown is marked **Out of date**.
 - The AI cannot evaluate expressions, step, pause, resume, change variables or set breakpoints: no such tool exists. Fixes are normal edit proposals.
 - Prediction never depends on AI: it works with AI off.
@@ -163,7 +163,7 @@ Several providers, each with a `kind`, and one route per purpose (`chat`, `inlin
 ```toml
 [[ai.providers]]
 id = "ollama"
-kind = "local"                       # loopback only; Axiom never starts it
+kind = "local"                       # loopback only; Sorite never starts it
 base_url = "http://127.0.0.1:11434/v1"
 models = ["small"]
 

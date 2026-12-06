@@ -4,7 +4,7 @@ title: Tasks and terminal
 
 # Tasks and terminal
 
-Axiom runs build, check, restore, run and test commands as **tasks**, and opens an interactive **terminal** on request. Both run code the workspace controls, so both need [workspace trust](./security.md#workspace-trust). Neither starts on its own: opening a folder runs nothing. Design: [ADR 0018](../adr/0018-tasks-and-terminal.md).
+Sorite runs build, check, restore, run and test commands as **tasks**, and opens an interactive **terminal** on request. Both run code the workspace controls, so both need [workspace trust](./security.md#workspace-trust). Neither starts on its own: opening a folder runs nothing. Design: [ADR 0018](../adr/0018-tasks-and-terminal.md).
 
 ## Where tasks come from
 
@@ -70,7 +70,7 @@ Before a provider task is queued, `Ide::toolchain_status` asks the language's to
 
 ### Build artifacts
 
-A provider's parser can report executables the tool built (Cargo's `compiler-artifact` messages, MSBuild's `Name -> path` lines). Each run keeps up to 100, newest last. `Ide::debug_launch_plan(run, target, args)` turns one into a debugger launch plan through the language's debug provider. The path is always the tool's own report; Axiom never guesses where a build put its output.
+A provider's parser can report executables the tool built (Cargo's `compiler-artifact` messages, MSBuild's `Name -> path` lines). Each run keeps up to 100, newest last. `Ide::debug_launch_plan(run, target, args)` turns one into a debugger launch plan through the language's debug provider. The path is always the tool's own report; Sorite never guesses where a build put its output.
 
 ### For AI
 
@@ -84,7 +84,7 @@ The AI host can also ask for the project graph (`ContextRequest::Projects`): eac
 
 - Needs workspace trust; refused in restricted folders. At most 4 at once.
 - The shell inherits your whole environment, secrets included, as in any terminal: it is a surface you authorise by opening it. Tasks, language servers and debug adapters, by contrast, get a filtered environment (see [process supervision](./process-supervision.md)). The AI cannot type into a terminal.
-- Keys are sent the way xterm sends them. While the terminal has focus, plain Ctrl+letter shortcuts (Ctrl+C, Ctrl+R, Ctrl+P, …) go to the shell; shortcuts with Shift or Alt, function keys and Ctrl+digit still reach Axiom. **Ctrl+1** returns to the editor.
+- Keys are sent the way xterm sends them. While the terminal has focus, plain Ctrl+letter shortcuts (Ctrl+C, Ctrl+R, Ctrl+P, …) go to the shell; shortcuts with Shift or Alt, function keys and Ctrl+digit still reach Sorite. **Ctrl+1** returns to the editor.
 - Scrollback keeps 5,000 lines. One input (such as a paste) can be at most 64 KiB, and at most 64 inputs wait while the program is not reading.
 - The shell leads its own session, which the terminal owns (see [terminal sessions](./process-supervision.md#terminal-sessions)). Closing a terminal, revoking trust, opening another folder or quitting kills the shell's process group at once. When the shell has exited, for any reason including `exit`, whatever is left of its session is removed before the shell is reaped.
 

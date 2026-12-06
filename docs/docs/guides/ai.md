@@ -4,7 +4,7 @@ title: Use AI
 
 # Use AI
 
-AI in Axiom is optional and off until you configure a provider. Every request is shown to you in full before it is sent, and nothing changes in your files without your review.
+AI in Sorite is optional and off until you configure a provider. Every request is shown to you in full before it is sent, and nothing changes in your files without your review.
 
 ## Set up a provider
 

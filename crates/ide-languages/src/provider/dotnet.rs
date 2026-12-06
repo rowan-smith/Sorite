@@ -689,7 +689,7 @@ impl LanguageProvider for DotnetToolchain {
         let missing = |guidance: String| {
             Ok(ToolchainStatus::Missing {
                 name: "dotnet".into(),
-                guidance: format!("{guidance} Axiom never installs SDKs."),
+                guidance: format!("{guidance} Sorite never installs SDKs."),
             })
         };
         let Some(dotnet) = find_on_path("dotnet", request.path_var.as_deref()) else {
@@ -1213,7 +1213,7 @@ impl LanguageProvider for DotnetDebug {
         let path_var = std::env::var_os("PATH");
         let adapter = find_on_path("netcoredbg", path_var.as_deref()).ok_or_else(|| {
             ProviderError::Failed(
-                "netcoredbg was not found on PATH. Install it from https://github.com/Samsung/netcoredbg/releases; Axiom does not download it.".into(),
+                "netcoredbg was not found on PATH. Install it from https://github.com/Samsung/netcoredbg/releases; Sorite does not download it.".into(),
             )
         })?;
         let cwd = match &config.request {

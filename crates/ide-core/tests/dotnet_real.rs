@@ -246,7 +246,7 @@ fn solutions_are_discovered_statically_in_both_formats() {
 }
 
 /// Diagnostics for a failed build: the installed SDKs, a cold build of a
-/// fresh copy of the fixture outside Axiom (does a first build fail on its
+/// fresh copy of the fixture outside Sorite (does a first build fail on its
 /// own?), and the same build again in the fixture itself, all with normal
 /// verbosity.
 fn direct_build(f: &Fixture) -> String {
@@ -279,7 +279,7 @@ fn direct_build(f: &Fixture) -> String {
         .filter(|name| looks_secret(name))
         .collect();
     format!(
-        "dotnet --version: {}\ndotnet --list-sdks: {}\ncold build of a fresh copy: {}\ndotnet build again in the fixture: {}\nvariables Axiom withholds (names only): {dropped:?}\nfresh copy, Axiom's arguments and environment: {}\nfresh copy, Axiom's arguments, full environment, own process group, no stdin: {}",
+        "dotnet --version: {}\ndotnet --list-sdks: {}\ncold build of a fresh copy: {}\ndotnet build again in the fixture: {}\nvariables Sorite withholds (names only): {dropped:?}\nfresh copy, Sorite's arguments and environment: {}\nfresh copy, Sorite's arguments, full environment, own process group, no stdin: {}",
         run(&f.root, &["--version"]),
         run(&f.root, &["--list-sdks"]),
         run(fresh.path(), &["build", "Shop.slnx", "-nologo", "-v:m"]),

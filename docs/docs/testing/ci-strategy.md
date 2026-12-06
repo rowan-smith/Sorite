@@ -101,7 +101,7 @@ The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `c
 
 ### Hosted AI providers
 
-CI never calls a hosted model. Adapter tests use local fixture servers. To smoke-test a real provider, configure it in Axiom with your own key on your own machine and use the AI panel; do not add keys to the repository or to CI.
+CI never calls a hosted model. Adapter tests use local fixture servers. To smoke-test a real provider, configure it in Sorite with your own key on your own machine and use the AI panel; do not add keys to the repository or to CI.
 
 ### How packages are selected
 

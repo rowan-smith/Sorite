@@ -57,6 +57,7 @@ module.exports = {
         'development/benchmarking',
         'performance',
         'development/dependencies',
+        'development/naming',
         'documentation',
       ],
     },

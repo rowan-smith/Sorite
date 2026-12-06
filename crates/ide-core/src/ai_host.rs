@@ -617,7 +617,7 @@ impl Ide {
                     .unwrap_or_else(|| "(outside the workspace)".into());
                 let _ = writeln!(
                     text,
-                    "\nPredicted (computed by Axiom from the source and the observed values; \
+                    "\nPredicted (computed by Sorite from the source and the observed values; \
                      deterministic, not observed):"
                 );
                 let _ = writeln!(text, "  in {shown}: {}", predicted_end(&result.end));

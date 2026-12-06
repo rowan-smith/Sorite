@@ -21,6 +21,7 @@ A targeted source review of merged Phase 2 (`9cc2c89`) proposed twelve hardening
 | 007 | Process and terminal ownership | Done (macOS session sweep and Windows run in CI only) |
 | 008 | Transactions and semantic revision correctness | Done |
 | 009 | UI responsiveness and resource budgets | Done (several bounded UI-thread paths remain, listed) |
+| 011 | Repository, CI and documentation hygiene | Done |
 
 ## Environment
 
@@ -238,4 +239,26 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 **Advisory benchmarks** (release build, this container, 4 vCPUs, Linux 6.18, Xvfb + llvmpipe; recorded in [Performance](../performance.md#hardening-spot-check-2026-12-06)): desktop first frame 463.5 ms on the first run and 89.5–114.3 ms warm (n = 5), UI built 58–80 ms; idle RSS 122–127 MiB with a file open and no repaints after start-up; `axiom-perf --iterations 30` agent listing 0.96 ms and no-match search 22.6 ms median, 900 KB open 2.3 ms (parse on the worker) and reparse 5.7 ms, fake server activation 3.7 ms. Core RSS rises once by about 48 MiB after the first agent scan and stays flat from 3 to 90 iterations (not a leak; allocator arena of the scan thread suspected, not verified). Binaries 131.5 MB (`axiom`) and 60.9 MB (`axiom-perf`) with debug info. No Phase 2 release baseline was re-run in this container, so the comparison with the [Phase 2 numbers](../performance.md) is across machines of the same kind. Input-to-render latency, PSS after language-server shutdown with real servers, and macOS/Windows were not measured here.
 
 **Limitations.** Still on the UI thread, bounded: AI context preparation and `read_range` (one file, ≤ 256 KiB), transaction preview of closed targets (proposal limits, task 008), recovery listing on folder open (4 096 entries, 64 KiB each), `SymbolAt` parse up to 256 KiB. Moving them needs asynchronous host and review steps, a design change left for review. Undo history is bounded per document by count, not bytes.
+
+## 011 — Repository, CI and documentation hygiene
+
+**Findings.**
+
+- *Confirmed.* Three Python bytecode files under `tools/ci/__pycache__/` were tracked, and running the selector tests rewrote them, leaving the tree dirty. No other build output is tracked (checked for `bin/`, `obj/`, `target/`, `node_modules/`, logs, `.env`). Secret-pattern matches in the tree are synthetic test inputs for the redactor.
+- *Confirmed.* User-visible text still said "Axiom" (dialogs, notices, tool guidance, the label on predictions sent to an AI provider, the debug adapter's display name, most guides) while the window title, README and site say Sorite.
+- *Confirmed, and a CI gap found here.* The selector's own unit test still expected the dependants of `ide-process` without `ide-terminal` (a dependency added in task 007), so the **Plan** job failed on the pushes of `fccd47d`, `a78d878` and `d57dadd`. CI result reported those runs as **failed**, not passing, so the policy held, but tests did not run on those pushes; the extended run below covers them.
+- *Confirmed.* `limitations.md` still said the initial parse runs on the UI thread, which stopped being true in Phase 2 (syntax worker); `performance.md` said it was not re-measured.
+- *Reviewed, as intended.* CI result treats cancelled and failed jobs as failures and skipped as not applicable; superseded runs are cancelled except on `main`; docs-only and `next-impl/` changes select only the docs build or nothing; no job measures performance.
+
+**Change.** Bytecode untracked and ignored (`__pycache__/`, `*.py[cod]`, fixture `bin/` and `obj/`). User-facing text says Sorite; stored and wire identifiers (binary, config directory and `AXIOM_CONFIG_DIR`, extension, provider and AI tool ids, client ids) are unchanged and listed with the migration rule in [Names and identifiers](../development/naming.md). Selector test updated. Limitations and performance pages corrected (one bounded parse stays on the UI thread: AI symbol context up to 256 KiB). Terminal limitation narrowed to non-Linux Unix after task 007.
+
+| Command | Result |
+|---|---|
+| `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` | pass (failed before the test fix) |
+| `cargo test --workspace --no-fail-fast` | all pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `npm run build` (docs) | success, no broken links |
+| `git status` after the above | clean apart from the change itself |
+
+**Limitations.** Internal identifiers keep the old name by decision; renaming them needs the migration described on the naming page.
 
