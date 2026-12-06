@@ -1,0 +1,10 @@
+# 006 — Bounded and cancellable agent/search work (P1)
+
+Observed ai_tools.rs:220–355 collects an entire directory then checks MAX_WALK_FILES; search deadline is checked after walk and only between files. ToolSession::start_tool called from AgentRun::tick via apps/desktop/src/agent_ui.rs:348–403. SearchJob::run similarly materialises all entries and checks cancellation mainly per directory/match. ai_host.rs copies full documents for small snippets. These paths can stall or allocate disproportionately.
+
+- Route blocking agent file/list/search and context preparation through a bounded background executor with ownership, revision/permission epoch, cancellation, deadlines and result budgets. No blocking FS, full scans, or unbounded waits on UI tick. Keep immutable snapshots; apply results only if current. Do not spawn one thread per request.
+- Enforce limits before allocation, including visited dirs/entries (even empty dirs), depth, total bytes, file count, per-line size, output and queue occupancy. Check cancellation during enumeration, reading and no-match loops, not only on matches. Avoid collecting/sorting arbitrarily large directories; deterministic bounded output is preferred to unlimited sorting.
+- Reuse shared safe traversal from 001, share search machinery where useful; preserve distinctions between disk search and unsaved buffers. Read rope ranges instead of cloning entire documents; truncate before expensive transformation while preserving UTF-8 and redaction correctness. Ensure source provenance for aggregate search results.
+- Treat slow filesystem operations as potentially non-interruptible; isolate bounded workers, reserve capacity for interactive saves/opens, avoid claiming cancellation interrupts kernel calls.
+
+Acceptance: huge directory with few files, deep empty tree, long line, no-match large input, slow fixture, queue saturation, cancel/revoke/switch while pending, stale results discarded, UI can edit while operation is held at a barrier. Add advisory benchmark for memory/time; no numeric CI perf gate.

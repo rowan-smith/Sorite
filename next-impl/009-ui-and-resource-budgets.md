@@ -1,0 +1,10 @@
+# 009 — UI responsiveness and resource budgeting (P1/P2)
+
+Review apps/desktop/src/app.rs, ai_ui.rs, agent_ui.rs, editor.rs; ide-core/background.rs, ai_host.rs, tasks.rs, syntax service. Observed SymbolAt copies full text and calls ide_languages::syntax::enclosing_definition, which creates a parser and parses afresh (syntax.rs:940–951). Some synchronous file paths remain; background byte accounting explicitly covers Job::Save only. Core timings are not end-to-end frame timings.
+
+- Trace UI frame/tick and intent paths; move expensive parsing, project/toolchain discovery, filesystem comparisons, recovery scans, transaction preview and AI preparation off UI where justified. Reuse revision-aware syntax trees or bounded worker queries; never reuse stale tree without validation.
+- Audit per-frame clones, full rope serialization, diagnostics/search rendering, terminal snapshot lock duration, polling/wakeups, large line handling, caches and retained results. Bound aggregate memory across background jobs/results (open/reload/recovery snapshots included), syntax/LSP/DAP/AI and undo; avoid counts alone. Reserve interactive capacity and avoid unnecessary allocations.
+- Review desktop app growth and ownership: extract cohesive feature controllers only if it simplifies dependency/state boundaries; no UI-framework rewrite or abstraction explosion. Keep shared core UI-independent.
+- Record reproducible release-build benchmarks against Phase 2 baseline: warm/cold repeated startup, input-to-render where measurable, idle CPU/repaints, peak/settled process-tree RSS/PSS, service activation vs indexing-ready, memory after shutdown and large-doc editing. Separate headless vs desktop and loopback vs inference. Report binary size and cold regression; do not optimise blindly or add hard performance gates.
+
+Acceptance: deterministic held-worker test proving UI remains usable, stale work dropped, bounded memory/queues and cancellation tests. Advisory benchmarks with environment/sample count, unavailable platforms explicitly recorded.

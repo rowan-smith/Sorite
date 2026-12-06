@@ -1,0 +1,10 @@
+# 001 — Workspace-safe file access (P0)
+
+Observed: crates/ide-core/src/ai_host.rs:289–357 (file_context) canonicalises then calls metadata/read; ai_tools.rs:220–355 (walk/search_text) enumerates then opens by path; search.rs:135–244 (SearchJob) uses File::open after enumeration. fsio.rs:475–516 protects final component on Unix/Windows but not all parent components. These are check/use gaps, not demonstrated exploits.
+
+- Establish one bounded workspace read/traversal policy for AI file attachments, agent search/listing, workspace search and any other path where content is trusted or shared. Keep intentional manual opening of outside-workspace documents distinct; no change to user-authorised manual editor access.
+- Resolve against an anchored workspace directory or equivalent verified handles, refuse escapes and unsafe links/reparse points, use nonblocking regular-file checks where supported, enforce actual bytes read <= configured bound, not just metadata. Fail closed if guarantees cannot be made. Explicitly distinguish Unix, Windows and portable behaviour; avoid unsafe Rust unless justified and reviewed.
+- Preserve unsaved text preference only for an authorised document identity; do not leak a stale buffer or outside path under a new alias. Check excluded paths using the policy from 005. Bound directory enumeration before materialising all entries (006).
+- Inventory remaining direct filesystem readers (including provider discovery and recovery); use shared primitives when their security boundary requires it, not blindly replace all reads.
+
+Acceptance: deterministic swap hooks between enumerate/check/open; final and parent symlink/reparse swaps; file growth, FIFO/special files, permission errors, external aliases, cancellation, regular file and unsaved-buffer success. An AI request must never include outside content in these cases. Test with synthetic canaries and local providers only. Document any platform-specific residual race and refuse security-sensitive operations if unsafe.
