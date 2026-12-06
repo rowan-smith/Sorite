@@ -51,7 +51,7 @@ The UI thread owns the documents. Everything slow runs elsewhere and comes back 
 
 | Work | Where | Applied only if |
 |---|---|---|
-| Open, reload, save, external-change check, directory listing | file pool (2 threads, 64 jobs in flight, 256 MiB of queued save text) | the workspace is the same, and for a reload the buffer was not edited meanwhile |
+| Open, reload, save, external-change check, directory listing | file pool (2 threads, 64 jobs in flight, 256 MiB of queued save and recovery text, 512 MiB reserved by reads whose result is not yet taken) | the workspace is the same, and for a reload the buffer was not edited meanwhile |
 | Parsing and highlighting | syntax worker | it is the latest result; older ones are shifted through later edits |
 | Language-server start | connection thread | the service generation still matches |
 | Go to definition | language server | the request ticket still matches |
@@ -73,7 +73,7 @@ sequenceDiagram
 - **Diagnostics** must match the LSP version when the server sends one. Without a version they are shown as received, never shifted onto newer text, and cleared on the next edit. Positions are converted strictly from UTF-16; a position outside the document is dropped, not clamped.
 - **LSP versions** are derived from the revision. Before one would exceed `i32::MAX`, the document is closed and reopened on the server at version 0.
 
-Two fixed pools do the work. The **file pool** (two workers) opens, reloads, saves, probes and lists folders. The **scan pool** (one worker) runs long scans: Find in Files, quick-open listing, project discovery and agent `list_files` / `search_text`. A slow scan therefore never holds an open or a save. Both pools share one cap on jobs in flight; a full queue refuses new work with "try again shortly". Cancellation is checked between folder entries, reads and every few hundred lines; a single slow kernel call (a stalled network share) is not interrupted, so a cancelled scan can hold its worker until that call returns.
+Two fixed pools do the work. The **file pool** (two workers) opens, reloads, saves, probes and lists folders. The **scan pool** (one worker) runs long scans: Find in Files, quick-open listing, project discovery and agent `list_files` / `search_text`. A slow scan therefore never holds an open or a save. Both pools share one cap on jobs in flight; a full queue refuses new work with "try again shortly". Memory is bounded by bytes, not only job counts: saves and recovery writes count the text they hold, and opens, reloads and change checks reserve their read limit (a check, the size it expects) until the result is taken, so documents waiting in the result queue cannot grow without bound. A single job larger than a budget still runs when nothing else holds it. Cancellation is checked between folder entries, reads and every few hundred lines; a single slow kernel call (a stalled network share) is not interrupted, so a cancelled scan can hold its worker until that call returns.
 
 Headless callers (tests, the benchmark tool) keep synchronous `open_file`, `save`, `reload` and `check_external_changes`, plus `wait_for_syntax` and `wait_for_background`.
 

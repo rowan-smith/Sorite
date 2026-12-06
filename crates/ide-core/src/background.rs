@@ -33,8 +33,12 @@ pub struct BackgroundLimits {
     pub workers: usize,
     /// Jobs submitted and whose results were not yet taken.
     pub max_in_flight: usize,
-    /// Text held by saves that have not finished.
+    /// Text held by saves and recovery writes that have not finished.
     pub max_save_bytes: usize,
+    /// Bytes reserved by reads (open, reload, change probe) whose result
+    /// was not yet taken: each reserves its read limit (a probe, the size
+    /// it expects), so documents waiting in the result queue are bounded.
+    pub max_read_bytes: usize,
     /// Workers for long scans, separate from `workers`.
     pub scan_workers: usize,
 }
@@ -45,6 +49,7 @@ impl Default for BackgroundLimits {
             workers: 2,
             max_in_flight: 64,
             max_save_bytes: 256 * 1024 * 1024,
+            max_read_bytes: 512 * 1024 * 1024,
             scan_workers: 1,
         }
     }
@@ -107,6 +112,28 @@ pub(crate) enum Job {
 }
 
 impl Job {
+    /// Text a write job holds until it finishes.
+    fn write_bytes(&self) -> usize {
+        match self {
+            Job::Save { snapshot, .. } => snapshot.rope.len_bytes(),
+            Job::Recovery(crate::session::recovery::RecoveryJob::Write { text, .. }) => {
+                text.rope.len_bytes()
+            }
+            _ => 0,
+        }
+    }
+
+    /// Bytes a read job may produce, reserved until its result is taken.
+    fn read_bytes(&self) -> usize {
+        match self {
+            Job::Open { limit, .. } | Job::Reload { limit, .. } => *limit,
+            Job::Probe { known, limit, .. } => {
+                usize::try_from(known.len).unwrap_or(usize::MAX).min(*limit)
+            }
+            _ => 0,
+        }
+    }
+
     /// Runs on the scan pool rather than the file-work pool.
     fn is_scan(&self) -> bool {
         matches!(
@@ -139,6 +166,8 @@ pub enum Busy {
     Queue,
     #[error("too much unsaved text is already being written; try again shortly")]
     SaveBytes,
+    #[error("too many files are already being read; try again shortly")]
+    ReadBytes,
     #[error("background file work is unavailable")]
     Stopped,
 }
@@ -156,6 +185,9 @@ pub(crate) struct Background {
     cancel: Mutex<HashMap<JobId, Arc<AtomicBool>>>,
     in_flight: usize,
     save_bytes: Arc<AtomicUsize>,
+    /// Read reservations by job, released when the result is taken.
+    reads: HashMap<JobId, usize>,
+    read_bytes: usize,
     limits: BackgroundLimits,
     next: u64,
     workers: Vec<thread::JoinHandle<()>>,
@@ -208,6 +240,8 @@ impl Background {
             cancel: Mutex::default(),
             in_flight: 0,
             save_bytes,
+            reads: HashMap::new(),
+            read_bytes: 0,
             limits,
             next: 0,
             workers,
@@ -226,10 +260,16 @@ impl Background {
         if self.in_flight >= self.limits.max_in_flight {
             return Err(Busy::Queue);
         }
-        let size = match &job {
-            Job::Save { snapshot, .. } => snapshot.rope.len_bytes(),
-            _ => 0,
-        };
+        let reserve = job.read_bytes();
+        // As with saves, a single read larger than the budget is allowed
+        // when nothing else is being read.
+        if reserve > 0
+            && self.read_bytes > 0
+            && self.read_bytes + reserve > self.limits.max_read_bytes
+        {
+            return Err(Busy::ReadBytes);
+        }
+        let size = job.write_bytes();
         if size > 0 {
             let held = self.save_bytes.fetch_add(size, Ordering::SeqCst);
             // A single save larger than the cap is allowed when nothing
@@ -258,6 +298,10 @@ impl Background {
             }
         }
         self.in_flight += 1;
+        if reserve > 0 {
+            self.read_bytes += reserve;
+            self.reads.insert(id, reserve);
+        }
         self.cancel
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -300,10 +344,20 @@ impl Background {
 
     fn forget(&mut self, done: &[(JobId, Outcome)]) {
         self.in_flight = self.in_flight.saturating_sub(done.len());
+        for (id, _) in done {
+            if let Some(reserved) = self.reads.remove(id) {
+                self.read_bytes -= reserved;
+            }
+        }
         let mut cancel = self.cancel.lock().unwrap_or_else(|p| p.into_inner());
         for (id, _) in done {
             cancel.remove(id);
         }
+    }
+
+    /// Bytes held by writes and reserved by reads in flight.
+    pub(crate) fn held_bytes(&self) -> (usize, usize) {
+        (self.save_bytes.load(Ordering::SeqCst), self.read_bytes)
     }
 
     pub(crate) fn in_flight(&self) -> usize {
@@ -331,10 +385,7 @@ fn work(
     waker: Arc<dyn Fn() + Send + Sync>,
 ) {
     for queued in rx {
-        let size = match &queued.job {
-            Job::Save { snapshot, .. } => snapshot.rope.len_bytes(),
-            _ => 0,
-        };
+        let size = queued.job.write_bytes();
         let outcome = if queued.cancelled.load(Ordering::SeqCst) {
             None
         } else {

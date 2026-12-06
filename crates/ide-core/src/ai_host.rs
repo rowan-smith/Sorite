@@ -22,6 +22,9 @@ const MAX_LISTED: usize = 200;
 /// Lines either side of top-level code shared in place of a definition.
 const TOP_LEVEL_LINES: u32 = 10;
 const SYNTAX_LIMIT_BYTES: usize = 1024 * 1024;
+/// Largest document parsed for the definition at the caret, on the
+/// caller's thread (a fresh parse of this much is a few milliseconds).
+const SYMBOL_PARSE_BYTES: usize = 256 * 1024;
 /// The window shared for an inline suggestion.
 const INLINE_LINES_BEFORE: usize = 40;
 const INLINE_LINES_AFTER: usize = 10;
@@ -110,6 +113,25 @@ impl AiHost for Ide {
                     .ok_or_else(|| {
                         HostError::Unavailable("this language has no syntax tree".into())
                     })?;
+                // Parsing runs on the caller's thread: only documents small
+                // enough to parse quickly are parsed (and copied); larger
+                // ones get the lines around the caret, from the rope.
+                if doc.text.len_bytes() > SYMBOL_PARSE_BYTES {
+                    let total = u32::try_from(doc.text.len_lines().max(1)).unwrap_or(u32::MAX);
+                    let line = (*line).clamp(1, total);
+                    let (first, last) = (
+                        line.saturating_sub(TOP_LEVEL_LINES).max(1),
+                        line.saturating_add(TOP_LEVEL_LINES).min(total),
+                    );
+                    return Ok(ContextItem {
+                        file_name: Some(doc.file_name()),
+                        path: Some(doc.path.clone()),
+                        language: status.language,
+                        text: rope_lines(&doc.text, first, last),
+                        revision: doc.revision().0,
+                        lines: Some((first, last)),
+                    });
+                }
                 let text = doc.text.text();
                 // Top-level code (a script, C# top-level statements) has no
                 // enclosing definition: the lines around it stand in.

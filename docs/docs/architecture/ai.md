@@ -255,7 +255,7 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 |---|---|---|
 | `File` | an attached file, resolved inside the folder | 1 attachments |
 | `Selection`, `Document` | the selection, or lines around a line of an open document | 2 nearby |
-| `SymbolAt` | the function, method or class around a line (syntax tree) | 3 related |
+| `SymbolAt` | the function, method or class around a line (syntax tree); in documents over 256 KiB, the ten lines either side, without parsing | 3 related |
 | `Diagnostics`, `Projects`, `TaskResult`, `DebugSnapshot` | problems, project graph, a task result, the paused debugger | 3 related |
 | `SearchResults` | the last Find in Files results | 4 search |
 | `GitChanges` | not available: there is no version-control integration yet | — |

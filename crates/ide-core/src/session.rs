@@ -2653,6 +2653,12 @@ impl Ide {
         self.agent_scans.running.len()
     }
 
+    /// Bytes held by background writes (saves, recovery) and reserved by
+    /// background reads whose results were not yet applied.
+    pub fn background_bytes(&self) -> (usize, usize) {
+        self.background.held_bytes()
+    }
+
     /// Background file jobs not yet finished and applied.
     pub fn background_jobs(&self) -> usize {
         self.background.in_flight()

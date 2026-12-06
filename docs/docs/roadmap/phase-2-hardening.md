@@ -16,6 +16,11 @@ A targeted source review of merged Phase 2 (`9cc2c89`) proposed twelve hardening
 | 002 | Save publication and rollback integrity | Done (Windows residual documented) |
 | 003 | Save, recovery and multi-window consistency | Done (live cross-window revocation documented as a limitation) |
 | 004 | Workspace trust and nested projects | Done |
+| 005 | AI context privacy and approval binding | Done |
+| 006 | Bounded, cancellable agent and search work | Done (chat preparation still reads on the UI thread) |
+| 007 | Process and terminal ownership | Done (macOS session sweep and Windows run in CI only) |
+| 008 | Transactions and semantic revision correctness | Done |
+| 009 | UI responsiveness and resource budgets | Done (several bounded UI-thread paths remain, listed) |
 
 ## Environment
 
@@ -207,3 +212,30 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
 
 **Limitations.** Planning still reads closed targets on the UI thread (bounded by the limits); offloading needs an asynchronous review step. Proposals built without a review (inline suggestion accept, find-bar replace-all) use `apply_proposal`, which binds through revisions and expected text instead.
+
+## 009 — UI responsiveness and resource budgets
+
+**Findings.**
+
+- *Confirmed.* `SymbolAt` (AI "Explain Symbol" and symbol attachments) copied the whole document and built a fresh parser and tree on the caller's thread for any document under the 1 MiB syntax limit.
+- *Confirmed.* Background byte accounting covered saves only. Recovery writes held their text uncounted, and opens, reloads and change probes had no aggregate limit: up to 64 finished documents could wait in the result queue at once.
+- *Confirmed, reproduced.* `axiom README.md` (a bare relative file name) logged "cannot open : no longer exists" and opened nothing: the project-root lookup took the parent of `README.md`, the empty path. Found while running the idle benchmark (`root_lookup_resolves_a_bare_relative_name` fails before the change).
+- *Reviewed, already in place.* Stale results are dropped by ticket (open, reload, definition, diagnostics, workspace switch: `tests/async_core.rs`); the calling thread never waits on slow file work; keystroke reparse is incremental on the syntax worker with a per-keystroke budget; the idle window stops drawing after start-up; terminal snapshots, language-server inboxes and AI streams were bounded in Phase 2 and tasks 006–007.
+
+**Change.** `BackgroundLimits::max_read_bytes` (512 MiB): opens and reloads reserve their read limit, probes the size they expect, until the result is taken; recovery writes now count against the save-byte budget; over-budget reads are refused with `Busy::ReadBytes` ("try again shortly"), with one oversize job allowed when nothing else holds the budget, as for saves. `Ide::background_bytes` exposes both totals. `SymbolAt` parses only documents up to 256 KiB; larger ones share the ten lines either side of the caret, read from the rope without copying the document. The project-root lookup resolves relative names against the current directory first.
+
+**Not changed (decision).** `apps/desktop/src/app.rs` was not split: the review found no dependency or state boundary that a controller extraction would simplify without moving most of the state with it, and the spec forbids abstraction for its own sake.
+
+**Tests.** `tests/async_core.rs::background_reads_and_writes_are_bounded_by_bytes`: with workers held, a second large open is refused, the budget is released once results are taken, and save plus recovery text is counted. `tests/ai.rs`: a 400 KB document's symbol context is the 21-line caret window. `ide-languages` provider test for the bare relative name.
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test async_core` | 9 passed (1 new) |
+| `cargo test -p ide-core --test ai`, `cargo test -p ide-languages` | all pass |
+| `cargo test -p ide-core`, `cargo test -p axiom-desktop` | all pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+
+**Advisory benchmarks** (release build, this container, 4 vCPUs, Linux 6.18, Xvfb + llvmpipe; recorded in [Performance](../performance.md#hardening-spot-check-2026-12-06)): desktop first frame 463.5 ms on the first run and 89.5–114.3 ms warm (n = 5), UI built 58–80 ms; idle RSS 122–127 MiB with a file open and no repaints after start-up; `axiom-perf --iterations 30` agent listing 0.96 ms and no-match search 22.6 ms median, 900 KB open 2.3 ms (parse on the worker) and reparse 5.7 ms, fake server activation 3.7 ms. Core RSS rises once by about 48 MiB after the first agent scan and stays flat from 3 to 90 iterations (not a leak; allocator arena of the scan thread suspected, not verified). Binaries 131.5 MB (`axiom`) and 60.9 MB (`axiom-perf`) with debug info. No Phase 2 release baseline was re-run in this container, so the comparison with the [Phase 2 numbers](../performance.md) is across machines of the same kind. Input-to-render latency, PSS after language-server shutdown with real servers, and macOS/Windows were not measured here.
+
+**Limitations.** Still on the UI thread, bounded: AI context preparation and `read_range` (one file, ≤ 256 KiB), transaction preview of closed targets (proposal limits, task 008), recovery listing on folder open (4 096 entries, 64 KiB each), `SymbolAt` parse up to 256 KiB. Moving them needs asynchronous host and review steps, a design change left for review. Undo history is bounded per document by count, not bytes.
+

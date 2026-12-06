@@ -2691,9 +2691,6 @@ impl AxiomApp {
     }
 }
 
-/// Folder to open for a single file: the nearest ancestor that looks like a
-/// project root (VCS or build manifest), else the file's own directory.
-/// Only reads directory entries; nothing in the project is executed.
 /// The egui shortcut for a chord, if egui knows the key.
 fn to_shortcut(chord: &KeyChord) -> Option<KeyboardShortcut> {
     let key = Key::from_name(&chord.key)?;
