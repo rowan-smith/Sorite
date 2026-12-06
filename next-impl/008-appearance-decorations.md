@@ -1,0 +1,2 @@
+# 008 — Appearance and decorations (requires approval)
+Depends: 006. Map core themes to CSS variables (application and editor independently, hot-swap without reopening documents), icon theme presentation, layouts, renderer-independent decoration adapter over Ide::decorations with revision tags, providers: diagnostics, breakpoints, AI ghost text, indentation guides, rainbow indentation/brackets. No third-party JavaScript in the privileged WebView.

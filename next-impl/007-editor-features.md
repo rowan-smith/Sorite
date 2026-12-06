@@ -1,0 +1,2 @@
+# 007 — Editor functionality (requires approval)
+Depends: 005. Decide where typing conveniences live (Rust execute_with auto-close/indent vs CodeMirror closeBrackets/indent) with one owner; search via core search, folding presentation, bracket matching, completion, diagnostics, hover, signature help, definition, references, code actions through existing core requests and tickets; splits sharing one replica; read-only and diff presentation (@codemirror/merge evaluation). Multi-cursor only after 005 core support.

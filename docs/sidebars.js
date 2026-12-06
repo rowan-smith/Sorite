@@ -45,6 +45,7 @@ module.exports = {
         'architecture/theming',
         'architecture/ai',
         'architecture/security',
+        'architecture/desktop-web',
       ],
     },
     {
@@ -76,6 +77,7 @@ module.exports = {
         'roadmap/backlog',
         'roadmap/phase-2-validation',
         'roadmap/phase-2-hardening',
+        'roadmap/phase-2-5-feasibility',
       ],
     },
     {
