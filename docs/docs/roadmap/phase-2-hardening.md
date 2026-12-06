@@ -21,7 +21,9 @@ A targeted source review of merged Phase 2 (`9cc2c89`) proposed twelve hardening
 | 007 | Process and terminal ownership | Done (macOS session sweep and Windows run in CI only) |
 | 008 | Transactions and semantic revision correctness | Done |
 | 009 | UI responsiveness and resource budgets | Done (several bounded UI-thread paths remain, listed) |
+| 010 | Real platform and .NET SDK validation | Done (Windows desktop launch blocked by the runner's missing OpenGL 2) |
 | 011 | Repository, CI and documentation hygiene | Done |
+| 012 | Integrated acceptance and handoff | Done; review requested, not merged |
 
 ## Environment
 
@@ -240,6 +242,35 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 
 **Limitations.** Still on the UI thread, bounded: AI context preparation and `read_range` (one file, ≤ 256 KiB), transaction preview of closed targets (proposal limits, task 008), recovery listing on folder open (4 096 entries, 64 KiB each), `SymbolAt` parse up to 256 KiB. Moving them needs asynchronous host and review steps, a design change left for review. Undo history is bounded per document by count, not bytes.
 
+## 010 — Real platform and .NET SDK validation
+
+**Findings.**
+
+- *Confirmed root cause (inferred, then verified by the fix).* .NET SDK 11 turns the MSBuild server on by default, and `dotnet build` reuses worker nodes. Sorite kills whatever a task leaves in its process group when the task's program exits. In `dotnet_real`, a `restore` task in a concurrent test ended while the build in another folder was using a server or node from that task's group; the build then exited 1 after printing only the restore lines, which is exactly the Phase 2 failure (run 47588125069; its log shows SDK 11.0.100 and the direct rebuild succeeding). Not reproduced locally (no SDK 11 here); with the fix, SDK 11 passes in CI, including a new test built around that interleaving. No run with SDK 11 and without the fix was made after the diagnosis.
+- *Confirmed on the first macOS/Windows real-tool run* ([47632699880](https://github.com/rowan-smith/sorite/actions/runs/47632699880)), all fixed in `7fa9735`:
+  - Windows: every AI attachment under a short-name path (`RUNNER~1`) was refused as outside the workspace; the lexical check from task 001 compared spellings, not folders. macOS `/var` vs `/private/var` has the same shape.
+  - Windows: rust-analyzer diagnostics never reached the open document (180 s timeout): it lowercases the drive letter in URIs, and incoming URIs were compared byte for byte.
+  - Windows: Pyright never started: npm installs `pyright-langserver.cmd`, and `Command` only looks for `.exe`.
+  - Test portability: `rustix::fs::mknodat` does not exist on macOS (the macOS suite did not compile), an exchange-only save test ran on Windows, trust tests used `/p` (not absolute on Windows). One Linux run missed a just-spawned child in `/proc/.../children` (flake in an unchanged test; re-read added).
+  - Workflow: Xcode's tool folder on `PATH` shadowed the set-up `python3` on macOS; macOS has no `timeout`.
+- *Confirmed, environment.* Windows runners have no OpenGL 2 driver, so the native desktop window cannot open there (`egui_glow requires opengl 2.0+`).
+
+**Change.** .NET tasks set `DOTNET_CLI_USE_MSBUILD_SERVER=false` and `MSBUILDDISABLENODEREUSE=1` ([tasks](../architecture/tasks.md)). Root aliases resolved by canonicalising ancestors shortest first, the rest still lexical and link-free ([security](../architecture/security.md#workspace-anchored-reads)). Server URIs normalised before comparison ([LSP](../architecture/lsp.md)). Windows `.cmd`/`.bat` shims found on absolute `PATH` entries, `.exe` first ([process supervision](../architecture/process-supervision.md)). CI: a `dotnet-sdks` job runs `dotnet_real` per pinned SDK (10.0, 11.0) with a cold NuGet folder; a manual `real_tools_other_os` input runs the real-tool tests and a native launch on macOS and Windows, outside CI result ([CI strategy](../testing/ci-strategy.md)). Hosted AI providers stay manual with the user's own key; CI never calls one.
+
+**Tests.** `dotnet_real::a_task_ending_never_breaks_a_build_running_in_another_folder` (two rounds); provider test for the two variables; `workspace_fs` root-alias test (alias outside the root resolves; links below it, and paths through them, are still refused); URI spelling test; Windows shim test.
+
+**Results** (extended run [47635362526](https://github.com/rowan-smith/sorite/actions/runs/47635362526) on `2532608`, CI result success):
+
+| Job | Tools | Result |
+|---|---|---|
+| .NET SDK 10.0 / 11.0 | pinned 10.0.404 / 11.0.100, csharp-ls 0.28.0, cold NuGet | `dotnet_real` 5/5 each |
+| Rust, Linux / macOS / Windows | full workspace suites | pass |
+| Real toolchains, Linux | rust-analyzer 1.97.0, csharp-ls, Pyright 1.1.414, lldb-dap 18, debugpy 1.8.22, netcoredbg 3.1.3 | pass, including the four desktop acceptance tests |
+| Real tools, macOS (arm64, manual) | rust-analyzer 1.97.0, SDK 11.0.100, Pyright 1.1.414, debugpy, Xcode lldb-dap (LLVM 21) | `rust_real` 5, `dotnet_real` 5, `python_real` 3, debugpy 2, lldb-dap 2; native launch drew a first frame (UI 1207 ms, frame 1983 ms, first run) |
+| Real tools, Windows (manual) | same, plus netcoredbg 3.1.3 win64 | `rust_real` 5, `dotnet_real` 5, `python_real` 3, debugpy 2, netcoredbg 2; native launch failed: no OpenGL 2 on the runner |
+
+**Limitations.** Not run: netcoredbg on arm64 macOS (no build), lldb-dap on Windows (no pinned package), the desktop acceptance tests outside Linux, and the desktop on real Windows hardware (IME, fonts and accessibility are not checked on any OS beyond the headless harness and one macOS launch). The netcoredbg download is pinned by version and its SHA-256 printed, not compared with a published value. The macOS/Windows job is manual and advisory.
+
 ## 011 — Repository, CI and documentation hygiene
 
 **Findings.**
@@ -261,4 +292,31 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `git status` after the above | clean apart from the change itself |
 
 **Limitations.** Internal identifiers keep the old name by decision; renaming them needs the migration described on the naming page.
+
+## 012 — Integrated acceptance and handoff
+
+**Scenario.** `crates/ide-core/tests/hardening_acceptance.rs` (deep tier) runs one session through the hardened paths: a trusted folder with a restricted, non-sharing child; AI context and agent `list_files`/`search_text`/`read_range` never return the child's, the `.env` or an outside canary; the fake server starts, is killed with `kill -9` and restarts; an external write during an edit makes Save refuse with the buffer intact; a task at the root is refused (it could reach the child), a task tree in the project and the server are killed on revocation and nothing restarts; after an abandoned session the edit is offered back with the disk untouched; a folder switch is refused while that edit is unsaved. Passed 10/10 locally and 5/5 pinned to one CPU. The desktop-level scenario (`the_mixed_workspace_through_the_desktop_app`: AI on and off, stale requests, agent approval, server crash, debug and revoke) passes on Linux.
+
+**Review of the change set** (`5533330..` this branch): no `unsafe`; no new dependency (task 007 added `ide-process` to `ide-terminal`, already in the workspace); every new process path stays under the supervisor; reads that leave the editor go through the anchored reader; new limits are bytes, not only counts; each fix has a test that failed before it, except where noted (SDK 11, Windows-only paths: verified in CI after the fix).
+
+| Command (Linux, this container) | Result |
+|---|---|
+| `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `cargo test --workspace --no-fail-fast` | all pass |
+| `rust_real`, `python_real`, `dotnet_real` (SDK 10.0.115), `session` (rust-analyzer), `debug_real` (lldb-dap, debugpy) with `--ignored` | all pass |
+| `cargo test -p axiom-desktop acceptance -- --ignored --test-threads=1` | Rust, Python, mixed pass; C# stops at debugging (no netcoredbg here; passes in CI) |
+| `python3 -m unittest discover -s tools/ci`, `selection.py check-tiers` | pass |
+| `npm run build` (docs) | success |
+| `cargo deny check` | not installed here; the CI licences and advisories job passed |
+
+CI: extended run [47635362526](https://github.com/rowan-smith/sorite/actions/runs/47635362526) as in task 010; CI result success.
+
+**Open, for review (no P0 known).**
+
+- *P1, accepted:* reads that still run on the UI thread with bounds (AI context and `read_range` up to 256 KiB, transaction preview of closed files, recovery listing, symbol parse up to 256 KiB); asynchronous host and review steps are a design change.
+- *P1, platform:* macOS/BSD terminal jobs that leave the shell's group and ignore the hang-up survive; Windows job assignment window (needs `unsafe`); live trust revocation across windows waits for the other window's next trust change.
+- *P1, validation:* desktop on real Windows hardware, IME and accessibility, and the acceptance tests outside Linux.
+- *P2:* internal identifiers keep the Axiom name ([naming](../development/naming.md)); undo history bounded by count, not bytes.
+
+**Phase 3 follow-ups** are listed in the [backlog](./backlog.md#after-the-hardening-pass).
 
