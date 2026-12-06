@@ -130,7 +130,7 @@ stateDiagram-v2
 
 | Tool | Access | Notes |
 |---|---|---|
-| read_range, list_files, search_text | read | paths inside the folder through the [workspace-anchored reader](./security.md#workspace-anchored-reads); no link followed; ignored and secret files refused |
+| read_range, list_files, search_text | read | paths inside the folder through the [workspace-anchored reader](./security.md#workspace-anchored-reads); no link followed; ignored, secret and excluded files refused. Listing and search run on the [scan pool](./lifecycle.md#background-work-and-stale-results), never on the UI thread: bounded by 50 000 entries, depth 32, 5 000 files, 256 KiB per file, 32 MiB read, the tool's item, output and time limits; open documents are searched as edited. A permission change or folder switch cancels a pending scan and the call reports it as stale. |
 | definitions, references | read | from the language server, for files open in the editor |
 | diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts |
 | debugger_snapshot | debugger grant | the same snapshot as above |

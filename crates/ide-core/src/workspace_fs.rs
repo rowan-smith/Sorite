@@ -247,14 +247,24 @@ impl WorkspaceFs {
         visit: &mut dyn FnMut(&RelPath, EntryKind) -> Visit,
         hook: &mut dyn FnMut(Stage),
     ) -> Result<Option<WalkStop>, AccessError> {
-        let first = imp::open_dir(self, start, hook)?;
-        let mut stack = vec![(first, start.clone(), 0usize)];
+        // Pending folders hold their parent's handle and are opened only
+        // when visited, so open handles stay bounded by the depth however
+        // many sibling folders wait.
+        let first = std::rc::Rc::new(imp::open_dir(self, start, hook)?);
+        let mut stack = vec![(first, None, start.clone(), 0usize)];
         let mut seen = 0usize;
         let mut stop = None;
-        'walk: while let Some((dir, path, depth)) = stack.pop() {
+        'walk: while let Some((parent, name, path, depth)) = stack.pop() {
             if cancel() {
                 return Ok(Some(WalkStop::Cancelled));
             }
+            let dir = match name {
+                None => parent,
+                Some(name) => match imp::open_child_dir(self, &parent, &path, &name) {
+                    Ok(handle) => std::rc::Rc::new(handle),
+                    Err(_) => continue,
+                },
+            };
             let mut entries = Vec::new();
             let mut more = false;
             let listed = imp::list(&dir, &mut |name, kind| {
@@ -315,15 +325,13 @@ impl WorkspaceFs {
             ) {
                 break;
             }
-            // Open children relative to this folder's handle. The stack is
-            // LIFO: pushing in reverse visits them in name order.
+            // Children are opened relative to this folder's handle when
+            // popped. The stack is LIFO: pushing in reverse visits them in
+            // name order.
             for child in subdirs.into_iter().rev() {
                 let name = child.file_name().map(std::ffi::OsStr::to_os_string);
                 let Some(name) = name else { continue };
-                match imp::open_child_dir(self, &dir, &child, &name) {
-                    Ok(handle) => stack.push((handle, child, depth + 1)),
-                    Err(_) => continue,
-                }
+                stack.push((std::rc::Rc::clone(&dir), Some(name), child, depth + 1));
             }
         }
         Ok(stop)
@@ -743,6 +751,43 @@ mod tests {
 
     fn rel(fs: &WorkspaceFs, path: &str) -> RelPath {
         fs.relative(Path::new(path)).unwrap()
+    }
+
+    /// Many sibling folders waiting to be visited do not each hold an
+    /// open handle (before 006 every pending folder was opened up front).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pending_folders_hold_no_handles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::workspace::canonicalize(dir.path()).unwrap();
+        for n in 0..400 {
+            fs::create_dir_all(root.join(format!("d{n:03}/inner"))).unwrap();
+        }
+        let open = || fs::read_dir("/proc/self/fd").unwrap().count();
+        let ws = WorkspaceFs::open(&root).unwrap();
+        let baseline = open();
+        let mut most = 0;
+        let mut dirs = 0;
+        let budget = WalkBudget {
+            max_entries: 10_000,
+            max_depth: 8,
+            max_dir_entries: 10_000,
+        };
+        ws.walk(&RelPath::default(), &budget, &never, &mut |_, kind| {
+            if kind == EntryKind::Dir {
+                dirs += 1;
+                most = most.max(open());
+            }
+            Visit::Continue
+        })
+        .unwrap();
+        assert_eq!(dirs, 800);
+        // Other tests run in parallel and open files too; 400 pending
+        // folders would show up as hundreds.
+        assert!(
+            most.saturating_sub(baseline) < 64,
+            "{most} open, baseline {baseline}"
+        );
     }
 
     #[test]

@@ -304,6 +304,12 @@ enum PendingJob {
         /// Text searches: which one (older ones are dropped).
         generation: Option<u64>,
     },
+    /// An agent tool's listing or search, for this call, started under
+    /// this permission epoch.
+    AgentScan {
+        call: u64,
+        epoch: u64,
+    },
 }
 
 impl PendingJob {
@@ -317,7 +323,8 @@ impl PendingJob {
             | PendingJob::Discover { .. }
             | PendingJob::FileOp { .. }
             | PendingJob::Recovery { .. }
-            | PendingJob::Search { .. } => None,
+            | PendingJob::Search { .. }
+            | PendingJob::AgentScan { .. } => None,
         }
     }
 }
@@ -395,6 +402,16 @@ pub struct Ide {
     recovery: recovery::RecoveryState,
     search: search::SearchStateHolder,
     keymap: crate::keybindings::Keymap,
+    /// Agent listings and searches on the scan pool, by tool call.
+    agent_scans: AgentScans,
+}
+
+/// Agent tool scans: running ones (to cancel) and finished results not
+/// yet taken by the tool host.
+#[derive(Debug, Default)]
+struct AgentScans {
+    running: HashMap<u64, (JobId, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    done: HashMap<u64, Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>>,
 }
 
 impl std::fmt::Debug for Ide {
@@ -533,6 +550,7 @@ impl Ide {
             recovery,
             search: search::SearchStateHolder::default(),
             keymap: crate::keybindings::Keymap::default(),
+            agent_scans: AgentScans::default(),
         };
         ide.rebuild_contributions();
         ide
@@ -778,6 +796,7 @@ impl Ide {
         );
         self.workspace = Some(workspace);
         self.cancel_search();
+        self.cancel_agent_scans();
         self.invalidate_file_list();
         self.scan_recovery();
         Ok(())
@@ -885,6 +904,9 @@ impl Ide {
         // Any change (even a failed revoke, which still applies) invalidates
         // earlier authorisations.
         self.permission_epoch += 1;
+        // Scans started under the old decision stop now rather than at
+        // their deadline; their results would be refused anyway.
+        self.cancel_agent_scans();
         let persisted = result.map_err(|err| {
             if granted {
                 format!("{err}; {} was not granted", permission.label())
@@ -2196,6 +2218,31 @@ impl Ide {
                 (PendingJob::Recovery { key, write }, Outcome::Skipped) => {
                     self.finish_recovery_job(key, write, Err("cancelled".into()));
                 }
+                (PendingJob::AgentScan { call, epoch }, outcome) => {
+                    // Only the call's own job; a cancelled call is gone.
+                    if self
+                        .agent_scans
+                        .running
+                        .get(&call)
+                        .is_none_or(|(id, _)| *id != job)
+                    {
+                        continue;
+                    }
+                    self.agent_scans.running.remove(&call);
+                    let result = match outcome {
+                        _ if epoch != self.permission_epoch => Err(ide_ai::tools::ToolError::new(
+                            ide_ai::tools::ToolErrorKind::Stale,
+                            "the workspace or its permissions changed during the scan",
+                        )),
+                        Outcome::AgentScanned(result) => result,
+                        _ => Err(ide_ai::tools::ToolError::new(
+                            ide_ai::tools::ToolErrorKind::Stale,
+                            "cancelled",
+                        )),
+                    };
+                    self.agent_scans.done.insert(call, result);
+                    events.push(IdeEvent::Changed);
+                }
                 (_, Outcome::Skipped) => {}
                 (PendingJob::Discover { epoch, providers }, Outcome::Discovered(result)) => {
                     if epoch != self.workspace_epoch || providers != self.providers_generation {
@@ -2531,6 +2578,79 @@ impl Ide {
     #[doc(hidden)]
     pub fn occupy_background_for_test(&mut self, duration: Duration) {
         let _ = self.background.submit(Job::Delay(duration));
+    }
+
+    /// Test hook: keep the scan worker busy for `duration`, standing in
+    /// for a slow search.
+    #[doc(hidden)]
+    pub fn occupy_scans_for_test(&mut self, duration: Duration) {
+        let _ = self.background.submit(Job::DelayScan(duration));
+    }
+
+    /// Start an agent listing or search on the scan pool for `call`.
+    pub(crate) fn start_agent_scan(
+        &mut self,
+        call: u64,
+        job: crate::ai_tools::ScanJob,
+    ) -> Result<(), Busy> {
+        self.cancel_agent_scan(call);
+        let flag = job.cancel_flag();
+        let id = self.background.submit(Job::AgentScan(job))?;
+        self.jobs.insert(
+            id,
+            PendingJob::AgentScan {
+                call,
+                epoch: self.permission_epoch,
+            },
+        );
+        self.agent_scans.running.insert(call, (id, flag));
+        Ok(())
+    }
+
+    /// The finished scan for `call`, once.
+    pub(crate) fn take_agent_scan(
+        &mut self,
+        call: u64,
+    ) -> Option<Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>> {
+        self.agent_scans.done.remove(&call)
+    }
+
+    /// Stop a scan: skipped if not started, told to stop if running. Its
+    /// result is dropped.
+    pub(crate) fn cancel_agent_scan(&mut self, call: u64) {
+        self.agent_scans.done.remove(&call);
+        if let Some((id, flag)) = self.agent_scans.running.remove(&call) {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.background.cancel(id);
+        }
+    }
+
+    /// Stop every running scan after a workspace or permission change.
+    /// Each call gets a stale error (a host still polling learns why), and
+    /// finished results not yet taken are replaced by it too.
+    fn cancel_agent_scans(&mut self) {
+        let calls: Vec<u64> = self
+            .agent_scans
+            .running
+            .keys()
+            .chain(self.agent_scans.done.keys())
+            .copied()
+            .collect();
+        for call in calls {
+            self.cancel_agent_scan(call);
+            self.agent_scans.done.insert(
+                call,
+                Err(ide_ai::tools::ToolError::new(
+                    ide_ai::tools::ToolErrorKind::Stale,
+                    "the workspace or its permissions changed during the scan",
+                )),
+            );
+        }
+    }
+
+    /// Agent scans started and not yet finished.
+    pub fn agent_scans_running(&self) -> usize {
+        self.agent_scans.running.len()
     }
 
     /// Background file jobs not yet finished and applied.

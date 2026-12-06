@@ -73,6 +73,8 @@ sequenceDiagram
 - **Diagnostics** must match the LSP version when the server sends one. Without a version they are shown as received, never shifted onto newer text, and cleared on the next edit. Positions are converted strictly from UTF-16; a position outside the document is dropped, not clamped.
 - **LSP versions** are derived from the revision. Before one would exceed `i32::MAX`, the document is closed and reopened on the server at version 0.
 
+Two fixed pools do the work. The **file pool** (two workers) opens, reloads, saves, probes and lists folders. The **scan pool** (one worker) runs long scans: Find in Files, quick-open listing, project discovery and agent `list_files` / `search_text`. A slow scan therefore never holds an open or a save. Both pools share one cap on jobs in flight; a full queue refuses new work with "try again shortly". Cancellation is checked between folder entries, reads and every few hundred lines; a single slow kernel call (a stalled network share) is not interrupted, so a cancelled scan can hold its worker until that call returns.
+
 Headless callers (tests, the benchmark tool) keep synchronous `open_file`, `save`, `reload` and `check_external_changes`, plus `wait_for_syntax` and `wait_for_background`.
 
 ## Safe saving
@@ -134,7 +136,7 @@ While a background save of a document is running, saving it again synchronously 
 
 ## Workspace search and replace
 
-- **Find in Files** walks the open folder on the file pool. It uses the explorer's exclusions, never follows symbolic links, skips binary and non-UTF-8 files, and is bounded: 50 000 files, 2 MiB per file, 5 000 matches and a depth of 32. A truncated search says why.
+- **Find in Files** walks the open folder on the scan pool. It uses the explorer's exclusions, never follows symbolic links, skips binary and non-UTF-8 files, and is bounded: 50 000 files, 200 000 entries of any kind, 2 MiB per file, 512 MiB read in total, 5 000 matches and a depth of 32. Folders waiting to be visited hold no open handle, so open handles stay within the depth. A truncated search says why.
 - Starting another search, opening another folder or pressing **Stop** cancels it. Results of an older search are dropped.
 - Search reads files from disk, so unsaved text in open documents is not searched.
 - **Replace All…** builds a [transaction](../adr/0016-shared-edit-transactions.md) proposal whose edits expect the text that was found. The review dialog lets you accept or reject files and single edits. Accepted edits go into buffers as one undo step per file, and nothing is saved. An edit whose text changed since the search (on disk or in an unsaved buffer) is refused rather than applied in the wrong place.

@@ -71,6 +71,8 @@ pub struct SearchLimits {
     pub max_file_bytes: u64,
     pub max_matches: usize,
     pub max_depth: usize,
+    /// Bytes read from disk by one search, all files together.
+    pub max_total_bytes: u64,
 }
 
 impl Default for SearchLimits {
@@ -80,6 +82,7 @@ impl Default for SearchLimits {
             max_file_bytes: 2 * 1024 * 1024,
             max_matches: 5_000,
             max_depth: 32,
+            max_total_bytes: 512 * 1024 * 1024,
         }
     }
 }
@@ -153,6 +156,7 @@ impl SearchJob {
             max_dir_entries: self.limits.max_files,
         };
         let mut seen_files = 0usize;
+        let mut bytes_read = 0u64;
         let mut limit_reason = None;
         let stop = reader.walk(
             &RelPath::default(),
@@ -178,7 +182,22 @@ impl SearchJob {
                 match &self.regex {
                     None => files.push(reader.join(rel)),
                     Some(regex) => {
-                        if self.search_file(&reader, rel, regex, &mut results) {
+                        if bytes_read >= self.limits.max_total_bytes {
+                            limit_reason = Some(format!(
+                                "stopped after reading {} MiB",
+                                self.limits.max_total_bytes / (1024 * 1024)
+                            ));
+                            return Visit::Stop;
+                        }
+                        let left = self.limits.max_total_bytes - bytes_read;
+                        if self.search_file(
+                            &reader,
+                            rel,
+                            regex,
+                            left,
+                            &mut bytes_read,
+                            &mut results,
+                        ) {
                             if !results.cancelled {
                                 limit_reason = Some(format!(
                                     "stopped after {} matches",
@@ -224,12 +243,17 @@ impl SearchJob {
         reader: &WorkspaceFs,
         rel: &RelPath,
         regex: &Regex,
+        left: u64,
+        bytes_read: &mut u64,
         results: &mut SearchResults,
     ) -> bool {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
-        let limit = usize::try_from(self.limits.max_file_bytes).unwrap_or(usize::MAX);
+        let limit = usize::try_from(self.limits.max_file_bytes.min(left)).unwrap_or(usize::MAX);
         let bytes = match reader.read(rel, limit, &cancelled) {
-            Ok(bytes) => bytes,
+            Ok(bytes) => {
+                *bytes_read += bytes.len() as u64;
+                bytes
+            }
             Err(AccessError::Cancelled) => {
                 results.cancelled = true;
                 return true;

@@ -233,8 +233,24 @@ fn content_of_a_child_with_sharing_off_is_never_shared() {
                 arguments: args,
             })
             .unwrap();
-        match ide_core::ai::tools::ToolHost::start_tool(&mut session, id, &input, &def.limits, None)
-        {
+        let started =
+            ide_core::ai::tools::ToolHost::start_tool(&mut session, id, &input, &def.limits, None);
+        // Listing and search run on the scan pool: wait for the result.
+        let result = match started {
+            Ok(ToolStart::Pending) => {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    session.ide.wait_for_background(Duration::from_millis(20));
+                    if let Some(result) = ide_core::ai::tools::ToolHost::poll_tool(&mut session, id)
+                    {
+                        break result.map(ToolStart::Done);
+                    }
+                    assert!(Instant::now() < deadline, "{name}: never finished");
+                }
+            }
+            other => other,
+        };
+        match result {
             Ok(ToolStart::Done(output)) => {
                 assert!(
                     !output.content.contains("child"),

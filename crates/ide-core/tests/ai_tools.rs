@@ -89,7 +89,26 @@ fn call(
         name: name.into(),
         arguments: args,
     })?;
-    session.start_tool(id, &input, &def.limits, None)
+    let started = session.start_tool(id, &input, &def.limits, None);
+    // Listings and searches run on the scan pool: wait for them here.
+    if matches!(started, Ok(ToolStart::Pending))
+        && matches!(input, ToolInput::ListFiles(_) | ToolInput::SearchText(_))
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            session
+                .ide
+                .wait_for_background(std::time::Duration::from_millis(20));
+            if let Some(result) = session.poll_tool(id) {
+                return result.map(ToolStart::Done);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the scan never finished"
+            );
+        }
+    }
+    started
 }
 
 fn done(result: Result<ToolStart, ide_core::ai::tools::ToolError>) -> String {

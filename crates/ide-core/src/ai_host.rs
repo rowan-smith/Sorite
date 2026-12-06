@@ -90,7 +90,7 @@ impl AiHost for Ide {
                     file_name: Some(doc.file_name()),
                     path: Some(doc.path.clone()),
                     language: self.language_status(id).language,
-                    text: lines_of(&doc.text.text(), first, last),
+                    text: rope_lines(&doc.text, first, last),
                     revision: doc.revision().0,
                     lines: Some((first, last)),
                 })
@@ -264,6 +264,25 @@ fn line_number(zero_based: usize) -> u32 {
 }
 
 /// Lines `first..=last` (1-based) of `text`.
+/// Lines `first..=last` (1-based) of a document, copied from the rope
+/// range only rather than the whole text.
+fn rope_lines(text: &ide_text::Document, first: u32, last: u32) -> String {
+    let lines = text.len_lines();
+    let index = |line: u32| usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+    let first = index(first).min(lines);
+    let end = index(last).saturating_add(1).min(lines);
+    if first >= end {
+        return String::new();
+    }
+    let start = text.line_to_char(first);
+    let stop = if end < lines {
+        text.line_to_char(end)
+    } else {
+        text.len_chars()
+    };
+    text.slice_to_string(start..stop)
+}
+
 fn lines_of(text: &str, first: u32, last: u32) -> String {
     let skip = usize::try_from(first.saturating_sub(1)).unwrap_or(usize::MAX);
     let take = usize::try_from(last.saturating_sub(first) + 1).unwrap_or(usize::MAX);
@@ -364,6 +383,14 @@ impl Ide {
         // is never shared under an alias, nor once its file became a link.
         if let Some(doc) = self.documents().find(|d| d.path == inside) {
             files.check_file(&rel).map_err(unavailable)?;
+            // The same bound as a file read from disk, checked before the
+            // buffer is copied.
+            if doc.text.len_bytes() as u64 > MAX_FILE_BYTES {
+                return Err(HostError::Unavailable(format!(
+                    "larger than {} KiB",
+                    MAX_FILE_BYTES / 1024
+                )));
+            }
             return Ok(ContextItem {
                 file_name: Some(doc.file_name()),
                 path: Some(inside),

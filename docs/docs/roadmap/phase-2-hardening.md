@@ -140,3 +140,28 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
 
 **Limitations.** Redaction is a heuristic and is documented as such. `.gitignore` is not read (version control is Phase 3); `Ide::ai_exclusion` is the integration point. Exclusions are global settings, not per folder. The seal protects against in-process changes to a prepared request; it is not a cryptographic signature. Hosted-provider smoke tests remain opt-in with the user's own credentials; CI contacts no hosted service.
+
+## 006 — Bounded, cancellable agent and search work
+
+**Findings.**
+
+- *Confirmed.* Agent `list_files` and `search_text` ran synchronously inside `ToolHost::start_tool`, which the desktop calls from the agent's UI tick: a large or slow folder stalled the editor for up to the tool's 10–20 s deadline. The search walked first (collecting up to 5 000 paths) and only then read files; the time check came between files.
+- *Confirmed, reproduced.* The shared walk opened every subfolder of a folder as soon as it was listed and kept those handles on its stack: 400 sibling folders meant 405 open handles at once (`pending_folders_hold_no_handles` failed with "405 open, baseline 5"). A wide tree could exhaust file descriptors.
+- *Confirmed.* Find in Files, quick open and project discovery shared the two file-work workers with opens and saves, so two long scans could delay saving.
+- *Confirmed.* Document context copied the whole document to take a window of lines, and an open document attached as a file was copied whole regardless of size.
+- *Reviewed, already bounded.* Find in Files checks cancellation per entry and every 256 lines (matching or not), with entry, file, depth, per-file and match limits; there was no total-bytes bound (added).
+
+**Change.** A dedicated one-worker **scan pool** in the background executor (`BackgroundLimits::scan_workers`) runs Find in Files, the quick-open listing, discovery and agent scans; opens and saves keep their own workers. Agent listing and search become `ScanJob`s: everything is captured up front (folder, explorer exclusions, the sharing `ScopeCheck`, `[ai] exclude`, rope snapshots of open documents), the worker streams name-ordered output during the walk (no collect-then-sort), and results come back through `poll_tool`, tagged with the permission epoch. Permission changes and folder switches cancel pending scans and report them as stale; `cancel_tool` drops them. The walk opens pending folders lazily from a shared parent handle. Limits: 50 000 entries, depth 32, 5 000 files, 256 KiB per file, 32 MiB per search, 200-character previews, item/output/time limits per tool. Find in Files gains a 512 MiB total-read limit. Document windows are copied from the rope range; an open document over 256 KiB is refused as an attachment, like a file on disk.
+
+**Tests.** New `crates/ide-core/tests/agent_scans.rs` (fast tier): deep empty tree past the depth limit and a 200 KB single line (bounded preview and output); open documents searched as edited; with the scan worker held, an open, an edit and a save all complete well before it frees, and cancelling the pending search delivers nothing; revoking sharing or switching folders makes a pending scan stale and later results are discarded. Unit test for walk handles (Linux). Existing agent-tool tests now wait for the pending scan (harness change only; assertions unchanged).
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test agent_scans` | 4 passed (new) |
+| `cargo test -p ide-core --lib workspace_fs` | 10 passed (1 new; fails before the change) |
+| `cargo test --no-fail-fast -p ide-core -p ide-ai -p axiom-desktop` | all pass |
+| `cargo clippy --workspace --all-targets -- -D warnings`, `selection.py check-tiers` | clean; classified |
+
+**Advisory measurement** (`cargo run --release -p axiom-perf -- --iterations 10`, this container, generated sample workspace; not a gate): agent `list_files` median 1.0 ms, no-match `search_text` median 22.3 ms, process RSS 71 MiB afterwards.
+
+**Limitations.** Chat context preparation and the agent's `read_range` still read their (one, ≤ 256 KiB) file on the UI thread through the anchored reader; a stalled network share can block that single read. Moving `AiHost` reads to the pool needs an asynchronous host interface and is left for review. A cancelled scan stuck in a kernel call holds the only scan worker until the call returns; later scans queue behind it (bounded by the shared in-flight cap). Symbol context still parses the whole document (bounded by the syntax size limit).

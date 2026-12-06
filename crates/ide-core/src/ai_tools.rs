@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
@@ -40,6 +42,10 @@ const MAX_WALK_ENTRIES: usize = 50_000;
 const MAX_WALK_DEPTH: usize = 32;
 /// Files larger than this are not searched.
 const MAX_SEARCH_FILE_BYTES: u64 = 256 * 1024;
+/// Bytes read from disk by one search, all files together.
+const MAX_SEARCH_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+/// Characters of a matching line shown to the model.
+const MAX_PREVIEW_CHARS: usize = 200;
 
 #[derive(Debug)]
 enum Pending {
@@ -51,6 +57,8 @@ enum Pending {
     Task {
         run: RunId,
     },
+    /// A listing or search on the scan pool.
+    Scan,
 }
 
 /// Host-side state of one agent run's tools: what was read (and at which
@@ -220,16 +228,15 @@ impl ToolSession<'_> {
         })
     }
 
-    /// Workspace-relative files under `folder`, skipping excluded
-    /// folders, ignored and secret files, and links. Bounded by entries
-    /// visited (folders and skipped entries included), depth and the
-    /// deadline; never follows a link, including parent folders.
-    fn walk(
+    /// Prepare a listing or search for the scan pool: everything it needs
+    /// is captured here (folder, exclusions, the sharing decisions, open
+    /// documents as edited), so the worker touches no editor state.
+    fn scan_job(
         &self,
         folder: Option<&str>,
-        max: usize,
-        deadline: Option<Instant>,
-    ) -> Result<(Vec<String>, bool), ToolError> {
+        mode: ScanMode,
+        limits: &ToolLimits,
+    ) -> Result<ScanJob, ToolError> {
         let root = self.root()?;
         let files_fs = WorkspaceFs::open(&root)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
@@ -242,149 +249,71 @@ impl ToolSession<'_> {
             })?,
             None => RelPath::default(),
         };
-        let excluded = self
+        let sharing = self
             .ide
-            .workspace()
-            .map(|w| w.tree.excluded().clone())
-            .unwrap_or_default();
-        let mut files = Vec::new();
-        let budget = WalkBudget {
-            max_entries: MAX_WALK_ENTRIES,
-            max_depth: MAX_WALK_DEPTH,
-            max_dir_entries: MAX_WALK_ENTRIES,
-        };
-        let expired = || deadline.is_some_and(|d| Instant::now() >= d);
-        let sharing = self.ide.scope_check(Permission::ExternalSharing);
-        let shareable = |path: &Path| {
-            sharing
-                .as_ref()
-                .is_some_and(|c| c.allows_path(path).is_ok())
-        };
-        if !shareable(&files_fs.join(&start)) {
+            .scope_check(Permission::ExternalSharing)
+            .ok_or_else(|| ToolError::new(ToolErrorKind::Unavailable, "no folder is open"))?;
+        if sharing.allows_path(&files_fs.join(&start)).is_err() {
             return Err(ToolError::new(
                 ToolErrorKind::Denied,
                 "sharing this folder with external services is turned off",
             ));
         }
-        let stop = files_fs
-            .walk(&start, &budget, &expired, &mut |rel, kind| {
-                let name = rel
-                    .file_name()
-                    .map(|n| n.to_string_lossy())
-                    .unwrap_or_default();
-                match kind {
-                    EntryKind::Dir
-                        if excluded.contains(name.as_ref())
-                            || name == ".git"
-                            || !shareable(&files_fs.join(rel))
-                            || self.ide.ai_exclusion(&rel.display()).is_some() =>
-                    {
-                        Visit::Skip
-                    }
-                    EntryKind::Dir => Visit::Continue,
-                    EntryKind::File => {
-                        if files.len() >= max {
-                            return Visit::Stop;
-                        }
-                        let shown = rel.display();
-                        if self.ide.ai_exclusion(&shown).is_none() {
-                            files.push(shown);
-                        }
-                        Visit::Continue
-                    }
-                }
-            })
-            .map_err(|e| match e {
-                AccessError::NotFound => {
-                    ToolError::new(ToolErrorKind::Unavailable, "the folder does not exist")
-                }
-                AccessError::Link | AccessError::Outside => ToolError::new(
-                    ToolErrorKind::Denied,
-                    "outside the workspace (or a link that leads outside it)",
-                ),
-                other => ToolError::new(ToolErrorKind::Unavailable, other.to_string()),
-            })?;
-        files.sort();
-        Ok((files, stop.is_some()))
+        let excluded = self
+            .ide
+            .workspace()
+            .map(|w| w.tree.excluded().clone())
+            .unwrap_or_default();
+        let open = match &mode {
+            // Searched as edited: rope snapshots share structure with the
+            // live documents, nothing is copied here.
+            ScanMode::Search { .. } => self
+                .ide
+                .documents()
+                .filter_map(|d| {
+                    files_fs
+                        .relative(&d.path)
+                        .ok()
+                        .map(|rel| (rel.display(), d.text.rope().clone()))
+                })
+                .collect(),
+            ScanMode::List => BTreeMap::new(),
+        };
+        Ok(ScanJob {
+            root,
+            start,
+            excluded,
+            sharing,
+            exclude: self
+                .ide
+                .settings()
+                .ai
+                .as_ref()
+                .map(|ai| ai.exclude.clone())
+                .unwrap_or_default(),
+            open,
+            mode,
+            limits: *limits,
+            deadline: Instant::now() + limits.timeout,
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
     }
 
-    fn list_files(
-        &self,
+    /// Start a listing or search on the scan pool; the result arrives
+    /// through [`ToolHost::poll_tool`].
+    fn start_scan(
+        &mut self,
+        call: u64,
         folder: Option<&str>,
+        mode: ScanMode,
         limits: &ToolLimits,
-    ) -> Result<ToolOutput, ToolError> {
-        let deadline = Instant::now() + limits.timeout;
-        let (files, walked_out) = self.walk(folder, limits.max_items, Some(deadline))?;
-        let mut text = files.join("\n");
-        if walked_out {
-            text.push_str("\n(more files not listed)");
-        }
-        let (content, cut) = bounded(text, limits.max_output_bytes);
-        Ok(ToolOutput {
-            content,
-            items: files.len(),
-            truncated: cut || walked_out,
-            files: Vec::new(),
-            debugger: None,
-        })
-    }
-
-    fn search_text(&self, query: &str, limits: &ToolLimits) -> Result<ToolOutput, ToolError> {
-        let root = self.root()?;
-        let deadline = Instant::now() + limits.timeout;
-        let expired = || Instant::now() >= deadline;
-        let (files, mut truncated) = self.walk(None, MAX_WALK_FILES, Some(deadline))?;
-        let files_fs = WorkspaceFs::open(&root)
+    ) -> Result<ToolStart, ToolError> {
+        let job = self.scan_job(folder, mode, limits)?;
+        self.ide
+            .start_agent_scan(call, job)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
-        let mut text = String::new();
-        let mut hits = 0usize;
-        'files: for file in &files {
-            if expired() {
-                truncated = true;
-                break;
-            }
-            let Ok(rel) = files_fs.relative(Path::new(file)) else {
-                continue;
-            };
-            let full = files_fs.join(&rel);
-            // Open documents are searched as edited.
-            let content = match self.ide.documents().find(|d| d.path == full) {
-                Some(doc) => doc.text.text(),
-                None => {
-                    let limit = usize::try_from(MAX_SEARCH_FILE_BYTES).unwrap_or(usize::MAX);
-                    match files_fs.read(&rel, limit, &expired).map(String::from_utf8) {
-                        Ok(Ok(text)) => text,
-                        Err(AccessError::Cancelled) => {
-                            truncated = true;
-                            break;
-                        }
-                        _ => continue,
-                    }
-                }
-            };
-            for (index, line) in content.lines().enumerate() {
-                if line.contains(query) {
-                    if hits >= limits.max_items {
-                        truncated = true;
-                        break 'files;
-                    }
-                    hits += 1;
-                    let preview: String = line.trim().chars().take(200).collect();
-                    let _ = writeln!(text, "{file}:{}: {preview}", index + 1);
-                }
-            }
-        }
-        if hits == 0 {
-            text.push_str("No matches.\n");
-        }
-        let (content, cut) = bounded(text, limits.max_output_bytes);
-        Ok(ToolOutput {
-            content,
-            items: hits,
-            truncated: cut || truncated,
-            files: Vec::new(),
-            debugger: None,
-        })
+        self.tools.pending.insert(call, Pending::Scan);
+        Ok(ToolStart::Pending)
     }
 
     fn locations(
@@ -704,8 +633,17 @@ impl ToolHost for ToolSession<'_> {
             ToolInput::ReadRange(r) => {
                 done(self.read_range(&r.path, r.start_line, r.end_line, limits))
             }
-            ToolInput::ListFiles(l) => done(self.list_files(l.folder.as_deref(), limits)),
-            ToolInput::SearchText(s) => done(self.search_text(&s.query, limits)),
+            ToolInput::ListFiles(l) => {
+                self.start_scan(call, l.folder.as_deref(), ScanMode::List, limits)
+            }
+            ToolInput::SearchText(s) => self.start_scan(
+                call,
+                None,
+                ScanMode::Search {
+                    query: s.query.clone(),
+                },
+                limits,
+            ),
             ToolInput::Definitions(p) => self.locations(call, &p.path, p.line, p.column, false),
             ToolInput::References(p) => self.locations(call, &p.path, p.line, p.column, true),
             ToolInput::Diagnostics(d) => done(self.diagnostics(d.path.as_deref(), limits)),
@@ -772,6 +710,11 @@ impl ToolHost for ToolSession<'_> {
                 )
             }
             Pending::Proposal(_) => None,
+            Pending::Scan => {
+                let result = self.ide.take_agent_scan(call)?;
+                self.tools.pending.remove(&call);
+                Some(result)
+            }
             Pending::Task { run } => {
                 let run = *run;
                 let view = self.ide.task_run(run)?;
@@ -796,6 +739,7 @@ impl ToolHost for ToolSession<'_> {
         match self.tools.pending.remove(&call) {
             Some(Pending::Locations { .. }) => self.ide.cancel_tool_locations(call),
             Some(Pending::Task { run }) => self.ide.cancel_task(run),
+            Some(Pending::Scan) => self.ide.cancel_agent_scan(call),
             Some(Pending::Proposal(_)) | None => {}
         }
     }
@@ -830,5 +774,226 @@ impl ToolHost for ToolSession<'_> {
             fingerprint: config_fingerprint(config),
             epoch: self.ide.permission_epoch(),
         })
+    }
+}
+
+/// What a scan does.
+#[derive(Debug, Clone)]
+pub(crate) enum ScanMode {
+    List,
+    Search { query: String },
+}
+
+/// An agent listing or search, run on the background scan pool with
+/// everything it needs captured up front. Bounded by entries visited
+/// (folders and skipped entries included), depth, files, bytes read,
+/// matches, output and the tool's deadline; cancellation is checked
+/// between entries, between reads and every few hundred lines, matching
+/// or not. Output is in name order, built as the walk goes, never by
+/// collecting and sorting the folder.
+#[derive(Debug)]
+pub struct ScanJob {
+    root: PathBuf,
+    start: RelPath,
+    excluded: std::collections::BTreeSet<String>,
+    sharing: crate::trust::ScopeCheck,
+    /// The user's `[ai] exclude` patterns.
+    exclude: Vec<String>,
+    /// Open documents by workspace-relative path, searched as edited.
+    open: BTreeMap<String, ide_text::Rope>,
+    mode: ScanMode,
+    limits: ToolLimits,
+    deadline: Instant,
+    cancel: Arc<AtomicBool>,
+}
+
+impl ScanJob {
+    pub(crate) fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || Instant::now() >= self.deadline
+    }
+
+    fn shareable(&self, files: &WorkspaceFs, rel: &RelPath) -> bool {
+        let shown = rel.display();
+        ide_ai::context::ignored_reason(&shown).is_none()
+            && ide_ai::context::excluded_by(&self.exclude, &shown).is_none()
+            && self.sharing.allows_path(&files.join(rel)).is_ok()
+    }
+
+    pub(crate) fn run(&self) -> Result<ToolOutput, ToolError> {
+        let files = WorkspaceFs::open(&self.root)
+            .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
+        let budget = WalkBudget {
+            max_entries: MAX_WALK_ENTRIES,
+            max_depth: MAX_WALK_DEPTH,
+            max_dir_entries: MAX_WALK_ENTRIES,
+        };
+        let max_items = match self.mode {
+            ScanMode::List => self.limits.max_items.min(MAX_WALK_FILES),
+            ScanMode::Search { .. } => self.limits.max_items,
+        };
+        let mut text = String::new();
+        let mut items = 0usize;
+        let mut files_seen = 0usize;
+        let mut bytes_read = 0u64;
+        let mut limited: Option<&'static str> = None;
+        let stopped = || self.stopped();
+        let stop = files
+            .walk(&self.start, &budget, &stopped, &mut |rel, kind| {
+                let name = rel
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default();
+                match kind {
+                    EntryKind::Dir => {
+                        if self.excluded.contains(name.as_ref())
+                            || name == ".git"
+                            || !self.shareable(&files, rel)
+                        {
+                            Visit::Skip
+                        } else {
+                            Visit::Continue
+                        }
+                    }
+                    EntryKind::File => {
+                        if !self.shareable(&files, rel) {
+                            return Visit::Continue;
+                        }
+                        files_seen += 1;
+                        if files_seen > MAX_WALK_FILES {
+                            limited = Some("more files not searched");
+                            return Visit::Stop;
+                        }
+                        match &self.mode {
+                            ScanMode::List => {
+                                if items >= max_items {
+                                    limited = Some("more files not listed");
+                                    return Visit::Stop;
+                                }
+                                if !text.is_empty() {
+                                    text.push('\n');
+                                }
+                                text.push_str(&rel.display());
+                                items += 1;
+                            }
+                            ScanMode::Search { query } => {
+                                let shown = rel.display();
+                                let flow = match self.open.get(&shown) {
+                                    Some(rope) => self.search_lines(
+                                        &shown,
+                                        rope.lines().map(std::borrow::Cow::<str>::from),
+                                        query,
+                                        &mut text,
+                                        &mut items,
+                                        max_items,
+                                    ),
+                                    None => {
+                                        let left =
+                                            MAX_SEARCH_TOTAL_BYTES.saturating_sub(bytes_read);
+                                        if left == 0 {
+                                            limited = Some("stopped after reading the byte limit");
+                                            return Visit::Stop;
+                                        }
+                                        let limit =
+                                            usize::try_from(MAX_SEARCH_FILE_BYTES.min(left))
+                                                .unwrap_or(usize::MAX);
+                                        match files.read(rel, limit, &stopped) {
+                                            Ok(bytes) => {
+                                                bytes_read += bytes.len() as u64;
+                                                match String::from_utf8(bytes) {
+                                                    Ok(content) => self.search_lines(
+                                                        &shown,
+                                                        content.lines().map(std::borrow::Cow::from),
+                                                        query,
+                                                        &mut text,
+                                                        &mut items,
+                                                        max_items,
+                                                    ),
+                                                    Err(_) => Visit::Continue,
+                                                }
+                                            }
+                                            Err(AccessError::Cancelled) => Visit::Stop,
+                                            // Too large, binary-sized, unreadable: skipped.
+                                            Err(_) => Visit::Continue,
+                                        }
+                                    }
+                                };
+                                if matches!(flow, Visit::Stop) && !self.stopped() {
+                                    limited = Some("more matches not shown");
+                                }
+                                return flow;
+                            }
+                        }
+                        Visit::Continue
+                    }
+                }
+            })
+            .map_err(|e| match e {
+                AccessError::NotFound => {
+                    ToolError::new(ToolErrorKind::Unavailable, "the folder does not exist")
+                }
+                AccessError::Link | AccessError::Outside => ToolError::new(
+                    ToolErrorKind::Denied,
+                    "outside the workspace (or a link that leads outside it)",
+                ),
+                other => ToolError::new(ToolErrorKind::Unavailable, other.to_string()),
+            })?;
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(ToolError::new(ToolErrorKind::Stale, "cancelled"));
+        }
+        let timed_out = Instant::now() >= self.deadline;
+        let walked_out = stop.is_some() || limited.is_some() || timed_out;
+        if let ScanMode::Search { .. } = self.mode
+            && items == 0
+        {
+            text.push_str("No matches.");
+        }
+        if walked_out {
+            let why = if timed_out {
+                "stopped at the time limit"
+            } else {
+                limited.unwrap_or("stopped at the listing limits")
+            };
+            text.push_str(&format!("\n({why})"));
+        }
+        text.push('\n');
+        let (content, cut) = bounded(text, self.limits.max_output_bytes);
+        Ok(ToolOutput {
+            content,
+            items,
+            truncated: cut || walked_out,
+            files: Vec::new(),
+            debugger: None,
+        })
+    }
+
+    /// Append matching lines; `Stop` when the match limit is reached, the
+    /// output is full, or the scan was cancelled or ran out of time.
+    fn search_lines<'a>(
+        &self,
+        shown: &str,
+        lines: impl Iterator<Item = std::borrow::Cow<'a, str>>,
+        query: &str,
+        text: &mut String,
+        items: &mut usize,
+        max_items: usize,
+    ) -> Visit {
+        for (index, line) in lines.enumerate() {
+            if index % 256 == 0 && self.stopped() {
+                return Visit::Stop;
+            }
+            if line.contains(query) {
+                if *items >= max_items || text.len() >= self.limits.max_output_bytes {
+                    return Visit::Stop;
+                }
+                *items += 1;
+                let preview: String = line.trim().chars().take(MAX_PREVIEW_CHARS).collect();
+                let _ = writeln!(text, "{shown}:{}: {preview}", index + 1);
+            }
+        }
+        Visit::Continue
     }
 }
