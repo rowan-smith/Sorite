@@ -6,6 +6,12 @@ title: Next milestones
 
 Each milestone is a set of [backlog](./backlog.md) tickets; none is a single large change.
 
+:::info[Phase 2 status]
+
+Phase 2 (Rust, C# and Python with tasks, debugging, predictions and AI) is implemented on the development branch and verified on Linux; see the [Phase 2 validation](./phase-2-validation.md) record for what is verified, partial or open. Much of M2–M4 below is covered by it; the remaining items are in the backlog.
+
+:::
+
 ## M1: Stabilise the MVP
 
 Prove the build and app on every platform, close data-safety gaps and remove UI-thread stalls. Tickets: P0 items (CI on all platforms, file watcher, background parsing, editor accessibility node, UI test harness).

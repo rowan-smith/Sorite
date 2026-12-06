@@ -43,7 +43,7 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Command | Shares | Answer |
 |---|---|---|
 | Explain Selection | the selection | words |
-| Explain Symbol | the enclosing definition | words |
+| Explain Symbol | the enclosing definition (for top-level code, the ten lines either side) | words |
 | Explain Diagnostics | the document's problems and nearby code | words |
 | Suggest Fix | problems, the definition and nearby code | edit proposal |
 | Generate Tests | the selection or definition, and the project graph | edit proposal |
@@ -53,7 +53,7 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
-When a source is unavailable the command says why instead of sending less than it claims. Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
+When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
 ### Edit proposals
 

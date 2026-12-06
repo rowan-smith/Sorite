@@ -101,7 +101,7 @@ Python 3 projects with `pyproject.toml`, `setup.py` or `setup.cfg`. Nothing runs
 | Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders, and `python3`/`python` on `PATH`. A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
 | Tasks | `python -m <package>` per runnable package, `pytest` (results from its JUnit report) and `unittest discover` (results from its verbose output) for the tests folder, all with the chosen interpreter. Tracebacks become problems | Trust, the interpreter; pytest installed in it for the pytest task |
 | Semantic | [Pyright](https://github.com/microsoft/pyright) (MIT): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md), with the chosen interpreter's packages | Trust, `pyright-langserver` (Node.js) |
-| Debug | Debugging a `.py` file with debugpy's adapter, run by the chosen interpreter | Trust, `debugpy` in the environment ([debugging](./debugging.md)) |
+| Debug | Debugging a `.py` file with debugpy's adapter, run by the chosen interpreter. A module inside a `src`-layout package gets `src` on `PYTHONPATH`, as tasks do, so it can import its package | Trust, `debugpy` in the environment ([debugging](./debugging.md)) |
 
 Set up: install Python 3, create an environment yourself (`python3 -m venv .venv`, then install what the project needs), and install Pyright (`npm install --global pyright` or `pipx install pyright`). Open the Tasks panel, pick a Python task and choose the environment under **Use:**. Changing it restarts only the Python server of that project; other servers keep running.
 

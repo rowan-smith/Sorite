@@ -6,7 +6,7 @@ title: Known limitations
 
 ## Platform
 
-- Only Linux (X11 under Xvfb, Mesa software rendering) has been run. macOS and Windows compile in CI but have not been launched. Wayland is enabled but untested.
+- Only Linux (X11 under Xvfb, Mesa software rendering) has been run as a window. The real Rust, C# and Python tools are verified on Linux x86_64 only (C# debugging in CI only). macOS and Windows pass the unit and headless UI tests in CI, but the window and the real language tools have not been run there. Wayland is enabled but untested.
 - No installers or releases; build from source.
 
 ## Editing
@@ -15,6 +15,7 @@ title: Known limitations
 - Auto-indent is one level after `(`, `[` or `{`; there is no language-aware indentation or reformatting.
 - Columns count Unicode scalar values; caret movement and deletion use grapheme clusters. Right-to-left text, ligatures and complex script shaping are not handled by the egui text layout.
 - IME commit events are inserted; the composition preview is not drawn inline.
+- The bundled fonts cover Latin, Greek and Cyrillic. CJK characters and emoji are kept and saved correctly but drawn as boxes.
 - Tab characters are not expanded to a configurable width; **Tab** inserts four spaces.
 - Only UTF-8. Mixed line endings are normalised on save.
 - Files over 64 MiB do not open; files over 1 MiB open without syntax highlighting.
@@ -29,6 +30,7 @@ title: Known limitations
 - Find in Files searches files on disk, not unsaved text in open editors. Literal and regular-expression search only; no search index.
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).
 - One folder per window; no multi-root workspaces.
+- Opening a file from the command line opens its nearest project folder: for a Cargo workspace member that is the member's folder, not the workspace root. Open the workspace folder itself to get workspace-wide tasks.
 - The native file picker on Linux needs an XDG desktop portal; without one, type the path.
 
 ## Languages
@@ -54,7 +56,7 @@ title: Known limitations
 - Extensions are declarative only; no code-executing runtime, signing or marketplace.
 - Changing profile requires a restart; profiles do not configure keybindings or layout.
 - AI: adapters (OpenAI, Anthropic, compatible, local) and the desktop chat, edit proposals and inline suggestions are tested against local HTTP fixtures that follow the providers' documentation, not against the hosted services. Keys come from environment variables only. The model is chosen per purpose in `settings.toml` routes; the panel shows the route but has no model picker. The inline opt-in lasts for the session only. Chat links cover workspace files, not symbols. Edit proposals cannot create folders, rename or delete files.
-- AI context: language-server definitions and references are not context sources yet (the enclosing definition comes from the syntax tree); Git changes are unavailable; secret redaction is a heuristic; the agent's tools are built in; language providers contribute no tools yet, and definitions and references work only for files open in the editor. The agent runs one tool at a time and its limits are fixed defaults, not settings. Gemini is not a supported provider kind.
+- AI context: language-server definitions and references are not context sources yet (the enclosing definition comes from the syntax tree; for top-level code, such as a script, the ten lines either side are shared instead); Git changes are unavailable; secret redaction is a heuristic; the agent's tools are built in; language providers contribute no tools yet, and definitions and references work only for files open in the editor. The agent runs one tool at a time and its limits are fixed defaults, not settings. Gemini is not a supported provider kind.
 
 ## Engineering
 
