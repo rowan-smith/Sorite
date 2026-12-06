@@ -187,3 +187,23 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
 
 **Limitations.** macOS/BSD terminals: background jobs in other process groups that ignore the hang-up survive (no safe session enumeration without `/proc`). Windows terminal and session code is type-checked here (`cargo clippy --target x86_64-pc-windows-gnu -p ide-process -p ide-terminal --all-targets`, clean after fixing one Unix-only field) but not run; extended CI runs it. Daemons that start their own session, and Windows processes that break away from the job, escape. Tasks remain group-owned, not session-owned (`setsid` needs `unsafe` or an unstable API). No process is sandboxed.
+
+## 008 — Transactions and semantic revision correctness
+
+**Findings.**
+
+- *Confirmed, reproduced.* A language-server edit to a closed file has no version or expected text. The review previewed it against the file on disk, and Apply re-read the file and applied the same offsets to whatever was there: a file rewritten by another program during the review, or opened and edited in the editor, was edited in the wrong place (`a_target_changed_after_review_is_refused`).
+- *Confirmed.* No bound on files, edits or inserted text per proposal, or on closed-file bytes loaded to plan one.
+- *Reviewed, already correct.* Overlaps, duplicate targets (also through links and canonical aliases), invalid and split-surrogate UTF-16 positions, outside paths and links, stale revisions with rebase only on expected text, partial acceptance re-running preflight, all-or-nothing in-memory apply, journal undo refusing after later edits, per-file save reporting. Semantic requests carry revision and caret tickets (`crates/ide-core/tests/semantics.rs`: late completion lists dropped after caret moves, tool locations stale after edits); server commands from completions and code actions are never run.
+
+**Change.** `FilePreview::basis` and `Ide::apply_reviewed`, used by the desktop review dialog. Proposal limits (`MAX_PROPOSAL_FILES`, `_EDITS`, `_TEXT_BYTES`, `_LOADED_BYTES`) refuse oversize proposals before reading. ADR 0016 amended.
+
+**Tests.** `crates/ide-core/tests/transactions.rs`: closed file changed on disk during review refused with nothing opened; opened-and-edited during review refused; a fresh, partially accepted review applies exactly what it showed; oversize edits or text refused with the document untouched; a split surrogate and a link alias each reject the whole proposal.
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test transactions` | 12 passed (3 new) |
+| `cargo test -p ide-core`, `cargo test -p axiom-desktop` | all pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+
+**Limitations.** Planning still reads closed targets on the UI thread (bounded by the limits); offloading needs an asynchronous review step. Proposals built without a review (inline suggestion accept, find-bar replace-all) use `apply_proposal`, which binds through revisions and expected text instead.

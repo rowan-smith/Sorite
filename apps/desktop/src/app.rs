@@ -2282,7 +2282,12 @@ impl AxiomApp {
                 match action {
                     Some(ReviewAction::Apply) => {
                         let accepted = |c: usize, e: usize| review.is_accepted(c, e);
-                        match self.ide.apply_proposal(&review.proposal, &accepted) {
+                        // Bound to what the dialog showed: a file changed on
+                        // disk or in the editor meanwhile is refused.
+                        match self
+                            .ide
+                            .apply_reviewed(&review.proposal, &accepted, &review.preview)
+                        {
                             Ok(_) => {
                                 self.notify(Notice::Info(format!(
                                     "Applied “{}”. Review and save the changed files; Edit > Undo Last Multi-File Change reverts it.",
