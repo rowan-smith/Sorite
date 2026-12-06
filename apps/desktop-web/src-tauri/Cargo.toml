@@ -1,0 +1,55 @@
+[package]
+name = "sorite-desktop-web"
+description = "Phase 2.5 feasibility candidate: Tauri 2 host for a React + CodeMirror frontend over the Rust core (ADR 0027)."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/Sorite"
+publish = false
+
+# Separate workspace: excluded from the root so the existing CI and the egui
+# app never need WebKitGTK.
+[workspace]
+
+[[bin]]
+name = "sorite-web"
+path = "src/main.rs"
+
+[lib]
+name = "sorite_web"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", default-features = false }
+
+[dependencies]
+ide-core = { path = "../../../crates/ide-core" }
+tauri = { version = "2.13", default-features = false, features = ["wry", "common-controls-v6", "compression"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+getrandom = "0.3"
+log = "0.4"
+thiserror = "2.0"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2

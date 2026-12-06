@@ -52,6 +52,7 @@ jobs:
       real_toolchains: ${{ steps.plan.outputs.real_toolchains }}
       dependencies: ${{ steps.plan.outputs.dependencies }}
       docs: ${{ steps.plan.outputs.docs }}
+      web: ${{ steps.plan.outputs.web }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -371,9 +372,44 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  web-candidate:
+    # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and
+    # npm package, tested against the real ide-core.
+    name: WebView candidate (Linux)
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop-web
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK and Xvfb
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop-web/package-lock.json
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-web/src-tauri
+      - run: npm ci
+      - name: Type check, unit tests, production build
+        run: npm run check && npm test && npm run build
+      - name: Rust format, lint and tests
+        working-directory: apps/desktop-web/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
   result:
     name: CI result
-    needs: [plan, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs]
+    needs: [plan, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5

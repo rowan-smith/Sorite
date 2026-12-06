@@ -34,6 +34,16 @@ Direct dependencies with a security or platform role:
 | `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |
 | `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
 
+### WebView candidate (`apps/desktop-web`)
+
+The Phase 2.5 candidate ([ADR 0027](../adr/0027-webview-frontend-candidate.md)) is a separate Cargo workspace with its own `Cargo.lock` and `deny.toml`, and an npm package with `package-lock.json`. Its review is in [Phase 2.5 feasibility](../roadmap/phase-2-5-feasibility.md#dependency-review). Additional exceptions in its `deny.toml`:
+
+| Crate | Licence | Why it is acceptable |
+|---|---|---|
+| `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` (via `tauri-utils`) | MPL-2.0 | Servo's HTML/CSS parsing, used to process the bundled `index.html`; file-level weak copyleft, used unmodified. |
+
+On Linux Tauri links the system WebKitGTK and GTK 3 libraries (LGPL-2.1+, dynamically linked, not bundled).
+
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 
 ## Adding or updating a dependency

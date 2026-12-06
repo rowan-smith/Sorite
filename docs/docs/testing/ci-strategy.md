@@ -81,7 +81,8 @@ flowchart LR
   P --> N[.NET SDK 10 / 11]
   P --> D[Licences and advisories]
   P --> W[Docs build]
-  L & O & R & N & D & W --> C{CI result}
+  P --> V[WebView candidate]
+  L & O & R & N & D & W & V --> C{CI result}
 ```
 
 | Event | Tier | What runs |
@@ -107,7 +108,9 @@ CI never calls a hosted model. Adapter tests use local fixture servers. To smoke
 
 - A changed file belongs to the workspace member whose folder contains it. That package and everything that depends on it, through normal, dev, build or target-specific dependencies, are tested.
 - Root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, workflows, `tools/ci/`, `extensions/` and any path the script does not recognise select **every** package.
-- `docs/` selects the docs build only. Root README, legal and contributor files, `next-impl/` and `.skills/` select nothing.
+- `docs/` selects the docs build only.
+- `apps/desktop-web/` (the Phase 2.5 WebView candidate, a separate Cargo workspace) selects only the **WebView candidate (Linux)** job: type check, Vitest, production build, `cargo fmt`, Clippy and tests of its host. A change to `ide-core` or anything it depends on selects that job too, because the candidate runs on the real core.
+- Root README, legal and contributor files, `next-impl/` and `.skills/` select nothing.
 - If the changed files are unknown, for example on a new branch or after a force-push, every package is selected.
 
 ### Fast and deep tests

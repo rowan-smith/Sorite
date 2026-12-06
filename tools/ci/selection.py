@@ -30,6 +30,11 @@ INERT_FILES = {"README.md", "AGENTS.md", "CLA.md", "CONTRIBUTING.md", "LICENSE",
 # Dependency or licence policy: the dependency audit must run.
 DEPENDENCY_FILES = {"Cargo.toml", "Cargo.lock", "deny.toml", "rust-toolchain.toml"}
 ZERO_SHA = "0" * 40
+# The Phase 2.5 WebView candidate: a separate Cargo workspace plus an npm
+# package (ADR 0027). It depends on ide-core, so a change to ide-core or
+# anything below it also re-validates the candidate.
+WEB_PREFIX = "apps/desktop-web/"
+WEB_CORE_DEPENDENCY = "ide-core"
 
 TIERS = ("none", "fast", "main", "deep", "extended")
 
@@ -143,9 +148,13 @@ def classify(paths: list[str], packages: dict) -> dict:
     everything = False
     docs = False
     dependencies = False
+    web = False
     for path in paths:
         if path.startswith("docs/"):
             docs = True
+            continue
+        if path.startswith(WEB_PREFIX):
+            web = True
             continue
         if path in INERT_FILES or path.startswith(INERT_PREFIXES):
             continue
@@ -161,7 +170,13 @@ def classify(paths: list[str], packages: dict) -> dict:
             # unrecognised path: the impact is unclear, so test everything.
             everything = True
     affected = set(packages) if everything else dependants(packages, changed)
-    return {"packages": affected, "docs": docs or everything, "dependencies": dependencies or everything}
+    web = web or everything or WEB_CORE_DEPENDENCY in affected
+    return {
+        "packages": affected,
+        "docs": docs or everything,
+        "dependencies": dependencies or everything,
+        "web": web,
+    }
 
 
 def plan(
@@ -200,7 +215,7 @@ def plan(
 
     whole = tier == "extended" or (event == "workflow_dispatch") or changed is None
     if whole:
-        scope = {"packages": set(packages), "docs": True, "dependencies": True}
+        scope = {"packages": set(packages), "docs": True, "dependencies": True, "web": True}
         if changed is None and not reason.endswith("run"):
             reason += "; changed files unknown, testing everything"
     else:
@@ -221,6 +236,7 @@ def plan(
         "dependencies": tier in ("deep", "extended") or (tier != "none" and scope["dependencies"]),
         # Pull requests and main build documentation in the docs workflows.
         "docs": tier in ("fast", "extended") and scope["docs"],
+        "web": tier != "none" and scope["web"],
     }
 
 

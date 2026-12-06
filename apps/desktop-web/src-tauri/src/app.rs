@@ -1,0 +1,271 @@
+//! Tauri wiring: the window, the command handlers and the perf hooks.
+//!
+//! Every handler forwards to the session owner ([`crate::owner`]). The
+//! handlers are the complete list of what the WebView may ask for; the
+//! capability file grants exactly these and no plugin.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use ide_core::metrics::process_tree_memory;
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{Manager, RunEvent, State, WindowEvent};
+
+use crate::owner::{Hello, OwnerHandle, OwnerOptions};
+use crate::protocol::{BridgeError, Event};
+
+/// Command-line options.
+#[derive(Debug, Default, Clone)]
+pub struct Args {
+    pub path: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+    pub perf_startup: bool,
+    pub perf_idle_memory: Option<u64>,
+}
+
+pub const USAGE: &str = "\
+Usage: sorite-web [OPTIONS] [FOLDER]
+
+Phase 2.5 feasibility candidate (Tauri + React + CodeMirror).
+
+Options:
+  --config <DIR>            Configuration directory (default: as the egui app)
+  --perf-startup            Print startup timing as JSON once the editor is painted, then exit
+  --perf-idle-memory <SECS> Print process-tree memory after SECS seconds, then exit
+  -h, --help                Show this help
+";
+
+pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut iter = args.skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--config" => out.config = Some(iter.next().ok_or("--config needs a value")?.into()),
+            "--perf-startup" => out.perf_startup = true,
+            "--perf-idle-memory" => {
+                let v = iter.next().ok_or("--perf-idle-memory needs a value")?;
+                out.perf_idle_memory = Some(v.parse().map_err(|_| "whole seconds expected")?);
+            }
+            "-h" | "--help" => return Err(USAGE.into()),
+            s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
+            s => out.path = Some(s.into()),
+        }
+    }
+    Ok(out)
+}
+
+/// Managed state shared by the handlers.
+#[derive(Debug)]
+pub struct Host {
+    pub owner: OwnerHandle,
+    pub args: Args,
+    pub process_start: Instant,
+    marks: Mutex<Vec<(String, f64)>>,
+}
+
+impl Host {
+    /// Record a startup mark from the host side.
+    pub fn mark(&self, name: &str) {
+        let ms = self.process_start.elapsed().as_secs_f64() * 1000.0;
+        if let Ok(mut marks) = self.marks.lock() {
+            marks.push((name.to_owned(), ms));
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HelloReply {
+    #[serde(flatten)]
+    pub hello: Hello,
+    pub perf_startup: bool,
+}
+
+#[tauri::command]
+async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
+    let generation = host.owner.generation().to_owned();
+    let hello = host.owner.call(&generation, |o| Ok(o.hello())).await?;
+    Ok(HelloReply {
+        hello,
+        perf_startup: host.args.perf_startup,
+    })
+}
+
+#[tauri::command]
+async fn subscribe(
+    host: State<'_, Host>,
+    generation: String,
+    channel: Channel<Event>,
+) -> Result<(), BridgeError> {
+    host.owner
+        .call(&generation, move |o| {
+            o.set_sink(Box::new(move |event| {
+                // A closed WebView drops events; nothing to retry.
+                let _ = channel.send(event);
+            }));
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn list_files(host: State<'_, Host>, generation: String) -> Result<Vec<String>, BridgeError> {
+    host.owner.call(&generation, |o| o.list_files()).await
+}
+
+/// Record a named point in time (milliseconds since process start). With
+/// `--perf-startup`, the `ready` mark prints the startup report and exits.
+#[tauri::command]
+async fn perf_mark(
+    app: tauri::AppHandle,
+    host: State<'_, Host>,
+    name: String,
+) -> Result<(), BridgeError> {
+    if name.len() > 64 {
+        return Err(BridgeError::invalid("mark name too long"));
+    }
+    let ms = host.process_start.elapsed().as_secs_f64() * 1000.0;
+    let mut marks = host.marks.lock().map_err(|_| BridgeError::SessionEnded)?;
+    marks.push((name.clone(), ms));
+    if host.args.perf_startup && name == "ready" {
+        let memory = process_tree_memory(std::process::id());
+        let fields: Vec<String> = marks
+            .iter()
+            .map(|(n, ms)| format!("\"{n}_ms\":{ms:.1}"))
+            .collect();
+        println!(
+            "{{\"metric\":\"startup\",\"frontend\":\"web\",{},\"processes\":{},\"rss_kib\":{},\"pss_kib\":{}}}",
+            fields.join(","),
+            memory.as_ref().map_or(0, |m| m.processes.len()),
+            memory.as_ref().map_or(0, |m| m.total_rss_kib()),
+            memory
+                .as_ref()
+                .and_then(|m| m.total_pss_kib())
+                .map_or_else(|| "null".into(), |v| v.to_string()),
+        );
+        app.exit(0);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum QuitReply {
+    /// Unsaved documents: the frontend asks the user, then calls again with
+    /// `force`.
+    Unsaved {
+        paths: Vec<String>,
+    },
+    Quitting,
+}
+
+#[tauri::command]
+async fn quit(
+    app: tauri::AppHandle,
+    host: State<'_, Host>,
+    generation: String,
+    force: bool,
+) -> Result<QuitReply, BridgeError> {
+    let reply = host
+        .owner
+        .call(&generation, move |o| {
+            let unsaved = o.ide.unsaved_paths();
+            if !unsaved.is_empty() && !force {
+                return Ok(QuitReply::Unsaved {
+                    paths: unsaved.iter().map(|p| p.display().to_string()).collect(),
+                });
+            }
+            o.request_quit();
+            Ok(QuitReply::Quitting)
+        })
+        .await?;
+    if matches!(reply, QuitReply::Quitting) {
+        app.exit(0);
+    }
+    Ok(reply)
+}
+
+pub fn run(args: Args, process_start: Instant) {
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: args.config.clone(),
+        workspace: args.path.clone(),
+        capacity: None,
+    });
+    let idle_memory = args.perf_idle_memory;
+    let host = Host {
+        owner,
+        args,
+        process_start,
+        marks: Mutex::new(Vec::new()),
+    };
+    host.mark("owner_ready");
+    let app = tauri::Builder::default()
+        .manage(host)
+        .invoke_handler(tauri::generate_handler![
+            hello, subscribe, list_files, perf_mark, quit
+        ])
+        .setup(move |app| {
+            app.state::<Host>().mark("host_setup");
+            if let Some(seconds) = idle_memory {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(seconds));
+                    report_idle_memory(seconds);
+                    handle.exit(0);
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // The frontend flushes pending edits, asks about unsaved
+                // documents and then calls `quit`.
+                // Without a subscribed frontend nothing can flush: close.
+                let host = window.state::<Host>();
+                let generation = host.owner.generation().to_owned();
+                let delivered = host
+                    .owner
+                    .call_blocking(&generation, |o| Ok(o.emit(Event::CloseRequested)))
+                    .unwrap_or(false);
+                if delivered {
+                    api.prevent_close();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("build Tauri application");
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            let host = handle.state::<Host>();
+            let generation = host.owner.generation().to_owned();
+            // Stop language servers, tasks and terminals before exiting.
+            let _ = host.owner.call_blocking(&generation, |o| {
+                o.shutdown_now();
+                Ok(())
+            });
+        }
+    });
+}
+
+fn report_idle_memory(seconds: u64) {
+    if let Some(tree) = process_tree_memory(std::process::id()) {
+        for p in &tree.processes {
+            println!(
+                "{{\"metric\":\"idle_memory_process\",\"pid\":{},\"name\":\"{}\",\"rss_kib\":{},\"pss_kib\":{}}}",
+                p.pid,
+                p.name,
+                p.rss_kib,
+                p.pss_kib.map_or_else(|| "null".into(), |v| v.to_string())
+            );
+        }
+        println!(
+            "{{\"metric\":\"idle_memory\",\"frontend\":\"web\",\"after_s\":{seconds},\"processes\":{},\"rss_kib\":{},\"pss_kib\":{}}}",
+            tree.processes.len(),
+            tree.total_rss_kib(),
+            tree.total_pss_kib()
+                .map_or_else(|| "null".into(), |v| v.to_string())
+        );
+    }
+}

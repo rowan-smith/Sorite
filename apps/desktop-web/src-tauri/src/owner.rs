@@ -1,0 +1,365 @@
+//! The session owner: one thread that holds the [`Ide`] and runs every
+//! request in arrival order.
+//!
+//! `Ide` has a single-owner `&mut` API. Tauri runs commands on a thread
+//! pool, so commands never touch the session directly: they send a job to
+//! this thread through a bounded channel and wait for its reply. A full
+//! channel answers [`BridgeError::Busy`] instead of queueing without limit.
+//! Background work in the core wakes the thread through `IdeOptions::waker`.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
+use ide_core::{Ide, IdeEvent, IdeOptions, Notice};
+use serde::Serialize;
+
+use crate::protocol::{BridgeError, Event};
+
+/// Requests that may wait for the owner at once. Each in-flight frontend
+/// call holds one slot; the frontend keeps at most one sync per document.
+pub const CHANNEL_CAPACITY: usize = 256;
+
+type Job = Box<dyn FnOnce(&mut Owner) + Send>;
+
+enum Message {
+    Job(Job),
+    /// Background work finished: run [`Ide::poll`].
+    Wake,
+}
+
+/// Where events for the frontend go. The Tauri app sends them over an IPC
+/// channel; tests collect them.
+pub type EventSink = Box<dyn Fn(Event) + Send>;
+
+/// Cloneable handle used by command handlers.
+#[derive(Clone)]
+pub struct OwnerHandle {
+    tx: SyncSender<Message>,
+    generation: String,
+}
+
+impl std::fmt::Debug for OwnerHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnerHandle")
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Options for starting the owner.
+#[derive(Debug, Default)]
+pub struct OwnerOptions {
+    pub config: Option<PathBuf>,
+    pub workspace: Option<PathBuf>,
+    pub capacity: Option<usize>,
+}
+
+impl OwnerHandle {
+    /// Start the owner thread. Returns once the session exists, so the
+    /// first request never races construction.
+    pub fn start(options: OwnerOptions) -> Self {
+        let capacity = options.capacity.unwrap_or(CHANNEL_CAPACITY);
+        let (tx, rx) = mpsc::sync_channel::<Message>(capacity);
+        let generation = new_generation();
+        let waker_tx = tx.clone();
+        let config = options
+            .config
+            .clone()
+            .map_or_else(ConfigPaths::discover, ConfigPaths::at);
+        let generation_for_thread = generation.clone();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("sorite-session".into())
+            .spawn(move || {
+                let mut ide_options = IdeOptions::new(config);
+                // A full channel already guarantees a wake-up; dropping the
+                // signal then is harmless.
+                ide_options.waker = Box::new(move || {
+                    let _ = waker_tx.try_send(Message::Wake);
+                });
+                let ide = Ide::new(ide_options);
+                let mut owner = Owner {
+                    ide,
+                    generation: generation_for_thread,
+                    sink: None,
+                    known: HashMap::new(),
+                    quit: false,
+                    shut_down: false,
+                    notices: Vec::new(),
+                };
+                if let Some(path) = &options.workspace
+                    && let Err(err) = owner.ide.open_workspace(path)
+                {
+                    owner
+                        .notices
+                        .push(format!("could not open {}: {err}", path.display()));
+                }
+                let _ = ready_tx.send(());
+                owner.run(rx);
+            })
+            .expect("spawn session owner thread");
+        let _ = ready_rx.recv();
+        Self { tx, generation }
+    }
+
+    pub fn generation(&self) -> &str {
+        &self.generation
+    }
+
+    /// Run `f` on the owner thread and wait for its result. Checks the
+    /// session generation first.
+    pub async fn call<T: Send + 'static>(
+        &self,
+        generation: &str,
+        f: impl FnOnce(&mut Owner) -> Result<T, BridgeError> + Send + 'static,
+    ) -> Result<T, BridgeError> {
+        if generation != self.generation {
+            return Err(BridgeError::StaleSession);
+        }
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let job: Job = Box::new(move |owner| {
+            let _ = reply_tx.send(f(owner));
+        });
+        match self.tx.try_send(Message::Job(job)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(BridgeError::Busy),
+            Err(TrySendError::Disconnected(_)) => return Err(BridgeError::SessionEnded),
+        }
+        reply_rx.await.unwrap_or(Err(BridgeError::SessionEnded))
+    }
+
+    /// Blocking variant for tests and shutdown paths outside an async
+    /// runtime.
+    pub fn call_blocking<T: Send + 'static>(
+        &self,
+        generation: &str,
+        f: impl FnOnce(&mut Owner) -> Result<T, BridgeError> + Send + 'static,
+    ) -> Result<T, BridgeError> {
+        if generation != self.generation {
+            return Err(BridgeError::StaleSession);
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let job: Job = Box::new(move |owner| {
+            let _ = reply_tx.send(f(owner));
+        });
+        match self.tx.try_send(Message::Job(job)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(BridgeError::Busy),
+            Err(TrySendError::Disconnected(_)) => return Err(BridgeError::SessionEnded),
+        }
+        reply_rx.recv().unwrap_or(Err(BridgeError::SessionEnded))
+    }
+}
+
+/// State owned by the session thread.
+pub struct Owner {
+    pub ide: Ide,
+    generation: String,
+    sink: Option<EventSink>,
+    /// Revision of each open document as last reported to the frontend,
+    /// to notice backend-originated changes after [`Ide::poll`].
+    pub(crate) known: HashMap<DocumentId, u64>,
+    quit: bool,
+    shut_down: bool,
+    notices: Vec<String>,
+}
+
+impl std::fmt::Debug for Owner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Owner")
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    pub generation: String,
+    pub workspace: Option<WorkspaceInfo>,
+    pub notices: Vec<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceInfo {
+    pub name: String,
+    pub trusted: bool,
+}
+
+impl Owner {
+    fn run(&mut self, rx: mpsc::Receiver<Message>) {
+        loop {
+            let timeout = self
+                .ide
+                .next_wakeup()
+                .map_or(Duration::from_secs(3600), |t| {
+                    t.saturating_duration_since(Instant::now())
+                });
+            match rx.recv_timeout(timeout) {
+                Ok(Message::Job(job)) => job(self),
+                Ok(Message::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            self.pump();
+            if self.quit {
+                break;
+            }
+        }
+        self.shutdown_now();
+    }
+
+    /// Poll the core and forward what the frontend needs.
+    fn pump(&mut self) {
+        let events = self.ide.poll(Instant::now());
+        for event in events {
+            match event {
+                IdeEvent::Notice(notice) => self.emit_notice(&notice),
+                IdeEvent::Changed => {
+                    self.emit(Event::Changed);
+                }
+                IdeEvent::Saved(id) => {
+                    self.emit(Event::Saved {
+                        doc: id.as_u64().to_string(),
+                    });
+                }
+                IdeEvent::SaveFailed { id, error } => {
+                    self.emit(Event::SaveFailed {
+                        doc: id.as_u64().to_string(),
+                        message: error.to_string(),
+                    });
+                }
+                IdeEvent::Navigate(_) | IdeEvent::Review(_) => {}
+            }
+        }
+        for notice in self.ide.take_notices() {
+            self.emit_notice(&notice);
+        }
+        self.report_backend_changes();
+    }
+
+    /// Tell the frontend about documents whose revision moved without a
+    /// sync request (reload, background completions).
+    pub(crate) fn report_backend_changes(&mut self) {
+        let mut changed = Vec::new();
+        for (id, known) in &mut self.known {
+            if let Some(doc) = self.ide.document(*id) {
+                let revision = doc.revision().0;
+                if revision != *known {
+                    *known = revision;
+                    changed.push((id.as_u64(), revision));
+                }
+            }
+        }
+        for (doc, revision) in changed {
+            let _ = self.emit(Event::DocumentChanged {
+                doc: doc.to_string(),
+                revision: revision.to_string(),
+            });
+        }
+    }
+
+    fn emit_notice(&self, notice: &Notice) {
+        let (level, text) = match notice {
+            Notice::Info(t) => ("info", t),
+            Notice::Warning(t) => ("warning", t),
+            Notice::Error(t) => ("error", t),
+        };
+        let _ = self.emit(Event::Notice {
+            level: level.into(),
+            text: text.clone(),
+        });
+    }
+
+    /// Send an event to the frontend. Returns whether one is subscribed.
+    pub fn emit(&self, event: Event) -> bool {
+        if let Some(sink) = &self.sink {
+            sink(event);
+            return true;
+        }
+        false
+    }
+
+    pub fn set_sink(&mut self, sink: EventSink) {
+        self.sink = Some(sink);
+    }
+
+    pub fn request_quit(&mut self) {
+        self.quit = true;
+    }
+
+    /// Shut the core down now (process exit follows). Idempotent.
+    pub fn shutdown_now(&mut self) {
+        if !self.shut_down {
+            self.shut_down = true;
+            self.ide.shutdown();
+        }
+        self.quit = true;
+    }
+
+    pub fn hello(&mut self) -> Hello {
+        Hello {
+            generation: self.generation.clone(),
+            workspace: self.ide.workspace().map(|w| WorkspaceInfo {
+                name: w.name().to_owned(),
+                trusted: w.trust().is_trusted(),
+            }),
+            notices: std::mem::take(&mut self.notices),
+        }
+    }
+
+    /// Files directly in the workspace root (feasibility scope: no tree).
+    pub fn list_files(&self) -> Result<Vec<String>, BridgeError> {
+        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
+        let tree = &workspace.tree;
+        let root = tree.node(tree.root());
+        let mut files: Vec<String> = root
+            .children
+            .iter()
+            .flatten()
+            .map(|id| tree.node(*id))
+            .filter(|n| n.kind == ide_core::workspace::NodeKind::File && !n.is_symlink)
+            .map(|n| n.name.clone())
+            .collect();
+        files.sort();
+        Ok(files)
+    }
+
+    /// Resolve a workspace-relative path from the frontend. Absolute paths,
+    /// `..`, and anything that resolves outside the workspace are refused.
+    pub fn resolve_relative(&self, relative: &str) -> Result<PathBuf, BridgeError> {
+        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
+        if relative.is_empty() || relative.len() > 4096 {
+            return Err(BridgeError::invalid("path length"));
+        }
+        let path = Path::new(relative);
+        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(BridgeError::invalid("path must be workspace-relative"));
+        }
+        let joined = workspace.root().join(path);
+        let canonical = ide_core::workspace::canonicalize(&joined)
+            .map_err(|e| BridgeError::NotFound(e.to_string()))?;
+        if !canonical.starts_with(workspace.root()) {
+            return Err(BridgeError::invalid("path resolves outside the workspace"));
+        }
+        Ok(canonical)
+    }
+}
+
+/// A random 64-bit session generation as hex.
+fn new_generation() -> String {
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        // Fall back to time; uniqueness per process start is what matters.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        bytes = (nanos as u64 ^ u64::from(std::process::id())).to_le_bytes();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
