@@ -74,6 +74,7 @@ module.exports = {
         'roadmap/milestones',
         'roadmap/backlog',
         'roadmap/phase-2-validation',
+        'roadmap/phase-2-hardening',
       ],
     },
     {

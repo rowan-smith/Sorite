@@ -510,6 +510,15 @@ fn open_no_follow(path: &Path) -> Result<File, ReadError> {
     Ok(file)
 }
 
+/// Open a regular file without following a final link (non-Unix users of
+/// [`crate::workspace_fs`]).
+#[cfg(not(unix))]
+pub(crate) fn open_no_follow_file(path: &Path) -> Result<File, ReadError> {
+    let file = open_no_follow(path)?;
+    check_regular(&file.metadata()?)?;
+    Ok(file)
+}
+
 #[cfg(not(any(unix, windows)))]
 fn open_no_follow(path: &Path) -> Result<File, ReadError> {
     Ok(File::open(path)?)
@@ -554,13 +563,13 @@ fn identity(_meta: &Metadata) -> Option<(u64, u64)> {
 }
 
 #[cfg(unix)]
-fn status_changed(meta: &Metadata) -> Option<(i64, i64)> {
+pub(crate) fn status_changed(meta: &Metadata) -> Option<(i64, i64)> {
     use std::os::unix::fs::MetadataExt;
     Some((meta.ctime(), meta.ctime_nsec()))
 }
 
 #[cfg(not(unix))]
-fn status_changed(_meta: &Metadata) -> Option<(i64, i64)> {
+pub(crate) fn status_changed(_meta: &Metadata) -> Option<(i64, i64)> {
     None
 }
 

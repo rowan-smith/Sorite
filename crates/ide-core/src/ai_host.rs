@@ -283,44 +283,42 @@ impl Ide {
         )
     }
 
-    /// An attached file: resolved to its canonical path, which must stay
-    /// inside the canonical workspace root (a link that leads outside is
-    /// refused); ignored and secret files are refused before reading.
+    /// An attached file, read through the workspace-anchored reader: the
+    /// path is resolved lexically inside the workspace, no component may
+    /// be a link, only regular files are read and at most
+    /// `MAX_FILE_BYTES` bytes. Ignored and secret files are refused before
+    /// anything is opened. An open document at that path is shared as
+    /// edited, with its revision.
     fn file_context(&self, path: &Path) -> Result<ContextItem, HostError> {
         let root = self.workspace_root()?;
-        let canonical_root = std::fs::canonicalize(&root)
+        let files = crate::workspace_fs::WorkspaceFs::open(&root)
             .map_err(|e| HostError::Unavailable(format!("the folder cannot be read: {e}")))?;
-        let requested = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            root.join(path)
-        };
-        let canonical = std::fs::canonicalize(&requested)
-            .map_err(|_| HostError::Unavailable("the file does not exist".into()))?;
-        let relative = canonical.strip_prefix(&canonical_root).map_err(|_| {
-            HostError::Unavailable("outside the workspace (or a link that leads outside it)".into())
-        })?;
-        let shown = relative
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        // Both the name asked for and the file it resolves to are checked.
-        let asked = requested
-            .strip_prefix(&root)
-            .ok()
-            .map(|p| p.to_string_lossy().replace('\\', "/"));
-        if let Some(reason) =
-            ignored_reason(&shown).or_else(|| asked.as_deref().and_then(ignored_reason))
-        {
+        let rel = files
+            .relative(path)
+            .map_err(|_| HostError::Unavailable("outside the workspace".into()))?;
+        let shown = rel.display();
+        if let Some(reason) = ignored_reason(&shown) {
             return Err(HostError::Unavailable(reason.into()));
         }
-        let inside = root.join(relative);
-        // An open document is shared as edited, with its revision.
-        if let Some(doc) = self
-            .documents()
-            .find(|d| std::fs::canonicalize(&d.path).ok().as_deref() == Some(canonical.as_path()))
-        {
+        let inside = files.join(&rel);
+        let unavailable = |e: crate::workspace_fs::AccessError| match e {
+            crate::workspace_fs::AccessError::Link => HostError::Unavailable(
+                "a link, which is never followed (it could lead outside the workspace)".into(),
+            ),
+            crate::workspace_fs::AccessError::NotFound => {
+                HostError::Unavailable("the file does not exist".into())
+            }
+            crate::workspace_fs::AccessError::TooLarge { .. } => {
+                HostError::Unavailable(format!("larger than {} KiB", MAX_FILE_BYTES / 1024))
+            }
+            other => HostError::Unavailable(format!("cannot read the file: {other}")),
+        };
+        // An open document is shared as edited, but only under the exact
+        // path it was opened with (documents hold canonical paths), and
+        // only while that path is still reachable without links: a buffer
+        // is never shared under an alias, nor once its file became a link.
+        if let Some(doc) = self.documents().find(|d| d.path == inside) {
+            files.check_file(&rel).map_err(unavailable)?;
             return Ok(ContextItem {
                 file_name: Some(doc.file_name()),
                 path: Some(inside),
@@ -330,27 +328,14 @@ impl Ide {
                 lines: None,
             });
         }
-        let metadata = std::fs::metadata(&canonical)
-            .map_err(|e| HostError::Unavailable(format!("cannot read the file: {e}")))?;
-        if !metadata.is_file() {
-            return Err(HostError::Unavailable("not a file".into()));
-        }
-        if metadata.len() > MAX_FILE_BYTES {
-            return Err(HostError::Unavailable(format!(
-                "larger than {} KiB",
-                MAX_FILE_BYTES / 1024
-            )));
-        }
-        let bytes = std::fs::read(&canonical)
-            .map_err(|e| HostError::Unavailable(format!("cannot read the file: {e}")))?;
+        let limit = usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX);
+        let bytes = files.read(&rel, limit, &|| false).map_err(unavailable)?;
         let text = String::from_utf8(bytes)
             .map_err(|_| HostError::Unavailable("not a text file".into()))?;
         Ok(ContextItem {
-            file_name: canonical
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned()),
-            path: Some(inside),
-            language: self.languages().detect(&canonical).id.as_str().to_owned(),
+            file_name: rel.file_name().map(|n| n.to_string_lossy().into_owned()),
+            path: Some(inside.clone()),
+            language: self.languages().detect(&inside).id.as_str().to_owned(),
             revision: fingerprint(&text),
             text,
             lines: None,

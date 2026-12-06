@@ -33,7 +33,7 @@ use ide_text::Utf16Position;
 
 /// Files hashed at launch, and the largest one.
 const MAX_HASHED_FILES: usize = 5_000;
-const MAX_HASHED_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_HASHED_LEN: usize = 4 * 1024 * 1024;
 const MAX_HASH_DEPTH: usize = 12;
 /// Folders never hashed (build output, environments, dependencies).
 const SKIPPED_DIRS: &[&str] = &[
@@ -161,8 +161,7 @@ fn record_sources(
                         && path
                             .extension()
                             .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
-                        && entry.metadata().is_ok_and(|m| m.len() <= MAX_HASHED_BYTES)
-                        && let Ok(bytes) = std::fs::read(&path)
+                        && let Ok((bytes, _)) = crate::fsio::read_bounded(&path, MAX_HASHED_LEN)
                     {
                         hashes.insert(path, content_hash(&bytes));
                     }
@@ -500,8 +499,8 @@ impl Ide {
         let Some(recorded) = evidence.hashes.get(path) else {
             return SourceMatch::Unknown;
         };
-        let Ok(bytes) = std::fs::read(path) else {
-            return SourceMatch::Changed("the file is gone".into());
+        let Ok((bytes, _)) = crate::fsio::read_bounded(path, MAX_HASHED_LEN) else {
+            return SourceMatch::Changed("the file is gone or can no longer be read".into());
         };
         if content_hash(&bytes) != *recorded {
             return SourceMatch::Changed("the file changed after debugging started".into());

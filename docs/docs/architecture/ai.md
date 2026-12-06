@@ -130,7 +130,7 @@ stateDiagram-v2
 
 | Tool | Access | Notes |
 |---|---|---|
-| read_range, list_files, search_text | read | canonical paths inside the folder; ignored and secret files and links leading outside refused |
+| read_range, list_files, search_text | read | paths inside the folder through the [workspace-anchored reader](./security.md#workspace-anchored-reads); no link followed; ignored and secret files refused |
 | definitions, references | read | from the language server, for files open in the editor |
 | diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts |
 | debugger_snapshot | debugger grant | the same snapshot as above |
@@ -268,7 +268,7 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 
 ### Context safety
 
-- **Never shared**: version-control, build and dependency folders (`.git`, `target`, `node_modules`, `bin`, `obj`, `.venv`, …) and files that typically hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials*`, `secrets.*`, …). Attached files are resolved to canonical paths; a file outside the folder, or a link that leads outside, is refused. A link is also checked by the name it resolves to.
+- **Never shared**: version-control, build and dependency folders (`.git`, `target`, `node_modules`, `bin`, `obj`, `.venv`, …) and files that typically hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials*`, `secrets.*`, …). Attached files are read through the [workspace-anchored reader](./security.md#workspace-anchored-reads): a path outside the folder, or one that goes through any link, is refused.
 - **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys become `[REDACTED]`. This is a heuristic; the preview says how many values were replaced.
 - **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. A closing tag inside the content is escaped.
 - **Debugger state** needs its own grant (`ShareDebuggerState`), separate from sharing code, checked when preparing and again when sending. Only values read without running debuggee code are included. Environment variables are never part of context.

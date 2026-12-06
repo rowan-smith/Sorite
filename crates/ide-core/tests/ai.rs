@@ -401,10 +401,17 @@ fn attached_files_stay_inside_the_workspace_and_secret_files_are_refused() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(f.other.join("private.rs"), f.root.join("src/link.rs")).unwrap();
-        assert!(refused(f.root.join("src/link.rs")).contains("link that leads outside"));
-        // A link to a secret file is refused by the name it resolves to.
+        assert!(refused(f.root.join("src/link.rs")).contains("link"));
+        // Links are never followed, so a harmless name cannot alias a
+        // secret file (previously refused by the name it resolved to).
         std::os::unix::fs::symlink(f.root.join(".env"), f.root.join("src/config.txt")).unwrap();
-        assert!(refused(f.root.join("src/config.txt")).contains("secrets"));
+        assert!(refused(f.root.join("src/config.txt")).contains("link"));
+        // A linked parent folder is not followed either, even when it
+        // stays inside the workspace.
+        std::os::unix::fs::symlink(f.root.join("src"), f.root.join("alias")).unwrap();
+        assert!(refused(f.root.join("alias/lib.rs")).contains("link"));
+        std::os::unix::fs::symlink(&f.other, f.root.join("out")).unwrap();
+        assert!(refused(f.root.join("out/private.rs")).contains("link"));
     }
 }
 

@@ -1,8 +1,8 @@
 //! The editor core as host of agent tools ([`ToolHost`]).
 //!
 //! Every tool goes through the core's canonical services: files through
-//! the AI host's file context (canonical path inside the workspace, no
-//! link escape, ignored and secret files refused, open documents as
+//! the workspace-anchored reader (lexically inside the workspace, no link
+//! followed, bounded; ignored and secret files refused, open documents as
 //! edited), locations through the language client, proposals through
 //! [`Ide::proposal_from_plan`] and the 009 review, and tasks through the
 //! task runner with its trust checks. Nothing here starts a process or
@@ -30,9 +30,15 @@ use crate::semantics::LocationItem;
 use crate::tasks::{RunId, TaskCommand, TaskConfig, TaskId};
 use crate::transaction::EditProposal;
 use crate::trust::Permission;
+use crate::workspace_fs::{AccessError, EntryKind, RelPath, Visit, WalkBudget, WorkspaceFs};
 
 /// Files visited by one listing or search.
 const MAX_WALK_FILES: usize = 5_000;
+/// Entries of any kind (folders and skipped entries included) looked at
+/// by one listing or search, so a huge folder with few files still stops.
+const MAX_WALK_ENTRIES: usize = 50_000;
+/// Folder levels below the start of a listing or search.
+const MAX_WALK_DEPTH: usize = 32;
 /// Files larger than this are not searched.
 const MAX_SEARCH_FILE_BYTES: u64 = 256 * 1024;
 
@@ -216,25 +222,26 @@ impl ToolSession<'_> {
     }
 
     /// Workspace-relative files under `folder`, skipping excluded
-    /// folders, ignored and secret files, and links.
-    fn walk(&self, folder: Option<&str>, max: usize) -> Result<(Vec<String>, bool), ToolError> {
+    /// folders, ignored and secret files, and links. Bounded by entries
+    /// visited (folders and skipped entries included), depth and the
+    /// deadline; never follows a link, including parent folders.
+    fn walk(
+        &self,
+        folder: Option<&str>,
+        max: usize,
+        deadline: Option<Instant>,
+    ) -> Result<(Vec<String>, bool), ToolError> {
         let root = self.root()?;
-        let canonical_root = std::fs::canonicalize(&root)
+        let files_fs = WorkspaceFs::open(&root)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
         let start = match folder.filter(|f| !f.is_empty() && *f != ".") {
-            Some(f) => {
-                let canonical = std::fs::canonicalize(root.join(f)).map_err(|_| {
-                    ToolError::new(ToolErrorKind::Unavailable, "the folder does not exist")
-                })?;
-                if !canonical.starts_with(&canonical_root) {
-                    return Err(ToolError::new(
-                        ToolErrorKind::Denied,
-                        "outside the workspace (or a link that leads outside it)",
-                    ));
-                }
-                canonical
-            }
-            None => canonical_root.clone(),
+            Some(f) => files_fs.relative(Path::new(f)).map_err(|_| {
+                ToolError::new(
+                    ToolErrorKind::Denied,
+                    "outside the workspace (or a link that leads outside it)",
+                )
+            })?,
+            None => RelPath::default(),
         };
         let excluded = self
             .ide
@@ -242,54 +249,47 @@ impl ToolSession<'_> {
             .map(|w| w.tree.excluded().clone())
             .unwrap_or_default();
         let mut files = Vec::new();
-        let mut stack = vec![start];
-        let mut visited = 0usize;
-        let mut truncated = false;
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut entries: Vec<_> = entries.flatten().collect();
-            entries.sort_by_key(std::fs::DirEntry::file_name);
-            let mut subdirs = Vec::new();
-            for entry in entries {
-                visited += 1;
-                if visited > MAX_WALK_FILES || files.len() >= max {
-                    truncated = true;
-                    break;
-                }
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                if kind.is_symlink() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let path = entry.path();
-                let Ok(relative) = path.strip_prefix(&canonical_root) else {
-                    continue;
-                };
-                let shown = relative
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                if kind.is_dir() {
-                    if !excluded.contains(&name) && name != ".git" {
-                        subdirs.push(path);
+        let budget = WalkBudget {
+            max_entries: MAX_WALK_ENTRIES,
+            max_depth: MAX_WALK_DEPTH,
+            max_dir_entries: MAX_WALK_ENTRIES,
+        };
+        let expired = || deadline.is_some_and(|d| Instant::now() >= d);
+        let stop = files_fs
+            .walk(&start, &budget, &expired, &mut |rel, kind| {
+                let name = rel
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default();
+                match kind {
+                    EntryKind::Dir if excluded.contains(name.as_ref()) || name == ".git" => {
+                        Visit::Skip
                     }
-                } else if kind.is_file() && ignored_reason(&shown).is_none() {
-                    files.push(shown);
+                    EntryKind::Dir => Visit::Continue,
+                    EntryKind::File => {
+                        if files.len() >= max {
+                            return Visit::Stop;
+                        }
+                        let shown = rel.display();
+                        if ignored_reason(&shown).is_none() {
+                            files.push(shown);
+                        }
+                        Visit::Continue
+                    }
                 }
-            }
-            if truncated {
-                break;
-            }
-            subdirs.reverse();
-            stack.extend(subdirs);
-        }
+            })
+            .map_err(|e| match e {
+                AccessError::NotFound => {
+                    ToolError::new(ToolErrorKind::Unavailable, "the folder does not exist")
+                }
+                AccessError::Link | AccessError::Outside => ToolError::new(
+                    ToolErrorKind::Denied,
+                    "outside the workspace (or a link that leads outside it)",
+                ),
+                other => ToolError::new(ToolErrorKind::Unavailable, other.to_string()),
+            })?;
         files.sort();
-        Ok((files, truncated))
+        Ok((files, stop.is_some()))
     }
 
     fn list_files(
@@ -297,7 +297,8 @@ impl ToolSession<'_> {
         folder: Option<&str>,
         limits: &ToolLimits,
     ) -> Result<ToolOutput, ToolError> {
-        let (files, walked_out) = self.walk(folder, limits.max_items)?;
+        let deadline = Instant::now() + limits.timeout;
+        let (files, walked_out) = self.walk(folder, limits.max_items, Some(deadline))?;
         let mut text = files.join("\n");
         if walked_out {
             text.push_str("\n(more files not listed)");
@@ -315,24 +316,32 @@ impl ToolSession<'_> {
     fn search_text(&self, query: &str, limits: &ToolLimits) -> Result<ToolOutput, ToolError> {
         let root = self.root()?;
         let deadline = Instant::now() + limits.timeout;
-        let (files, mut truncated) = self.walk(None, MAX_WALK_FILES)?;
+        let expired = || Instant::now() >= deadline;
+        let (files, mut truncated) = self.walk(None, MAX_WALK_FILES, Some(deadline))?;
+        let files_fs = WorkspaceFs::open(&root)
+            .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
         let mut text = String::new();
         let mut hits = 0usize;
         'files: for file in &files {
-            if Instant::now() >= deadline {
+            if expired() {
                 truncated = true;
                 break;
             }
-            let full = root.join(file);
+            let Ok(rel) = files_fs.relative(Path::new(file)) else {
+                continue;
+            };
+            let full = files_fs.join(&rel);
             // Open documents are searched as edited.
             let content = match self.ide.documents().find(|d| d.path == full) {
                 Some(doc) => doc.text.text(),
                 None => {
-                    if std::fs::metadata(&full).map_or(true, |m| m.len() > MAX_SEARCH_FILE_BYTES) {
-                        continue;
-                    }
-                    match std::fs::read(&full).map(String::from_utf8) {
+                    let limit = usize::try_from(MAX_SEARCH_FILE_BYTES).unwrap_or(usize::MAX);
+                    match files_fs.read(&rel, limit, &expired).map(String::from_utf8) {
                         Ok(Ok(text)) => text,
+                        Err(AccessError::Cancelled) => {
+                            truncated = true;
+                            break;
+                        }
                         _ => continue,
                     }
                 }

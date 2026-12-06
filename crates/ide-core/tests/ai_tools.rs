@@ -187,6 +187,30 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
             json!({"folder": "src"}),
         ));
         assert!(!listed.contains("link.rs"), "links are not followed");
+        // A linked folder leading outside (synthetic canary) is refused
+        // for reading, listing and searching.
+        let root = s.ide.workspace().unwrap().root().to_path_buf();
+        std::os::unix::fs::symlink(root.parent().unwrap(), root.join("src/ext")).unwrap();
+        assert!(
+            refused(&mut s, "src/ext/outside.rs")
+                .message
+                .contains("link")
+        );
+        let err = call(
+            &mut s,
+            6,
+            "axiom__list_files__v1",
+            json!({"folder": "src/ext"}),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ToolErrorKind::Denied);
+        let hits = done(call(
+            &mut s,
+            7,
+            "axiom__search_text__v1",
+            json!({"query": "add outside"}),
+        ));
+        assert!(hits.contains("No matches"), "{hits}");
     }
 
     // Revoking sharing refuses every tool.
