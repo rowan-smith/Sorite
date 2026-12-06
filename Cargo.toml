@@ -2,18 +2,24 @@
 resolver = "3"
 members = [
     "crates/ide-text",
+    "crates/ide-process",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
+    "crates/ide-terminal",
+    "crates/ide-debug",
     "crates/ide-core",
     "apps/desktop",
     "tools/perf",
 ]
 default-members = [
     "crates/ide-text",
+    "crates/ide-process",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
+    "crates/ide-terminal",
+    "crates/ide-debug",
     "crates/ide-core",
     "apps/desktop",
     "tools/perf",
@@ -29,16 +35,23 @@ publish = false
 
 [workspace.dependencies]
 ide-text = { path = "crates/ide-text" }
+ide-process = { path = "crates/ide-process" }
 ide-languages = { path = "crates/ide-languages" }
 ide-extensions = { path = "crates/ide-extensions" }
 ide-ai = { path = "crates/ide-ai" }
 ide-core = { path = "crates/ide-core" }
+ide-terminal = { path = "crates/ide-terminal" }
+ide-debug = { path = "crates/ide-debug" }
 
 ropey = "1.6.1"
+unicode-segmentation = "1.13"
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-javascript = "0.25.0"
+tree-sitter-c-sharp = "0.24.0"
+tree-sitter-python = "0.25.0"
+roxmltree = "0.21.2"
 lsp-types = "0.97.0"
 lsp-server = "0.10.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -53,6 +66,12 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 dirs = "7.0"
 ureq = "3.5"
 tempfile = "3.27"
+rustix = { version = "1.1", features = ["fs", "std"] }
+win32job = "2.1"
+portable-pty = "0.9"
+vt100 = "0.18"
+egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "system_fonts"] }
 
 [workspace.lints.rust]

@@ -2,8 +2,10 @@
 //!
 //! Expansion state is UI state and lives here, keyed by path so it survives
 //! a tree reload. The tree is flattened into rows each frame (only through
-//! expanded directories, which are read on first expansion) and only rows in
-//! view are drawn, so large expanded trees stay cheap.
+//! expanded directories) and only rows in view are drawn, so large expanded
+//! trees stay cheap. Drawing never touches the file system: an expanded
+//! directory that is not loaded yet is reported as [`ExplorerAction::Load`]
+//! and read in the background.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,40 @@ pub struct ExplorerState {
 
 pub enum ExplorerAction {
     Open(PathBuf),
+    /// An expanded directory needs its entries read.
+    Load(NodeId),
+    NewFile(PathBuf),
+    NewFolder(PathBuf),
+    Rename(PathBuf),
+    Delete(PathBuf),
+}
+
+/// Right-click menu of a row (`dir` is where new entries go).
+fn context_menu(
+    response: &egui::Response,
+    path: &Path,
+    dir: &Path,
+    actions: &mut Vec<ExplorerAction>,
+) {
+    response.context_menu(|ui| {
+        if ui.button("New File…").clicked() {
+            actions.push(ExplorerAction::NewFile(dir.to_path_buf()));
+            ui.close();
+        }
+        if ui.button("New Folder…").clicked() {
+            actions.push(ExplorerAction::NewFolder(dir.to_path_buf()));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Rename…").clicked() {
+            actions.push(ExplorerAction::Rename(path.to_path_buf()));
+            ui.close();
+        }
+        if ui.button("Delete…").clicked() {
+            actions.push(ExplorerAction::Delete(path.to_path_buf()));
+            ui.close();
+        }
+    });
 }
 
 struct Row {
@@ -25,7 +61,7 @@ struct Row {
     depth: usize,
 }
 
-fn flatten(tree: &mut FileTree, expanded: &HashSet<PathBuf>) -> Vec<Row> {
+fn flatten(tree: &FileTree, expanded: &HashSet<PathBuf>, load: &mut Vec<NodeId>) -> Vec<Row> {
     let mut rows = Vec::new();
     let root_children = tree.node(tree.root()).children.clone().unwrap_or_default();
     let mut pending: Vec<Row> = root_children
@@ -36,10 +72,10 @@ fn flatten(tree: &mut FileTree, expanded: &HashSet<PathBuf>) -> Vec<Row> {
     while let Some(row) = pending.pop() {
         let node = tree.node(row.id);
         if node.kind == NodeKind::Directory && expanded.contains(&node.path) {
-            if node.children.is_none() {
-                let _ = tree.expand(row.id); // errors are stored on the node
+            if node.children.is_none() && !node.loading {
+                load.push(row.id);
             }
-            if let Some(children) = &tree.node(row.id).children {
+            if let Some(children) = &node.children {
                 pending.extend(children.iter().rev().map(|id| Row {
                     id: *id,
                     depth: row.depth + 1,
@@ -53,13 +89,14 @@ fn flatten(tree: &mut FileTree, expanded: &HashSet<PathBuf>) -> Vec<Row> {
 
 pub fn show(
     ui: &mut egui::Ui,
-    tree: &mut FileTree,
+    tree: &FileTree,
     state: &mut ExplorerState,
     active: Option<&Path>,
     dirty: &HashSet<PathBuf>,
 ) -> Vec<ExplorerAction> {
-    let mut actions = Vec::new();
-    let rows = flatten(tree, &state.expanded);
+    let mut load = Vec::new();
+    let rows = flatten(tree, &state.expanded, &mut load);
+    let mut actions: Vec<ExplorerAction> = load.into_iter().map(ExplorerAction::Load).collect();
     let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
     let mut toggle = None;
     egui::ScrollArea::vertical()
@@ -73,15 +110,19 @@ pub fn show(
                     match node.kind {
                         NodeKind::Directory => {
                             let open = state.expanded.contains(&node.path);
-                            let arrow = if open { "▾" } else { "▸" };
+                            let arrow = if open { "−" } else { "+" };
                             let mut label = format!("{arrow} {}", node.name);
                             if node.is_symlink {
-                                label.push_str(" ↪");
+                                label.push_str(" (link)");
                             }
-                            if ui.selectable_label(false, label).clicked() {
+                            let response = ui.selectable_label(false, label);
+                            if response.clicked() {
                                 toggle = Some(node.path.clone());
                             }
-                            if let Some(error) = &node.error {
+                            context_menu(&response, &node.path, &node.path, &mut actions);
+                            if node.loading {
+                                ui.label(RichText::new("loading…").small().weak());
+                            } else if let Some(error) = &node.error {
                                 ui.label(
                                     RichText::new(error)
                                         .small()
@@ -99,11 +140,14 @@ pub fn show(
                             let is_active = active == Some(node.path.as_path());
                             let mut label = format!("  {}", node.name);
                             if dirty.contains(&node.path) {
-                                label.push_str(" ●");
+                                label.push_str(" •");
                             }
-                            if ui.selectable_label(is_active, label).clicked() {
+                            let response = ui.selectable_label(is_active, label);
+                            if response.clicked() {
                                 actions.push(ExplorerAction::Open(node.path.clone()));
                             }
+                            let dir = node.path.parent().unwrap_or(&node.path);
+                            context_menu(&response, &node.path, dir, &mut actions);
                         }
                     }
                 });

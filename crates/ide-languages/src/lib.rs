@@ -8,11 +8,15 @@
 mod capability;
 mod language;
 pub mod lsp;
+pub mod predict;
+pub mod provider;
 pub mod syntax;
+pub mod syntax_service;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{
     DefinitionSource, LanguageDefinition, LanguageId, LanguageRegistry, PLAIN_TEXT,
     RegistrationError,
 };
-pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxError, SyntaxTree};
+pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
+pub use syntax_service::{Highlights, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate};

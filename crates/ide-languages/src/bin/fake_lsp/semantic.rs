@@ -1,0 +1,373 @@
+//! Deterministic semantic answers (`--semantic`).
+//!
+//! - completion: every `fn NAME` in open documents whose name starts with
+//!   the word before the caret, replacing that word (UTF-16 ranges);
+//!   `HashMap` gains a `use` import, but only through `completionItem/resolve`;
+//!   `snippet_call` is a snippet; `both_ranges` uses an insert/replace edit;
+//!   a document containing `MALFORMED_EDIT` gets an item whose edit is off
+//!   the document, and `OVERLAP_EDIT` one whose additional edit overlaps;
+//! - hover / signatureHelp: the `fn` declaration of the word (or of the call
+//!   around the caret, with the active parameter);
+//! - references: whole-word occurrences in all open documents;
+//! - formatting: removes trailing spaces (`BAD_FORMAT` adds overlapping edits);
+//! - prepareRename / rename: the word, versioned edits in every open document;
+//! - codeAction: on an `ERROR` diagnostic, a quick fix with an edit, one that
+//!   needs `codeAction/resolve`, a command-only action and a disabled one.
+
+use std::collections::HashMap;
+
+use ide_text::{Document, Utf16Position};
+use serde_json::{Value, json};
+
+pub struct Open {
+    pub doc: Document,
+    pub version: i64,
+}
+
+pub fn capabilities() -> Value {
+    json!({
+        "completionProvider": { "triggerCharacters": ["."], "resolveProvider": true },
+        "hoverProvider": true,
+        "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
+        "referencesProvider": true,
+        "documentFormattingProvider": true,
+        "renameProvider": { "prepareProvider": true },
+        "codeActionProvider": { "resolveProvider": true },
+    })
+}
+
+fn pos(doc: &Document, offset: usize) -> Value {
+    let p = doc.char_to_utf16(offset);
+    json!({ "line": p.line, "character": p.character })
+}
+
+fn range(doc: &Document, start: usize, end: usize) -> Value {
+    json!({ "start": pos(doc, start), "end": pos(doc, end) })
+}
+
+fn at(doc: &Document, params: &Value) -> usize {
+    let p = &params["position"];
+    doc.utf16_to_char(Utf16Position {
+        line: p["line"].as_u64().unwrap_or(0) as u32,
+        character: p["character"].as_u64().unwrap_or(0) as u32,
+    })
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `fn NAME(params)` declarations in sorted document order.
+fn functions(docs: &HashMap<String, Open>) -> Vec<(String, String)> {
+    let mut uris: Vec<&String> = docs.keys().collect();
+    uris.sort();
+    let mut out = Vec::new();
+    for uri in uris {
+        let text = docs[uri].doc.text();
+        for (i, _) in text.match_indices("fn ") {
+            let rest = &text[i + 3..];
+            let name: String = rest.chars().take_while(|c| is_word(*c)).collect();
+            if name.is_empty() {
+                continue;
+            }
+            let params = rest[name.len()..]
+                .strip_prefix('(')
+                .and_then(|r| r.split(')').next())
+                .unwrap_or("")
+                .to_owned();
+            if !out.iter().any(|(n, _): &(String, String)| *n == name) {
+                out.push((name, params));
+            }
+        }
+    }
+    out
+}
+
+fn word_at(doc: &Document, offset: usize) -> (usize, usize) {
+    let text: Vec<char> = doc.text().chars().collect();
+    let mut start = offset.min(text.len());
+    while start > 0 && is_word(text[start - 1]) {
+        start -= 1;
+    }
+    let mut end = offset.min(text.len());
+    while end < text.len() && is_word(text[end]) {
+        end += 1;
+    }
+    (start, end)
+}
+
+pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Option<Value> {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
+    let open = docs.get(uri);
+    Some(match method {
+        "textDocument/completion" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let caret = at(doc, params);
+            let (start, _) = word_at(doc, caret);
+            let prefix = doc.slice_to_string(start..caret).to_lowercase();
+            let edit_range = range(doc, start, caret);
+            let mut items: Vec<Value> = functions(docs)
+                .into_iter()
+                .filter(|(name, _)| name.to_lowercase().starts_with(&prefix))
+                .map(|(name, params)| {
+                    json!({
+                        "label": name,
+                        "kind": 3,
+                        "detail": format!("fn {name}({params})"),
+                        "sortText": name,
+                        "textEdit": { "range": edit_range, "newText": name },
+                    })
+                })
+                .collect();
+            let mut special = |label: &str, item: Value| {
+                if label.to_lowercase().starts_with(&prefix) {
+                    items.push(item);
+                }
+            };
+            special(
+                "HashMap",
+                json!({ "label": "HashMap", "kind": 7, "detail": "struct",
+                        "textEdit": { "range": edit_range, "newText": "HashMap" },
+                        "data": { "import": true } }),
+            );
+            special(
+                "snippet_call",
+                json!({ "label": "snippet_call", "kind": 15, "insertTextFormat": 2,
+                        "textEdit": { "range": edit_range, "newText": "snippet_call(${1:arg})$0" } }),
+            );
+            let (_, word_end) = word_at(doc, caret);
+            special(
+                "both_ranges",
+                json!({ "label": "both_ranges", "kind": 6,
+                        "textEdit": { "newText": "both_ranges",
+                                      "insert": edit_range,
+                                      "replace": range(doc, start, word_end) } }),
+            );
+            let text = doc.text();
+            if text.contains("MALFORMED_EDIT") {
+                items.push(json!({ "label": "malformed", "textEdit": {
+                    "range": { "start": { "line": 100000, "character": 0 },
+                               "end": { "line": 100000, "character": 1 } },
+                    "newText": "x" } }));
+            }
+            if text.contains("OVERLAP_EDIT") {
+                items.push(json!({ "label": "overlapping",
+                    "textEdit": { "range": edit_range, "newText": "overlapping" },
+                    "additionalTextEdits": [ { "range": edit_range, "newText": "y" } ] }));
+            }
+            json!({ "isIncomplete": false, "items": items })
+        }
+        "completionItem/resolve" => {
+            let mut item = params.clone();
+            let label = item["label"].as_str().unwrap_or_default().to_owned();
+            item["documentation"] =
+                json!({ "kind": "markdown", "value": format!("Docs for **{label}**") });
+            if item["data"]["import"].as_bool() == Some(true) {
+                // Only documents that lack the import get it.
+                let has = docs
+                    .values()
+                    .any(|o| o.doc.text().contains("use std::collections::HashMap;"));
+                if !has {
+                    item["additionalTextEdits"] = json!([{
+                        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
+                        "newText": "use std::collections::HashMap;\n",
+                    }]);
+                }
+            }
+            item
+        }
+        "textDocument/hover" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            let word = doc.slice_to_string(start..end);
+            match functions(docs).into_iter().find(|(n, _)| *n == word) {
+                Some((name, params)) => json!({
+                    "contents": { "kind": "markdown",
+                                  "value": format!("```rust\nfn {name}({params})\n```\nDocs for **{name}**") },
+                    "range": range(doc, start, end),
+                }),
+                None => Value::Null,
+            }
+        }
+        "textDocument/signatureHelp" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let caret = at(doc, params);
+            let before: Vec<char> = doc.slice_to_string(0..caret).chars().collect();
+            let (mut depth, mut commas, mut open_at) = (0i32, 0u32, None);
+            for (i, c) in before.iter().enumerate().rev() {
+                match c {
+                    ')' => depth += 1,
+                    '(' if depth == 0 => {
+                        open_at = Some(i);
+                        break;
+                    }
+                    '(' => depth -= 1,
+                    ',' if depth == 0 => commas += 1,
+                    _ => {}
+                }
+            }
+            let Some(open_at) = open_at else {
+                return Some(Value::Null);
+            };
+            let (start, _) = word_at(doc, open_at);
+            let name = doc.slice_to_string(start..open_at);
+            match functions(docs).into_iter().find(|(n, _)| *n == name) {
+                Some((name, params)) => {
+                    let label = format!("fn {name}({params})");
+                    let mut offset = label.find('(').unwrap_or(0) + 1;
+                    let parameters: Vec<Value> = params
+                        .split(',')
+                        .filter(|p| !p.trim().is_empty())
+                        .map(|p| {
+                            let lead = p.len() - p.trim_start().len();
+                            let s = label[..offset + lead].encode_utf16().count();
+                            let e = s + p.trim().encode_utf16().count();
+                            offset += p.len() + 1;
+                            json!({ "label": [s, e] })
+                        })
+                        .collect();
+                    json!({ "signatures": [{ "label": label, "parameters": parameters,
+                                              "documentation": format!("Docs for {name}") }],
+                            "activeSignature": 0, "activeParameter": commas })
+                }
+                None => Value::Null,
+            }
+        }
+        "textDocument/references" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            let word = doc.slice_to_string(start..end);
+            if word.is_empty() {
+                return Some(json!([]));
+            }
+            let mut uris: Vec<&String> = docs.keys().collect();
+            uris.sort();
+            let mut out = Vec::new();
+            for u in uris {
+                for (s, e) in occurrences(&docs[u].doc, &word) {
+                    out.push(json!({ "uri": u, "range": range(&docs[u].doc, s, e) }));
+                }
+            }
+            Value::Array(out)
+        }
+        "textDocument/formatting" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let mut edits = Vec::new();
+            for line in 0..doc.len_lines() {
+                let text = doc.line(line).map(|l| l.to_string()).unwrap_or_default();
+                let body = text.trim_end_matches(['\n', '\r']);
+                let trimmed = body.trim_end_matches([' ', '\t']);
+                if trimmed.len() < body.len() {
+                    let base = doc.line_to_char(line);
+                    let s = base + trimmed.chars().count();
+                    let e = base + body.chars().count();
+                    edits.push(json!({ "range": range(doc, s, e), "newText": "" }));
+                }
+            }
+            if doc.text().contains("BAD_FORMAT") {
+                edits.push(json!({ "range": range(doc, 0, 3), "newText": "a" }));
+                edits.push(json!({ "range": range(doc, 1, 2), "newText": "b" }));
+            }
+            Value::Array(edits)
+        }
+        "textDocument/prepareRename" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            if start == end {
+                return Some(Value::Null);
+            }
+            json!({ "range": range(doc, start, end), "placeholder": doc.slice_to_string(start..end) })
+        }
+        "textDocument/rename" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            let word = doc.slice_to_string(start..end);
+            let new_name = params["newName"].as_str().unwrap_or_default();
+            let mut uris: Vec<&String> = docs.keys().collect();
+            uris.sort();
+            let changes: Vec<Value> = uris
+                .into_iter()
+                .filter_map(|u| {
+                    let o = &docs[u];
+                    let edits: Vec<Value> = occurrences(&o.doc, &word)
+                        .into_iter()
+                        .map(|(s, e)| json!({ "range": range(&o.doc, s, e), "newText": new_name }))
+                        .collect();
+                    (!edits.is_empty()).then(|| {
+                        json!({ "textDocument": { "uri": u, "version": o.version }, "edits": edits })
+                    })
+                })
+                .collect();
+            json!({ "documentChanges": changes })
+        }
+        "textDocument/codeAction" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(json!([]));
+            };
+            let diagnostics = params["context"]["diagnostics"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let Some(diag) = diagnostics.iter().find(|d| d["message"] == "fake error") else {
+                return Some(json!([]));
+            };
+            let edit =
+                json!({ "changes": { uri: [ { "range": diag["range"], "newText": "OK" } ] } });
+            let _ = doc;
+            json!([
+                { "title": "Replace ERROR with OK", "kind": "quickfix", "isPreferred": true,
+                  "diagnostics": [diag], "edit": edit },
+                { "title": "Replace ERROR with FIXED (resolved)", "kind": "quickfix",
+                  "data": { "range": diag["range"], "uri": uri } },
+                { "title": "Run server fix", "command": "fake.fix", "arguments": [] },
+                { "title": "Unavailable fix", "kind": "quickfix",
+                  "disabled": { "reason": "not applicable here" } },
+            ])
+        }
+        "codeAction/resolve" => {
+            let mut action = params.clone();
+            let data = &params["data"];
+            let target = data["uri"].as_str().unwrap_or_default();
+            action["edit"] = json!({ "changes": { target: [ { "range": data["range"], "newText": "FIXED" } ] } });
+            action
+        }
+        _ => return None,
+    })
+}
+
+/// Whole-word occurrences of `word`, as char ranges.
+fn occurrences(doc: &Document, word: &str) -> Vec<(usize, usize)> {
+    let text: Vec<char> = doc.text().chars().collect();
+    let needle: Vec<char> = word.chars().collect();
+    let mut out = Vec::new();
+    if needle.is_empty() {
+        return out;
+    }
+    let mut i = 0;
+    while i + needle.len() <= text.len() {
+        if text[i..i + needle.len()] == needle[..]
+            && (i == 0 || !is_word(text[i - 1]))
+            && text.get(i + needle.len()).is_none_or(|c| !is_word(*c))
+        {
+            out.push((i, i + needle.len()));
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}

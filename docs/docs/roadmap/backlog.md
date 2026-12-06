@@ -125,3 +125,24 @@ Prioritised, independently mergeable tickets derived from the MVP's [limitations
 ### P3-2 Additional language modules (.NET, Python)
 
 - **Outcome:** grammars and servers added through the same capability contract and profiles.
+
+## After Phase 2
+
+Phase 2 delivered P1-2, P1-5, P2-2, P3-1 and P3-2 on the development branch (see [Phase 2 validation](./phase-2-validation.md)). Follow-ups it found:
+
+### P1-7 Real language tools on macOS and Windows
+
+- **Outcome:** the polyglot acceptance tests (`cargo test -p axiom-desktop acceptance -- --ignored`) run in CI on macOS and Windows runners with the real servers, build tools and adapters.
+- **Why:** today they are verified on Linux only.
+
+### P1-8 Fonts for CJK and emoji
+
+- **Outcome:** CJK and emoji are drawn instead of boxes, with a bundled or system fallback font whose licence fits AGPL and commercial relicensing.
+
+### P1-9 Open a Cargo workspace member at the workspace root
+
+- **Outcome:** opening `member/src/main.rs` from the command line opens the Cargo workspace root when the member belongs to one.
+
+### P2-5 Language-server context for AI
+
+- **Outcome:** Explain Symbol and the agent share the symbol's definition from the language server, not only the enclosing syntax node or nearby lines.

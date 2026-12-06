@@ -11,6 +11,9 @@ publish.workspace = true
 [dependencies]
 ide-text.workspace = true
 ide-languages.workspace = true
+ide-process.workspace = true
+ide-terminal.workspace = true
+ide-debug.workspace = true
 ide-extensions.workspace = true
 serde.workspace = true
 toml.workspace = true
@@ -18,9 +21,15 @@ regex.workspace = true
 dirs.workspace = true
 thiserror.workspace = true
 log.workspace = true
+crossbeam-channel.workspace = true
+ide-ai.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [lints]
 workspace = true

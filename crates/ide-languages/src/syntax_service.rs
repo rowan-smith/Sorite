@@ -1,0 +1,571 @@
+//! Background syntax work.
+//!
+//! The UI thread owns documents; one worker thread owns every parser and
+//! syntax tree. The UI posts immutable rope snapshots (cheap clones that
+//! share structure) and the coordinates of each edit into a per-document
+//! mailbox and never waits. The worker:
+//!
+//! - creates the tree (compiling the grammar on first use) off the UI thread;
+//! - applies edits only when they continue the tree's revision exactly, and
+//!   otherwise drops the tree and parses from scratch;
+//! - coalesces: when newer text arrives mid-parse, the parse is abandoned and
+//!   restarted from the latest snapshot;
+//! - queries highlights for a bounded window and publishes only the latest
+//!   result per document, tagged with the revision it describes.
+//!
+//! Everything is bounded: one result slot per document, at most
+//! [`SyntaxLimits::max_pending_edits`] edits per mailbox (more means a full
+//! reparse), and a cap on window size and span count.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ide_text::Rope;
+
+use crate::syntax::{GrammarId, HighlightSpan, MAX_SYNTAX_BYTES, SyntaxEdit, SyntaxTree};
+
+/// Identifies a document to the service. Never reused by the caller.
+pub type SyntaxDoc = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxLimits {
+    /// Edits waiting in one mailbox; beyond this the worker reparses fully.
+    pub max_pending_edits: usize,
+    /// Largest highlight window, in bytes.
+    pub max_window_bytes: usize,
+    /// Most spans returned for one window; the rest is left unstyled.
+    pub max_spans: usize,
+}
+
+impl Default for SyntaxLimits {
+    fn default() -> Self {
+        Self {
+            max_pending_edits: 1024,
+            max_window_bytes: 256 * 1024,
+            max_spans: 20_000,
+        }
+    }
+}
+
+/// Highlights for one window of one revision.
+#[derive(Debug, Clone)]
+pub struct Highlights {
+    pub revision: u64,
+    /// Bytes of that revision the spans cover.
+    pub window: Range<usize>,
+    pub spans: Arc<Vec<HighlightSpan>>,
+    /// More spans existed than [`SyntaxLimits::max_spans`].
+    pub truncated: bool,
+}
+
+/// Latest state the worker reports for a document.
+#[derive(Debug, Clone)]
+pub enum SyntaxUpdate {
+    Highlights {
+        highlights: Highlights,
+        has_tree: bool,
+        parse_time: Option<Duration>,
+    },
+    /// The grammar could not be loaded; the document renders plain.
+    Failed(String),
+}
+
+struct Mailbox {
+    grammar: GrammarId,
+    snapshot: Rope,
+    revision: u64,
+    /// Edits from `edits_from` up to `revision`, in order.
+    edits: Vec<SyntaxEdit>,
+    edits_from: u64,
+    /// Edits were dropped (overflow): the worker must parse from scratch.
+    gap: bool,
+    window: Range<usize>,
+    dirty: bool,
+    closed: bool,
+    /// Latest revision posted, read by an in-flight parse to abandon it.
+    latest: Arc<AtomicU64>,
+}
+
+#[derive(Default)]
+struct State {
+    docs: HashMap<SyntaxDoc, Mailbox>,
+    results: HashMap<SyntaxDoc, SyntaxUpdate>,
+    shutdown: bool,
+    busy: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    work: Condvar,
+    idle: Condvar,
+    limits: SyntaxLimits,
+    waker: Arc<dyn Fn() + Send + Sync>,
+}
+
+fn lock(shared: &Shared) -> MutexGuard<'_, State> {
+    shared.state.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub struct SyntaxService {
+    shared: Arc<Shared>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for SyntaxService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyntaxService").finish_non_exhaustive()
+    }
+}
+
+impl SyntaxService {
+    /// Start the worker. `waker` is called (from the worker) whenever new
+    /// results can be taken.
+    pub fn new(limits: SyntaxLimits, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let shared = Arc::new(Shared {
+            state: Mutex::default(),
+            work: Condvar::new(),
+            idle: Condvar::new(),
+            limits,
+            waker,
+        });
+        let worker = thread::Builder::new()
+            .name("syntax".into())
+            .spawn({
+                let shared = Arc::clone(&shared);
+                move || worker_loop(&shared)
+            })
+            .map_err(|err| log::error!("could not start the syntax worker: {err}"))
+            .ok();
+        Self { shared, worker }
+    }
+
+    /// False if the worker thread could not be started; callers then show
+    /// documents without syntax colouring.
+    pub fn is_available(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    /// Start tracking a document at `revision`.
+    pub fn open(
+        &self,
+        doc: SyntaxDoc,
+        grammar: GrammarId,
+        revision: u64,
+        snapshot: Rope,
+        window: Range<usize>,
+    ) {
+        let mut state = lock(&self.shared);
+        state.results.remove(&doc);
+        state.docs.insert(
+            doc,
+            Mailbox {
+                grammar,
+                snapshot,
+                revision,
+                edits: Vec::new(),
+                edits_from: revision,
+                gap: true,
+                window: self.clamp_window(window),
+                dirty: true,
+                closed: false,
+                latest: Arc::new(AtomicU64::new(revision)),
+            },
+        );
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Record edits that took the document from `from` to `revision`
+    /// (whose text is `snapshot`). Never blocks on parsing.
+    pub fn update(
+        &self,
+        doc: SyntaxDoc,
+        from: u64,
+        revision: u64,
+        edits: impl IntoIterator<Item = SyntaxEdit>,
+        snapshot: Rope,
+    ) {
+        let limit = self.shared.limits.max_pending_edits;
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        if mailbox.revision != from {
+            mailbox.gap = true; // a revision was skipped
+        }
+        if !mailbox.gap {
+            mailbox.edits.extend(edits);
+            if mailbox.edits.len() > limit {
+                mailbox.gap = true;
+            }
+        }
+        if mailbox.gap {
+            mailbox.edits.clear();
+        }
+        mailbox.revision = revision;
+        mailbox.snapshot = snapshot;
+        mailbox.dirty = true;
+        mailbox.latest.store(revision, Ordering::SeqCst);
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Ask for highlights covering `window` (bytes of the current revision).
+    /// Cheap if that window was already requested.
+    pub fn request_window(&self, doc: SyntaxDoc, window: Range<usize>) {
+        let window = self.clamp_window(window);
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        if mailbox.window == window {
+            return;
+        }
+        mailbox.window = window;
+        mailbox.dirty = true;
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Stop tracking a document; its tree is dropped by the worker.
+    pub fn close(&self, doc: SyntaxDoc) {
+        let mut state = lock(&self.shared);
+        state.results.remove(&doc);
+        if let Some(mailbox) = state.docs.get_mut(&doc) {
+            mailbox.closed = true;
+            mailbox.dirty = true;
+            mailbox.latest.store(u64::MAX, Ordering::SeqCst);
+        }
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Take the latest update per document.
+    pub fn take_updates(&self) -> Vec<(SyntaxDoc, SyntaxUpdate)> {
+        lock(&self.shared).results.drain().collect()
+    }
+
+    /// Block until the worker has nothing left to do (tests and headless
+    /// use). Returns `false` on timeout.
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = lock(&self.shared);
+        loop {
+            if !state.busy && state.docs.values().all(|m| !m.dirty) {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = self
+                .shared
+                .idle
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+
+    fn clamp_window(&self, window: Range<usize>) -> Range<usize> {
+        let end = window.end.min(
+            window
+                .start
+                .saturating_add(self.shared.limits.max_window_bytes),
+        );
+        window.start..end.max(window.start)
+    }
+}
+
+impl Drop for SyntaxService {
+    fn drop(&mut self) {
+        lock(&self.shared).shutdown = true;
+        self.shared.work.notify_all();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// What the worker takes out of a mailbox for one round.
+struct Job {
+    doc: SyntaxDoc,
+    grammar: GrammarId,
+    snapshot: Rope,
+    revision: u64,
+    edits: Vec<SyntaxEdit>,
+    edits_from: u64,
+    gap: bool,
+    window: Range<usize>,
+    closed: bool,
+    latest: Arc<AtomicU64>,
+}
+
+struct WorkerDoc {
+    tree: SyntaxTree,
+    /// Revision the (edited) tree corresponds to.
+    revision: u64,
+}
+
+fn take_job(state: &mut State) -> Option<Job> {
+    // Lowest id first is deterministic; each document has at most one
+    // mailbox entry, so a busy document cannot queue unbounded work.
+    let doc = state
+        .docs
+        .iter()
+        .filter(|(_, m)| m.dirty)
+        .map(|(id, _)| *id)
+        .min()?;
+    let mailbox = state.docs.get_mut(&doc)?;
+    mailbox.dirty = false;
+    let job = Job {
+        doc,
+        grammar: mailbox.grammar,
+        snapshot: mailbox.snapshot.clone(),
+        revision: mailbox.revision,
+        edits: std::mem::take(&mut mailbox.edits),
+        edits_from: mailbox.edits_from,
+        gap: std::mem::replace(&mut mailbox.gap, false),
+        window: mailbox.window.clone(),
+        closed: mailbox.closed,
+        latest: Arc::clone(&mailbox.latest),
+    };
+    mailbox.edits_from = mailbox.revision;
+    if job.closed {
+        state.docs.remove(&doc);
+        state.results.remove(&doc);
+    }
+    Some(job)
+}
+
+fn worker_loop(shared: &Shared) {
+    let mut trees: HashMap<SyntaxDoc, WorkerDoc> = HashMap::new();
+    loop {
+        let job = {
+            let mut state = lock(shared);
+            loop {
+                if state.shutdown {
+                    return;
+                }
+                if let Some(job) = take_job(&mut state) {
+                    state.busy = true;
+                    break job;
+                }
+                state.busy = false;
+                shared.idle.notify_all();
+                state = shared.work.wait(state).unwrap_or_else(|p| p.into_inner());
+            }
+        };
+        let update = run_job(shared, &mut trees, job.doc, &job);
+        let mut state = lock(shared);
+        // A document closed (or reopened) while this job ran must not
+        // receive its result.
+        let current = state
+            .docs
+            .get(&job.doc)
+            .is_some_and(|m| !m.closed && Arc::ptr_eq(&m.latest, &job.latest));
+        if let Some(update) = update
+            && current
+        {
+            state.results.insert(job.doc, update);
+            drop(state);
+            (shared.waker)();
+        }
+    }
+}
+
+fn run_job(
+    shared: &Shared,
+    trees: &mut HashMap<SyntaxDoc, WorkerDoc>,
+    doc: SyntaxDoc,
+    job: &Job,
+) -> Option<SyntaxUpdate> {
+    if job.closed {
+        trees.remove(&doc);
+        return None;
+    }
+    // Reopened with another grammar (Save As to another language).
+    if trees
+        .get(&doc)
+        .is_some_and(|d| d.tree.grammar() != job.grammar)
+    {
+        trees.remove(&doc);
+    }
+    let entry = match trees.entry(doc) {
+        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+        std::collections::hash_map::Entry::Vacant(v) => match SyntaxTree::new(job.grammar) {
+            Ok(tree) => v.insert(WorkerDoc {
+                tree,
+                revision: job.revision,
+            }),
+            Err(err) => return Some(SyntaxUpdate::Failed(err.to_string())),
+        },
+    };
+    // Apply edits only if they continue the tree exactly.
+    if job.gap || job.edits_from != entry.revision {
+        entry.tree.reset();
+    } else {
+        for edit in &job.edits {
+            entry.tree.apply_edit(edit);
+        }
+    }
+    entry.revision = job.revision;
+
+    let parsed = if job.snapshot.len_bytes() > MAX_SYNTAX_BYTES {
+        entry.tree.reset();
+        true
+    } else {
+        let latest = &job.latest;
+        let revision = job.revision;
+        entry
+            .tree
+            .parse_until(&job.snapshot, &|| latest.load(Ordering::SeqCst) != revision)
+    };
+    if !parsed {
+        // Superseded: newer text is already in the mailbox, which is
+        // marked dirty, so the next round continues from this edited tree.
+        return None;
+    }
+    let window = job.window.start.min(job.snapshot.len_bytes())
+        ..job.window.end.min(job.snapshot.len_bytes());
+    let mut spans = entry.tree.highlights(&job.snapshot, window.clone());
+    let truncated = spans.len() > shared.limits.max_spans;
+    spans.truncate(shared.limits.max_spans);
+    Some(SyntaxUpdate::Highlights {
+        highlights: Highlights {
+            revision: job.revision,
+            window,
+            spans: Arc::new(spans),
+            truncated,
+        },
+        has_tree: entry.tree.has_tree(),
+        parse_time: entry.tree.last_parse_duration(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::HighlightClass;
+    use ide_text::{Document, EditCommand, Selection};
+
+    fn new_service() -> SyntaxService {
+        SyntaxService::new(SyntaxLimits::default(), Arc::new(|| {}))
+    }
+
+    fn latest(service: &SyntaxService, doc: SyntaxDoc) -> Highlights {
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        let updates = service.take_updates();
+        let (_, update) = updates
+            .into_iter()
+            .find(|(d, _)| *d == doc)
+            .expect("an update");
+        match update {
+            SyntaxUpdate::Highlights { highlights, .. } => highlights,
+            SyntaxUpdate::Failed(err) => panic!("{err}"),
+        }
+    }
+
+    fn type_at(doc: &mut Document, at: usize, text: &str) -> Vec<SyntaxEdit> {
+        let mut selection = Selection::caret(at);
+        doc.execute(&mut selection, EditCommand::Insert(text.into()))
+            .unwrap()
+            .iter()
+            .map(SyntaxEdit::from)
+            .collect()
+    }
+
+    fn class_at(h: &Highlights, byte: usize) -> Option<HighlightClass> {
+        h.spans
+            .iter()
+            .find(|s| s.bytes.contains(&byte))
+            .map(|s| s.class)
+    }
+
+    #[test]
+    fn incremental_edits_match_a_fresh_parse() {
+        let service = new_service();
+        let mut doc = Document::from_text("fn a() {}\n");
+        service.open(1, GrammarId::Rust, 0, doc.rope().clone(), 0..1000);
+        latest(&service, 1);
+        let mut from = doc.revision().0;
+        for text in ["// c\n", "let x = 1;\n", "fn b() {}\n"] {
+            let edits = type_at(&mut doc, 0, text);
+            service.update(1, from, doc.revision().0, edits, doc.rope().clone());
+            from = doc.revision().0;
+        }
+        let incremental = latest(&service, 1);
+        assert_eq!(incremental.revision, doc.revision().0);
+
+        let fresh = new_service();
+        fresh.open(2, GrammarId::Rust, 0, doc.rope().clone(), 0..1000);
+        assert_eq!(latest(&fresh, 2).spans, incremental.spans);
+        // Inserted last at the start: "fn b() {}\n" then "let x = 1;\n" then the comment.
+        assert_eq!(class_at(&incremental, 0), Some(HighlightClass::Keyword));
+        assert_eq!(class_at(&incremental, 21), Some(HighlightClass::Comment));
+    }
+
+    #[test]
+    fn a_skipped_revision_forces_a_full_parse() {
+        let service = new_service();
+        let mut doc = Document::from_text("fn a() {}\n");
+        service.open(1, GrammarId::Rust, 0, doc.rope().clone(), 0..1000);
+        latest(&service, 1);
+        let _lost = type_at(&mut doc, 0, "// lost\n");
+        let from = doc.revision().0;
+        let edits = type_at(&mut doc, 0, "x");
+        // Out of order: claims to continue from a revision the worker never saw.
+        service.update(1, from, doc.revision().0, edits, doc.rope().clone());
+        let result = latest(&service, 1);
+        assert_eq!(result.revision, doc.revision().0);
+        assert_eq!(
+            class_at(&result, 2),
+            Some(HighlightClass::Comment),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn windows_and_span_counts_are_bounded() {
+        let limits = SyntaxLimits {
+            max_window_bytes: 100,
+            max_spans: 5,
+            ..SyntaxLimits::default()
+        };
+        let service = SyntaxService::new(limits, Arc::new(|| {}));
+        let text = "fn a() { let x = 1; }\n".repeat(50);
+        service.open(1, GrammarId::Rust, 0, Rope::from_str(&text), 0..usize::MAX);
+        let result = latest(&service, 1);
+        assert_eq!(result.window, 0..100);
+        assert_eq!(result.spans.len(), 5);
+        assert!(result.truncated);
+    }
+
+    #[test]
+    fn closed_documents_publish_nothing_and_large_ones_have_no_tree() {
+        let service = new_service();
+        service.open(1, GrammarId::Rust, 0, Rope::from_str("fn a() {}"), 0..10);
+        service.close(1);
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        assert!(service.take_updates().is_empty());
+
+        let big = "x".repeat(MAX_SYNTAX_BYTES + 1);
+        service.open(2, GrammarId::Rust, 0, Rope::from_str(&big), 0..10);
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        match service.take_updates().pop().unwrap().1 {
+            SyntaxUpdate::Highlights {
+                has_tree,
+                highlights,
+                ..
+            } => {
+                assert!(!has_tree);
+                assert!(highlights.spans.is_empty());
+            }
+            SyntaxUpdate::Failed(err) => panic!("{err}"),
+        }
+    }
+}

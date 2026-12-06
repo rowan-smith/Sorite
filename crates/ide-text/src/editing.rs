@@ -4,6 +4,46 @@ use crate::{AppliedChange, Document, DocumentError, Edit, EditGroupHint, Selecti
 
 const INDENT: &str = "    ";
 
+/// Opening and closing characters for auto-closing and smart indentation.
+const PAIRS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"')];
+
+/// Typing conveniences. Both are on by default and can be turned off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditOptions {
+    /// Newline after an opening bracket indents one more level; between a
+    /// pair it also puts the closing bracket on its own line.
+    pub auto_indent: bool,
+    /// Typing an opening bracket or quote inserts its partner, typing the
+    /// partner steps over it, and Backspace inside an empty pair removes
+    /// both. With a selection, the opener wraps it.
+    pub auto_close: bool,
+}
+
+impl Default for EditOptions {
+    fn default() -> Self {
+        Self {
+            auto_indent: true,
+            auto_close: true,
+        }
+    }
+}
+
+impl EditOptions {
+    /// No conveniences: every command does exactly what it names.
+    pub const PLAIN: Self = Self {
+        auto_indent: false,
+        auto_close: false,
+    };
+}
+
+fn closer_for(open: char) -> Option<char> {
+    PAIRS.iter().find(|(o, _)| *o == open).map(|(_, c)| *c)
+}
+
+fn is_closer(ch: char) -> bool {
+    PAIRS.iter().any(|(_, c)| *c == ch)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditCommand {
     /// Insert typed text, replacing the selection.
@@ -20,13 +60,28 @@ pub enum EditCommand {
 }
 
 impl Document {
-    /// Execute `command` against `selection`, updating it in place.
+    /// Execute `command` against `selection` exactly as named, updating the
+    /// selection in place. See [`execute_with`](Self::execute_with).
     pub fn execute(
         &mut self,
         selection: &mut Selection,
         command: EditCommand,
     ) -> Result<Vec<AppliedChange>, DocumentError> {
+        self.execute_with(selection, command, EditOptions::PLAIN)
+    }
+
+    /// Execute `command` with typing conveniences. Every command is one
+    /// undoable step (typing still merges into words).
+    pub fn execute_with(
+        &mut self,
+        selection: &mut Selection,
+        command: EditCommand,
+        options: EditOptions,
+    ) -> Result<Vec<AppliedChange>, DocumentError> {
         let before = selection.clamped(self.len_chars());
+        if let Some(result) = self.smart(selection, before, &command, options) {
+            return result;
+        }
         let range = before.range();
         let (edit, hint) = match command {
             EditCommand::Type(text) => {
@@ -57,7 +112,7 @@ impl Document {
                     return Ok(Vec::new());
                 } else {
                     (
-                        Edit::delete(before.head - 1..before.head),
+                        Edit::delete(self.prev_grapheme_boundary(before.head)..before.head),
                         EditGroupHint::Deleting,
                     )
                 }
@@ -69,7 +124,7 @@ impl Document {
                     return Ok(Vec::new());
                 } else {
                     (
-                        Edit::delete(before.head..before.head + 1),
+                        Edit::delete(before.head..self.next_grapheme_boundary(before.head)),
                         EditGroupHint::Deleting,
                     )
                 }
@@ -95,9 +150,205 @@ impl Document {
     }
 }
 
+impl Document {
+    /// The convenience behaviour for `command`, if any applies.
+    fn smart(
+        &mut self,
+        selection: &mut Selection,
+        before: Selection,
+        command: &EditCommand,
+        options: EditOptions,
+    ) -> Option<Result<Vec<AppliedChange>, DocumentError>> {
+        let next = self.char_at(before.head);
+        let prev = before.head.checked_sub(1).and_then(|i| self.char_at(i));
+        let (edits, after) = match command {
+            EditCommand::Type(text) if options.auto_close => {
+                let mut chars = text.chars();
+                let (Some(ch), None) = (chars.next(), chars.next()) else {
+                    return None;
+                };
+                if !before.is_empty() {
+                    // Wrap the selection, keeping it selected.
+                    let close = closer_for(ch)?;
+                    let range = before.range();
+                    let inner = self.slice_to_string(range.clone());
+                    let len = inner.chars().count();
+                    let edit = Edit::replace(range.clone(), format!("{ch}{inner}{close}"));
+                    (
+                        vec![edit],
+                        Selection::new(range.start + 1, range.start + 1 + len),
+                    )
+                } else if is_closer(ch) && next == Some(ch) {
+                    // Step over the closer that is already there.
+                    *selection = Selection::caret(before.head + 1);
+                    return Some(Ok(Vec::new()));
+                } else {
+                    let close = closer_for(ch)?;
+                    let next_ok = next.is_none_or(|n| n.is_whitespace() || is_closer(n));
+                    let quote_ok =
+                        ch != '"' || !prev.is_some_and(|p| p.is_alphanumeric() || p == '"');
+                    if !(next_ok && quote_ok) {
+                        return None;
+                    }
+                    (
+                        vec![Edit::insert(before.head, format!("{ch}{close}"))],
+                        Selection::caret(before.head + 1),
+                    )
+                }
+            }
+            EditCommand::Backspace if options.auto_close && before.is_empty() => {
+                let (Some(p), Some(n)) = (prev, next) else {
+                    return None;
+                };
+                if closer_for(p) != Some(n) {
+                    return None;
+                }
+                (
+                    vec![Edit::delete(before.head - 1..before.head + 1)],
+                    Selection::caret(before.head - 1),
+                )
+            }
+            EditCommand::Newline if options.auto_indent => {
+                let start = before.start();
+                let line_start = self.line_to_char(self.char_to_line(start));
+                let indent: String = (line_start..start)
+                    .map_while(|i| self.char_at(i).filter(|c| *c == ' ' || *c == '\t'))
+                    .collect();
+                let opener = (line_start..start)
+                    .rev()
+                    .filter_map(|i| self.char_at(i))
+                    .find(|c| !c.is_whitespace())
+                    .filter(|c| matches!(c, '(' | '[' | '{'))?;
+                let unit = if indent.starts_with('\t') {
+                    "\t"
+                } else {
+                    INDENT
+                };
+                let inner = format!("\n{indent}{unit}");
+                let caret = start + inner.chars().count();
+                let text = if self.char_at(before.end()) == closer_for(opener) {
+                    format!("{inner}\n{indent}")
+                } else {
+                    inner
+                };
+                (
+                    vec![Edit::replace(before.range(), text)],
+                    Selection::caret(caret),
+                )
+            }
+            _ => return None,
+        };
+        let result = self.apply(edits, before, after, EditGroupHint::Standalone);
+        if result.is_ok() {
+            *selection = after;
+        }
+        Some(result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(text: &str, at: usize, commands: &[EditCommand]) -> (Document, Selection) {
+        let mut doc = Document::from_text(text);
+        let mut sel = Selection::caret(at);
+        for command in commands {
+            doc.execute_with(&mut sel, command.clone(), EditOptions::default())
+                .unwrap();
+        }
+        (doc, sel)
+    }
+
+    fn typed(s: &str) -> Vec<EditCommand> {
+        s.chars()
+            .map(|c| EditCommand::Type(c.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn brackets_close_step_over_and_delete_as_pairs() {
+        let (doc, sel) = run("", 0, &typed("f(x"));
+        assert_eq!(doc.text(), "f(x)");
+        assert_eq!(sel, Selection::caret(3));
+        let (doc, sel) = run("", 0, &typed("f(x)"));
+        assert_eq!(doc.text(), "f(x)", "typing the closer steps over it");
+        assert_eq!(sel, Selection::caret(4));
+        let (doc, _) = run(
+            "",
+            0,
+            &[typed("[").as_slice(), &[EditCommand::Backspace]].concat(),
+        );
+        assert_eq!(doc.text(), "", "backspace in an empty pair removes both");
+        // Before a word, an opener is just a character.
+        let (doc, _) = run("x", 0, &typed("("));
+        assert_eq!(doc.text(), "(x");
+        // A quote after a word character is an apostrophe-like literal.
+        let (doc, _) = run("a", 1, &typed("\""));
+        assert_eq!(doc.text(), "a\"");
+    }
+
+    #[test]
+    fn opener_wraps_the_selection_and_undo_is_one_step() {
+        let mut doc = Document::from_text("a + b");
+        let mut sel = Selection::new(0, 5);
+        doc.execute_with(
+            &mut sel,
+            EditCommand::Type("(".into()),
+            EditOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(doc.text(), "(a + b)");
+        assert_eq!(sel, Selection::new(1, 6));
+        doc.undo().unwrap();
+        assert_eq!(doc.text(), "a + b");
+    }
+
+    #[test]
+    fn newline_indents_after_an_opener_and_splits_a_pair() {
+        let (doc, sel) = run("    fn f() {}", 12, &[EditCommand::Newline]);
+        assert_eq!(doc.text(), "    fn f() {\n        \n    }");
+        assert_eq!(
+            doc.char_to_position(sel.head),
+            crate::TextPosition::new(1, 8)
+        );
+        let (doc, _) = run("\tif x {", 7, &[EditCommand::Newline]);
+        assert_eq!(doc.text(), "\tif x {\n\t\t");
+        let (mut doc, mut sel) = run("x", 1, &[EditCommand::Newline]);
+        assert_eq!(doc.text(), "x\n", "no opener: plain newline");
+        doc.execute_with(&mut sel, EditCommand::Newline, EditOptions::default())
+            .unwrap();
+        doc.undo().unwrap();
+        assert_eq!(doc.text(), "x\n", "one undo step per newline");
+    }
+
+    #[test]
+    fn conveniences_can_be_turned_off() {
+        let mut doc = Document::from_text("{}");
+        let mut sel = Selection::caret(1);
+        doc.execute(&mut sel, EditCommand::Newline).unwrap();
+        assert_eq!(doc.text(), "{\n}");
+        let mut doc = Document::from_text("");
+        let mut sel = Selection::caret(0);
+        doc.execute(&mut sel, EditCommand::Type("(".into()))
+            .unwrap();
+        assert_eq!(doc.text(), "(");
+    }
+
+    #[test]
+    fn backspace_and_delete_remove_whole_clusters() {
+        let text = "a👨\u{200d}👩\u{200d}👧e\u{301}";
+        let mut doc = Document::from_text(text);
+        let mut sel = Selection::caret(doc.len_chars());
+        doc.execute(&mut sel, EditCommand::Backspace).unwrap();
+        assert_eq!(doc.text(), "a👨\u{200d}👩\u{200d}👧");
+        doc.execute(&mut sel, EditCommand::Backspace).unwrap();
+        assert_eq!(doc.text(), "a");
+        let mut doc = Document::from_text(text);
+        let mut sel = Selection::caret(1);
+        doc.execute(&mut sel, EditCommand::DeleteForward).unwrap();
+        assert_eq!(doc.text(), "ae\u{301}");
+    }
 
     #[test]
     fn typing_replaces_selection_and_newline_keeps_indent() {

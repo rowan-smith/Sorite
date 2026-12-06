@@ -21,6 +21,19 @@ Current exceptions and notes:
 | `self_cell` | Apache-2.0 OR GPL-2.0-only | Used under Apache-2.0. |
 | `r-efi` | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Used under MIT/Apache-2.0. |
 
+Direct dependencies with a security or platform role:
+
+| Crate | Licence | Why |
+|---|---|---|
+| `tempfile` (`ide-core`) | MIT OR Apache-2.0 | Exclusively created, randomly named temporary files and atomic publish, including no-clobber creation. Already used by tests. |
+| `win32job` (`ide-process`, Windows only) | MIT OR Apache-2.0 | Safe wrapper for job objects (kill-on-close) so whole process trees can be owned on Windows without `unsafe` in this repository. Pulls in the `windows` bindings crate. |
+| `unicode-segmentation` (`ide-text`) | MIT OR Apache-2.0 | Extended grapheme clusters for caret movement and deletion (UAX #29), maintained by the unicode-rs project; no `unsafe` needed here. |
+| `rfd` (desktop) | MIT | Native open-folder and save dialogs. Built with only the `xdg-portal` backend on Linux, so no GTK dependency; Windows and macOS use the system dialogs. |
+| `portable-pty` (`ide-terminal`) | MIT | Pseudo-terminals on Unix and Windows (ConPTY) from the WezTerm project, so the terminal is a real one without `unsafe` in this repository. Pulls in `nix`, `filedescriptor`, `serial2` (BSD-2-Clause OR Apache-2.0), `shared_library` and `winapi`/`winreg` on Windows. |
+| `vt100` (`ide-terminal`) | MIT | Terminal emulator (screen, scrollback, modes) on top of `vte`; small and maintained. |
+| `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |
+| `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
+
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 
 ## Adding or updating a dependency

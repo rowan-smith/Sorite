@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::lsp::ServerConfig;
+use crate::provider::LanguageProviders;
 use crate::syntax::GrammarId;
 
 /// Stable identifier of a language, e.g. `rust` or `typescript`.
@@ -51,6 +52,8 @@ pub struct LanguageDefinition {
     pub grammar: Option<GrammarId>,
     /// Language server that provides semantic capabilities, if any.
     pub server: Option<ServerConfig>,
+    /// Providers named by the contribution, by role (empty for built-ins).
+    pub providers: LanguageProviders,
     /// Where the definition came from, for diagnostics and the UI.
     pub source: DefinitionSource,
 }
@@ -93,53 +96,47 @@ impl LanguageRegistry {
                 file_names: Vec::new(),
                 grammar: None,
                 server: None,
+                providers: LanguageProviders::default(),
                 source: DefinitionSource::BuiltIn,
             }],
         }
     }
 
-    /// Registry with the built-in languages.
+    /// Registry with the languages that are always present: plain text,
+    /// TypeScript and JavaScript. Rust, C# and Python are bundled extensions
+    /// so they can be turned off independently.
     pub fn with_builtins() -> Self {
         let mut registry = Self::empty();
         let builtins = [
             (
-                "rust",
-                "Rust",
-                &["rs"][..],
-                Some(GrammarId::Rust),
-                Some(ServerConfig::rust_analyzer()),
-            ),
-            (
                 "typescript",
                 "TypeScript",
                 &["ts", "mts", "cts"][..],
-                Some(GrammarId::TypeScript),
-                None,
+                GrammarId::TypeScript,
             ),
             (
                 "typescriptreact",
                 "TypeScript JSX",
                 &["tsx"][..],
-                Some(GrammarId::Tsx),
-                None,
+                GrammarId::Tsx,
             ),
             (
                 "javascript",
                 "JavaScript",
                 &["js", "mjs", "cjs", "jsx"][..],
-                Some(GrammarId::JavaScript),
-                None,
+                GrammarId::JavaScript,
             ),
         ];
-        for (id, name, extensions, grammar, server) in builtins {
+        for (id, name, extensions, grammar) in builtins {
             registry
                 .register(LanguageDefinition {
                     id: LanguageId::new(id),
                     name: name.into(),
                     extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
                     file_names: Vec::new(),
-                    grammar,
-                    server,
+                    grammar: Some(grammar),
+                    server: None,
+                    providers: LanguageProviders::default(),
                     source: DefinitionSource::BuiltIn,
                 })
                 .expect("built-in languages do not conflict");
@@ -225,9 +222,9 @@ mod tests {
     #[test]
     fn detects_builtin_languages_and_falls_back_to_plain_text() {
         let registry = LanguageRegistry::with_builtins();
-        assert_eq!(
-            registry.detect(Path::new("src/main.rs")).id.as_str(),
-            "rust"
+        assert!(
+            registry.detect(Path::new("src/main.rs")).id.is_plain_text(),
+            "Rust is a bundled extension, not a built-in"
         );
         assert_eq!(
             registry.detect(Path::new("a/b.TS")).id.as_str(),
@@ -255,15 +252,15 @@ mod tests {
         let mut registry = LanguageRegistry::with_builtins();
         let mut def = registry.plain_text().clone();
         def.id = LanguageId::new("other");
-        def.extensions = vec!["RS".into()];
+        def.extensions = vec!["TS".into()];
         assert_eq!(
             registry.register(def.clone()),
             Err(RegistrationError::ExtensionConflict {
-                extension: "RS".into(),
-                existing: "rust".into()
+                extension: "TS".into(),
+                existing: "typescript".into()
             })
         );
-        def.id = LanguageId::new("rust");
+        def.id = LanguageId::new("javascript");
         assert!(matches!(
             registry.register(def),
             Err(RegistrationError::DuplicateId(_))
@@ -281,6 +278,7 @@ mod tests {
                 file_names: vec!["Cargo.lock".into()],
                 grammar: None,
                 server: None,
+                providers: LanguageProviders::default(),
                 source: DefinitionSource::Extension("example".into()),
             })
             .unwrap();

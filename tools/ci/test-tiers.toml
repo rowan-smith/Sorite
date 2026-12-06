@@ -1,0 +1,22 @@
+# Classification of every integration test target (`tests/*.rs`) by tier.
+#
+# `selection.py` refuses to plan if a target is missing here, so a new test file
+# cannot silently drop out of CI. Unit tests (`--lib --bins`) always run in
+# the fast tier; the deep tier runs every target of the affected packages.
+#
+# fast: deterministic, a few seconds, no timing-sensitive process juggling.
+# deep: spawns many processes or relies on timing; runs on ready PRs.
+
+[fast]
+ide-ai = ["adapters", "agent", "context", "service", "transport"]
+ide-debug = ["sessions"]
+ide-core = ["ai", "ai_tools", "debugger", "files", "languages", "prediction", "search", "semantics", "session", "tasks", "toolchains", "transactions"]
+ide-languages = ["lsp_semantic"]
+ide-process = ["supervisor"]
+ide-terminal = ["pty"]
+
+[deep]
+# rust_real, dotnet_real, python_real, debug_real: opt-in (#[ignore])
+# tests; the real-toolchains job runs them.
+ide-core = ["async_core", "debug_real", "dotnet_real", "python_real", "rust_real"]
+ide-languages = ["lsp_lifecycle"]

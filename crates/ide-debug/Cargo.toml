@@ -1,0 +1,28 @@
+[package]
+name = "ide-debug"
+description = "UI-free Debug Adapter Protocol client: bounded transport, session state machine and typed debugger state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+# Deterministic debug adapter used by tests; never shipped.
+name = "ide-fake-dap"
+path = "src/bin/fake_dap.rs"
+test = false
+
+[dependencies]
+ide-process.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

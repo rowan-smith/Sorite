@@ -24,15 +24,16 @@ stateDiagram-v2
 A service is shared by every compatible document while it runs; "idle" means it has no documents. Failure to start covers a missing binary, an initialisation error and the 60 s initialisation timeout.
 
 1. Opening a folder starts no language server.
-2. Opening a document identifies its language and parses it (syntax is available at once).
+2. Opening a document reads it on a background thread, identifies its language and hands it to the syntax worker; highlighting appears when the first parse finishes.
 3. A server starts only for a trusted folder, a file inside it, and a server the profile allows.
 4. One service runs per *(workspace root, server id)*; every compatible document shares it. Ten Rust tabs use one rust-analyzer.
 5. A TypeScript document cannot start rust-analyzer; different languages use different services.
 6. When a service has no documents, it keeps running for the profile's `idle_grace_seconds` (30 s generic, 300 s rust) so quick close/reopen does not restart it. Then it receives `shutdown`/`exit`.
-7. `max_running_services` is a soft cap: when reached, the longest-idle service is stopped first. Services with open documents are never stopped to satisfy the cap.
+7. `max_running_services` is a hard cap. When it is reached, the longest-idle *eligible* service is stopped first: one with no open documents and no outstanding requests (a request in flight holds a lease). If none is eligible, the new service is refused with a notice that says which limit was hit.
+8. Stopping (idle eviction, trust revocation, workspace switch, profile) sends `shutdown`/`exit`, then kills the server's whole process tree after the shutdown timeout. A stopped or untrusted service is never restarted automatically; a workspace switch does not wait for old servers.
 8. Text buffers belong to the core. Stopping, crashing or restarting a service never touches unsaved text; on restart, open documents are re-sent with their current contents.
 
-These policies come from the active [profile](./profiles.md). Tests in `crates/ide-languages/tests/lsp_lifecycle.rs` cover sharing, grace-period reuse, eviction, missing servers, crash restarts and restart limits.
+These policies come from the active [profile](./profiles.md). Tests in `crates/ide-languages/tests/lsp_lifecycle.rs` cover sharing, grace-period reuse, eviction, the hard limit, missing servers, crash restarts, restart limits, and that stop and shutdown leave no descendant processes.
 
 ## Syntax analysis limits
 
@@ -41,11 +42,13 @@ Measurements showed that a Tree-sitter tree uses about 40 bytes per source byte 
 | Limit | Value | Effect |
 |---|---|---|
 | Syntax size limit | 1 MiB | Larger files open as plain text; the status bar says why. |
-| Keystroke reparse budget | 6 ms | A slower reparse is stopped; the previous tree (shifted by the edit) keeps highlighting usable. |
-| Deferred reparse | next frame without input | Highlighting catches up as soon as typing pauses. |
-| Open-time parse budget | 500 ms | Pathological input cannot freeze the window. |
+| Where parsing runs | syntax worker thread | Typing never waits for a parse; older highlights are shifted through the edits until fresh ones arrive. |
+| Superseded parse | abandoned | A parse is stopped as soon as newer text arrives and restarted from the latest snapshot. |
+| Edits queued per document | 1024 | More means a full reparse instead of an unbounded queue. |
+| Highlight window | 256 KiB, 20 000 spans | Only the visible lines plus a screen either side are queried. |
+| Mapped edits for stale highlights | 256 | More hides highlighting until the worker catches up, rather than guessing. |
 
-Lifting the 1 MiB limit requires background or viewport-limited parsing; it is on the [backlog](../roadmap/backlog.md).
+The 1 MiB limit stays: it bounds the memory of one tree (about 40 MiB). Lifting it needs viewport-limited parsing; it is on the [backlog](../roadmap/backlog.md).
 
 ## Other bounded resources
 

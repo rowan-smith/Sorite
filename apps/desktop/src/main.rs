@@ -5,9 +5,13 @@
 //! trust decisions live in `ide-core` and below.
 
 mod app;
+mod debug_ui;
 mod editor;
 mod explorer;
+mod prediction_ui;
 mod style;
+mod tasks_ui;
+mod workflows;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,6 +29,15 @@ pub struct Args {
     /// Type N characters (one per frame) into the opened file, print frame
     /// timings and exit. The file is not saved.
     pub perf_typing: Option<usize>,
+    /// Configuration directory; `None` uses `AXIOM_CONFIG_DIR` or the
+    /// platform default (tests pass a temporary one).
+    pub config: Option<PathBuf>,
+    /// Language servers to use instead of the configured ones (UI tests).
+    #[cfg(test)]
+    pub language_servers: Vec<(
+        ide_core::languages::LanguageId,
+        Option<ide_core::languages::lsp::ServerConfig>,
+    )>,
 }
 
 const USAGE: &str = "\

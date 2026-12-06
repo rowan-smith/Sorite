@@ -4,17 +4,38 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_languages::lsp::ServerConfig;
-use ide_languages::lsp::lsp_types::Uri;
+use ide_languages::lsp::lsp_types::{Location, Position, Uri};
+use ide_languages::lsp::semantic::{SemanticRequest, SemanticResponse};
 use ide_languages::lsp::{
     LanguageServiceManager, ManagerEvent, ResourcePolicy, ServiceKey, ServiceState, path_to_uri,
 };
 use ide_text::{Document, EditCommand, Selection, Utf16Position};
+
+fn definition(
+    manager: &mut LanguageServiceManager,
+    key: &ServiceKey,
+    uri: &Uri,
+    at: Utf16Position,
+    tag: u64,
+) -> Result<u64, ide_languages::lsp::ServiceError> {
+    let position = Position::new(at.line, at.character);
+    manager.request(key, uri, &SemanticRequest::Definition { position }, tag)
+}
+
+fn locations(result: &Result<SemanticResponse, String>) -> Result<Vec<Location>, String> {
+    match result {
+        Ok(SemanticResponse::Locations(l)) => Ok(l.clone()),
+        Ok(other) => panic!("not locations: {other:?}"),
+        Err(e) => Err(e.clone()),
+    }
+}
 
 fn fake_server(args: &[&str]) -> ServerConfig {
     ServerConfig {
         id: "fake".into(),
         command: PathBuf::from(env!("CARGO_BIN_EXE_ide-fake-lsp")),
         args: args.iter().map(|a| (*a).to_owned()).collect(),
+        settings: None,
     }
 }
 
@@ -151,19 +172,19 @@ fn incremental_changes_and_definition() {
         assert_eq!(got_version, Some(version));
         assert_eq!(count, 1, "server saw the edit ({args:?})");
 
-        manager
-            .request_definition(
-                &key(root),
-                &u,
-                Utf16Position {
-                    line: 1,
-                    character: 14,
-                },
-                7,
-            )
-            .unwrap();
+        definition(
+            &mut manager,
+            &key(root),
+            &u,
+            Utf16Position {
+                line: 1,
+                character: 14,
+            },
+            7,
+        )
+        .unwrap();
         let locations = wait_for(&mut manager, &[(u.clone(), &doc)], |event| match event {
-            ManagerEvent::Definition { tag: 7, result } => Some(result.clone()),
+            ManagerEvent::Semantic { tag: 7, result, .. } => Some(locations(result)),
             _ => None,
         })
         .unwrap();
@@ -236,13 +257,23 @@ fn missing_server_is_reported_once_and_not_retried() {
         id: "fake".into(),
         command: PathBuf::from("definitely-not-an-installed-language-server"),
         args: Vec::new(),
+        settings: None,
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");
-    let err = manager
+    // The process is started off the calling thread, so opening returns
+    // at once and the failure arrives as an event.
+    manager
         .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, String::new)
-        .unwrap_err();
-    assert!(err.to_string().contains("not found"), "{err}");
+        .unwrap();
+    let message = wait_for(&mut manager, &[], |event| match event {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        _ => None,
+    });
+    assert!(message.contains("not found"), "{message}");
     let err = manager
         .open_document(&key(dir.path()), &config, u, "rust", 0, String::new)
         .unwrap_err();
@@ -252,6 +283,9 @@ fn missing_server_is_reported_once_and_not_retried() {
         manager.status(&key(dir.path())).unwrap().state,
         ServiceState::Failed { .. }
     ));
+    // Not retried: no further state changes.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(manager.poll(Instant::now()).is_empty());
 }
 
 #[test]
@@ -362,4 +396,840 @@ fn shutdown_all_terminates_every_server() {
         "orderly shutdown completes promptly"
     );
     assert!(manager.statuses().is_empty());
+}
+
+/// Linux: whether `pid` is a live (non-zombie) process.
+#[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        let state = stat.rsplit(')').next().unwrap_or("").trim_start();
+        !state.starts_with('Z') && !state.starts_with('X')
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn wait_dead(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn read_pid(path: &Path) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse()
+        {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "server did not start its child");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shutdown_and_stop_leave_no_descendants() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("child.pid");
+    let pid_arg = pid_file.to_str().unwrap();
+    for ignore_shutdown in [false, true] {
+        let _ = std::fs::remove_file(&pid_file);
+        let mut args = vec!["--spawn-child", pid_arg];
+        if ignore_shutdown {
+            args.push("--ignore-shutdown");
+        }
+        let config = fake_server(&args);
+        let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+        let doc = Document::from_text("fn a() {}\n");
+        let u = uri(dir.path(), "a.rs");
+        manager
+            .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, || {
+                doc.text()
+            })
+            .unwrap();
+        wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+            matches!(e, ManagerEvent::Ready { .. }).then_some(())
+        });
+        let server = manager.pids()[0];
+        let child = read_pid(&pid_file);
+        assert!(alive(child));
+        let started = Instant::now();
+        manager.shutdown_all(Duration::from_secs(1));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "bounded shutdown (ignore_shutdown={ignore_shutdown})"
+        );
+        assert!(wait_dead(server), "server survived");
+        assert!(wait_dead(child), "grandchild survived");
+    }
+
+    // `stop` (as on trust revocation) of a server that ignores shutdown:
+    // killed after the deadline, together with its child, never restarted.
+    let _ = std::fs::remove_file(&pid_file);
+    let config = fake_server(&["--spawn-child", pid_arg, "--ignore-shutdown"]);
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let u = uri(dir.path(), "a.rs");
+    let k = key(dir.path());
+    manager
+        .open_document(&k, &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    let child = read_pid(&pid_file);
+    manager.stop(&k);
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Stopped,
+            ..
+        } => Some(()),
+        _ => None,
+    });
+    assert!(wait_dead(child));
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        manager.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        manager.spawn_count(),
+        1,
+        "a stopped service is not restarted"
+    );
+    assert!(manager.pids().is_empty());
+}
+
+#[test]
+fn service_limit_evicts_only_idle_services_and_reports_when_full() {
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let config = fake_server(&[]);
+    let mut policy = policy(60_000);
+    policy.max_running = 2;
+    let mut manager = LanguageServiceManager::new(policy, || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let uris: Vec<_> = dirs.iter().map(|d| uri(d.path(), "a.rs")).collect();
+    let texts: Vec<_> = uris.iter().map(|u| (u.clone(), &doc)).collect();
+    for (dir, u) in dirs.iter().zip(&uris).take(2) {
+        manager
+            .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, || {
+                doc.text()
+            })
+            .unwrap();
+    }
+    let mut ready = 0;
+    wait_for(&mut manager, &texts, |e| {
+        if matches!(e, ManagerEvent::Ready { .. }) {
+            ready += 1;
+        }
+        (ready == 2).then_some(())
+    });
+    // Both services have open documents: the third is refused.
+    let err = manager
+        .open_document(
+            &key(dirs[2].path()),
+            &config,
+            uris[2].clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("limit of 2"), "{err}");
+    assert_eq!(manager.spawn_count(), 2);
+
+    // Closing the first makes it idle and therefore evictable.
+    manager.close_document(&key(dirs[0].path()), &uris[0]);
+    manager
+        .open_document(
+            &key(dirs[2].path()),
+            &config,
+            uris[2].clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap();
+    assert_eq!(manager.spawn_count(), 3);
+    let first = manager.status(&key(dirs[0].path())).map(|s| s.state);
+    assert!(
+        matches!(
+            first,
+            Some(ServiceState::Stopping | ServiceState::Stopped) | None
+        ),
+        "{first:?}"
+    );
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+// ---- bounded transport ----------------------------------------------------
+
+use ide_languages::lsp::TransportLimits;
+
+/// Start one service with `args` under `policy` and wait until it is ready.
+fn ready_service(
+    root: &Path,
+    args: &[&str],
+    policy: ResourcePolicy,
+    doc: &Document,
+) -> (LanguageServiceManager, ServiceKey, Uri) {
+    let config = fake_server(args);
+    let mut manager = LanguageServiceManager::new(policy, || {});
+    let k = key(root);
+    let u = uri(root, "a.rs");
+    manager
+        .open_document(&k, &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    wait_for(&mut manager, &[(u.clone(), doc)], |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    (manager, k, u)
+}
+
+#[test]
+fn malformed_frames_close_the_connection_with_a_reason() {
+    for (action, expected) in [
+        ("oversized", "exceeds"),
+        ("bad-json", "invalid JSON-RPC"),
+        ("bad-header", "duplicate Content-Length"),
+        ("truncated", "ended inside"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = policy(60_000);
+        policy.max_restarts = 0;
+        let doc = Document::from_text("fn a() {}\n");
+        let (mut manager, _, u) =
+            ready_service(dir.path(), &["--after-init", action], policy, &doc);
+        let message = wait_for(&mut manager, &[(u, &doc)], |e| match e {
+            ManagerEvent::StateChanged {
+                state: ServiceState::Failed { message },
+                ..
+            } => Some(message.clone()),
+            _ => None,
+        });
+        assert!(message.contains(expected), "{action}: {message}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !manager.pids().is_empty() && Instant::now() < deadline {
+            manager.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(manager.pids().is_empty(), "{action}: process still tracked");
+    }
+}
+
+#[test]
+fn unknown_responses_are_ignored_and_server_requests_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("received.jsonl");
+    let doc = Document::from_text("fn a() {}\n");
+    let (mut manager, k, u) = ready_service(
+        dir.path(),
+        &[
+            "--after-init",
+            "unknown",
+            "--record",
+            record.to_str().unwrap(),
+        ],
+        policy(60_000),
+        &doc,
+    );
+    // The client answers workspace/applyEdit with MethodNotFound.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        manager.poll(Instant::now());
+        let text = std::fs::read_to_string(&record).unwrap_or_default();
+        if text.contains("\"server-1\"") {
+            assert!(text.contains("-32601"), "{text}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "no reply to the server request");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(
+        manager.status(&k).unwrap().state,
+        ServiceState::Running
+    ));
+    manager.close_document(&k, &u);
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+#[test]
+fn a_flooding_server_does_not_starve_another_and_order_is_kept() {
+    let flood_dir = tempfile::tempdir().unwrap();
+    let quiet_dir = tempfile::tempdir().unwrap();
+    let mut policy = policy(60_000);
+    policy.max_events_per_poll = 20;
+    policy.transport.max_queued_events = 8;
+    let mut manager = LanguageServiceManager::new(policy, || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let flood_uri = uri(flood_dir.path(), "a.rs");
+    let quiet_uri = uri(quiet_dir.path(), "a.rs");
+    let quiet_key = key(quiet_dir.path());
+    manager
+        .open_document(
+            &quiet_key,
+            &fake_server(&[]),
+            quiet_uri.clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap();
+    manager
+        .open_document(
+            &key(flood_dir.path()),
+            &fake_server(&["--after-init", "flood:3000"]),
+            flood_uri.clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap();
+    let texts = [(flood_uri, &doc), (quiet_uri.clone(), &doc)];
+    // The flood can begin in the same poll as readiness, so keep every
+    // event of every batch rather than stopping at the second `Ready`.
+    let mut ready = 0;
+    let mut flood_seen = Vec::new();
+    let until = Instant::now() + Duration::from_secs(10);
+    while ready < 2 {
+        assert!(Instant::now() < until, "services never became ready");
+        for event in manager.poll(Instant::now()) {
+            match &event {
+                ManagerEvent::Ready { key } => {
+                    ready += 1;
+                    for uri in manager.documents_awaiting_open(key) {
+                        let d = texts.iter().find(|(u, _)| *u == uri).unwrap().1;
+                        manager.send_open(key, &uri, 0, d.text()).unwrap();
+                    }
+                }
+                ManagerEvent::Diagnostics { uri, .. } => {
+                    if let Some(i) = uri.as_str().strip_prefix("file:///flood/") {
+                        flood_seen.push(i.parse::<usize>().unwrap());
+                    }
+                }
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let mut edited = Document::from_text(&doc.text());
+    let change = edited.reload_from_bytes(b"fn a() { ERROR }\n").unwrap();
+    manager
+        .change_document(&quiet_key, &quiet_uri, 1, &[change], || edited.text())
+        .unwrap();
+
+    let mut quiet_answered_at = None;
+    let mut saw_backlog = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while flood_seen.len() < 3000 && Instant::now() < deadline {
+        let events = manager.poll(Instant::now());
+        assert!(events.len() <= 20 + 4, "per-poll budget respected");
+        saw_backlog |= manager.has_backlog();
+        for event in events {
+            if let ManagerEvent::Diagnostics {
+                uri, diagnostics, ..
+            } = event
+            {
+                if let Some(i) = uri.as_str().strip_prefix("file:///flood/") {
+                    flood_seen.push(i.parse::<usize>().unwrap());
+                } else if uri == quiet_uri && !diagnostics.is_empty() {
+                    quiet_answered_at.get_or_insert(flood_seen.len());
+                }
+            }
+        }
+    }
+    assert!(saw_backlog, "the flood exceeded one poll's budget");
+    assert_eq!(flood_seen.len(), 3000, "every flood event delivered");
+    assert!(flood_seen.windows(2).all(|w| w[0] < w[1]), "order kept");
+    let at = quiet_answered_at.expect("quiet server answered");
+    assert!(
+        at < 3000,
+        "quiet server answered during the flood (after {at})"
+    );
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+#[test]
+fn requests_time_out_once_are_cancelled_and_pending_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("received.jsonl");
+    let mut policy = policy(60_000);
+    policy.request_timeout = Duration::from_millis(100);
+    policy.transport.max_pending_requests = 2;
+    let doc = Document::from_text("fn a() {}\n");
+    let (mut manager, k, u) = ready_service(
+        dir.path(),
+        &[
+            "--never-answer-definition",
+            "--record",
+            record.to_str().unwrap(),
+        ],
+        policy,
+        &doc,
+    );
+    let position = Utf16Position {
+        line: 0,
+        character: 3,
+    };
+    definition(&mut manager, &k, &u, position, 1).unwrap();
+    definition(&mut manager, &k, &u, position, 2).unwrap();
+    let err = definition(&mut manager, &k, &u, position, 3).unwrap_err();
+    assert!(err.to_string().contains("pending requests"), "{err}");
+
+    let mut timeouts = Vec::new();
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        for event in manager.poll(Instant::now()) {
+            if let ManagerEvent::Semantic { tag, result, .. } = event {
+                assert!(result.is_err());
+                timeouts.push(tag);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    timeouts.sort_unstable();
+    assert_eq!(timeouts, [1, 2], "each request timed out exactly once");
+    let received = std::fs::read_to_string(&record).unwrap();
+    assert_eq!(received.matches("$/cancelRequest").count(), 2, "{received}");
+    // Room again after the timeouts.
+    definition(&mut manager, &k, &u, position, 4).unwrap();
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+#[test]
+fn a_full_outbound_queue_restarts_and_resynchronises_instead_of_dropping_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("stopped-once");
+    let record = dir.path().join("record.jsonl");
+    let mut policy = policy(60_000);
+    policy.transport = TransportLimits {
+        max_outbound_messages: 2,
+        max_outbound_bytes: 1 << 20,
+        ..TransportLimits::default()
+    };
+    // The canonical document: edited for real, so its text and revision
+    // are what the replacement server must receive.
+    let mut doc = Document::from_text("fn a() {}\n");
+    let stop_once = format!("stop-reading-once:{}", marker.display());
+    let record_arg = record.display().to_string();
+    let (mut manager, k, u) = ready_service(
+        dir.path(),
+        &[
+            "--full-sync",
+            "--after-init",
+            &stop_once,
+            "--record",
+            &record_arg,
+        ],
+        policy,
+        &doc,
+    );
+    // Large edits fill the pipe of the server that stopped reading, then
+    // the bounded queue.
+    let chunk = "x".repeat(200_000);
+    let mut refused = false;
+    for _ in 0..200 {
+        let mut selection = Selection::caret(doc.len_chars());
+        let changes = doc
+            .execute(&mut selection, EditCommand::Insert(chunk.clone()))
+            .unwrap();
+        let version = doc.revision().0 as i32;
+        if manager
+            .change_document(&k, &u, version, &changes, || doc.text())
+            .is_err()
+        {
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused, "the queue limit was reached");
+    // One more edit after the refusal must not be lost either.
+    let mut selection = Selection::caret(0);
+    doc.execute(&mut selection, EditCommand::Insert("// latest\n".into()))
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Crashed { message },
+            ..
+        } => Some(message.clone()),
+        _ => None,
+    });
+    assert!(message.contains("resynchronise"), "{message}");
+    // The replacement opens the document from the current canonical text.
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    assert_eq!(manager.spawn_count(), 2);
+    let expected_version = doc.revision().0 as i64;
+    let expected_text = doc.text();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reopened = loop {
+        let log = std::fs::read_to_string(&record).unwrap_or_default();
+        let found = log
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .rfind(|m| m["method"] == "textDocument/didOpen");
+        if let Some(open) = found
+            && open["params"]["textDocument"]["version"] == expected_version
+        {
+            break open;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no didOpen with the latest version"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        reopened["params"]["textDocument"]["text"].as_str(),
+        Some(expected_text.as_str())
+    );
+    assert!(expected_text.starts_with("// latest\n"));
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+#[test]
+fn a_server_choosing_an_unoffered_position_encoding_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fake_server(&["--position-encoding", "utf-8"]);
+    let mut manager = LanguageServiceManager::new(policy(100), || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let u = uri(dir.path(), "a.rs");
+    manager
+        .open_document(&key(dir.path()), &config, u.clone(), "rust", 0, || {
+            doc.text()
+        })
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u, &doc)], |event| match event {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        ManagerEvent::Ready { .. } => panic!("accepted a utf-8 server"),
+        _ => None,
+    });
+    assert!(message.contains("utf-8"), "{message}");
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+fn two_floods(
+    policy: ResourcePolicy,
+    count: usize,
+) -> (LanguageServiceManager, Vec<(tempfile::TempDir, ServiceKey)>) {
+    let mut manager = LanguageServiceManager::new(policy, || {});
+    let doc = Document::from_text("fn a() {}\n");
+    let flood = format!("flood:{count}");
+    let mut services = Vec::new();
+    for _ in 0..2 {
+        let dir = tempfile::tempdir().unwrap();
+        let k = key(dir.path());
+        manager
+            .open_document(
+                &k,
+                &fake_server(&["--after-init", &flood]),
+                uri(dir.path(), "a.rs"),
+                "rust",
+                0,
+                || doc.text(),
+            )
+            .unwrap();
+        services.push((dir, k));
+    }
+    (manager, services)
+}
+
+fn wait_until(mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn flood_diagnostics(events: &[ManagerEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, ManagerEvent::Diagnostics { uri, .. } if uri.as_str().starts_with("file:///flood/")))
+        .count()
+}
+
+/// Bytes small enough that only a few flood messages fit.
+fn byte_limited_policy() -> ResourcePolicy {
+    let mut policy = policy(60_000);
+    policy.max_inbound_bytes = 8 * 1024;
+    policy.transport.max_inbound_bytes = 6 * 1024;
+    policy.transport.max_queued_events = 10_000; // bytes are the limit here
+    policy
+}
+
+#[test]
+fn inbound_memory_is_bounded_across_services_and_fully_released() {
+    let (mut manager, services) = two_floods(byte_limited_policy(), 1500);
+    // Start both, then stop polling while they flood.
+    let early = poll_until_ready(&mut manager, &services);
+    let budget = std::sync::Arc::clone(manager.inbound_budget());
+    std::thread::sleep(Duration::from_millis(300));
+    let used = budget.used();
+    assert!(used <= 8 * 1024, "shared budget exceeded: {used}");
+    assert!(
+        used > 6 * 1024,
+        "both connections hold memory, so the shared limit is what binds: {used}"
+    );
+    // Draining delivers everything (no deadlock) and releases everything.
+    // Messages polled while waiting for the second server count too.
+    let mut delivered = early;
+    wait_until(|| {
+        delivered += flood_diagnostics(&manager.poll(Instant::now()));
+        assert!(budget.used() <= 8 * 1024);
+        delivered == 3000
+    });
+    wait_until(|| budget.used() == 0);
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+fn poll_until_ready(
+    manager: &mut LanguageServiceManager,
+    services: &[(tempfile::TempDir, ServiceKey)],
+) -> usize {
+    let mut ready = 0;
+    // The first server may start flooding before the second is ready;
+    // return how many flood messages were delivered meanwhile.
+    let mut flooded = 0;
+    wait_until(|| {
+        let events = manager.poll(Instant::now());
+        flooded += flood_diagnostics(&events);
+        ready += events
+            .iter()
+            .filter(|e| matches!(e, ManagerEvent::Ready { .. }))
+            .count();
+        ready == services.len()
+    });
+    flooded
+}
+
+#[cfg(unix)]
+fn kill_server(manager: &LanguageServiceManager, k: &ServiceKey) {
+    let pid = manager.status(k).and_then(|s| s.pid).expect("running");
+    let status = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dead_server_is_seen_while_its_queue_is_full_and_its_memory_is_released() {
+    let mut policy = policy(60_000);
+    policy.transport.max_queued_events = 4;
+    policy.max_restarts = 0;
+    let (mut manager, services) = two_floods(policy, 100_000);
+    poll_until_ready(&mut manager, &services);
+    let budget = std::sync::Arc::clone(manager.inbound_budget());
+    // Saturate: nobody polls, both queues fill and the readers block.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(budget.used() > 0);
+    let (_, dead) = &services[0];
+    kill_server(&manager, dead);
+    // The exit is reported out of band; one poll observes it although the
+    // queue in front of it is full.
+    wait_until(|| {
+        manager
+            .poll(Instant::now())
+            .iter()
+            .any(|e| matches!(e, ManagerEvent::StateChanged { key, state: ServiceState::Failed { .. } } if key == dead))
+    });
+    // Cancellation: stopping the other (still flooding) service releases
+    // its queued and in-flight reservations too.
+    let (_, alive) = &services[1];
+    manager.stop(alive);
+    wait_until(|| {
+        let _ = manager.poll(Instant::now());
+        budget.used() == 0
+    });
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+#[test]
+fn requests_expire_at_the_scheduled_wakeup_without_continuous_polling() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = policy(60_000);
+    policy.request_timeout = Duration::from_millis(300);
+    let doc = Document::from_text("fn a() {}\n");
+    let (mut manager, k, u) =
+        ready_service(dir.path(), &["--never-answer-definition"], policy, &doc);
+    let sent = Instant::now();
+    definition(&mut manager, &k, &u, Utf16Position::default(), 42).unwrap();
+    // The only wakeup the UI would schedule is the request deadline.
+    let deadline = manager.next_deadline().expect("a deadline");
+    assert!(deadline <= sent + Duration::from_millis(300) + Duration::from_millis(50));
+    assert!(deadline >= sent + Duration::from_millis(250));
+    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+    // A single poll at that time completes the request.
+    let events = manager.poll(Instant::now());
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            ManagerEvent::Semantic { tag: 42, result: Err(m), .. } if m.contains("in time")
+        )),
+        "{events:?}"
+    );
+    assert_eq!(manager.next_deadline(), None, "nothing else is pending");
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+fn completions(events: &[ManagerEvent], tag: u64) -> Vec<Result<usize, String>> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            ManagerEvent::Semantic { tag: t, result, .. } if *t == tag => {
+                Some(locations(result).map(|l| l.len()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_accepted_request_completes_exactly_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = policy(60_000);
+    policy.request_timeout = Duration::from_millis(200);
+    policy.transport.max_pending_requests = 1;
+    let doc = Document::from_text("fn a() {}\n");
+    let (mut manager, k, u) =
+        ready_service(dir.path(), &["--never-answer-definition"], policy, &doc);
+    let texts = [(u.clone(), &doc)];
+    let mut all = Vec::new();
+    let settle = |manager: &mut LanguageServiceManager, all: &mut Vec<ManagerEvent>| {
+        let end = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < end {
+            all.extend(manager.poll(Instant::now()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // Keeps every event (completions included) while waiting for readiness.
+    let ready = |manager: &mut LanguageServiceManager, all: &mut Vec<ManagerEvent>| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < end, "service never became ready");
+            let mut done = false;
+            for event in manager.poll(Instant::now()) {
+                if let ManagerEvent::Ready { key } = &event {
+                    for uri in manager.documents_awaiting_open(key) {
+                        let (_, d) = texts.iter().find(|(x, _)| *x == uri).unwrap();
+                        manager.send_open(key, &uri, 0, d.text()).unwrap();
+                    }
+                    done = true;
+                }
+                all.push(event);
+            }
+            if done {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let at = Utf16Position::default();
+
+    // Cancelled.
+    definition(&mut manager, &k, &u, at, 1).unwrap();
+    // Overload: not accepted, so never completed.
+    assert!(definition(&mut manager, &k, &u, at, 2).is_err());
+    manager.cancel(&k, 1);
+    manager.cancel(&k, 1); // twice: still one completion
+    settle(&mut manager, &mut all);
+    // Timed out.
+    definition(&mut manager, &k, &u, at, 3).unwrap();
+    settle(&mut manager, &mut all);
+    // Restarted.
+    definition(&mut manager, &k, &u, at, 4).unwrap();
+    manager.restart(&k).unwrap();
+    ready(&mut manager, &mut all);
+    settle(&mut manager, &mut all);
+    // Disconnected (the server dies).
+    definition(&mut manager, &k, &u, at, 5).unwrap();
+    #[cfg(unix)]
+    kill_server(&manager, &k);
+    #[cfg(not(unix))]
+    manager.restart(&k).unwrap();
+    ready(&mut manager, &mut all);
+    settle(&mut manager, &mut all);
+    // Stopped.
+    definition(&mut manager, &k, &u, at, 6).unwrap();
+    manager.stop(&k);
+    settle(&mut manager, &mut all);
+    // Shut down.
+    manager
+        .open_document(
+            &k,
+            &fake_server(&["--never-answer-definition"]),
+            u.clone(),
+            "rust",
+            0,
+            || doc.text(),
+        )
+        .unwrap();
+    ready(&mut manager, &mut all);
+    definition(&mut manager, &k, &u, at, 7).unwrap();
+    manager.shutdown_all(Duration::from_secs(2));
+    all.extend(manager.poll(Instant::now()));
+
+    assert!(
+        completions(&all, 2).is_empty(),
+        "refused requests are not completed"
+    );
+    for tag in [1, 3, 4, 5, 6, 7] {
+        let done = completions(&all, tag);
+        assert_eq!(done.len(), 1, "tag {tag}: {done:?}");
+        assert!(done[0].is_err(), "tag {tag}: {done:?}");
+    }
+}
+
+#[test]
+fn a_late_answer_from_a_replaced_server_is_never_delivered() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = Document::from_text("fn a() {}\nfn b() { a(); }\n");
+    let (mut manager, k, u) = ready_service(
+        dir.path(),
+        &["--definition-delay-ms", "300"],
+        policy(60_000),
+        &doc,
+    );
+    let at = Utf16Position {
+        line: 1,
+        character: 9,
+    };
+    definition(&mut manager, &k, &u, at, 9).unwrap();
+    manager.restart(&k).unwrap();
+    let mut all = Vec::new();
+    let end = Instant::now() + Duration::from_millis(1000);
+    let texts = [(u.clone(), &doc)];
+    while Instant::now() < end {
+        for event in manager.poll(Instant::now()) {
+            if let ManagerEvent::Ready { key } = &event {
+                for uri in manager.documents_awaiting_open(key) {
+                    let (_, d) = texts.iter().find(|(x, _)| *x == uri).unwrap();
+                    manager.send_open(key, &uri, 0, d.text()).unwrap();
+                }
+            }
+            all.push(event);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let done = completions(&all, 9);
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert!(
+        done[0].as_ref().is_err_and(|m| m.contains("restarted")),
+        "{done:?}"
+    );
+    manager.shutdown_all(Duration::from_secs(2));
 }

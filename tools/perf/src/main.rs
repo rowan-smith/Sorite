@@ -7,6 +7,9 @@
 //! (`axiom --perf-startup`, `axiom --perf-typing`).
 //!
 //! Usage: `cargo run --release -p axiom-perf -- [--iterations N] [--json] [--rust-analyzer]`
+//!
+//! With `--polyglot fixtures/polyglot` it measures the committed polyglot
+//! fixture with the real language tools instead (see `polyglot.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,10 +23,14 @@ use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
 
+mod polyglot;
+
 struct Options {
     iterations: usize,
     json: bool,
     rust_analyzer: bool,
+    /// Measure the polyglot fixture with real tools instead.
+    polyglot: Option<PathBuf>,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -31,6 +38,7 @@ fn parse_options() -> Result<Options, String> {
         iterations: 20,
         json: false,
         rust_analyzer: false,
+        polyglot: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -44,8 +52,17 @@ fn parse_options() -> Result<Options, String> {
             }
             "--json" => options.json = true,
             "--rust-analyzer" => options.rust_analyzer = true,
+            "--polyglot" => {
+                options.polyglot = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .ok_or("--polyglot needs the fixture folder (fixtures/polyglot)")?,
+                );
+            }
             "-h" | "--help" => {
-                println!("axiom-perf [--iterations N] [--json] [--rust-analyzer]");
+                println!(
+                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot]"
+                );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -262,6 +279,13 @@ fn memory_json(label: &str) -> Value {
 fn main() -> Result<(), String> {
     let options = parse_options()?;
     let n = options.iterations;
+    if let Some(fixture) = &options.polyglot {
+        let mut results = Vec::new();
+        let mut memory = Vec::new();
+        let mut notes = Vec::new();
+        polyglot::run(fixture, n, &mut results, &mut memory, &mut notes)?;
+        return report(&options, results, memory, notes);
+    }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let root = dir.path().join("sample");
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -352,11 +376,10 @@ fn main() -> Result<(), String> {
             let started = Instant::now();
             ide.edit(*id, EditCommand::Type(ch.into()));
             samples.push(started.elapsed());
-            if let Some(d) = ide
-                .document(*id)
-                .and_then(|d| d.syntax.as_ref())
-                .and_then(|s| s.last_parse_duration())
-            {
+            // The reparse runs on the syntax worker; wait (outside the
+            // measured keystroke) to record how long it took there.
+            ide.wait_for_syntax(Duration::from_secs(5));
+            if let Some(d) = ide.syntax_parse_time(*id) {
                 reparse.push(d);
             }
         }
@@ -401,7 +424,9 @@ fn main() -> Result<(), String> {
     }
 
     // What the editor asks for on every frame/tab switch: 60 visible lines of
-    // syntax spans and decorations. Alternate between documents.
+    // syntax spans and decorations. Alternate between documents. Highlights
+    // come from the worker, so this measures mapping and lookup only.
+    ide.wait_for_syntax(Duration::from_secs(10));
     let mut samples = Vec::new();
     for i in 0..n * ids.len() {
         let (_, id) = ids[i % ids.len()];
@@ -433,7 +458,7 @@ fn main() -> Result<(), String> {
         Some(server) => {
             let mut samples = Vec::new();
             for i in 0..n.min(10) {
-                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new() }));
+                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None }));
                 ide.open_workspace(&root).map_err(|e| e.to_string())?;
                 ide.set_workspace_trust(true).map_err(|e| e.to_string())?;
                 let started = Instant::now();
@@ -484,6 +509,16 @@ fn main() -> Result<(), String> {
         ide.shutdown();
     }
 
+    report(&options, results, memory, notes)
+}
+
+fn report(
+    options: &Options,
+    results: Vec<Value>,
+    memory: Vec<Value>,
+    notes: Vec<String>,
+) -> Result<(), String> {
+    let n = options.iterations;
     let report = json!({
         "tool": "axiom-perf",
         "version": env!("CARGO_PKG_VERSION"),

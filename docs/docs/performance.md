@@ -31,7 +31,7 @@ All measurements ran on a 4-vCPU cloud VM with **no GPU**: the window was render
 | Idle memory before language servers < 150–200 MiB | 123 MiB RSS / 117 MiB PSS, one process, one file open | Met here (includes software renderer) |
 | Typing within a 60 Hz frame (16.7 ms) | Frame CPU p95 ≤ 10.3 ms, max ≤ 13.3 ms on files up to 900 KB | Met for CPU time; presentation not measured |
 | No language servers at launch | 0 server processes after opening a folder and files in an untrusted folder | Met (also covered by tests) |
-| No unbounded background work | No indexing exists; parsing is incremental and budgeted; idle window draws 0 frames | Met |
+| No unbounded background work | No indexing exists; parsing is incremental on one worker with bounded mailboxes; file work uses a bounded pool; idle window draws 0 frames | Met |
 
 ## Desktop application
 
@@ -98,9 +98,59 @@ Almost all of the keystroke cost is the incremental Tree-sitter reparse (0.19 of
 
 A syntax tree costs roughly 40 bytes per source byte, which set the 1 MiB syntax limit. Closing documents frees memory to the allocator, but glibc keeps the pages, so RSS does not fall.
 
+## Polyglot (Phase 2)
+
+Measured on 2026-12-06 with `axiom-perf --polyglot fixtures/polyglot --iterations 20` (release build) on the same kind of VM as above, plus the desktop hooks under Xvfb. These numbers are advisory: nothing in CI or release compares against them.
+
+**Workload and scope.** The committed polyglot fixture: a two-crate Cargo workspace, a three-project .NET solution, a src-layout Python package. Each language is measured alone in a fresh copy (open one file, wait for its server, type during activation, let it settle for 15 s, let it stop after a 2 s idle grace, reopen), then all three together. Memory is the whole process tree (Axiom plus every server it owns), RSS and PSS from `/proc`. Activation is "open file to server running", which is the handshake, not indexing finished. Single-sample rows were measured once per run; two full runs agreed within the spread noted.
+
+**Tools.** rust-analyzer 1.97.0, csharp-ls 0.28.0 on .NET SDK 10.0.115, Pyright 1.1.414 on Python 3.13, lldb-dap 18.1.3, debugpy 1.8.22. netcoredbg could not be installed, so the C# debugger is not measured.
+
+| Scenario | n | Median | p95 / max |
+|---|---|---|---|
+| Open the folder and discover all projects | 5 | 2.6 ms | 3.2 ms |
+| Rust: open to server running | 1 | 1.6 s | — |
+| C#: open to server running | 1 | 2.2 s (5.8 s in the first run, cold NuGet and SDK caches) | — |
+| Python: open to server running | 1 | 0.24 s | — |
+| Keystroke handled while a server starts (Rust / C# / Python) | 99 / 134 / 15 | 0.028 / 0.033 / 0.026 ms | 0.38 / 0.18 / 0.04 ms max |
+| Idle shutdown after the 2 s grace (each language) | 1 | 2.03–2.14 s | — |
+| Reactivation, open to running (Rust / C# / Python) | 1 | 41 ms / 0.76 s / 0.22 s | — |
+| Debugger step over, stop to stop (lldb-dap / debugpy) | 6 | 5.7 ms / 179 ms | 8.9 / 183 ms |
+| Prediction, stop to shown (lldb-dap / debugpy) | 7 | 8.0 ms / 223 ms | 30 / 228 ms |
+| AI: prepare selection context | 20 | 0.075 ms | 0.10 ms |
+| AI: send to first chunk, loopback server | 20 | 1.3 ms | 1.4 ms |
+| AI: 200-chunk answer, send to done, loopback | 20 | 4.9 ms | 6.1 ms |
+| Keystroke handled while an answer streams | 103 | 0.043 ms | 0.081 ms max |
+| AI cancel to terminal event | 10 | 0.082 ms | 0.089 ms |
+
+The debugger rows are mostly the adapters' own time: debugpy answers a step in about 180 ms, and the prediction waits for the stop's stack and variables before Axiom's interpreter runs (well under 1 ms of the total). AI rows use a local server that answers at once, so they are Axiom's overhead only, without network or inference.
+
+**Memory (process tree, settled):**
+
+| State | Processes | RSS | PSS |
+|---|---|---|---|
+| Folder open, projects discovered, no server | 1 | 8.2 MiB | 6.6 MiB |
+| Rust file open, rust-analyzer settled | 3 | 617 MiB | 594 MiB |
+| C# file open, csharp-ls settled | 2 | 266 MiB | 258 MiB |
+| Python file open, Pyright settled | 3 | 125 MiB | 119 MiB |
+| After idle shutdown (Rust / C# / Python) | 1 | 12 / 21 / 14 MiB | 10 / 19 / 12 MiB |
+| All three open | 6 | 1001 MiB | 966 MiB |
+| All three, AI used, then idle | 6 | 1003 MiB | 968 MiB |
+
+Language servers are 97 % of the mixed footprint; the AI service adds under 2 MiB. Nothing starts before a file of that language is opened in a trusted folder, and an idle server's memory is returned when it stops.
+
+**Desktop startup and idle against the Phase 2 baseline** (`--perf-startup` and `--perf-idle-memory 10` on `rust/calc/src/lib.rs` of an untrusted copy of the fixture, fresh settings folder, Xvfb with llvmpipe; one cold run after dropping the page cache, then 10 warm runs; both release builds made in the same session):
+
+| Build | Cold: UI built / first frame | Warm median: UI built / first frame (max) | Warm PSS | Idle after 10 s (PSS) |
+|---|---|---|---|---|
+| Baseline `b9d76b89` | 219 / 298 ms | 91 / 124 ms (133 ms) | 118 MiB | 118 MiB, 1 process |
+| Phase 2 (this branch) | 334 / 420 ms | 66 / 103 ms (120 ms) | 121 MiB | 121 MiB, 1 process |
+
+Warm startup is about 20 ms faster than the baseline and uses about 3 MiB more. The cold run is a single sample and slower (the binary grew from 94 MiB to 125 MiB); it should be repeated on real hardware before reading anything into it. Neither build starts a server or adapter in an untrusted folder.
+
 ## Findings turned into tickets
 
-- Opening a file near the syntax limit blocks the UI for about 0.1 s (initial parse on the UI thread).
+- Opening a file near the syntax limit blocked the UI for about 0.1 s (initial parse on the UI thread). Phase 2 task 005 moved reading and parsing off the UI thread; not yet re-measured.
 - Files over 1 MiB lose highlighting; background or viewport-limited parsing would lift the limit.
 - Memory freed after closing documents is not returned to the OS.
 - No measurements yet on macOS, Windows or real GPUs.

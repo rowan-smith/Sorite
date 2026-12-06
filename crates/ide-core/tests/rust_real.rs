@@ -1,0 +1,492 @@
+//! The Rust vertical slice against the real toolchain: Cargo discovery,
+//! Cargo tasks (build, check, run, test, target selection, failures, a
+//! missing tool, untrusted folders), build artifacts for debugging, and
+//! rust-analyzer (completion, hover, diagnostics, definition, one server
+//! per Cargo workspace).
+//!
+//! Every test needs `cargo` on PATH; the rust-analyzer test also needs
+//! `rust-analyzer`. They are opt-in so a developer's toolchain is never
+//! required: `cargo test -p ide-core --test rust_real -- --ignored`. CI runs
+//! them in the real-toolchains job.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
+use ide_core::languages::lsp::ServiceState;
+use ide_core::languages::lsp::semantic::CompletionTrigger;
+use ide_core::languages::provider::{
+    DebugRequest, OutputStream, TargetKind, TaskSeverity, TestOutcome,
+};
+use ide_core::tasks::{EnvOverride, RunId, RunState, TaskId};
+use ide_core::text::{Selection, TextPosition};
+use ide_core::{Ide, IdeEvent, IdeOptions, ProjectsState, SemanticStatus};
+
+const CALC_LIB: &str = "\
+/// Adds two numbers.
+pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn adds() {
+        assert_eq!(super::add(2, 3), 5);
+    }
+}
+";
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    config: PathBuf,
+}
+
+impl Fixture {
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// A Cargo workspace: library `calc` with a unit test and an integration
+/// test, and package `app` with two binaries that use it.
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("shop");
+    fs::create_dir_all(&root).unwrap();
+    let f = Fixture {
+        root: ide_core::workspace::canonicalize(&root).unwrap(),
+        config: dir.path().join("config"),
+        _dir: dir,
+    };
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"calc\", \"app\"]\nresolver = \"2\"\n",
+    );
+    f.write(
+        "calc/Cargo.toml",
+        "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    f.write("calc/src/lib.rs", CALC_LIB);
+    f.write(
+        "calc/tests/math.rs",
+        "#[test]\nfn sums() {\n    assert_eq!(calc::add(1, 1), 2);\n}\n",
+    );
+    f.write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncalc = { path = \"../calc\" }\n",
+    );
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    println!(\"sum={}\", calc::add(2, 3));\n}\n",
+    );
+    f.write(
+        "app/src/bin/other.rs",
+        "fn main() {\n    println!(\"other binary\");\n}\n",
+    );
+    f
+}
+
+fn ide(f: &Fixture, trusted: bool) -> Ide {
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    ide.open_workspace(&f.root).unwrap();
+    if trusted {
+        ide.set_workspace_trust(true).unwrap();
+    }
+    ide
+}
+
+fn wait(
+    ide: &mut Ide,
+    what: &str,
+    limit: Duration,
+    mut done: impl FnMut(&Ide) -> bool,
+) -> Vec<IdeEvent> {
+    let deadline = Instant::now() + limit;
+    let mut events = Vec::new();
+    loop {
+        events.extend(ide.poll(Instant::now()));
+        if done(ide) {
+            return events;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn discover(ide: &mut Ide) {
+    ide.request_projects().unwrap();
+    wait(ide, "project discovery", Duration::from_secs(30), |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+}
+
+/// The provider task whose id ends with `#<suffix>`.
+fn task(ide: &Ide, suffix: &str) -> TaskId {
+    let ids: Vec<TaskId> = ide.task_configs().iter().map(|c| c.id.clone()).collect();
+    ids.iter()
+        .find(|id| id.0.ends_with(&format!("#{suffix}")))
+        .unwrap_or_else(|| panic!("no task `{suffix}` in {ids:?}"))
+        .clone()
+}
+
+fn run(ide: &mut Ide, suffix: &str) -> (RunId, RunState) {
+    let id = task(ide, suffix);
+    let run = ide.run_task(&id).unwrap();
+    wait(ide, suffix, Duration::from_secs(300), |ide| {
+        !ide.task_run(run).unwrap().state.is_active()
+    });
+    (run, ide.task_run(run).unwrap().state)
+}
+
+fn succeeded(state: &RunState) -> bool {
+    matches!(state, RunState::Exited { success: true, .. })
+}
+
+fn stdout(ide: &Ide, run: RunId) -> String {
+    ide.task_output(run, OutputStream::Stdout).unwrap()
+}
+
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn cargo_workspace_is_discovered_statically_with_its_targets() {
+    let f = fixture();
+    // Discovery never runs Cargo, so an untrusted folder can be listed.
+    let mut ide = ide(&f, false);
+    discover(&mut ide);
+    let ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    assert_eq!(report.projects.len(), 1, "{:?}", report.projects);
+    let project = &report.projects[0];
+    assert_eq!(project.root, f.root);
+    let targets: Vec<(TargetKind, &str, Option<&str>)> = project
+        .targets
+        .iter()
+        .map(|t| (t.kind, t.name.as_str(), t.package.as_deref()))
+        .collect();
+    for expected in [
+        (TargetKind::Library, "calc", Some("calc")),
+        (TargetKind::Test, "math", Some("calc")),
+        (TargetKind::Binary, "app", Some("app")),
+        (TargetKind::Binary, "other", Some("app")),
+    ] {
+        assert!(targets.contains(&expected), "{expected:?} in {targets:?}");
+    }
+    assert!(!f.root.join("Cargo.lock").exists(), "nothing was run");
+    for id in [
+        "build",
+        "check",
+        "test",
+        "run:app/app",
+        "run:app/other",
+        "test:calc/math",
+    ] {
+        task(&ide, id);
+    }
+}
+
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn cargo_tasks_build_check_run_and_test_with_structured_results() {
+    let f = fixture();
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+
+    let (build, state) = run(&mut ide, "build");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, build));
+    let view = ide.task_run(build).unwrap();
+    assert!(view.problems.is_empty(), "{:?}", view.problems);
+    // Executables come from Cargo's own artifact messages.
+    let app = view
+        .artifacts
+        .iter()
+        .find(|a| a.target == "app" && !a.test)
+        .unwrap_or_else(|| panic!("{:?}", view.artifacts));
+    assert!(app.executable.is_absolute() && app.executable.is_file());
+
+    let (check, state) = run(&mut ide, "check");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, check));
+
+    // Target selection: each binary runs on its own.
+    let (main_bin, state) = run(&mut ide, "run:app/app");
+    assert!(succeeded(&state), "{state:?}");
+    assert!(stdout(&ide, main_bin).contains("sum=5"));
+    assert!(!stdout(&ide, main_bin).contains("other binary"));
+    let (other, state) = run(&mut ide, "run:app/other");
+    assert!(succeeded(&state), "{state:?}");
+    assert!(stdout(&ide, other).contains("other binary"));
+
+    // Tests: structured outcomes from libtest's output.
+    let (tests, state) = run(&mut ide, "test");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, tests));
+    let names: Vec<(String, TestOutcome)> = ide
+        .task_run(tests)
+        .unwrap()
+        .tests
+        .iter()
+        .map(|t| (t.result.name.clone(), t.result.outcome))
+        .collect();
+    assert!(
+        names.contains(&("tests::adds".into(), TestOutcome::Passed)),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&("sums".into(), TestOutcome::Passed)),
+        "{names:?}"
+    );
+
+    // One integration test target only.
+    let (math, state) = run(&mut ide, "test:calc/math");
+    assert!(succeeded(&state), "{state:?}");
+    let only: Vec<String> = ide
+        .task_run(math)
+        .unwrap()
+        .tests
+        .iter()
+        .map(|t| t.result.name.clone())
+        .collect();
+    assert_eq!(only, ["sums"]);
+
+    // A debug launch plan uses the artifact Cargo reported, never a guess.
+    match ide.debug_launch_plan(build, "app", Vec::new()) {
+        Ok(plan) => match plan.request {
+            DebugRequest::Launch { program, .. } => assert_eq!(program, app.executable),
+            other => panic!("{other:?}"),
+        },
+        Err(err) => assert!(err.contains("lldb-dap was not found"), "{err}"),
+    }
+    assert!(ide.debug_launch_plan(build, "missing", Vec::new()).is_err());
+}
+
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn cargo_failures_become_problems_and_failed_tests() {
+    let f = fixture();
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let n: u32 = \"text\";\n    println!(\"{n}\");\n}\n",
+    );
+    let (check, state) = run(&mut ide, "check");
+    assert!(
+        matches!(state, RunState::Exited { success: false, .. }),
+        "{state:?}"
+    );
+    let view = ide.task_run(check).unwrap();
+    let error = view
+        .problems
+        .iter()
+        .find(|p| p.diagnostic.severity == TaskSeverity::Error)
+        .unwrap_or_else(|| panic!("{:?}", view.problems));
+    assert!(
+        error.diagnostic.message.contains("mismatched types"),
+        "{error:?}"
+    );
+    assert_eq!(error.diagnostic.line, 2);
+    assert_eq!(
+        error.location.as_deref(),
+        Some(f.root.join("app/src/main.rs").as_path())
+    );
+
+    f.write("app/src/main.rs", "fn main() {}\n");
+    f.write(
+        "calc/tests/math.rs",
+        "#[test]\nfn sums() {\n    assert_eq!(calc::add(1, 1), 3, \"wrong sum\");\n}\n",
+    );
+    let (tests, state) = run(&mut ide, "test:calc/math");
+    assert!(
+        matches!(state, RunState::Exited { success: false, .. }),
+        "{state:?}"
+    );
+    let view = ide.task_run(tests).unwrap();
+    let failed = view
+        .tests
+        .iter()
+        .find(|t| t.result.name == "sums")
+        .unwrap_or_else(|| panic!("{:?}", view.tests));
+    assert_eq!(failed.result.outcome, TestOutcome::Failed);
+    assert!(
+        failed
+            .result
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("wrong sum"))
+    );
+    assert_eq!(failed.result.location.as_ref().map(|(_, l)| *l), Some(3));
+    assert_eq!(
+        failed.location.as_deref(),
+        Some(f.root.join("calc/tests/math.rs").as_path())
+    );
+}
+
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn missing_cargo_and_untrusted_folders_never_run() {
+    let f = fixture();
+    let mut ide = ide(&f, false);
+    discover(&mut ide);
+    let build = task(&ide, "build");
+    let err = ide.run_task(&build).unwrap_err();
+    assert!(err.contains("trust") || err.contains("restricted"), "{err}");
+    assert!(ide.task_runs().is_empty());
+    assert!(!f.root.join("target").exists());
+
+    // Trusted, but Cargo cannot be found on the task's PATH.
+    ide.set_workspace_trust(true).unwrap();
+    let empty = f._dir.path().join("empty-bin");
+    fs::create_dir_all(&empty).unwrap();
+    let mut config = ide.task_config(&build).unwrap().clone();
+    config.env.push(EnvOverride {
+        name: "PATH".into(),
+        value: empty.to_string_lossy().into_owned(),
+        secret: false,
+    });
+    ide.update_task(config).unwrap();
+    // The toolchain check refuses with setup guidance before anything runs.
+    let err = ide.run_task(&build).unwrap_err();
+    assert!(err.contains("Install Rust with rustup"), "{err}");
+    assert!(err.contains("never installs"), "{err}");
+    assert!(ide.task_runs().is_empty());
+    assert!(!f.root.join("target").exists());
+}
+
+fn poll_for(ide: &mut Ide, what: &str, mut done: impl FnMut(&mut Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !done(ide) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn caret(ide: &mut Ide, doc: DocumentId, line: usize, column: usize) -> usize {
+    let offset = ide
+        .document(doc)
+        .unwrap()
+        .text
+        .position_to_char(TextPosition::new(line, column));
+    ide.set_selection(doc, Selection::caret(offset));
+    offset
+}
+
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_serves_the_cargo_workspace_with_one_server() {
+    let f = fixture();
+    // A second, independent Cargo package gets its own server.
+    f.write(
+        "tools/lint/Cargo.toml",
+        "[package]\nname = \"lint\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    );
+    f.write("tools/lint/src/main.rs", "fn main() {}\n");
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"calc\", \"app\"]\nexclude = [\"tools\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let total = calc::add(2, 3);\n    let text: String = total;\n    calc::\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    let main = ide.open_file(&f.root.join("app/src/main.rs")).unwrap();
+    let lib = ide.open_file(&f.root.join("calc/src/lib.rs")).unwrap();
+    let lint = ide
+        .open_file(&f.root.join("tools/lint/src/main.rs"))
+        .unwrap();
+    poll_for(&mut ide, "servers", |ide| {
+        for d in [main, lib, lint] {
+            if let SemanticStatus::Service {
+                state: ServiceState::Failed { message },
+                ..
+            } = ide.language_status(d).semantic
+            {
+                panic!("rust-analyzer failed to start: {message}");
+            }
+        }
+        [main, lib, lint].iter().all(|d| {
+            matches!(
+                ide.language_status(*d).semantic,
+                SemanticStatus::Service {
+                    state: ServiceState::Running,
+                    ..
+                }
+            )
+        })
+    });
+    assert_eq!(ide.service_root_of(main), Some(f.root.as_path()));
+    assert_eq!(ide.service_root_of(lib), Some(f.root.as_path()));
+    assert_eq!(
+        ide.service_root_of(lint),
+        Some(f.root.join("tools/lint").as_path())
+    );
+    assert_eq!(ide.services_spawned(), 2, "one server per Cargo workspace");
+
+    // Diagnostics: the mismatched type on line 3.
+    poll_for(&mut ide, "diagnostics", |ide| {
+        let doc = ide.document(main).unwrap();
+        doc.diagnostics
+            .iter()
+            .any(|d| doc.text.char_to_position(d.range.start).line == 2)
+    });
+
+    // Hover over `add` shows its documentation from the other crate.
+    let at = caret(&mut ide, main, 1, 22);
+    poll_for(&mut ide, "hover", |ide| {
+        if ide.hover().is_none() {
+            let _ = ide.request_hover(main, at);
+            for _ in 0..20 {
+                ide.poll(Instant::now());
+                std::thread::sleep(Duration::from_millis(50));
+                if ide.hover().is_some() {
+                    break;
+                }
+            }
+        }
+        ide.hover()
+            .is_some_and(|h| h.text.contains("Adds two numbers"))
+    });
+
+    // Completion after `calc::` offers `add`.
+    caret(&mut ide, main, 3, 10);
+    poll_for(&mut ide, "completion", |ide| {
+        let ready = ide.completion().is_some_and(|c| !c.loading);
+        if !ready {
+            let _ = ide.request_completion(main, CompletionTrigger::Invoked);
+            for _ in 0..20 {
+                ide.poll(Instant::now());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        ide.completion()
+            .is_some_and(|c| c.entries.iter().any(|e| e.label.starts_with("add")))
+    });
+    ide.completion_close();
+
+    // Definition of `add` opens the library at its declaration.
+    caret(&mut ide, main, 1, 22);
+    poll_for(&mut ide, "definition", |ide| {
+        let _ = ide.goto_definition(main);
+        let mut navigated = None;
+        for _ in 0..40 {
+            for event in ide.poll(Instant::now()) {
+                if let IdeEvent::Navigate(doc) = event {
+                    navigated = Some(doc);
+                }
+            }
+            if navigated.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        navigated == Some(lib) && ide.caret_display(lib) == Some((2, 8))
+    });
+}

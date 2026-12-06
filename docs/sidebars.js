@@ -16,6 +16,17 @@ module.exports = {
     },
     {
       type: 'category',
+      label: 'Guides',
+      collapsed: false,
+      items: [
+        'guides/setup-and-capabilities',
+        'guides/tasks',
+        'guides/debugging',
+        'guides/ai',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Architecture',
       items: [
         'architecture',
@@ -24,6 +35,10 @@ module.exports = {
         'architecture/text',
         'architecture/languages',
         'architecture/lsp',
+        'architecture/process-supervision',
+        'architecture/tasks',
+        'architecture/debugging',
+        'architecture/prediction',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',
@@ -53,7 +68,13 @@ module.exports = {
     {
       type: 'category',
       label: 'Roadmap',
-      items: ['roadmap/mvp', 'roadmap/limitations', 'roadmap/milestones', 'roadmap/backlog'],
+      items: [
+        'roadmap/mvp',
+        'roadmap/limitations',
+        'roadmap/milestones',
+        'roadmap/backlog',
+        'roadmap/phase-2-validation',
+      ],
     },
     {
       type: 'category',

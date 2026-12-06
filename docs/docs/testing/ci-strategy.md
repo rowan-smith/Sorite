@@ -68,8 +68,73 @@ A path-filtered workflow can be absent entirely. Do not configure it as an uncon
 
 Before a release, prepare a concise assessment of representative startup, input latency, indexing, idle CPU and total process-tree memory where implemented. Record the baseline, environment, workload, results, limitations and material regressions. The maintainer reviews findings and decides whether to improve, defer or accept them. Benchmark failures and thresholds do not stop publishing automatically.
 
-## Implementation status
+## CI tiers in this repository
 
-The repository currently contains the website and documentation, not the Rust IDE. IDE test suites, CI quality gates, packaging workflows and supported platform matrices will be introduced with working vertical slices. Candidate tools and timing budgets are not yet approved or measured.
+`.github/workflows/ci.yml` runs on every trigger. Its first job, **Plan**, runs `tools/ci/selection.py`, which picks a tier from the event and the affected packages from the changed files. The last job, **CI result**, always runs and fails if any selected job failed or was cancelled. Make **CI result** the only required check. Skipped jobs mean not applicable, and the plan is shown in the run summary.
 
-The documentation PR build is an initial applicable check; the existing main-branch website publishing workflow remains separate. No scheduled IDE tests or release performance gates are enabled.
+```mermaid
+flowchart LR
+  E[Event + changed files] --> P[Plan: selection.py]
+  P --> L[Rust Linux]
+  P --> O[macOS / Windows]
+  P --> R[Real toolchains]
+  P --> D[Licences and advisories]
+  P --> W[Docs build]
+  L & O & R & D & W --> C{CI result}
+```
+
+| Event | Tier | What runs |
+|---|---|---|
+| Push to a branch | fast | Format; Clippy on affected packages; unit tests and fast integration targets; docs build if docs changed; dependency audit if manifests changed |
+| Draft PR from this repository | none | Nothing extra: branch pushes already validate the head commit. CI result passes as not applicable |
+| Draft PR from a fork | fast | As a branch push |
+| Ready PR (opened, synchronize, reopened, ready for review) and merge queue | deep | Every test target of the affected packages, on the merge result; desktop smoke launch; macOS and Windows build of all targets; dependency audit |
+| Push to `main` | main | Fast tests on affected packages, desktop smoke launch. The docs workflow publishes the site |
+| Weekly schedule, or manual run with `tier=extended` | extended | Everything: all packages, timing-sensitive suites repeated four times, full test suites on macOS and Windows, opt-in tests against real rust-analyzer, dependency audit, docs build |
+
+A manual run can pick `fast`, `deep` or `extended`. It always covers every package.
+
+### How packages are selected
+
+- A changed file belongs to the workspace member whose folder contains it. That package and everything that depends on it, through normal, dev, build or target-specific dependencies, are tested.
+- Root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, workflows, `tools/ci/`, `extensions/` and any path the script does not recognise select **every** package.
+- `docs/` selects the docs build only. Root README, legal and contributor files, `next-impl/` and `.skills/` select nothing.
+- If the changed files are unknown, for example on a new branch or after a force-push, every package is selected.
+
+### Fast and deep tests
+
+Tests are classified by **target**, not by name. Unit tests (`--lib --bins`) are always fast. Each integration test file (`tests/*.rs`) is listed as fast or deep in `tools/ci/test-tiers.toml`. Planning **fails** if a test file is missing from that list, so a new test cannot silently drop out of CI.
+
+| Tier | Command per affected package |
+|---|---|
+| fast, main | `cargo test --locked -p <pkg> --lib --bins --test <each fast target>` |
+| deep | `cargo test --locked -p <pkg> ...` (all targets, including doc tests) |
+| extended | deep for every package, then each deep target 4 more times |
+
+Deep targets today are `lsp_lifecycle` and `async_core`, which start many processes and depend on timing. `session` and `supervisor` are fast.
+
+:::note[Equivalent evidence]
+
+A branch push tests the head commit and a ready PR tests the merge result. These are different commits, so both run. A draft PR adds nothing, because it cannot be merged.
+
+:::
+
+### Efficiency and safety
+
+- Superseded runs are cancelled for every ref except `main`.
+- Every job has a timeout. Cargo uses `--locked`, and dependencies are cached by `Swatinem/rust-cache`.
+- The workflow has read-only `contents` permission and uses no secrets, so fork PRs run untrusted code without credentials.
+- `ci.yml` has no path filters, so CI result always reports. The docs PR workflow keeps its path filter and is not a required check.
+- No job measures performance. Benchmarks stay manual and advisory.
+
+:::warning[Branch protection]
+
+Branch protection is not changed by this workflow. A maintainer should mark **CI result** as the required check, replacing the old per-job checks.
+
+:::
+
+### Limits
+
+- Scheduled runs use the workflow on the default branch, so the weekly extended run starts once this workflow reaches `main`.
+- macOS and Windows test suites run only in the extended tier until they have a passing history; ready PRs build all targets there.
+- The rules are tested by `python3 -m unittest discover -s tools/ci`, which the Plan job runs first.

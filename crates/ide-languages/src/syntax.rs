@@ -37,14 +37,18 @@ pub enum GrammarId {
     TypeScript,
     Tsx,
     JavaScript,
+    CSharp,
+    Python,
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 4] = [
+    pub const ALL: [GrammarId; 6] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
+        GrammarId::CSharp,
+        GrammarId::Python,
     ];
 
     /// Parse a grammar reference used in extension manifests.
@@ -54,6 +58,8 @@ impl GrammarId {
             "typescript" => Some(GrammarId::TypeScript),
             "tsx" => Some(GrammarId::Tsx),
             "javascript" => Some(GrammarId::JavaScript),
+            "c_sharp" => Some(GrammarId::CSharp),
+            "python" => Some(GrammarId::Python),
             _ => None,
         }
     }
@@ -64,6 +70,46 @@ impl GrammarId {
             GrammarId::TypeScript => "typescript",
             GrammarId::Tsx => "tsx",
             GrammarId::JavaScript => "javascript",
+            GrammarId::CSharp => "c_sharp",
+            GrammarId::Python => "python",
+        }
+    }
+
+    /// The tree-sitter language of this grammar.
+    pub fn language(self) -> Language {
+        self.load().0
+    }
+
+    /// Node kinds that name a definition (function, method, type), for
+    /// finding the code that encloses a line.
+    fn definition_kinds(self) -> &'static [&'static str] {
+        match self {
+            GrammarId::Rust => &[
+                "function_item",
+                "impl_item",
+                "trait_item",
+                "struct_item",
+                "enum_item",
+                "mod_item",
+            ],
+            GrammarId::Python => &["function_definition", "class_definition"],
+            GrammarId::CSharp => &[
+                "method_declaration",
+                "constructor_declaration",
+                "local_function_statement",
+                "property_declaration",
+                "class_declaration",
+                "struct_declaration",
+                "record_declaration",
+                "interface_declaration",
+            ],
+            GrammarId::TypeScript | GrammarId::Tsx | GrammarId::JavaScript => &[
+                "function_declaration",
+                "generator_function_declaration",
+                "method_definition",
+                "class_declaration",
+                "interface_declaration",
+            ],
         }
     }
 
@@ -100,8 +146,37 @@ impl GrammarId {
                     tree_sitter_javascript::HIGHLIGHT_QUERY
                 ),
             ),
+            // These queries open with a catch-all `(identifier) @variable`
+            // for editors where later patterns win; here the first match
+            // wins, so the catch-all moves to the end.
+            GrammarId::CSharp => (
+                tree_sitter_c_sharp::LANGUAGE.into(),
+                catch_all_last(tree_sitter_c_sharp::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::Python => (
+                tree_sitter_python::LANGUAGE.into(),
+                catch_all_last(tree_sitter_python::HIGHLIGHTS_QUERY),
+            ),
         }
     }
+}
+
+/// Move a query's `(identifier) @variable` catch-all line to the end.
+fn catch_all_last(query: &str) -> String {
+    const CATCH_ALL: &str = "(identifier) @variable";
+    let mut moved = false;
+    let mut out: Vec<&str> = query
+        .lines()
+        .filter(|line| {
+            let hit = !moved && line.trim() == CATCH_ALL;
+            moved |= hit;
+            !hit
+        })
+        .collect();
+    if moved {
+        out.push(CATCH_ALL);
+    }
+    out.join("\n")
 }
 
 /// Theme-independent syntax classes. Themes map classes to colours.
@@ -257,12 +332,8 @@ impl std::fmt::Debug for CompiledGrammar {
 }
 
 type GrammarSlot = OnceLock<Result<CompiledGrammar, String>>;
-static GRAMMARS: [GrammarSlot; 4] = [
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-];
+static GRAMMARS: [GrammarSlot; GrammarId::ALL.len()] =
+    [const { OnceLock::new() }; GrammarId::ALL.len()];
 
 /// Compile a grammar's highlight query on first use and cache it for the
 /// lifetime of the process. Grammars that are never used cost nothing.
@@ -299,6 +370,45 @@ fn compiled(id: GrammarId) -> Result<&'static CompiledGrammar, SyntaxError> {
             }
         }
     })
+}
+
+/// The coordinates of one change, without its text: what a syntax tree
+/// (or a cache of highlights) needs to follow an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxEdit {
+    pub start_byte: usize,
+    pub old_end_byte: usize,
+    pub new_end_byte: usize,
+    pub start_position: ByteTextPosition,
+    pub old_end_position: ByteTextPosition,
+    pub new_end_position: ByteTextPosition,
+}
+
+impl From<&AppliedChange> for SyntaxEdit {
+    fn from(change: &AppliedChange) -> Self {
+        Self {
+            start_byte: change.start_byte,
+            old_end_byte: change.old_end_byte,
+            new_end_byte: change.new_end_byte,
+            start_position: change.start_position,
+            old_end_position: change.old_end_position,
+            new_end_position: change.new_end_position,
+        }
+    }
+}
+
+impl SyntaxEdit {
+    /// Where a byte offset from before the edit ends up after it, or `None`
+    /// if the byte was inside the replaced range.
+    pub fn map_byte(&self, offset: usize) -> Option<usize> {
+        if offset <= self.start_byte {
+            Some(offset)
+        } else if offset >= self.old_end_byte {
+            Some(offset - self.old_end_byte + self.new_end_byte)
+        } else {
+            None
+        }
+    }
 }
 
 /// Syntax state for one document.
@@ -371,14 +481,19 @@ impl SyntaxTree {
     /// Inform the tree of an edit. Must be called for every change, in
     /// order, before the next [`SyntaxTree::parse`].
     pub fn edit(&mut self, change: &AppliedChange) {
+        self.apply_edit(&SyntaxEdit::from(change));
+    }
+
+    /// [`SyntaxTree::edit`] for an edit description without text.
+    pub fn apply_edit(&mut self, edit: &SyntaxEdit) {
         if let Some(tree) = &mut self.tree {
             tree.edit(&InputEdit {
-                start_byte: change.start_byte,
-                old_end_byte: change.old_end_byte,
-                new_end_byte: change.new_end_byte,
-                start_position: point(change.start_position),
-                old_end_position: point(change.old_end_position),
-                new_end_position: point(change.new_end_position),
+                start_byte: edit.start_byte,
+                old_end_byte: edit.old_end_byte,
+                new_end_byte: edit.new_end_byte,
+                start_position: point(edit.start_position),
+                old_end_position: point(edit.old_end_position),
+                new_end_position: point(edit.new_end_position),
             });
         }
     }
@@ -393,6 +508,22 @@ impl SyntaxTree {
     /// highlighting stays usable, and the tree is marked stale; call again
     /// later (for example when the UI is idle) to finish.
     pub fn parse_within(&mut self, rope: &Rope, budget: Duration) -> bool {
+        let started = Instant::now();
+        self.parse_until(rope, &|| started.elapsed() > budget)
+    }
+
+    /// Forget the tree so the next parse starts from scratch (used when
+    /// edits were missed and the old tree can no longer be trusted).
+    pub fn reset(&mut self) {
+        self.tree = None;
+        self.stale = false;
+        self.parser.reset();
+    }
+
+    /// Parse until done or until `stop` returns `true` (checked
+    /// periodically by Tree-sitter). Returns `true` if the tree is up to
+    /// date; on stop the edited old tree is kept and marked stale.
+    pub fn parse_until(&mut self, rope: &Rope, stop: &dyn Fn() -> bool) -> bool {
         if rope.len_bytes() > MAX_SYNTAX_BYTES {
             self.tree = None;
             self.stale = false;
@@ -407,7 +538,7 @@ impl SyntaxTree {
             &chunk.as_bytes()[byte - chunk_start..]
         };
         let mut over_budget = |_: &tree_sitter::ParseState| {
-            if started.elapsed() > budget {
+            if stop() {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -573,6 +704,63 @@ mod tests {
     }
 
     #[test]
+    fn highlights_csharp() {
+        let doc = Document::from_text(
+            "namespace Shop;\npublic class Cart {\n    public int Count() => 42; // n\n    string s = \"hi\";\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::CSharp).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "class"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(classes_for(&tree, &doc, "Cart"), vec![HighlightClass::Type]);
+        assert_eq!(
+            classes_for(&tree, &doc, "Count"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "\"hi\""),
+            vec![HighlightClass::String]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+    }
+
+    #[test]
+    fn highlights_python() {
+        let doc = Document::from_text(
+            "import os\n\ndef total(items):\n    \"\"\"Sum.\"\"\"\n    return len(items) + 42  # n\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Python).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "def"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "len"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "# n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+        assert_eq!(
+            classes_for(&tree, &doc, "\"\"\"Sum.\"\"\""),
+            vec![HighlightClass::String]
+        );
+    }
+
+    #[test]
     fn highlights_typescript() {
         let doc = Document::from_text("interface Point { x: number }\nconst p = 42;\n");
         let mut tree = SyntaxTree::new(GrammarId::TypeScript).unwrap();
@@ -713,5 +901,108 @@ mod tests {
             Some(HighlightClass::String)
         );
         assert_eq!(HighlightClass::from_capture_name("nonsense"), None);
+    }
+}
+
+/// The grammar for a Markdown code-fence tag (`rust`, `py`, `cs`, …).
+pub fn grammar_for_fence(tag: &str) -> Option<GrammarId> {
+    match tag.trim().to_ascii_lowercase().as_str() {
+        "rust" | "rs" => Some(GrammarId::Rust),
+        "python" | "py" => Some(GrammarId::Python),
+        "csharp" | "cs" | "c#" | "c_sharp" => Some(GrammarId::CSharp),
+        "typescript" | "ts" => Some(GrammarId::TypeScript),
+        "tsx" => Some(GrammarId::Tsx),
+        "javascript" | "js" | "jsx" => Some(GrammarId::JavaScript),
+        _ => None,
+    }
+}
+
+/// Highlight spans for a standalone snippet (a code block in a chat
+/// answer), with a one-off parse. Empty for snippets over `max_bytes`.
+pub fn highlight_snippet(grammar: GrammarId, source: &str, max_bytes: usize) -> Vec<HighlightSpan> {
+    if source.len() > max_bytes {
+        return Vec::new();
+    }
+    let Ok(mut tree) = SyntaxTree::new(grammar) else {
+        return Vec::new();
+    };
+    let rope = Rope::from_str(source);
+    if !tree.parse(&rope) {
+        return Vec::new();
+    }
+    tree.highlights(&rope, 0..source.len())
+}
+
+/// The 1-based inclusive line range of the innermost definition (function,
+/// method, class or similar) enclosing `line`, found with a one-off parse.
+/// `None` for sources over `max_bytes`, unparsable sources and lines
+/// outside any definition.
+pub fn enclosing_definition(
+    grammar: GrammarId,
+    source: &str,
+    line: u32,
+    max_bytes: usize,
+) -> Option<(u32, u32)> {
+    if source.len() > max_bytes {
+        return None;
+    }
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&grammar.language()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let row = usize::try_from(line.checked_sub(1)?).ok()?;
+    let text = source.lines().nth(row)?;
+    let column = text.len() - text.trim_start().len();
+    let point = tree_sitter::Point { row, column };
+    let mut node = tree.root_node().descendant_for_point_range(point, point)?;
+    let kinds = grammar.definition_kinds();
+    loop {
+        if kinds.contains(&node.kind()) {
+            let start = u32::try_from(node.start_position().row + 1).ok()?;
+            let end = u32::try_from(node.end_position().row + 1).ok()?;
+            return Some((start, end));
+        }
+        node = node.parent()?;
+    }
+}
+
+#[cfg(test)]
+mod definition_tests {
+    use super::*;
+
+    #[test]
+    fn snippets_are_highlighted_by_fence_tag() {
+        let grammar = grammar_for_fence("rs").unwrap();
+        let spans = highlight_snippet(grammar, "fn main() { let x = 1; }", 1 << 16);
+        assert!(spans.iter().any(|s| s.class == HighlightClass::Keyword));
+        assert!(highlight_snippet(grammar, "fn a() {}", 4).is_empty());
+        assert_eq!(grammar_for_fence("cobol"), None);
+    }
+
+    #[test]
+    fn finds_the_enclosing_function_in_each_grammar() {
+        let rust = "struct A;\n\nfn outer() {\n    let x = 1;\n    x + 1;\n}\n";
+        assert_eq!(
+            enclosing_definition(GrammarId::Rust, rust, 4, 1 << 20),
+            Some((3, 6))
+        );
+        assert_eq!(
+            enclosing_definition(GrammarId::Rust, rust, 2, 1 << 20),
+            None
+        );
+        let python = "class C:\n    def m(self):\n        return 1\n";
+        assert_eq!(
+            enclosing_definition(GrammarId::Python, python, 3, 1 << 20),
+            Some((2, 3))
+        );
+        let csharp = "class P {\n  int M() {\n    return 1;\n  }\n}\n";
+        assert_eq!(
+            enclosing_definition(GrammarId::CSharp, csharp, 3, 1 << 20),
+            Some((2, 4))
+        );
+        assert_eq!(
+            enclosing_definition(GrammarId::Rust, rust, 4, 10),
+            None,
+            "bounded"
+        );
     }
 }

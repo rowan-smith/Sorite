@@ -65,8 +65,8 @@ impl Document {
             *preferred_column = None;
         }
         let new_head = match movement {
-            Movement::Left => head.saturating_sub(1),
-            Movement::Right => (head + 1).min(self.len_chars()),
+            Movement::Left => self.prev_grapheme_boundary(head),
+            Movement::Right => self.next_grapheme_boundary(head),
             Movement::Up => self.vertical(head, -1, preferred_column),
             Movement::Down => self.vertical(head, 1, preferred_column),
             Movement::PageUp(lines) => {
@@ -103,7 +103,8 @@ impl Document {
         if target as usize > last_line {
             return self.len_chars();
         }
-        self.position_to_char(TextPosition::new(target as usize, column))
+        // Never land inside a cluster such as `e` + combining accent.
+        self.snap_to_grapheme(self.position_to_char(TextPosition::new(target as usize, column)))
     }
 
     fn smart_line_start(&self, head: usize) -> usize {
@@ -245,6 +246,21 @@ mod tests {
             doc.move_selection(s, Movement::Left, false, &mut None),
             Selection::caret(2)
         );
+    }
+
+    #[test]
+    fn caret_steps_over_whole_clusters() {
+        // "a", "e" + combining acute, a ZWJ family, "b".
+        let doc = Document::from_text("ae\u{301}👨\u{200d}👩\u{200d}👧b\nxe\u{301}");
+        assert_eq!(mv(&doc, 1, Movement::Right), 3);
+        assert_eq!(mv(&doc, 3, Movement::Right), 8);
+        assert_eq!(mv(&doc, 8, Movement::Left), 3);
+        assert_eq!(mv(&doc, 3, Movement::Left), 1);
+        // Moving up from column 2 of "xé" lands on a boundary, not between
+        // "e" and its accent.
+        let below = doc.position_to_char(TextPosition::new(1, 2));
+        assert!(doc.is_grapheme_boundary(mv(&doc, below, Movement::Up)));
+        assert_eq!(mv(&doc, below, Movement::Up), 1);
     }
 
     #[test]

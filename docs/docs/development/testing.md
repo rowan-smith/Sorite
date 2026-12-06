@@ -11,7 +11,7 @@ Core logic is tested without a GUI, a network or installed language servers. CI 
 | Edits, undo/redo, dirty state, revisions | `ide-text` unit tests | Transactions, coalescing, undo to saved state is clean, invalid edits change nothing |
 | Unicode and coordinates | `ide-text` `position`, `document` tests | Char/byte/UTF-16 conversions with multibyte text, clamping, empty files |
 | Line endings, BOM, binary, size | `ide-text` `document` tests | Round-trips and clear refusals |
-| Language detection, syntax | `ide-languages` unit tests | Detection, grammar compatibility, incremental parse equals full parse, budgeted parse keeps the old tree |
+| Language detection, syntax | `ide-languages` unit tests | Detection, grammar compatibility, incremental parse equals full parse, syntax worker (skipped revisions, bounded windows) |
 | Language-service lifecycle | `ide-languages/tests/lsp_lifecycle.rs` | Lazy start, sharing, grace-period reuse, eviction, missing server, crash restart and give-up, shutdown |
 | Extensions | `ide-extensions` tests | Manifest validation, compatibility, discovery, enable/disable, qualified contributions |
 | Configuration, trust, profiles, themes | `ide-core` unit tests | Defaults, invalid files, persistence, overrides |

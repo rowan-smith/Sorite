@@ -1,6 +1,6 @@
 # 0007: Per-folder workspace trust gating code execution
 
-- Status: Proposed (implemented in the MVP)
+- Status: Proposed (implemented in the MVP; refined by [0011](./0011-trust-decisions-and-permission-epochs.md))
 - Date: 2026-12-05
 
 ## Context

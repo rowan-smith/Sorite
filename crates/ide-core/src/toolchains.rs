@@ -1,0 +1,251 @@
+//! The user's toolchain choice per project (for example a Python
+//! interpreter), saved in the user's configuration folder, never in the
+//! workspace. The language's toolchain provider lists candidates and
+//! validates a choice; the host stores it, hands it to providers through
+//! [`ProjectDescriptor::toolchain`], and restarts only the language
+//! service whose settings changed.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ide_languages::LanguageId;
+use ide_languages::lsp::{ServerConfig, ServiceKey};
+use ide_languages::provider::{ProjectDescriptor, ProviderRole, ToolchainCandidate};
+use serde::{Deserialize, Serialize};
+
+use super::{Ide, Notice, ProjectsState};
+
+const FORMAT_VERSION: u32 = 1;
+/// Saved choices kept at most (oldest dropped).
+const MAX_SELECTIONS: usize = 1_000;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SelectionsFile {
+    version: u32,
+    #[serde(default)]
+    project: Vec<SavedSelection>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedSelection {
+    workspace: PathBuf,
+    project: String,
+    toolchain: PathBuf,
+}
+
+/// (workspace root, project id) → toolchain.
+pub(crate) type Selections = BTreeMap<(PathBuf, String), PathBuf>;
+
+/// Read saved choices. A missing file is empty; a bad one is reported and
+/// ignored (choices are a convenience, not a security decision).
+pub(crate) fn load(path: &Path) -> (Selections, Option<String>) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (Selections::new(), None),
+        Err(err) => {
+            return (
+                Selections::new(),
+                Some(format!("{}: {err}", path.display())),
+            );
+        }
+    };
+    match toml::from_str::<SelectionsFile>(&text) {
+        Ok(file) if file.version == FORMAT_VERSION => (
+            file.project
+                .into_iter()
+                .filter(|s| s.workspace.is_absolute() && s.toolchain.is_absolute())
+                .map(|s| ((s.workspace, s.project), s.toolchain))
+                .collect(),
+            None,
+        ),
+        Ok(file) => (
+            Selections::new(),
+            Some(format!(
+                "{}: unknown format {}",
+                path.display(),
+                file.version
+            )),
+        ),
+        Err(err) => (
+            Selections::new(),
+            Some(format!("{}: {err}", path.display())),
+        ),
+    }
+}
+
+fn save(path: &Path, selections: &Selections) -> Result<(), String> {
+    let file = SelectionsFile {
+        version: FORMAT_VERSION,
+        project: selections
+            .iter()
+            .map(|((workspace, project), toolchain)| SavedSelection {
+                workspace: workspace.clone(),
+                project: project.clone(),
+                toolchain: toolchain.clone(),
+            })
+            .collect(),
+    };
+    let text = toml::to_string(&file).map_err(|e| e.to_string())?;
+    crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+impl Ide {
+    fn project_descriptor(&self, project: &str) -> Option<&ProjectDescriptor> {
+        match &self.projects {
+            ProjectsState::Ready(report) => report.projects.iter().find(|p| p.id == project),
+            _ => None,
+        }
+    }
+
+    fn language_provider(
+        &self,
+        language: &LanguageId,
+        role: ProviderRole,
+    ) -> Option<std::sync::Arc<dyn ide_languages::provider::LanguageProvider>> {
+        self.languages
+            .get(language)
+            .and_then(|l| l.providers.get(role))
+            .and_then(|id| self.providers.get(id))
+            .cloned()
+    }
+
+    /// Toolchains the user can pick for a discovered project, found by
+    /// listing files (conventional environments, `PATH`); nothing runs.
+    pub fn toolchain_candidates(&self, project: &str) -> Vec<ToolchainCandidate> {
+        let Some(descriptor) = self.project_descriptor(project) else {
+            return Vec::new();
+        };
+        let Some(provider) = self.language_provider(&descriptor.language, ProviderRole::Toolchain)
+        else {
+            return Vec::new();
+        };
+        let path_var = std::env::var_os("PATH");
+        provider.toolchain_candidates(descriptor, path_var.as_deref())
+    }
+
+    /// The toolchain the user chose for `project`, if any.
+    pub fn selected_toolchain(&self, project: &str) -> Option<&Path> {
+        self.project_descriptor(project)?.toolchain.as_deref()
+    }
+
+    /// Choose (or with `None`, forget) the toolchain for `project`. The
+    /// provider validates it; the choice is saved for this folder, tasks
+    /// use it from their next run, and only the language service rooted at
+    /// this project restarts with the new settings.
+    pub fn select_toolchain(&mut self, project: &str, path: Option<&Path>) -> Result<(), String> {
+        let workspace = self
+            .workspace
+            .as_ref()
+            .ok_or("no workspace is open")?
+            .root()
+            .to_path_buf();
+        let descriptor = self
+            .project_descriptor(project)
+            .cloned()
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let chosen = match path {
+            Some(path) => {
+                let provider = self
+                    .language_provider(&descriptor.language, ProviderRole::Toolchain)
+                    .ok_or_else(|| format!("{} has no toolchain provider", descriptor.language))?;
+                Some(
+                    provider
+                        .validate_toolchain(&descriptor, path)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            None => None,
+        };
+        let key = (workspace, project.to_owned());
+        match &chosen {
+            Some(toolchain) => {
+                self.selections.insert(key, toolchain.clone());
+                while self.selections.len() > MAX_SELECTIONS {
+                    let first = self.selections.keys().next().cloned().expect("not empty");
+                    self.selections.remove(&first);
+                }
+            }
+            None => {
+                self.selections.remove(&key);
+            }
+        }
+        if let Err(err) = save(&self.paths.toolchain_selections(), &self.selections) {
+            self.notices.push(Notice::Warning(format!(
+                "The toolchain choice applies now but could not be saved: {err}"
+            )));
+        }
+        if let ProjectsState::Ready(report) = &mut self.projects
+            && let Some(p) = report.projects.iter_mut().find(|p| p.id == project)
+        {
+            p.toolchain = chosen;
+        }
+        self.sync_provider_tasks();
+        self.reconfigure_services_for(&descriptor);
+        Ok(())
+    }
+
+    /// Fill each discovered project's toolchain from the saved choices.
+    pub(crate) fn apply_toolchain_selections(&mut self) {
+        let Some(workspace) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        if let ProjectsState::Ready(report) = &mut self.projects {
+            for project in &mut report.projects {
+                project.toolchain = self
+                    .selections
+                    .get(&(workspace.clone(), project.id.clone()))
+                    .cloned();
+            }
+        }
+    }
+
+    /// `server` with the settings its semantic provider gives for the
+    /// project rooted at `root`, if one is.
+    pub(crate) fn server_config_for(
+        &self,
+        server: &ServerConfig,
+        language: &LanguageId,
+        root: &Path,
+    ) -> ServerConfig {
+        let mut config = server.clone();
+        let ProjectsState::Ready(report) = &self.projects else {
+            return config;
+        };
+        let Some(project) = report
+            .projects
+            .iter()
+            .find(|p| &p.language == language && p.root == root)
+        else {
+            return config;
+        };
+        if let Some(provider) = self.language_provider(language, ProviderRole::Semantic)
+            && let Some(settings) = provider.server_settings(project)
+        {
+            config.settings = Some(settings);
+        }
+        config
+    }
+
+    /// Restart the language service rooted at `project` if its settings
+    /// changed; services for other roots and languages are untouched.
+    fn reconfigure_services_for(&mut self, project: &ProjectDescriptor) {
+        let Some(server) = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.server.clone())
+        else {
+            return;
+        };
+        let key = ServiceKey {
+            root: project.root.clone(),
+            server_id: server.id.clone(),
+        };
+        let config = self.server_config_for(&server, &project.language, &project.root);
+        if let Err(err) = self.services.reconfigure(&key, &config) {
+            self.notices.push(Notice::Warning(format!(
+                "{} could not restart with the new toolchain: {err}",
+                server.id
+            )));
+        }
+    }
+}

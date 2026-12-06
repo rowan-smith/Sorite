@@ -5,37 +5,159 @@
 //! - a document containing `CRASH_NOW` makes the server exit with status 101;
 //! - go-to-definition on a word finds the first `fn <word>` or
 //!   `function <word>` in any open document;
-//! - `--full-sync` advertises full instead of incremental sync.
+//! - `--full-sync` advertises full instead of incremental sync;
+//! - `--spawn-child <pid-file>` starts a long-sleeping child of its own and
+//!   writes the child's pid to `<pid-file>` (process-tree tests);
+//! - `--ignore-shutdown` never answers `shutdown` and ignores `exit`;
+//! - `--sleeper` just sleeps (used as the spawned child);
+//! - `--after-init <action>` misbehaves once the client sends `initialized`:
+//!   `oversized`, `bad-json`, `truncated` and `bad-header` write a broken
+//!   frame; `flood:<n>` sends `n` diagnostics notifications; `unknown` sends
+//!   a response to an unknown id and a `workspace/applyEdit` request;
+//!   `stop-reading` stops reading stdin; `stop-reading-once:<file>` does so
+//!   only if `<file>` does not exist yet (creating it), so a restarted
+//!   server behaves normally; `ask-configuration:<section>` sends a
+//!   `workspace/configuration` request for that section (the answer is
+//!   recorded with `--record`);
+//! - `--never-answer-definition` ignores definition requests;
+//! - `--record <file>` appends every message received from the client;
+//! - `--position-encoding <kind>` announces that position encoding;
+//! - `--definition-delay-ms <n>` answers definitions after `n` ms;
+//! - `--unversioned` publishes diagnostics without a version;
+//! - a document containing `BAD_RANGE` gets a diagnostic on a line that
+//!   does not exist;
+//! - `--semantic` advertises and answers completion, hover, signature help,
+//!   references, formatting, rename and code actions (see `semantic.rs`);
+//! - `--delay <method>=<ms>` (repeatable) answers that method after a delay;
+//! - a document containing `PUBLISH_OTHER` also gets a warning published for
+//!   `other.rs` in the same folder, which the client never opened.
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
+#[path = "fake_lsp/semantic.rs"]
+mod semantic;
+
 use std::collections::HashMap;
 use std::io::{self, BufReader};
+
+use semantic::Open;
 
 use ide_text::{Document, Edit, EditGroupHint, Selection, Utf16Position};
 use lsp_server::{Message, Notification, Response};
 use serde_json::{Value, json};
 
+static UNVERSIONED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 fn main() {
-    let full_sync = std::env::args().any(|a| a == "--full-sync");
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--sleeper") {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--spawn-child") {
+        let exe = std::env::current_exe().expect("own path");
+        // Never waited on: the supervisor must clean it up.
+        #[allow(clippy::zombie_processes)]
+        let child = std::process::Command::new(exe)
+            .arg("--sleeper")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        if let Some(path) = args.get(i + 1) {
+            std::fs::write(path, child.id().to_string()).expect("write pid file");
+        }
+    }
+    let ignore_shutdown = args.iter().any(|a| a == "--ignore-shutdown");
+    let never_answer_definition = args.iter().any(|a| a == "--never-answer-definition");
+    let value_of = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let after_init = value_of("--after-init");
+    let record = value_of("--record");
+    let full_sync = args.iter().any(|a| a == "--full-sync");
+    let position_encoding = value_of("--position-encoding");
+    let definition_delay = value_of("--definition-delay-ms")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis);
+    let semantic_enabled = args.iter().any(|a| a == "--semantic");
+    let delays: HashMap<String, std::time::Duration> = args
+        .windows(2)
+        .filter(|w| w[0] == "--delay")
+        .filter_map(|w| {
+            let (method, ms) = w[1].split_once('=')?;
+            Some((
+                method.to_owned(),
+                std::time::Duration::from_millis(ms.parse().ok()?),
+            ))
+        })
+        .collect();
+    let _ = UNVERSIONED.set(args.iter().any(|a| a == "--unversioned"));
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let mut stdout = io::stdout();
-    let mut documents: HashMap<String, Document> = HashMap::new();
+    let mut documents: HashMap<String, Open> = HashMap::new();
 
-    while let Ok(Some(message)) = Message::read(&mut reader) {
+    while let Some(message) = read_strict(&mut reader) {
+        if let Some(path) = &record {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("record file");
+            let _ = writeln!(
+                file,
+                "{}",
+                serde_json::to_string(&message).unwrap_or_default()
+            );
+        }
         match message {
             Message::Request(request) => {
                 let result = match request.method.as_str() {
-                    "initialize" => json!({
-                        "capabilities": {
+                    "initialize" => {
+                        let mut capabilities = json!({
                             "textDocumentSync": if full_sync { 1 } else { 2 },
                             "definitionProvider": true,
-                        },
-                        "serverInfo": { "name": "ide-fake-lsp" }
-                    }),
+                        });
+                        if semantic_enabled
+                            && let (Some(target), Value::Object(extra)) =
+                                (capabilities.as_object_mut(), semantic::capabilities())
+                        {
+                            target.extend(extra);
+                        }
+                        if let Some(encoding) = &position_encoding {
+                            capabilities["positionEncoding"] = json!(encoding);
+                        }
+                        json!({
+                            "capabilities": capabilities,
+                            "serverInfo": { "name": "ide-fake-lsp" }
+                        })
+                    }
+                    "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
-                    "textDocument/definition" => definition(&documents, &request.params),
+                    "textDocument/definition" if never_answer_definition => continue,
+                    "textDocument/definition" => {
+                        if let Some(delay) = definition_delay {
+                            std::thread::sleep(delay);
+                        }
+                        definition(&documents, &request.params)
+                    }
+                    method
+                        if semantic_enabled
+                            && let Some(result) =
+                                semantic::handle(method, &request.params, &documents) =>
+                    {
+                        if let Some(delay) = delays.get(method) {
+                            std::thread::sleep(*delay);
+                        }
+                        result
+                    }
                     _ => {
                         let response = Response::new_err(
                             request.id,
@@ -54,20 +176,34 @@ fn main() {
                 }
             }
             Message::Notification(notification) => match notification.method.as_str() {
+                "initialized" => {
+                    if let Some(action) = &after_init {
+                        misbehave(action, &mut stdout, &mut reader);
+                    }
+                }
+                "exit" if ignore_shutdown => {}
                 "exit" => return,
                 "textDocument/didOpen" => {
                     let item = &notification.params["textDocument"];
                     let uri = item["uri"].as_str().unwrap_or_default().to_owned();
                     let text = item["text"].as_str().unwrap_or_default();
                     let version = item["version"].as_i64().unwrap_or(0);
-                    documents.insert(uri.clone(), Document::from_text(text));
+                    documents.insert(
+                        uri.clone(),
+                        Open {
+                            doc: Document::from_text(text),
+                            version,
+                        },
+                    );
                     publish(&mut stdout, &documents, &uri, version);
                 }
                 "textDocument/didChange" => {
                     let id = &notification.params["textDocument"];
                     let uri = id["uri"].as_str().unwrap_or_default().to_owned();
                     let version = id["version"].as_i64().unwrap_or(0);
-                    if let Some(doc) = documents.get_mut(&uri) {
+                    if let Some(open) = documents.get_mut(&uri) {
+                        open.version = version;
+                        let doc = &mut open.doc;
                         for change in notification.params["contentChanges"]
                             .as_array()
                             .into_iter()
@@ -98,6 +234,107 @@ fn main() {
     }
 }
 
+/// Deliberate protocol violations for transport tests.
+/// Like `Message::read`, but as strict as real servers: a message without
+/// `"jsonrpc": "2.0"` ends the server with an error, so every test against
+/// this server checks the client's framing.
+fn read_strict(reader: &mut impl io::BufRead) -> Option<Message> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    io::Read::read_exact(reader, &mut body).ok()?;
+    let value: Value = serde_json::from_slice(&body).ok()?;
+    if value.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        eprintln!("fake-lsp: message without \"jsonrpc\": \"2.0\": {value}");
+        std::process::exit(3);
+    }
+    serde_json::from_value(value).ok()
+}
+
+fn misbehave(action: &str, stdout: &mut io::Stdout, reader: &mut impl io::BufRead) {
+    use std::io::Write as _;
+    let raw = |stdout: &mut io::Stdout, bytes: &[u8]| {
+        let _ = stdout.write_all(bytes);
+        let _ = stdout.flush();
+    };
+    match action {
+        "oversized" => raw(stdout, b"Content-Length: 999999999999\r\n\r\n{}"),
+        "bad-json" => raw(stdout, b"Content-Length: 9\r\n\r\n{not json"),
+        "bad-header" => raw(stdout, b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"),
+        "truncated" => {
+            raw(stdout, b"Content-Length: 50\r\n\r\n{\"jsonrpc\"");
+            std::process::exit(0);
+        }
+        ask if ask.starts_with("ask-configuration:") => {
+            let section = &ask["ask-configuration:".len()..];
+            let _ = Message::Request(lsp_server::Request::new(
+                "config-1".to_owned().into(),
+                "workspace/configuration".into(),
+                json!({ "items": [{ "section": section }] }),
+            ))
+            .write(stdout);
+        }
+        "unknown" => {
+            let _ = Message::Response(Response::new_ok(999.into(), Value::Null)).write(stdout);
+            let _ = Message::Request(lsp_server::Request::new(
+                "server-1".to_owned().into(),
+                "workspace/applyEdit".into(),
+                json!({ "edit": { "changes": {} } }),
+            ))
+            .write(stdout);
+        }
+        "stop-reading" => {
+            let _ = reader;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        }
+        once if once.starts_with("stop-reading-once:") => {
+            let marker = &once["stop-reading-once:".len()..];
+            if std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(marker)
+                .is_ok()
+            {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            }
+        }
+        flood if flood.starts_with("flood:") => {
+            let n: usize = flood[6..].parse().unwrap_or(1000);
+            for i in 0..n {
+                let params = json!({ "uri": format!("file:///flood/{i}"), "diagnostics": [] });
+                if Message::Notification(Notification::new(
+                    "textDocument/publishDiagnostics".into(),
+                    params,
+                ))
+                .write(stdout)
+                .is_err()
+                {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn position(value: &Value) -> Utf16Position {
     Utf16Position {
         line: value["line"].as_u64().unwrap_or(0) as u32,
@@ -121,13 +358,8 @@ fn apply_change(doc: &mut Document, change: &Value) {
     );
 }
 
-fn publish(
-    stdout: &mut io::Stdout,
-    documents: &HashMap<String, Document>,
-    uri: &str,
-    version: i64,
-) {
-    let Some(doc) = documents.get(uri) else {
+fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str, version: i64) {
+    let Some(Open { doc, .. }) = documents.get(uri) else {
         return;
     };
     let text = doc.text();
@@ -151,7 +383,39 @@ fn publish(
             })
         })
         .collect();
-    let params = json!({ "uri": uri, "version": version, "diagnostics": diagnostics });
+    let mut diagnostics = diagnostics;
+    if text.contains("BAD_RANGE") {
+        diagnostics.push(json!({
+            "range": {
+                "start": { "line": 100_000, "character": 0 },
+                "end": { "line": 100_000, "character": 1 },
+            },
+            "severity": 1,
+            "message": "out of range",
+        }));
+    }
+    if text.contains("PUBLISH_OTHER") {
+        // Diagnostics for a file the client never opened (workspace-wide
+        // problems), next to this one.
+        let other = match uri.rfind('/') {
+            Some(i) => format!("{}/other.rs", &uri[..i]),
+            None => "other.rs".to_owned(),
+        };
+        let params = json!({ "uri": other, "diagnostics": [{
+            "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 9 } },
+            "severity": 2, "source": "fake-lsp", "message": "problem in a closed file",
+        }] });
+        let _ = Message::Notification(Notification::new(
+            "textDocument/publishDiagnostics".into(),
+            params,
+        ))
+        .write(stdout);
+    }
+    let params = if UNVERSIONED.get().copied().unwrap_or(false) {
+        json!({ "uri": uri, "diagnostics": diagnostics })
+    } else {
+        json!({ "uri": uri, "version": version, "diagnostics": diagnostics })
+    };
     let _ = Message::Notification(Notification::new(
         "textDocument/publishDiagnostics".into(),
         params,
@@ -159,9 +423,9 @@ fn publish(
     .write(stdout);
 }
 
-fn definition(documents: &HashMap<String, Document>, params: &Value) -> Value {
+fn definition(documents: &HashMap<String, Open>, params: &Value) -> Value {
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
-    let Some(doc) = documents.get(uri) else {
+    let Some(Open { doc, .. }) = documents.get(uri) else {
         return Value::Null;
     };
     let offset = doc.utf16_to_char(position(&params["position"]));
@@ -173,7 +437,7 @@ fn definition(documents: &HashMap<String, Document>, params: &Value) -> Value {
     let mut uris: Vec<&String> = documents.keys().collect();
     uris.sort_by_key(|u| (u.as_str() != uri, u.as_str()));
     for candidate_uri in uris {
-        let candidate = &documents[candidate_uri];
+        let candidate = &documents[candidate_uri].doc;
         let text = candidate.text();
         for prefix in ["fn ", "function "] {
             let needle = format!("{prefix}{word}");

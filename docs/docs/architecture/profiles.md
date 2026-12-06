@@ -17,7 +17,7 @@ A profile is a small set of defaults applied to the same binary and core. It is 
 Built-in profiles:
 
 - **generic** (default): all known servers allowed, 30 s idle grace, 4 services.
-- **rust**: only rust-analyzer, 300 s grace (it is expensive to restart), 2 services, hides `target/`.
+- **rust**: all servers allowed, 300 s grace (rust-analyzer is expensive to restart), 2 services, hides `target/`. A profile tunes defaults; it never turns a language off, so C# and Python in the same workspace still work.
 
 Select one with `--profile rust` or `profile = "rust"` in `settings.toml`. A file in `<config>/profiles/` with the same `id` replaces a built-in; invalid files are reported and skipped.
 

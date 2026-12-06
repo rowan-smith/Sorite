@@ -47,12 +47,38 @@ pub struct FileNode {
     pub omitted: usize,
     /// Why the directory could not be read or followed.
     pub error: Option<String>,
+    /// A background read of this directory is in progress.
+    pub loading: bool,
 }
 
 #[derive(Debug)]
 pub struct FileTree {
     nodes: Vec<FileNode>,
     excluded: BTreeSet<String>,
+    /// Bumped by [`FileTree::reload`], so listings started before are
+    /// recognised and dropped.
+    epoch: u64,
+}
+
+/// A directory read requested by [`FileTree::begin_expand`]. Run
+/// [`ExpandJob::run`] anywhere (it only reads the file system) and hand the
+/// result to [`FileTree::finish_expand`].
+#[derive(Debug, Clone)]
+pub struct ExpandJob {
+    pub node: NodeId,
+    epoch: u64,
+    path: PathBuf,
+    depth: usize,
+    excluded: BTreeSet<String>,
+}
+
+/// Result of [`ExpandJob::run`].
+pub type Listing = Result<(Vec<FileNode>, usize), String>;
+
+impl ExpandJob {
+    pub fn run(&self) -> Listing {
+        list_directory(&self.path, self.depth, &self.excluded)
+    }
 }
 
 impl FileTree {
@@ -71,9 +97,16 @@ impl FileTree {
                 children: None,
                 omitted: 0,
                 error: None,
+                loading: false,
             }],
             excluded,
+            epoch: 0,
         }
+    }
+
+    /// Folder names hidden in the explorer (and skipped by search).
+    pub fn excluded(&self) -> &BTreeSet<String> {
+        &self.excluded
     }
 
     pub fn root(&self) -> NodeId {
@@ -96,9 +129,63 @@ impl FileTree {
         if node.kind != NodeKind::Directory || node.children.is_some() {
             return node.error.clone().map_or(Ok(()), Err);
         }
-        let path = node.path.clone();
-        let depth = node.depth;
-        let result = self.read_children(&path, depth + 1);
+        let result = list_directory(&node.path, node.depth + 1, &self.excluded);
+        self.store_listing(id, result)
+    }
+
+    /// Mark a directory as loading and describe the read, unless it is
+    /// already loaded or loading.
+    pub fn begin_expand(&mut self, id: NodeId) -> Option<ExpandJob> {
+        let node = self.nodes.get_mut(id.0)?;
+        if node.kind != NodeKind::Directory || node.children.is_some() || node.loading {
+            return None;
+        }
+        node.loading = true;
+        Some(ExpandJob {
+            node: id,
+            epoch: self.epoch,
+            path: node.path.clone(),
+            depth: node.depth + 1,
+            excluded: self.excluded.clone(),
+        })
+    }
+
+    /// Store a listing produced by [`ExpandJob::run`]. Returns `false` if
+    /// the tree was reloaded since the job started (the listing is dropped).
+    pub fn finish_expand(&mut self, job: &ExpandJob, listing: Listing) -> bool {
+        if job.epoch != self.epoch || job.node.0 >= self.nodes.len() {
+            return false;
+        }
+        self.nodes[job.node.0].loading = false;
+        if self.nodes[job.node.0].children.is_some() {
+            return false;
+        }
+        let _ = self.store_listing(job.node, listing);
+        true
+    }
+
+    /// Forget a job that will not run; the directory can be requested again.
+    pub fn cancel_expand(&mut self, job: &ExpandJob) {
+        if job.epoch == self.epoch
+            && let Some(node) = self.nodes.get_mut(job.node.0)
+        {
+            node.loading = false;
+        }
+    }
+
+    /// Discard every loaded listing without reading anything; follow with
+    /// [`FileTree::begin_expand`] of the root.
+    pub fn reset(&mut self) {
+        self.epoch += 1;
+        self.nodes.truncate(1);
+        let root = &mut self.nodes[0];
+        root.children = None;
+        root.error = None;
+        root.omitted = 0;
+        root.loading = false;
+    }
+
+    fn store_listing(&mut self, id: NodeId, result: Listing) -> Result<(), String> {
         match result {
             Ok((children, omitted)) => {
                 let first = self.nodes.len();
@@ -121,11 +208,7 @@ impl FileTree {
     /// Discard every loaded listing and re-read the root. Callers re-expand
     /// the directories they show (the explorer keys expansion by path).
     pub fn reload(&mut self) -> Result<(), String> {
-        self.nodes.truncate(1);
-        let root = &mut self.nodes[0];
-        root.children = None;
-        root.error = None;
-        root.omitted = 0;
+        self.reset();
         self.expand(NodeId(0))
     }
 
@@ -133,66 +216,69 @@ impl FileTree {
     pub fn find(&self, path: &Path) -> Option<NodeId> {
         self.nodes.iter().position(|n| n.path == path).map(NodeId)
     }
+}
 
-    fn read_children(&self, dir: &Path, depth: usize) -> Result<(Vec<FileNode>, usize), String> {
-        if let Some(cycle) = self.symlink_cycle(dir) {
-            return Err(format!(
-                "not followed: symlink loops back to {}",
-                cycle.display()
-            ));
+/// Read one directory: entries sorted (directories first), excluded names
+/// skipped, at most [`MAX_ENTRIES_PER_DIR`] returned plus the count omitted.
+fn list_directory(dir: &Path, depth: usize, excluded: &BTreeSet<String>) -> Listing {
+    if let Some(cycle) = symlink_cycle(dir) {
+        return Err(format!(
+            "not followed: symlink loops back to {}",
+            cycle.display()
+        ));
+    }
+    let entries = fs::read_dir(dir).map_err(|err| describe_io(&err))?;
+    let mut children = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let is_symlink = file_type.is_symlink();
+        // Follow the link to learn whether it is a directory; broken links show as files.
+        let is_dir = if is_symlink {
+            fs::metadata(entry.path()).is_ok_and(|m| m.is_dir())
+        } else {
+            file_type.is_dir()
+        };
+        if is_dir && excluded.contains(&name) {
+            continue;
         }
-        let entries = fs::read_dir(dir).map_err(|err| describe_io(&err))?;
-        let mut children = Vec::new();
-        for entry in entries {
-            let Ok(entry) = entry else { continue };
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let is_symlink = file_type.is_symlink();
-            // Follow the link to learn whether it is a directory; broken links show as files.
-            let is_dir = if is_symlink {
-                fs::metadata(entry.path()).is_ok_and(|m| m.is_dir())
+        children.push(FileNode {
+            path: entry.path(),
+            name,
+            kind: if is_dir {
+                NodeKind::Directory
             } else {
-                file_type.is_dir()
-            };
-            if is_dir && self.excluded.contains(&name) {
-                continue;
-            }
-            children.push(FileNode {
-                path: entry.path(),
-                name,
-                kind: if is_dir {
-                    NodeKind::Directory
-                } else {
-                    NodeKind::File
-                },
-                is_symlink,
-                depth,
-                children: None,
-                omitted: 0,
-                error: None,
-            });
-        }
-        children.sort_by(|a, b| {
-            (a.kind != NodeKind::Directory)
-                .cmp(&(b.kind != NodeKind::Directory))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.name.cmp(&b.name))
+                NodeKind::File
+            },
+            is_symlink,
+            depth,
+            children: None,
+            omitted: 0,
+            error: None,
+            loading: false,
         });
-        let omitted = children.len().saturating_sub(MAX_ENTRIES_PER_DIR);
-        children.truncate(MAX_ENTRIES_PER_DIR);
-        Ok((children, omitted))
     }
+    children.sort_by(|a, b| {
+        (a.kind != NodeKind::Directory)
+            .cmp(&(b.kind != NodeKind::Directory))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let omitted = children.len().saturating_sub(MAX_ENTRIES_PER_DIR);
+    children.truncate(MAX_ENTRIES_PER_DIR);
+    Ok((children, omitted))
+}
 
-    /// If `dir` resolves to one of its own ancestors, return that ancestor.
-    fn symlink_cycle(&self, dir: &Path) -> Option<PathBuf> {
-        let canonical = fs::canonicalize(dir).ok()?;
-        dir.ancestors()
-            .skip(1)
-            .filter_map(|a| fs::canonicalize(a).ok())
-            .find(|a| *a == canonical)
-    }
+/// If `dir` resolves to one of its own ancestors, return that ancestor.
+fn symlink_cycle(dir: &Path) -> Option<PathBuf> {
+    let canonical = fs::canonicalize(dir).ok()?;
+    dir.ancestors()
+        .skip(1)
+        .filter_map(|a| fs::canonicalize(a).ok())
+        .find(|a| *a == canonical)
 }
 
 /// `fs::canonicalize` without the Windows verbatim prefix (`\\?\C:\…`)
