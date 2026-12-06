@@ -818,6 +818,30 @@ impl Ide {
         })
     }
 
+    /// Authorise `permission` for work whose actual scope is `scope` (a
+    /// service root, task working folder, program or debug folder inside
+    /// the open workspace). Besides the workspace root, the nearest
+    /// decision for `scope` must allow it and no folder below `scope` may
+    /// be explicitly denied (see [`crate::trust::ScopeCheck`]).
+    pub fn authorize_scope(
+        &self,
+        permission: Permission,
+        scope: &Path,
+    ) -> Result<Authorization, String> {
+        let authorization = self.authorize(permission)?;
+        self.trust
+            .scope_check(&authorization.root, permission)
+            .allows_scope(scope)?;
+        Ok(authorization)
+    }
+
+    /// Decisions for `permission` around the open workspace, for checks
+    /// off the UI thread and per path.
+    pub(crate) fn scope_check(&self, permission: Permission) -> Option<crate::trust::ScopeCheck> {
+        let workspace = self.workspace.as_ref()?;
+        Some(self.trust.scope_check(workspace.root(), permission))
+    }
+
     /// Whether an earlier authorisation still holds.
     pub fn is_authorized(&self, authorization: &Authorization) -> bool {
         authorization.epoch == self.permission_epoch
@@ -1953,6 +1977,14 @@ impl Ide {
         {
             return;
         }
+        // The document's own folder must not be restricted either.
+        if let Some(parent) = doc.path.parent()
+            && self
+                .scope_check(Permission::WorkspaceExecution)
+                .is_none_or(|c| c.allows_path(parent).is_err())
+        {
+            return;
+        }
         let Some(server) = self
             .languages
             .get(&doc.language)
@@ -1980,12 +2012,21 @@ impl Ide {
             }
         };
         let server = self.server_config_for(&server, &language, &root);
-        let Some(doc) = self.documents.get(&id) else {
-            return;
-        };
         let key = ServiceKey {
             root,
             server_id: server.id.clone(),
+        };
+        // The server runs at its root and can reach everything below it.
+        if let Err(reason) = self.authorize_scope(Permission::WorkspaceExecution, &key.root) {
+            if self.reported_failures.insert(key) {
+                self.notices.push(Notice::Warning(format!(
+                    "{reason}. Language features are off there; syntax highlighting still works."
+                )));
+            }
+            return;
+        }
+        let Some(doc) = self.documents.get(&id) else {
+            return;
         };
         let version = doc.lsp_version();
         let language_id = doc.language.to_string();

@@ -165,6 +165,79 @@ fn parent_is_blocked(path: &Path) -> bool {
     false
 }
 
+/// Decisions for one permission around one workspace root; see
+/// [`TrustStore::scope_check`]. The nearest explicit decision applies to a
+/// path. Work that runs at a folder (a language server, a task, a debugger
+/// or a terminal) can reach everything below it, so it is also refused when
+/// a folder below it is explicitly denied: tools are not sandboxed, and a
+/// build at a parent can run a restricted child's code.
+#[derive(Debug, Clone)]
+pub struct ScopeCheck {
+    root: PathBuf,
+    permission: Permission,
+    decisions: Vec<(PathBuf, Decision)>,
+    unavailable: bool,
+}
+
+impl ScopeCheck {
+    fn decision(&self, path: &Path) -> Decision {
+        path.ancestors()
+            .find_map(|a| self.decisions.iter().find(|(p, _)| p == a).map(|(_, d)| *d))
+            .unwrap_or_else(|| self.permission.default_decision())
+    }
+
+    fn denied(&self, what: &str) -> String {
+        match self.permission {
+            Permission::WorkspaceExecution => {
+                format!("{what} is restricted; trust it to run its tools")
+            }
+            Permission::ExternalSharing => {
+                format!("sharing {what} with external services is turned off")
+            }
+        }
+    }
+
+    /// Whether content at `path` (a file or folder inside the root) may be
+    /// used under this permission: the root and the nearest decision for
+    /// `path` both allow it.
+    pub fn allows_path(&self, path: &Path) -> Result<(), String> {
+        if self.unavailable {
+            return Err(self.denied("this folder"));
+        }
+        if !path.starts_with(&self.root) {
+            return Err(format!("{} is outside the open folder", path.display()));
+        }
+        if self.decision(&self.root) != Decision::Granted {
+            return Err(self.denied("this folder"));
+        }
+        if self.decision(path) != Decision::Granted {
+            return Err(self.denied(&path.display().to_string()));
+        }
+        Ok(())
+    }
+
+    /// Whether work may run (or read) at folder `scope`: as
+    /// [`ScopeCheck::allows_path`], and no folder below `scope` is
+    /// explicitly denied.
+    pub fn allows_scope(&self, scope: &Path) -> Result<(), String> {
+        self.allows_path(scope)?;
+        if let Some((nested, _)) = self
+            .decisions
+            .iter()
+            .find(|(p, d)| *d == Decision::Denied && p.starts_with(scope) && p.as_path() != scope)
+        {
+            return Err(format!(
+                "{} inside {} is restricted, and tools started at {} could reach it; \
+                 open or trust that folder separately",
+                nested.display(),
+                scope.display(),
+                scope.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl TrustStore {
     /// Load the store. A missing file means no decisions; an unreadable,
     /// invalid or newer-format file is an error, and callers should use
@@ -285,6 +358,24 @@ impl TrustStore {
         Resolved {
             decision: permission.default_decision(),
             source: DecisionSource::Default,
+        }
+    }
+
+    /// A snapshot of the decisions that matter for work in `root`, to
+    /// check the actual scope of that work (service root, task working
+    /// folder, program, shared file) on any thread.
+    pub fn scope_check(&self, root: &Path, permission: Permission) -> ScopeCheck {
+        let decisions = self
+            .decisions
+            .iter()
+            .filter(|(path, _)| root.starts_with(path) || path.starts_with(root))
+            .filter_map(|(path, entry)| entry.get(permission).map(|d| (path.clone(), d)))
+            .collect();
+        ScopeCheck {
+            root: root.to_path_buf(),
+            permission,
+            decisions,
+            unavailable: self.unavailable.is_some(),
         }
     }
 

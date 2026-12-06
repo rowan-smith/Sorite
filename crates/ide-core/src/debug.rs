@@ -237,6 +237,21 @@ impl Ide {
     /// any earlier session.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
         let authorization = self.authorize(Permission::WorkspaceExecution)?;
+        // The debuggee and adapter run at the plan's folders; a program
+        // inside the workspace must not come from a restricted folder.
+        let check = self
+            .scope_check(Permission::WorkspaceExecution)
+            .ok_or("no workspace is open")?;
+        for scope in [&plan.cwd, &plan.adapter.cwd] {
+            if scope.starts_with(&authorization.root) {
+                check.allows_scope(scope)?;
+            }
+        }
+        if let DebugRequest::Launch { program, .. } = &plan.request
+            && program.starts_with(&authorization.root)
+        {
+            check.allows_path(program)?;
+        }
         let built = match &plan.request {
             DebugRequest::Attach { .. } => {
                 return Err("attaching to a running process is not supported yet".into());

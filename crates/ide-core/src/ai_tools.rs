@@ -255,6 +255,18 @@ impl ToolSession<'_> {
             max_dir_entries: MAX_WALK_ENTRIES,
         };
         let expired = || deadline.is_some_and(|d| Instant::now() >= d);
+        let sharing = self.ide.scope_check(Permission::ExternalSharing);
+        let shareable = |path: &Path| {
+            sharing
+                .as_ref()
+                .is_some_and(|c| c.allows_path(path).is_ok())
+        };
+        if !shareable(&files_fs.join(&start)) {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                "sharing this folder with external services is turned off",
+            ));
+        }
         let stop = files_fs
             .walk(&start, &budget, &expired, &mut |rel, kind| {
                 let name = rel
@@ -262,7 +274,11 @@ impl ToolSession<'_> {
                     .map(|n| n.to_string_lossy())
                     .unwrap_or_default();
                 match kind {
-                    EntryKind::Dir if excluded.contains(name.as_ref()) || name == ".git" => {
+                    EntryKind::Dir
+                        if excluded.contains(name.as_ref())
+                            || name == ".git"
+                            || !shareable(&files_fs.join(rel)) =>
+                    {
                         Visit::Skip
                     }
                     EntryKind::Dir => Visit::Continue,
@@ -437,7 +453,9 @@ impl ToolSession<'_> {
                         .collect::<Vec<_>>()
                         .join("/")
                 });
-            let Some(shown) = shown.filter(|s| ignored_reason(s).is_none()) else {
+            let Some(shown) = shown
+                .filter(|s| ignored_reason(s).is_none() && self.ide.share_path(&item.path).is_ok())
+            else {
                 outside += 1;
                 continue;
             };

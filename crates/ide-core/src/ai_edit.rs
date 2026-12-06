@@ -119,6 +119,9 @@ impl Ide {
             .map_err(|_| "outside the folder".to_owned())?;
         let requested = root.join(&file.path);
         let canonical = files.join(&rel);
+        if let Err(e) = self.share_path(&canonical) {
+            return Err(format!("refused ({e})"));
+        }
         match files.check_file(&rel) {
             Ok(true) => {}
             Ok(false) => return Err("does not exist (use new_files for new files)".into()),

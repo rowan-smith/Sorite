@@ -51,6 +51,7 @@ impl AiHost for Ide {
                 let doc = self
                     .document(id)
                     .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                self.share_path(&doc.path)?;
                 let text = self
                     .selected_text(id)
                     .ok_or_else(|| HostError::Unavailable("select some text first".into()))?;
@@ -76,6 +77,7 @@ impl AiHost for Ide {
                 let doc = self
                     .document(id)
                     .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                self.share_path(&doc.path)?;
                 let total = u32::try_from(doc.text.len_lines())
                     .unwrap_or(u32::MAX)
                     .max(1);
@@ -98,6 +100,7 @@ impl AiHost for Ide {
                 let doc = self
                     .document(id)
                     .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                self.share_path(&doc.path)?;
                 let status = self.language_status(id);
                 // The language's grammar, whether or not the background
                 // highlighter has parsed the document yet.
@@ -138,6 +141,7 @@ impl AiHost for Ide {
                 let doc = self
                     .document(id)
                     .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+                self.share_path(&doc.path)?;
                 if *offset > doc.text.len_chars() {
                     return Err(HostError::Unavailable("the caret moved".into()));
                 }
@@ -180,6 +184,9 @@ impl AiHost for Ide {
                     return Err(HostError::Unavailable(
                         "the task ran in another folder".into(),
                     ));
+                }
+                if let Some(cwd) = &snapshot.cwd {
+                    self.share_path(cwd)?;
                 }
                 Ok(ContextItem {
                     file_name: Some(format!("task: {}", snapshot.task)),
@@ -264,6 +271,16 @@ fn lines_of(text: &str, first: u32, last: u32) -> String {
 }
 
 impl Ide {
+    /// Whether content at `path` may be shared: inside the open folder and
+    /// the nearest sharing decision for it (a restricted nested folder
+    /// included) allows it.
+    pub(crate) fn share_path(&self, path: &Path) -> Result<(), HostError> {
+        self.scope_check(Permission::ExternalSharing)
+            .ok_or(HostError::NoWorkspace)?
+            .allows_path(path)
+            .map_err(HostError::Denied)
+    }
+
     fn workspace_root(&self) -> Result<PathBuf, HostError> {
         self.workspace()
             .map(|w| w.root().to_path_buf())
@@ -301,6 +318,7 @@ impl Ide {
             return Err(HostError::Unavailable(reason.into()));
         }
         let inside = files.join(&rel);
+        self.share_path(&inside)?;
         let unavailable = |e: crate::workspace_fs::AccessError| match e {
             crate::workspace_fs::AccessError::Link => HostError::Unavailable(
                 "a link, which is never followed (it could lead outside the workspace)".into(),
@@ -360,7 +378,7 @@ impl Ide {
             let Some(shown) = self.relative_display(&file.path) else {
                 continue;
             };
-            if ignored_reason(&shown).is_some() {
+            if ignored_reason(&shown).is_some() || self.share_path(&file.path).is_err() {
                 continue;
             }
             for problem in &file.problems {
@@ -419,7 +437,10 @@ impl Ide {
             let Some(shown) = self.relative_display(&hit.path) else {
                 continue;
             };
-            if ignored_reason(&shown).is_some() || listed >= MAX_LISTED {
+            if ignored_reason(&shown).is_some()
+                || listed >= MAX_LISTED
+                || self.share_path(&hit.path).is_err()
+            {
                 continue;
             }
             listed += 1;
@@ -570,6 +591,10 @@ impl Ide {
         };
         let mut out = String::new();
         for project in &report.projects {
+            // Projects in folders where sharing is off are left out.
+            if self.share_path(&project.root).is_err() {
+                continue;
+            }
             let _ = writeln!(
                 out,
                 "Project {} ({}) at {}",

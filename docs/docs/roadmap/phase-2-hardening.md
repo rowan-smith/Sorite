@@ -15,6 +15,7 @@ A targeted source review of merged Phase 2 (`9cc2c89`) proposed twelve hardening
 | 001 | Workspace-safe file access | Done |
 | 002 | Save publication and rollback integrity | Done (Windows residual documented) |
 | 003 | Save, recovery and multi-window consistency | Done (live cross-window revocation documented as a limitation) |
+| 004 | Workspace trust and nested projects | Done |
 
 ## Environment
 
@@ -91,3 +92,26 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
 
 **Limitations.** Revocation in one window does not stop services already running in another window on the same folder until that window's next trust change or folder open (no file watcher; Phase 3 candidate). Settings and AI history remain last-writer-wins. Listing the store on folder open still runs on the UI thread, bounded by 4 096 entries and 64 KiB per record. Queued snapshots are rope clones sharing structure with the live document; at most one is in flight per document and they are not counted in the save-byte budget.
+
+## 004 — Workspace trust and nested projects
+
+**Findings.**
+
+- *Confirmed, reproduced.* With a trusted parent open and an explicitly restricted child, every execution path (language-server attach, tasks, debugger, terminal) authorised against the root only. A task with `cwd = child`, a terminal at the root and a root-level language server all started. AI sharing likewise ignored a child's sharing denial for attachments, open documents, aggregate context and agent listing and search.
+- *Confirmed.* A task configured through an alias (a link in a trusted sibling leading to the restricted child) resolves to the child only at launch.
+- *Reviewed, already correct.* Revocation of the open root cancels services, tasks, debug sessions and agent tools through the permission epoch; stale approvals fail `is_authorized` after revoke/regrant or a workspace switch. Project discovery and toolchain probes read files only and start nothing.
+
+**Change.** `TrustStore::scope_check` / `ScopeCheck` (`allows_path`, `allows_scope`) and `Ide::authorize_scope`, used where work starts or content is shared: language-server root and document folder; task project or folder when queued and resolved folder and program at launch (on the launch thread); debugger launch and adapter folders and program; terminal root; and a central `share_path` for every path-bearing AI context, aggregates, agent listing/search, locations and edit plans. Task result snapshots now carry their working folder for the sharing check. Semantics, consent model and limits are recorded in [ADR 0011](../adr/0011-trust-decisions-and-permission-epochs.md#scope-checks-hardening-004).
+
+**Behaviour changes.** A trusted folder with a restricted subfolder no longer starts root-level servers, tasks or terminals (fail closed, with an explanatory message). Open documents outside the open folder are no longer shared with AI (they have no sharing decision).
+
+**Tests.** New `crates/ide-core/tests/nested_trust.rs` (fast tier): parent grant/child deny (sibling allowed; child and root scopes refused; tasks refused before queueing; terminal refused; no language server spawned, with a control test proving the same setup does spawn one); alias of the child refused at launch; parent deny/child grant runs nothing from the parent but the child's grant applies when it is opened; child with sharing off never shared via attachment, open document, agent listing or search (synthetic canary).
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test nested_trust` | 5 passed |
+| `cargo test -p ide-core`, `cargo test -p axiom-desktop` | all pass |
+| `python3 tools/ci/selection.py check-tiers`, `pytest tools/ci/test_selection.py` | classified; 26 passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+
+**Limitations.** Revoking a nested folder's decision is only possible by opening it (the UI changes decisions for the open folder); the check applies from the next start. A tool started legitimately at an allowed scope may still read files outside it (no sandbox). Debug and launch folders outside the workspace are not scope-checked (they carry no decision).
