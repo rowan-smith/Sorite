@@ -679,3 +679,43 @@ Everything below was measured in 004A–004I on one Linux VM without a GPU. "—
 - Shared and kept: the `sorite-session-host` crate, the generic shell, the transport layer, the test harnesses (`compat.py`, `input_check.py`, `compat-browser.mjs`, `compare.py`) and the Tauri 3 host.
 - Kept as a record, never in CI: the Servo host, until it stops building.
 - Nothing in the egui app (`apps/desktop`) changed during 004A–004J. `ide-core` gained the 004A replica fixes (transaction ids, digest, feed budget, background open), which are covered by its tests.
+
+## 004K — Final feasibility hardening
+
+Requested by the owner on 2026-12-07 when accepting ADR 0028, before any of tasks 005–014. Same VM and builds as 004G (4 vCPU, llvmpipe, Xvfb, WebKitGTK 2.52.6), Tauri 2 + Wry release build unless stated. Performance targets remain advisory.
+
+### Memory after repeated open and close
+
+**Result: memory plateaus after about 20 cycles and does not grow through 500. The ~200 MiB is two different things. In the host process it is memory glibc keeps after the core frees it (per-thread arenas), not live data. In the WebKit web process it is JavaScript garbage that WebKit returns after about 30 s idle.**
+
+**Method.** `--perf-cycles N` (new) opens and closes the largest file in the folder N times through the real bridge, without mounting the editor, and announces checkpoints: start, after one open/close of each file ("before"), after 20, 100 and 500 cycles (2 s pause each), and after 30 s idle. `scripts/memory_cycles.py BINARY --cycles 500` generates a 10 MB file and, at each checkpoint, reads `smaps_rollup` and `smaps` for every process in the app's tree: PSS split into anonymous and file-backed pages, and the resident size of the brk heap. `--trim` also samples again after `gdb` calls `malloc_trim(0)` inside the host; that is a diagnostic only, the app never calls it. Variants set `GLIBC_TUNABLES`, which the WebKit child processes inherit.
+
+PSS in MiB, host / web process / network process (one run each, n = 500 cycles):
+
+| Configuration | Start | Before | 20 cycles | 100 cycles | 500 cycles | 30 s idle | Open+close median / p95 |
+|---|---|---|---|---|---|---|---|
+| glibc default | 93 / 214 / 21 | 134 / 273 / 21 | 204 / 314 / 21 | 204 / 306 / 21 | 207 / 299 / 21 | 194 / 211 / 21 | 104 / 123 ms |
+| `arena_max=1` | 93 / 214 / 21 | 118 / 272 / 21 | 109 / 318 / 21 | 109 / 269 / 21 | 112 / 296 / 21 | 100 / 210 / 21 | 124 / 154 ms |
+| `arena_max=2` | 91 / 196 / 21 | 123 / 270 / 21 | 164 / 332 / 21 | 167 / 272 / 21 | 167 / 316 / 21 | 155 / 210 / 21 | 125 / 149 ms |
+| `arena_max=4` | 93 / 212 / 21 | 127 / 273 / 21 | 174 / 328 / 21 | 174 / 301 / 21 | 174 / 324 / 21 | 165 / 239 / 21 | 122 / 144 ms |
+| fixed `mmap_threshold=64 KiB`, `trim_threshold=128 KiB` | 90 / 208 / 21 | 113 / 267 / 21 | 114 / 307 / 21 | 111 / 268 / 21 | 111 / 309 / 21 | 105 / 235 / 21 | 148 / 179 ms |
+| default, then `malloc_trim(0)` at the checkpoint | 94 / 215 / 21 | 143 / 224 / 21 | 186 / 231 / 21 | 173 / 241 / 21 | 149 / 212 / 21 | 149 / 211 / 21 | 123 / 145 ms |
+
+A repeat of the default run gave the same shape (host 196–205 MiB from 20 cycles on, web 265–328 MiB, total 492–545 MiB). The web process varies between checkpoints by ±40 MiB because the sample can land before or after a garbage collection.
+
+**Attribution.**
+
+- **Plateau:** after 20 cycles nothing grows. Host PSS is flat to within 3 MiB from 20 to 500 cycles in every configuration. There is no evidence of a leak in the core, the session host or the bridge.
+- **Host, allocator retention:** with the default allocator the host keeps about 70 MiB more than after the first open. The brk heap holds only 39 MiB of that; the rest is anonymous memory outside it, which is where glibc's per-thread arenas live. Allowing one arena brings the host back to 100–112 MiB, two arenas to about 167 MiB, and four to about 174 MiB. A fixed mmap threshold has the same effect as one arena, because the 10 MB text and its line index are then served by `mmap` and returned on free. `malloc_trim(0)` returns 52 MiB of free memory at the 500-cycle checkpoint. What the trim cannot return is free space mixed with live chunks on the same pages. Live data after close is therefore at most about 15–20 MiB above the "before" level, and part of that is also allocator overhead.
+- **Web process, garbage collection:** the web process grows by 40–90 MiB while documents open and close, then returns to about 210 MiB (its idle level before any document) within 30 s in every run. That is JavaScriptCore's heap waiting for collection, not retention. WebKitGTK exposes no JS heap statistics, so this is inferred from PSS over time, not measured directly.
+- **Network process:** 21 MiB, unchanged in every run.
+
+**Cost.** Fewer arenas mean more lock contention in the host: the 10 MB open+close median rose from 104 ms to 122–125 ms with one to four arenas, and to 148 ms with the fixed mmap threshold. Typing was not re-measured under these settings.
+
+**Proposed changes (not made):**
+
+1. Bound the host's arenas on Linux glibc, for example with `mallopt(M_ARENA_MAX, 2)` at startup or a replacement global allocator such as mimalloc. Both need measurement on the full workbench, on the typing workload and on real hardware first. `mallopt` needs `unsafe` FFI, which the shell forbids today (`unsafe_code = "forbid"`), so it would belong in a small audited crate. A replacement allocator adds a dependency to review.
+2. Optionally call `malloc_trim(0)` after a large document closes (same `unsafe` caveat). The trim takes milliseconds but returned about 50 MiB here.
+3. Do nothing about the web process: it returns the memory on its own.
+
+**Not measured:** cycles with the CodeMirror editor mounted (CodeMirror's state for a 10 MB document would add to the web process's peak, and its release after close is untested); other allocators; macOS and Windows, whose allocators behave differently.

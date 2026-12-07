@@ -7,7 +7,7 @@ import { runPerfTyping } from "../perf/typing";
 import { runSelftest } from "../perf/selftest";
 import type { Transport } from "../bridge/transport";
 import { runCompat } from "../perf/compat";
-import { runPerfBridge } from "../perf/bridge";
+import { runPerfBridge, runPerfCycles } from "../perf/bridge";
 
 interface Notice {
   level: string;
@@ -75,6 +75,10 @@ export function App({ transport }: { transport: Transport }) {
         }
         if (h.hello.compat) {
           void runCompat().then((r) => h.report({ metric: "compat", ...r }));
+          return;
+        }
+        if (h.hello.perfCycles) {
+          void runPerfCycles(h, h.hello.perfCycles);
           return;
         }
         if (h.hello.perfBridge) {

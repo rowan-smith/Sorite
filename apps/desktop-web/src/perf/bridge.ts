@@ -60,3 +60,45 @@ export async function runPerfBridge(host: Host): Promise<void> {
     js_heap_kib: { before_cycles: heapBefore, after_cycles: heap() },
   });
 }
+
+/** --perf-cycles N: open and close the largest file N times. At each
+ * checkpoint (start, after one open, 20, 100, 500, N cycles, then 30 s idle) it announces
+ * "mem <label>" and pauses 2 s so an external driver
+ * (scripts/memory_cycles.py) can sample every process. */
+export async function runPerfCycles(host: Host, total: number): Promise<void> {
+  await host.perfMark("mem start");
+  await new Promise((r) => setTimeout(r, 2000));
+  const files = await host.listFiles();
+  const sizes: [string, number][] = [];
+  for (const f of files) {
+    const d = await host.open(f);
+    sizes.push([f, d.state.lenUtf16]);
+    await host.close(d.doc, true);
+  }
+  const file = sizes.sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!file) {
+    await host.report({ metric: "cycles", ok: false, error: "no file" });
+    return;
+  }
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const checkpoint = async (label: string, wait = 2000) => {
+    await host.perfMark(`mem ${label}`);
+    await pause(wait);
+  };
+  await checkpoint("before");
+  const stops = [20, 100, 500, total].filter((n, i, a) => n <= total && a.indexOf(n) === i);
+  const timings: number[] = [];
+  let done = 0;
+  for (const stop of stops) {
+    for (; done < stop; done++) {
+      const t0 = performance.now();
+      const d = await host.open(file);
+      await host.close(d.doc, true);
+      timings.push(performance.now() - t0);
+    }
+    await checkpoint(`cycles ${stop}`);
+  }
+  await pause(28000);
+  await checkpoint("idle 30s");
+  await host.report({ metric: "cycles", file, cycles: total, open_close: stats(timings) });
+}

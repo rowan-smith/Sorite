@@ -27,6 +27,8 @@ export interface Hello {
   compat: boolean;
   /** `--perf-bridge`: run the bridge workloads in perf/bridge.ts and report. */
   perfBridge: boolean;
+  /** `--perf-cycles N`: open/close cycles with memory checkpoints. */
+  perfCycles: number | null;
 }
 
 export type BridgeEvent =

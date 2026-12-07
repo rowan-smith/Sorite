@@ -30,6 +30,7 @@ pub struct Args {
     pub selftest: bool,
     pub compat: bool,
     pub perf_bridge: bool,
+    pub perf_cycles: Option<usize>,
 }
 
 pub const USAGE: &str = "\
@@ -45,6 +46,7 @@ Options:
   --selftest                Run the bridge self-test in the real WebView against the real core, exit
   --compat                  Run the in-page engine compatibility checks, print them, exit
   --perf-bridge             Measure open latency, edit+undo and open/close cycles in FOLDER, exit
+  --perf-cycles <N>         Open and close the largest file in FOLDER N times, announcing memory checkpoints, exit
   -h, --help                Show this help
 ";
 
@@ -66,6 +68,11 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--selftest" => out.selftest = true,
             "--compat" => out.compat = true,
             "--perf-bridge" => out.perf_bridge = true,
+            "--perf-cycles" => {
+                let v = iter.next().ok_or("--perf-cycles needs a value")?;
+                out.perf_cycles = Some(v.parse().map_err(|_| "a positive number expected")?);
+                out.perf_bridge = true;
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => out.path = Some(s.into()),
@@ -103,6 +110,7 @@ pub struct HelloReply {
     pub selftest: bool,
     pub compat: bool,
     pub perf_bridge: bool,
+    pub perf_cycles: Option<usize>,
 }
 
 #[tauri::command]
@@ -116,6 +124,7 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
         selftest: host.args.selftest,
         compat: host.args.compat,
         perf_bridge: host.args.perf_bridge,
+        perf_cycles: host.args.perf_cycles,
     })
 }
 
@@ -297,8 +306,9 @@ async fn perf_mark<R: Runtime>(
         return Err(BridgeError::invalid("mark name too long"));
     }
     let ms = host.process_start.elapsed().as_secs_f64() * 1000.0;
-    if host.args.selftest {
-        // Progress of the self-test, so a hang shows where it stopped.
+    if host.args.selftest || host.args.perf_bridge {
+        // Progress of the self-test (so a hang shows where it stopped) and
+        // perf-bridge checkpoints (an external driver samples memory).
         println!(
             "{{\"progress\":{},\"ms\":{ms:.0}}}",
             serde_json::Value::String(name.clone())

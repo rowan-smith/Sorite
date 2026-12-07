@@ -22,6 +22,7 @@ const hello = (over: Partial<Hello> = {}): Hello => ({
   selftest: false,
   compat: false,
   perfBridge: false,
+  perfCycles: null,
   ...over,
 });
 
