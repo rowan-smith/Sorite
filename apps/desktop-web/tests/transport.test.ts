@@ -108,4 +108,29 @@ describe("transport independence", () => {
     already.abort();
     await expect(host.listFiles(already.signal)).rejects.toEqual({ kind: "cancelled" });
   });
+
+  it("aborting an open withdraws it on the host by request id", async () => {
+    let release: (v: never) => void = () => undefined;
+    const t = new MemoryTransport({
+      hello: () => hello(),
+      open_document: () => new Promise((r) => (release = r as (v: never) => void)),
+      cancel_request: () => ({ cancelled: true }),
+    });
+    const host = await Host.connect(() => undefined, t);
+    const abort = new AbortController();
+    const pending = host.open("big.txt", abort.signal);
+    abort.abort();
+    await expect(pending).rejects.toEqual({ kind: "cancelled" });
+    await Promise.resolve();
+    const open = t.calls.find((c) => c.command === "open_document")!.args as { request: string | null };
+    const cancel = t.calls.find((c) => c.command === "cancel_request")!.args as { request: string; generation: string };
+    expect(open.request).toMatch(/^r\d+$/);
+    expect(cancel).toEqual({ generation: "g1", request: open.request });
+    release(undefined as never);
+    // Without a signal there is nothing to withdraw: no request id is sent.
+    const t2 = new MemoryTransport({ hello: () => hello(), open_document: () => ({ doc: "1", path: "a", language: "text", text: "", state }) });
+    const host2 = await Host.connect(() => undefined, t2);
+    await host2.open("a");
+    expect((t2.calls.find((c) => c.command === "open_document")!.args as { request: unknown }).request).toBeNull();
+  });
 });

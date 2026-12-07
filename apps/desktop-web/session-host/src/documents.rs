@@ -10,7 +10,7 @@ use ide_core::replica::{
 use ide_core::text::{EditGroupHint, Revision};
 use serde::{Deserialize, Serialize};
 
-use crate::owner::{MAX_PENDING_OPENS, Owner, PendingOpen, Responder};
+use crate::owner::{MAX_PENDING_OPENS, MAX_REQUEST_ID, Owner, PendingOpen, Responder};
 use crate::protocol::BridgeError;
 use ide_core::OpenRequest;
 
@@ -169,7 +169,20 @@ impl Owner {
     /// Open a document. The file is read in the background (the owner
     /// keeps serving other requests); `reply` is called when it is open
     /// or the read failed.
-    pub fn open_document(&mut self, relative: &str, reply: Responder<OpenedDocument>) {
+    pub fn open_document(
+        &mut self,
+        relative: &str,
+        request: Option<String>,
+        reply: Responder<OpenedDocument>,
+    ) {
+        if request
+            .as_ref()
+            .is_some_and(|r| r.is_empty() || r.len() > MAX_REQUEST_ID)
+        {
+            return reply(Err(BridgeError::invalid(
+                "request id must be 1 to 64 bytes",
+            )));
+        }
         let path = match self.resolve_relative(relative) {
             Ok(path) => path,
             Err(err) => return reply(Err(err)),
@@ -182,7 +195,8 @@ impl Owner {
             Ok(OpenRequest::Started) => self.pending_opens.push(PendingOpen {
                 path,
                 relative: relative.to_owned(),
-                reply,
+                request,
+                reply: Some(reply),
             }),
             Err(_) => reply(Err(BridgeError::Busy)),
         }
@@ -202,12 +216,27 @@ impl Owner {
                 .documents()
                 .find(|d| d.path == open.path)
                 .map(|d| d.id);
+            let Some(reply) = open.reply else {
+                // Cancelled: close the document again unless the frontend
+                // holds it or another open of the same file is waiting.
+                let wanted = self
+                    .pending_opens
+                    .iter()
+                    .any(|p| p.path == open.path && p.reply.is_some());
+                if let Some(id) = found
+                    && !wanted
+                    && !self.known.contains_key(&id)
+                {
+                    let _ = self.ide.close_document(id, false);
+                }
+                continue;
+            };
             match found {
                 Some(id) => {
                     let opened = self.opened(id, &open.relative);
-                    (open.reply)(Ok(opened));
+                    reply(Ok(opened));
                 }
-                None => (open.reply)(Err(BridgeError::Refused(format!(
+                None => reply(Err(BridgeError::Refused(format!(
                     "could not open {}",
                     open.relative
                 )))),

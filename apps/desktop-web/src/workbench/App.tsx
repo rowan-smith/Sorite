@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Host } from "../bridge/host";
-import type { BridgeEvent, OpenedDocument, WireState } from "../bridge/protocol";
+import { isBridgeError, type BridgeEvent, type OpenedDocument, type WireState } from "../bridge/protocol";
 import { EditorView } from "@codemirror/view";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
@@ -100,13 +100,23 @@ export function App({ transport }: { transport: Transport }) {
     };
   }, [quit, transport]);
 
+  // A newer open supersedes one still loading: the older is cancelled on
+  // the host too, so a slow large file is not opened behind the user's back.
+  const pendingOpen = useRef<AbortController | null>(null);
   const open = async (path: string) => {
     if (!host) return;
+    pendingOpen.current?.abort();
+    const controller = new AbortController();
+    pendingOpen.current = controller;
     await editor.current?.sync.settled();
     try {
-      setOpened(await host.open(path));
+      const doc = await host.open(path, controller.signal);
+      if (!controller.signal.aborted) setOpened(doc);
     } catch (err) {
+      if (isBridgeError(err) && err.kind === "cancelled") return;
       setNotice({ level: "error", text: `Could not open ${path}: ${JSON.stringify(err)}` });
+    } finally {
+      if (pendingOpen.current === controller) pendingOpen.current = null;
     }
   };
 

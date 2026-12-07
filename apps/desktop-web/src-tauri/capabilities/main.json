@@ -8,6 +8,7 @@
     "allow-subscribe",
     "allow-list-files",
     "allow-open-document",
+    "allow-cancel-request",
     "allow-close-document",
     "allow-sync-document",
     "allow-undo",

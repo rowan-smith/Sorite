@@ -34,14 +34,21 @@ export interface Transport {
   unchecked?(command: string, args: Record<string, unknown>): Promise<unknown>;
 }
 
-/** Resolve with `p`, or reject with `cancelled` once `signal` aborts. The
- * request itself is not withdrawn: commands are short and idempotent by
- * transaction id, and the host has no long-running cancellable command yet. */
-export function cancellable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+/** Resolve with `p`, or reject with `cancelled` once `signal` aborts.
+ * `withdraw` asks the host to stop the request too (commands that take a
+ * request id, such as `open_document`); short commands are not withdrawn,
+ * and edits are idempotent by transaction id. */
+export function cancellable<T>(p: Promise<T>, signal?: AbortSignal, withdraw?: () => void): Promise<T> {
   if (!signal) return p;
-  if (signal.aborted) return Promise.reject({ kind: "cancelled" } satisfies ClientError);
+  if (signal.aborted) {
+    withdraw?.();
+    return Promise.reject({ kind: "cancelled" } satisfies ClientError);
+  }
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject({ kind: "cancelled" } satisfies ClientError);
+    const onAbort = () => {
+      withdraw?.();
+      reject({ kind: "cancelled" } satisfies ClientError);
+    };
     signal.addEventListener("abort", onAbort, { once: true });
     p.then(
       (v) => {

@@ -15,6 +15,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "subscribe",
         "list_files",
         "open_document",
+        "cancel_request",
         "close_document",
         "sync_document",
         "undo",

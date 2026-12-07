@@ -102,12 +102,13 @@ flowchart LR
 | Concern | Where it lives |
 |---|---|
 | Typed commands, replies, structured errors | Generated from Rust (see [Typed contract](#typed-contract)); `ClientError` (`transport.ts`) adds client-side failures |
-| Events | `Transport.subscribe(generation, onEvent)`: ordered, tagged with the session generation |
+| Events | `Transport.subscribe(generation, onEvent)`: ordered, tagged with the session generation. The owner collects each turn's events and coalesces them before sending: one `changed`, and the latest `documentChanged` per document (the frontend pulls every change since its own revision anyway). At most 64 events go out per turn. Under overload, notices are dropped first and replaced by one summary notice. Save results and document changes are never dropped |
 | Document transactions | `sync`/`undo`/`redo`/`save` carry a base revision and a transaction id (see [Document sync](#document-sync)) |
 | Session identity | The generation from `hello`, added by the client to every call |
 | Capability discovery | `hello` returns `protocol` (version) and `capabilities`; the client refuses an unknown version and checks `host.has(...)` before optional features |
-| Cancellation | An `AbortSignal` on read calls rejects the caller with `cancelled`. The request is not withdrawn: commands are short, and edits are idempotent by transaction id. Host-side cancellation is needed once long-running commands exist (search, AI) |
-| Streaming | Not built. Long results (search, AI output) should arrive as events on the same subscription, tagged with a request id, with a bounded buffer |
+| Cancellation | An `AbortSignal` rejects the caller with `cancelled` at once. Commands that can take long carry a client request id (`open_document` today) and are withdrawn on the host with `cancel_request`. The host then answers `cancelled`, and when the background read finishes it closes the document again unless something else holds it. The core cannot stop a read that has started, so only its result is dropped. Short commands are not withdrawn, and edits are idempotent by transaction id. Opening another file cancels an open that is still loading |
+| Streaming | Not built. Long results (search, AI output) should arrive as events on the same subscription, tagged with the request id, under the same per-turn bound |
+| Backpressure | Requests: the owner's queue holds 256 jobs and answers `busy` when it is full; at most 16 opens load at once. Events: the per-turn bound above |
 
 **A future local or remote host** would add one adapter on each side and nothing else. The Rust side would be a socket server that owns a `sorite-session-host` `Owner`, exactly as the Tauri shell does, and maps each message to the same owner calls. It would need what Tauri provides today: authentication of the peer, per-command authorisation (the capability files), message size limits and origin checks. None of that exists yet, and no HTTP or WebSocket server is part of the candidate. The core (`ide-core`) and the session owner are not duplicated: they are the same crate for every transport.
 

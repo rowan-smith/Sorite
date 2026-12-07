@@ -21,7 +21,8 @@ use crate::documents::{
 use crate::owner::{Hello, OwnerHandle, OwnerOptions};
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::contract::{
-    CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs,
+    SyncArgs,
 };
 
 /// Command-line options.
@@ -303,13 +304,46 @@ async fn open_document(
     host: State<'_, Host>,
     args: OpenArgs,
 ) -> Result<OpenedDocument, BridgeError> {
-    let OpenArgs { generation, path } = args;
+    let OpenArgs {
+        generation,
+        path,
+        request,
+    } = args;
     let opened = host
         .owner
-        .call_deferred(&generation, move |o, reply| o.open_document(&path, reply))
+        .call_deferred(&generation, move |o, reply| {
+            o.open_document(&path, request, reply)
+        })
         .await?;
     log::info!("document opened");
     Ok(opened)
+}
+
+/// Cancel a running request by its client id (see `OpenArgs::request`).
+#[tauri::command]
+async fn cancel_request(
+    host: State<'_, Host>,
+    args: CancelArgs,
+) -> Result<CancelReply, BridgeError> {
+    let CancelArgs {
+        generation,
+        request,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            Ok(CancelReply {
+                cancelled: o.cancel_request(&request),
+            })
+        })
+        .await
+}
+
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelReply {
+    /// Whether a running request had that id (it then fails with `cancelled`).
+    pub cancelled: bool,
 }
 
 #[tauri::command]
@@ -611,6 +645,7 @@ pub fn run_with<R: Runtime>(
             subscribe,
             list_files,
             open_document,
+            cancel_request,
             close_document,
             sync_document,
             undo,

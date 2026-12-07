@@ -101,3 +101,17 @@ Task 005 lands in slices, one commit each. The task file is deleted when the las
   - In the WebView, the self-test now also checks that an argument object with an extra field, or with a missing one, is refused before any handler runs.
 - **Checks run** (VM, Xvfb, sandbox on): `cargo fmt --check`, `cargo clippy --all-targets -D warnings` and `cargo test --locked` in `src-tauri`; clippy in `session-host` with and without the `ts` feature; `cargo check` of the Tauri 3 host; `npm run check`, `npm test` (27 passed), `npm run build`. In the app: self-test PASS, compatibility 41/41, input checks pass.
 - **Limitation.** The Servo record host includes the new module but was not rebuilt (it is not maintained, per ADR 0028).
+
+### Request ids, cancellation, backpressure and event coalescing
+
+- **Cancellation.** `open_document` takes an optional client request id (1 to 64 bytes), and the new `cancel_request` command withdraws it. A cancelled open answers `cancelled` (a new `BridgeError` kind). When its background read finishes, the document is closed again unless the frontend holds it or another open of the same file is waiting. The core cannot stop a read that has started, so only its result is discarded. On the frontend, `Host.open(path, signal)` sends a request id only when given a signal, and aborting the signal withdraws the request. The workbench aborts an open that is still loading when the user opens another file.
+- **Event coalescing and overload.** The owner now collects each turn's events (a job plus the poll after it) and sends them together. Repeated `changed` events become one; `documentChanged` keeps only the latest revision per document. At most 64 events go out per turn. Notices are dropped first and replaced by one summary notice, and save results and document changes always go out. Request backpressure was already in place: a bounded job queue answers `busy`, and at most 16 opens run at once.
+- **Tests.**
+  - `cancelled_open_answers_cancelled_and_does_not_leave_the_document_open` cancels in the same owner turn as the open, so the cancel is certain to find it pending. It also covers unknown and over-long ids.
+  - `events_of_one_turn_are_coalesced_and_bounded` covers coalescing, the bound and the summary notice.
+  - The Vitest test `aborting an open withdraws it on the host by request id` checks the client side. 28 frontend tests pass.
+- **Checks run.**
+  - Rust: `cargo fmt --check`, clippy (`-D warnings`) and `cargo test --locked` in `src-tauri`, all passing (25 tests). `session-host` clippy and the Tauri 3 host `cargo check` also pass.
+  - Frontend: `npm run check`, `npm test` and `npm run build` pass.
+  - In the app (debug build): self-test PASS, input checks 4/4.
+- **Not done here.** Long-running commands (search, AI) do not exist yet. When they arrive they will use the same request ids and stream their results as events.

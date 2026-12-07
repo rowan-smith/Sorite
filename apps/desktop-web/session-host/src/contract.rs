@@ -24,6 +24,18 @@ pub struct OpenArgs {
     pub generation: String,
     /// Workspace-relative path.
     pub path: String,
+    /// Client request id (1 to 64 bytes), to cancel a slow open.
+    #[serde(default)]
+    pub request: Option<String>,
+}
+
+/// Cancel a running request by its client request id.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelArgs {
+    pub generation: String,
+    pub request: String,
 }
 
 /// Commands on one open document.

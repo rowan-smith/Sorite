@@ -80,20 +80,22 @@ macro_rules! commands {
 // Reply and argument types named in the table; only the TypeScript
 // rendering (tests) reads them.
 #[cfg(all(test, contract_types))]
-use crate::app::{HelloReply, QuitReply, RendererReply};
+use crate::app::{CancelReply, HelloReply, QuitReply, RendererReply};
 #[cfg(all(test, contract_types))]
 use crate::documents::{
     Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs,
+    SyncArgs,
 };
 
 commands! {
     hello: HelloArgs => HelloReply;
     list_files: GenerationArgs => Vec<String>;
     open_document: OpenArgs => OpenedDocument;
+    cancel_request: CancelArgs => CancelReply;
     close_document: CloseArgs => ();
     sync_document: SyncArgs => SyncReply;
     undo: RevisionArgs => SyncReply;
@@ -144,6 +146,7 @@ mod tests {
             crate::renderer::Decision,
             RendererReply,
             QuitReply,
+            CancelReply,
             WireState,
             OpenedDocument,
             crate::documents::WireChange,
@@ -159,6 +162,7 @@ mod tests {
             HelloArgs,
             GenerationArgs,
             OpenArgs,
+            CancelArgs,
             DocArgs,
             CloseArgs,
             SyncArgs,

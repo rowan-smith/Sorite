@@ -15,6 +15,14 @@ import type {
 } from "./protocol";
 import { cancellable, type ClientError, type Transport } from "./transport";
 
+let requestCounter = 0;
+/** Client request ids: unique within this page (the host scopes them to
+ * the session generation). */
+function newRequestId(): string {
+  requestCounter += 1;
+  return `r${requestCounter}`;
+}
+
 /** Protocol versions this client understands (session-host PROTOCOL_VERSION). */
 const SUPPORTED_PROTOCOLS = [1];
 
@@ -48,8 +56,14 @@ export class Host implements DocumentTransport {
     return cancellable(this.transport.call("list_files", { generation: this.generation }), signal);
   }
 
+  /** Open a document. Aborting `signal` also cancels the open on the host,
+   * which closes the document again if nothing else holds it. */
   open(path: string, signal?: AbortSignal): Promise<OpenedDocument> {
-    return cancellable(this.transport.call("open_document", { generation: this.generation, path }), signal);
+    const request = signal ? newRequestId() : null;
+    const reply = this.transport.call("open_document", { generation: this.generation, path, request });
+    return cancellable(reply, signal, () => {
+      if (request) void this.transport.call("cancel_request", { generation: this.generation, request }).catch(() => undefined);
+    });
   }
 
   async close(doc: string, force: boolean): Promise<void> {

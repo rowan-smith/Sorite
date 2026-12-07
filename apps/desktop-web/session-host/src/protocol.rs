@@ -29,6 +29,9 @@ pub enum BridgeError {
     /// The core refused the operation.
     #[error("refused: {0}")]
     Refused(String),
+    /// The client cancelled the request (`cancel_request`) before it finished.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl BridgeError {

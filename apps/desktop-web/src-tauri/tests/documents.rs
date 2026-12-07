@@ -40,7 +40,7 @@ fn typed(at: usize, text: &str) -> WireUpdate {
 fn open_sync_undo_and_catch_up() {
     let (_dir, owner, g) = start();
     let opened = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
         .unwrap();
     assert_eq!(opened.text, "hello\n", "replica sees LF");
     let doc = opened.doc.clone();
@@ -91,7 +91,7 @@ fn open_sync_undo_and_catch_up() {
 fn malformed_ids_and_revisions_are_refused() {
     let (_dir, owner, g) = start();
     let opened = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
         .unwrap();
     for base in ["", "-1", "1.0", "0x1", "99999999999999999999999", " 1"] {
         let d = opened.doc.clone();
@@ -125,7 +125,7 @@ fn save_reports_through_the_event_channel() {
         })
         .unwrap();
     let opened = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
         .unwrap();
     let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
     let reply = owner
@@ -162,7 +162,7 @@ fn save_reports_through_the_event_channel() {
 fn lost_replies_are_answered_from_the_transaction_record() {
     let (_dir, owner, g) = start();
     let opened = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
         .unwrap();
     let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
     let send = |d: String, b: String| {
@@ -255,7 +255,7 @@ fn lost_replies_are_answered_from_the_transaction_record() {
 fn digest_and_background_open_over_the_bridge() {
     let (_dir, owner, g) = start();
     let opened = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
         .unwrap();
     let d = opened.doc.clone();
     let digest = owner
@@ -272,15 +272,121 @@ fn digest_and_background_open_over_the_bridge() {
     assert_eq!(digest.digest, format!("{hash:016x}"));
     // Opening the same file again answers at once with the same document.
     let again = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
         .unwrap();
     assert_eq!(again.doc, opened.doc);
     // A missing file is refused through the background path.
     let missing = owner
-        .call_deferred_blocking(&g, |o, r| o.open_document("missing.txt", r))
+        .call_deferred_blocking(&g, |o, r| o.open_document("missing.txt", None, r))
         .unwrap_err();
     assert!(
         matches!(missing, BridgeError::NotFound(_) | BridgeError::Refused(_)),
         "{missing:?}"
     );
+}
+
+#[test]
+fn cancelled_open_answers_cancelled_and_does_not_leave_the_document_open() {
+    let (_dir, owner, g) = start();
+    let (tx, rx) = mpsc::channel();
+    // Start the open and cancel it in the same owner turn, so the cancel
+    // certainly arrives while the background read is still pending.
+    let found = owner
+        .call_blocking(&g, move |o| {
+            o.open_document(
+                "a.txt",
+                Some("req-1".into()),
+                Box::new(move |r| tx.send(r).unwrap()),
+            );
+            Ok(o.cancel_request("req-1"))
+        })
+        .unwrap();
+    assert!(found, "the open was still pending");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap_err(),
+        BridgeError::Cancelled
+    );
+    // Once the read finishes, the document is closed again.
+    let mut open = 1;
+    for _ in 0..100 {
+        open = owner
+            .call_blocking(&g, |o| Ok(o.ide.documents().count()))
+            .unwrap();
+        if open == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(open, 0, "cancelled open left the document open");
+    // An unknown id cancels nothing; a bad id is refused.
+    assert!(
+        !owner
+            .call_blocking(&g, |o| Ok(o.cancel_request("nope")))
+            .unwrap()
+    );
+    let long = "x".repeat(65);
+    let err = owner
+        .call_deferred_blocking(&g, move |o, r| o.open_document("a.txt", Some(long), r))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Invalid(_)), "{err:?}");
+}
+
+#[test]
+fn events_of_one_turn_are_coalesced_and_bounded() {
+    use sorite_web::owner::MAX_EVENTS_PER_TURN;
+    use sorite_web::protocol::NoticeLevel;
+    let (_dir, owner, g) = start();
+    let (tx, rx) = mpsc::channel();
+    owner
+        .call_blocking(&g, move |o| {
+            o.set_sink(Box::new(move |e| tx.send(e).unwrap()));
+            Ok(())
+        })
+        .unwrap();
+    owner
+        .call_blocking(&g, |o| {
+            for _ in 0..3 {
+                o.emit(Event::Changed);
+            }
+            for revision in ["5", "6", "7"] {
+                o.emit(Event::DocumentChanged {
+                    doc: "1".into(),
+                    revision: revision.into(),
+                });
+            }
+            o.emit(Event::Saved {
+                doc: "1".into(),
+                state: None,
+            });
+            for i in 0..200 {
+                o.emit(Event::Notice {
+                    level: NoticeLevel::Info,
+                    text: format!("n{i}"),
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut events = Vec::new();
+    while let Ok(e) = rx.recv_timeout(Duration::from_millis(500)) {
+        events.push(e);
+    }
+    let count = |f: &dyn Fn(&Event) -> bool| events.iter().filter(|e| f(e)).count();
+    assert_eq!(count(&|e| *e == Event::Changed), 1, "{events:?}");
+    let changed: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::DocumentChanged { revision, .. } => Some(revision.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed, ["7"], "only the latest revision");
+    assert_eq!(count(&|e| matches!(e, Event::Saved { .. })), 1);
+    assert!(events.len() <= MAX_EVENTS_PER_TURN, "{}", events.len());
+    let Some(Event::Notice { text, .. }) = events.last() else {
+        panic!("summary notice last: {events:?}")
+    };
+    assert!(text.contains("further messages"), "{text}");
 }

@@ -35,8 +35,20 @@ pub const MAX_PENDING_OPENS: usize = 16;
 pub(crate) struct PendingOpen {
     pub(crate) path: PathBuf,
     pub(crate) relative: String,
-    pub(crate) reply: Responder<crate::documents::OpenedDocument>,
+    /// Client request id, for `cancel_request`.
+    pub(crate) request: Option<String>,
+    /// `None` once answered (cancelled): the read still finishes in the
+    /// core, and the document is then closed unless something else uses it.
+    pub(crate) reply: Option<Responder<crate::documents::OpenedDocument>>,
 }
+
+/// Longest client request id accepted.
+pub const MAX_REQUEST_ID: usize = 64;
+
+/// Events delivered per owner turn. Beyond it, notices are summarised; state
+/// events (`changed`, `documentChanged`) are coalesced before the limit
+/// applies and save results are never dropped.
+pub const MAX_EVENTS_PER_TURN: usize = 64;
 
 enum Message {
     Job(Job),
@@ -105,6 +117,7 @@ impl OwnerHandle {
                     initial_file: None,
                     notices: Vec::new(),
                     pending_opens: Vec::new(),
+                    outbox: Vec::new(),
                 };
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
@@ -233,6 +246,9 @@ pub struct Owner {
     initial_file: Option<String>,
     /// Opens running in the background, answered from [`Owner::pump`].
     pub(crate) pending_opens: Vec<PendingOpen>,
+    /// Events of the current turn, coalesced and sent by
+    /// [`Owner::flush_events`].
+    outbox: Vec<Event>,
 }
 
 impl std::fmt::Debug for Owner {
@@ -296,6 +312,7 @@ impl Owner {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.pump();
+            self.flush_events();
             if self.quit {
                 break;
             }
@@ -355,7 +372,7 @@ impl Owner {
         }
     }
 
-    fn emit_notice(&self, notice: &Notice) {
+    fn emit_notice(&mut self, notice: &Notice) {
         let (level, text) = match notice {
             Notice::Info(t) => (NoticeLevel::Info, t),
             Notice::Warning(t) => (NoticeLevel::Warning, t),
@@ -367,13 +384,74 @@ impl Owner {
         });
     }
 
-    /// Send an event to the frontend. Returns whether one is subscribed.
-    pub fn emit(&self, event: Event) -> bool {
-        if let Some(sink) = &self.sink {
-            sink(event);
-            return true;
+    /// Queue an event for the frontend; it is sent, coalesced with the
+    /// turn's other events, when the current job and poll finish. Returns
+    /// whether a frontend is subscribed (without one, events are dropped).
+    pub fn emit(&mut self, event: Event) -> bool {
+        if self.sink.is_none() {
+            return false;
         }
-        false
+        match &event {
+            // One `changed` per turn says everything.
+            Event::Changed if self.outbox.contains(&Event::Changed) => {}
+            // Only the latest revision of a document matters: the frontend
+            // pulls every change since its own revision anyway.
+            Event::DocumentChanged { doc, .. } => {
+                self.outbox
+                    .retain(|e| !matches!(e, Event::DocumentChanged { doc: d, .. } if d == doc));
+                self.outbox.push(event);
+            }
+            _ => self.outbox.push(event),
+        }
+        true
+    }
+
+    /// Send the turn's events in order, at most [`MAX_EVENTS_PER_TURN`].
+    /// Overload drops notices first (replaced by one summary notice), never
+    /// save results or document changes.
+    pub fn flush_events(&mut self) {
+        let Some(sink) = &self.sink else {
+            self.outbox.clear();
+            return;
+        };
+        let events = std::mem::take(&mut self.outbox);
+        let essential = events
+            .iter()
+            .filter(|e| !matches!(e, Event::Notice { .. }))
+            .count();
+        let mut notice_room = MAX_EVENTS_PER_TURN.saturating_sub(essential + 1);
+        let mut dropped = 0usize;
+        for event in events {
+            if matches!(event, Event::Notice { .. }) {
+                if notice_room == 0 {
+                    dropped += 1;
+                    continue;
+                }
+                notice_room -= 1;
+            }
+            sink(event);
+        }
+        if dropped > 0 {
+            sink(Event::Notice {
+                level: NoticeLevel::Warning,
+                text: format!("{dropped} further messages were not shown (too many at once)."),
+            });
+        }
+    }
+
+    /// Cancel the client request `request` if it is still running. Returns
+    /// whether one was found. Its caller gets [`BridgeError::Cancelled`].
+    pub fn cancel_request(&mut self, request: &str) -> bool {
+        let mut found = false;
+        for open in &mut self.pending_opens {
+            if open.request.as_deref() == Some(request)
+                && let Some(reply) = open.reply.take()
+            {
+                reply(Err(BridgeError::Cancelled));
+                found = true;
+            }
+        }
+        found
     }
 
     pub fn set_sink(&mut self, sink: EventSink) {
