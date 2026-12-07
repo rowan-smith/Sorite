@@ -447,7 +447,7 @@ jobs:
           # Resource safety, not a performance gate: every closed CodeMirror
           # view must be destroyed (memory numbers are reported only).
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/memory_cycles.py "$BIN" --cycles 20 --size-mb 1
-      - name: Diagnostics: input check without the accessibility bridge (only after a failure)
+      - name: Diagnostics, input check without the accessibility bridge (only after a failure)
         if: failure()
         continue-on-error: true
         env:
