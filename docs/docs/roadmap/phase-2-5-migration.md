@@ -178,3 +178,14 @@ Task 005 lands in slices, one commit each. The task file is deleted when the las
   - By hand in the app (Xvfb): open, type, kill -9, restart. The banner offers the file, and Recover shows every typed character with the modified marker.
 - **Checks run.** `cargo fmt --all --check` passes. `ide-core` clippy and tests (lib and integration) pass, as do the egui app's tests (22 passed). `src-tauri` tests pass (documents: 13). The self-test passes.
 
+### Native confirmation for trust and sharing
+
+- **Host.** New command `set_workspace_permission` (`trust` or `sharing`, granted or revoked), event `permissionsChanged`, and capability `permissions`. `WorkspaceInfo` now reports `sharing` next to `trusted`. A grant goes through `Host::ask` as a native confirmation that the host words itself, with the folder's real path; the page supplies only which permission. The session host applies the change only if the confirmed root is still the open folder. A revocation needs no dialog. The GTK dialog makes Cancel the default button and gives both buttons mnemonics (Alt+C, Alt+first letter of the action).
+- **Frontend.** The status bar's Restricted/Trusted and Sharing on/off are now buttons that ask for the change. As before, nothing in the page can grant without the native dialog.
+- **Scope.** AI approvals and debugger-state sharing are not bridged yet. They move to the WebView with tasks 011 and 010, and will use the same confirmation path.
+- **Tests.**
+  - `src-tauri/tests/documents.rs`: a confirmation for another folder changes nothing. Trust and sharing changes emit `permissionsChanged` and are saved for the next session.
+  - WebView self-test: defaults are restricted with sharing on. Grants are refused in an unattended run (no dialog can be shown); revoking sharing applies, and an unknown permission is refused by the contract.
+  - `scripts/dialog_check.py` now also covers trust. Clicking Restricted shows the native confirmation, Enter alone cancels, Alt+T trusts, and clicking Trusted restricts again without a dialog. Two runs: 9 of 9 checks each.
+- **Checks run.** `src-tauri` and `session-host` fmt, clippy and tests pass (documents: 14), and the Tauri 3 host `cargo check` passes. `npm run check` passes and `npm test` gives 36 passed. In the app: self-test PASS and dialog check 9/9.
+

@@ -23,6 +23,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "list_recoverable",
         "recover_document",
         "discard_recovery",
+        "set_workspace_permission",
         "sync_document",
         "undo",
         "redo",

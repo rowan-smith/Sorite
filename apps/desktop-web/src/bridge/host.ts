@@ -6,9 +6,11 @@ import type {
   DocumentTransport,
   Hello,
   OpenedDocument,
+  PermissionReply,
   QuitReply,
   RecoverableBuffer,
   SpansReply,
+  WorkspacePermission,
   WorkspaceSwitch,
   SyncReply,
   TxnProbe,
@@ -100,6 +102,12 @@ export class Host implements DocumentTransport {
   /** Open another folder: the host shows its native folder chooser. */
   switchWorkspace(force: boolean): Promise<WorkspaceSwitch> {
     return this.transport.call("switch_workspace", { generation: this.generation, force });
+  }
+
+  /** Grant or revoke trust or sharing for the open folder. The host asks
+   * the user to confirm a grant in a native dialog. */
+  setPermission(permission: WorkspacePermission, granted: boolean): Promise<PermissionReply> {
+    return this.transport.call("set_workspace_permission", { generation: this.generation, permission, granted });
   }
 
   /** Unsaved changes kept from earlier sessions, newest first. */

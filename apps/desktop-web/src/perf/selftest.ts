@@ -446,6 +446,20 @@ export async function runSelftest(host: Host): Promise<void> {
     return empty ? `empty key: ${empty}` : null;
   });
 
+  await check("trust and sharing grants need native confirmation; revoking does not", async () => {
+    const before = host.hello.workspace;
+    if (!before || before.trusted || !before.sharing) return `unexpected defaults ${JSON.stringify(before)}`;
+    // Unattended: no dialog can be shown, so the page alone cannot grant.
+    const trust = await expectError(host.setPermission("trust", true), "refused");
+    if (trust) return `trust grant: ${trust}`;
+    const revoked = await host.setPermission("sharing", false);
+    if (revoked.status !== "changed" || revoked.workspace.sharing) return `revoke: ${JSON.stringify(revoked)}`;
+    const regrant = await expectError(host.setPermission("sharing", true), "refused");
+    if (regrant) return `sharing grant: ${regrant}`;
+    const bad = await expectError(host.raw("set_workspace_permission", { generation: host.generation, permission: "everything", granted: true }), "transport");
+    return bad ? `unknown permission: ${bad}` : null;
+  });
+
   await check("another folder opens only through the native chooser", async () => {
     // Unattended runs never show a dialog, so the page alone cannot switch,
     // not even when it asks to discard unsaved changes (`force`).

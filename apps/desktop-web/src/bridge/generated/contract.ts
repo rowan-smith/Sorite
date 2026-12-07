@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -21,9 +21,17 @@ capabilities: string[], generation: string,
  */
 initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, };
 
-export type WorkspaceInfo = { name: string, trusted: boolean, };
+export type WorkspaceInfo = { name: string, trusted: boolean, 
+/**
+ * Whether the folder's content may be sent to external services.
+ */
+sharing: boolean, };
 
 export type WorkspaceSwitch = { "status": "unsaved", paths: Array<string>, } | { "status": "cancelled" } | { "status": "opened", workspace: WorkspaceInfo, };
+
+export type WorkspacePermission = "trust" | "sharing";
+
+export type PermissionReply = { "status": "changed", workspace: WorkspaceInfo, } | { "status": "cancelled" };
 
 export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
 /**
@@ -152,6 +160,8 @@ force: boolean, };
 
 export type RecoveryArgs = { generation: string, key: string, };
 
+export type PermissionArgs = { generation: string, permission: WorkspacePermission, granted: boolean, };
+
 export type SyncArgs = { generation: string, doc: string, 
 /**
  * Revision the updates were made against (decimal string).
@@ -201,6 +211,7 @@ export interface Commands {
   list_recoverable: { args: GenerationArgs; reply: Array<RecoverableBuffer> };
   recover_document: { args: RecoveryArgs; reply: OpenedDocument };
   discard_recovery: { args: RecoveryArgs; reply: null };
+  set_workspace_permission: { args: PermissionArgs; reply: PermissionReply };
   sync_document: { args: SyncArgs; reply: SyncReply };
   undo: { args: RevisionArgs; reply: SyncReply };
   redo: { args: RevisionArgs; reply: SyncReply };

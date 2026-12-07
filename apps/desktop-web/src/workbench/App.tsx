@@ -103,6 +103,9 @@ export function App({ transport }: { transport: Transport }) {
           setOpened((o) => (o && o.doc === event.doc ? { ...o, path: event.path, language: event.language } : o));
           void hostRef.current?.listFiles().then(setFiles, () => undefined);
           break;
+        case "permissionsChanged":
+          setWorkspace(event.workspace);
+          break;
         case "workspaceChanged":
           // Every document of the old folder is closed on the host.
           pendingOpen.current?.abort();
@@ -207,6 +210,18 @@ export function App({ transport }: { transport: Transport }) {
     if (!host) return;
     await host.discardRecovery(key).catch((err: unknown) => fail("Could not discard", err));
     setRecoverable(await host.listRecoverable().catch(() => []));
+  };
+
+  /** Trust or sharing: a grant is confirmed natively by the host; a
+   * revocation applies at once. */
+  const setPermission = async (permission: "trust" | "sharing", granted: boolean) => {
+    if (!host) return;
+    try {
+      const reply = await host.setPermission(permission, granted);
+      if (reply.status === "changed") setWorkspace(reply.workspace);
+    } catch (err) {
+      fail(granted ? "Could not grant" : "Could not revoke", err);
+    }
   };
 
   /** Close the shown document. Unsaved changes ask first. */
@@ -458,7 +473,26 @@ export function App({ transport }: { transport: Transport }) {
         )}
       </main>
       <footer className="status">
-        <span>{workspace ? (workspace.trusted ? "Trusted" : "Restricted") : ""}</span>
+        {workspace && (
+          <>
+            <button
+              type="button"
+              className="status-button"
+              title={workspace.trusted ? "Trusted: click to restrict this folder" : "Restricted: click to trust this folder"}
+              onClick={() => void setPermission("trust", !workspace.trusted)}
+            >
+              {workspace.trusted ? "Trusted" : "Restricted"}
+            </button>
+            <button
+              type="button"
+              className="status-button"
+              title={workspace.sharing ? "Sharing with external services is allowed: click to turn it off" : "Sharing with external services is off: click to allow it"}
+              onClick={() => void setPermission("sharing", !workspace.sharing)}
+            >
+              {workspace.sharing ? "Sharing on" : "Sharing off"}
+            </button>
+          </>
+        )}
         {opened && (
           <>
             <span>

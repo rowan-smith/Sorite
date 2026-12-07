@@ -73,6 +73,10 @@ pub enum Event {
         path: String,
         language: String,
     },
+    /// Trust or sharing of the open folder changed.
+    PermissionsChanged {
+        workspace: crate::owner::WorkspaceInfo,
+    },
     /// Another folder was opened: every document of the old one is closed.
     WorkspaceChanged {
         workspace: crate::owner::WorkspaceInfo,

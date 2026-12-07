@@ -236,8 +236,9 @@ mod linux {
                         &message,
                     );
                     dialog.set_title(&title);
-                    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
-                    dialog.add_button(&accept, gtk::ResponseType::Accept);
+                    // Mnemonics: Alt+C cancels, Alt+<first letter> accepts.
+                    dialog.add_button("_Cancel", gtk::ResponseType::Cancel);
+                    dialog.add_button(&format!("_{accept}"), gtk::ResponseType::Accept);
                     // Enter or Escape alone never accepts.
                     dialog.set_default_response(gtk::ResponseType::Cancel);
                     dialog.connect_response(move |dialog, response| {

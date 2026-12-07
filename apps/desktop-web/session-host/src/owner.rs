@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
+use ide_core::trust::Permission;
 use ide_core::{Ide, IdeEvent, IdeOptions, Notice};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::protocol::{BridgeError, Event, NoticeLevel};
 
@@ -294,6 +295,7 @@ pub const CAPABILITIES: &[&str] = &[
     "reload",
     "switchWorkspace",
     "recovery",
+    "permissions",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -302,6 +304,8 @@ pub const CAPABILITIES: &[&str] = &[
 pub struct WorkspaceInfo {
     pub name: String,
     pub trusted: bool,
+    /// Whether the folder's content may be sent to external services.
+    pub sharing: bool,
 }
 
 impl Owner {
@@ -503,6 +507,10 @@ impl Owner {
         self.ide.workspace().map(|w| WorkspaceInfo {
             name: w.name().to_owned(),
             trusted: w.trust().is_trusted(),
+            sharing: self
+                .ide
+                .workspace_permission(Permission::ExternalSharing)
+                .is_some_and(|r| r.is_granted()),
         })
     }
 
@@ -551,6 +559,42 @@ impl Owner {
             workspace: workspace.clone(),
         });
         Ok(WorkspaceSwitch::Opened { workspace })
+    }
+
+    /// The open folder's root, for a confirmation the host shows.
+    pub fn workspace_root(&self) -> Option<PathBuf> {
+        self.ide.workspace().map(|w| w.root().to_path_buf())
+    }
+
+    /// Change a permission of the open folder. The caller (the app host)
+    /// must have confirmed a grant with the user natively, for exactly
+    /// `root`; if another folder is open by now nothing changes. A
+    /// revocation needs no confirmation. Emits `permissionsChanged`.
+    pub fn set_workspace_permission(
+        &mut self,
+        permission: WorkspacePermission,
+        granted: bool,
+        root: &Path,
+    ) -> Result<WorkspaceInfo, BridgeError> {
+        if self.workspace_root().as_deref() != Some(root) {
+            return Err(BridgeError::Refused(
+                "another folder was opened meanwhile".into(),
+            ));
+        }
+        if let Some(reason) = self.ide.trust_unavailable_reason() {
+            return Err(BridgeError::Refused(reason.to_owned()));
+        }
+        let result = match permission {
+            WorkspacePermission::Trust => self.ide.set_workspace_trust(granted),
+            WorkspacePermission::Sharing => self.ide.set_workspace_sharing(granted),
+        };
+        // A failed revocation still applies for this session; report both.
+        let workspace = self.workspace_info().ok_or(BridgeError::NoWorkspace)?;
+        self.emit(Event::PermissionsChanged {
+            workspace: workspace.clone(),
+        });
+        result.map_err(BridgeError::Refused)?;
+        Ok(workspace)
     }
 
     /// A document path as the frontend names it: relative to the workspace,
@@ -636,6 +680,17 @@ impl Owner {
         }
         Ok(canonical)
     }
+}
+
+/// A permission of the open folder the frontend may ask to change.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspacePermission {
+    /// Run the folder's code (language servers, tasks, debuggers).
+    Trust,
+    /// Send the folder's content to external services (AI providers).
+    Sharing,
 }
 
 /// Answer to a workspace switch.

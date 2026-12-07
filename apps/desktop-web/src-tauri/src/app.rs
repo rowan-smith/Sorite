@@ -15,12 +15,15 @@ use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, Runtime, State, WindowEvent};
 
 use crate::contract::{
-    HelloArgs, PerfMarkArgs, QuitArgs, RendererReportArgs, SelftestReportArgs, SwitchWorkspaceArgs,
+    HelloArgs, PerfMarkArgs, PermissionArgs, QuitArgs, RendererReportArgs, SelftestReportArgs,
+    SwitchWorkspaceArgs,
 };
 use crate::documents::{
     Digest, OpenedDocument, RecoverableBuffer, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
-use crate::owner::{Hello, OwnerHandle, OwnerOptions, WorkspaceSwitch};
+use crate::owner::{
+    Hello, OwnerHandle, OwnerOptions, WorkspaceInfo, WorkspacePermission, WorkspaceSwitch,
+};
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::contract::{
     CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RecoveryArgs, ReloadArgs,
@@ -544,6 +547,92 @@ async fn discard_recovery(host: State<'_, Host>, args: RecoveryArgs) -> Result<(
         .await
 }
 
+/// Answer to a permission change.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PermissionReply {
+    Changed {
+        workspace: WorkspaceInfo,
+    },
+    /// The user declined in the confirmation dialog.
+    Cancelled,
+}
+
+/// Grant or revoke trust or sharing for the open folder. The page names
+/// only which permission; the host words the confirmation itself, with
+/// the folder's real path, so page content cannot make a grant look like
+/// something else. Revoking restricts and needs no confirmation.
+#[tauri::command]
+async fn set_workspace_permission(
+    host: State<'_, Host>,
+    args: PermissionArgs,
+) -> Result<PermissionReply, BridgeError> {
+    let PermissionArgs {
+        generation,
+        permission,
+        granted,
+    } = args;
+    let root = host
+        .owner
+        .call(&generation, |o| {
+            o.workspace_root().ok_or(BridgeError::NoWorkspace)
+        })
+        .await?;
+    if granted {
+        let folder = root.display();
+        let (title, message, accept) = match permission {
+            WorkspacePermission::Trust => (
+                "Trust this folder?",
+                format!(
+                    "Trusting {folder} lets Sorite start its language servers, build tools, \
+                     tasks and debuggers. They run code from this folder with your permissions.\n\n\
+                     Only trust folders whose contents you trust."
+                ),
+                "Trust Folder",
+            ),
+            WorkspacePermission::Sharing => (
+                "Allow sharing with external services?",
+                format!(
+                    "AI features may then send content from {folder} to the AI providers you \
+                     configured. Each request is still shown to you first, and files excluded \
+                     in the [ai] settings are never sent."
+                ),
+                "Allow Sharing",
+            ),
+        };
+        match host
+            .ask(DialogRequest::Confirm {
+                title: title.into(),
+                message,
+                accept: accept.into(),
+            })
+            .await
+        {
+            DialogAnswer::Confirmed(true) => {}
+            DialogAnswer::Confirmed(false) | DialogAnswer::Folder(_) => {
+                return Ok(PermissionReply::Cancelled);
+            }
+            DialogAnswer::Unavailable(reason) => return Err(BridgeError::Refused(reason)),
+        }
+    }
+    let workspace = host
+        .owner
+        .call(&generation, move |o| {
+            o.set_workspace_permission(permission, granted, &root)
+        })
+        .await?;
+    log::info!(
+        "permission changed: {permission:?} {}",
+        if granted { "granted" } else { "revoked" }
+    );
+    Ok(PermissionReply::Changed { workspace })
+}
+
 #[tauri::command]
 async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
     let SyncArgs {
@@ -862,6 +951,7 @@ pub fn run_with<R: Runtime>(
             list_recoverable,
             recover_document,
             discard_recovery,
+            set_workspace_permission,
             sync_document,
             undo,
             redo,

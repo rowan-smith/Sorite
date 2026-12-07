@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""005: the host's native folder chooser, driven like a user (xdotool).
+"""005: the host's native dialogs, driven like a user (xdotool).
 
-Opens the app on workspace A, activates "Open Folder…" from the keyboard,
-cancels the GTK chooser (nothing changes), opens it again, types the path
-of workspace B and accepts. Checks the host's log and that the file list
-shows B's files. Linux/X11 only; needs xdotool.
+Opens the app on workspace A, clicks "Open Folder…", cancels the GTK
+chooser (nothing changes), opens it again, types the path of workspace B
+and accepts; the file list shows B's files. Then clicks "Restricted": the
+trust confirmation appears, Enter alone cancels (the default button), and
+choosing "Trust Folder" trusts it. Checks the host's log. Linux/X11 only;
+needs xdotool.
 
 Usage: dialog_check.py BINARY
 """
@@ -103,6 +105,39 @@ def main() -> int:
                 subprocess.run(["import", "-window", "root", os.environ["DIALOG_SHOT"] + ".after.png"], check=False)
             record("accepting a folder switches the workspace", switched, app.tail())
             record("the new folder's files are listed", app.wait_for("files listed: 1", 15), app.tail())
+
+            # Trust: the page asks, the host confirms natively. The status bar
+            # shows "Restricted" at the bottom left of the 800 px window.
+            def ask_trust() -> str:
+                xdo("windowactivate", "--sync", win)
+                xdo("mousemove", str(ox + 38), str(oy + 788))
+                time.sleep(0.2)
+                xdo("click", "1")
+                return find_window("Trust this folder", 15)
+
+            confirm = ask_trust()
+            record("trusting asks in a native dialog", bool(confirm), app.tail())
+            if not confirm:
+                raise SystemExit
+            xdo("windowactivate", "--sync", confirm)
+            xdo("key", "Return")
+            record("Enter alone does not trust (Cancel is the default)",
+                   app.wait_for("dialog answered: Confirmed(false)", 15), app.tail())
+            confirm = ask_trust()
+            if not confirm:
+                record("the dialog opens again", False, app.tail())
+                raise SystemExit
+            xdo("windowactivate", "--sync", confirm)
+            xdo("key", "alt+t")  # the "_Trust Folder" mnemonic
+            granted = app.wait_for("permission changed: Trust granted", 15)
+            if os.environ.get("DIALOG_SHOT") and not granted:
+                subprocess.run(["import", "-window", "root", os.environ["DIALOG_SHOT"] + ".trust.png"], check=False)
+            record("accepting trusts the folder", granted, app.tail())
+            # The status bar now says "Trusted"; restricting needs no dialog.
+            time.sleep(0.5)
+            dialog = ask_trust() if granted else ""
+            record("restricting again applies without a dialog",
+                   not dialog and app.wait_for("permission changed: Trust revoked", 15), app.tail())
         except SystemExit:
             pass
         finally:

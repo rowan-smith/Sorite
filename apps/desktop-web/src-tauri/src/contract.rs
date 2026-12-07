@@ -62,6 +62,17 @@ pub struct SwitchWorkspaceArgs {
     pub force: bool,
 }
 
+/// Grant or revoke a permission of the open folder. A grant is confirmed
+/// by the user in a native dialog first.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PermissionArgs {
+    pub generation: String,
+    pub permission: crate::owner::WorkspacePermission,
+    pub granted: bool,
+}
+
 /// Declares the command table once: names for the handler check, and (in
 /// tests) the TypeScript `Commands` map.
 macro_rules! commands {
@@ -115,6 +126,7 @@ commands! {
     list_recoverable: GenerationArgs => Vec<crate::documents::RecoverableBuffer>;
     recover_document: RecoveryArgs => OpenedDocument;
     discard_recovery: RecoveryArgs => ();
+    set_workspace_permission: PermissionArgs => crate::app::PermissionReply;
     sync_document: SyncArgs => SyncReply;
     undo: RevisionArgs => SyncReply;
     redo: RevisionArgs => SyncReply;
@@ -159,6 +171,8 @@ mod tests {
             crate::owner::Hello,
             crate::owner::WorkspaceInfo,
             crate::owner::WorkspaceSwitch,
+            crate::owner::WorkspacePermission,
+            crate::app::PermissionReply,
             HelloReply,
             crate::app::EngineReport,
             crate::sandbox::SandboxState,
@@ -189,6 +203,7 @@ mod tests {
             ReloadArgs,
             SwitchWorkspaceArgs,
             RecoveryArgs,
+            PermissionArgs,
             SyncArgs,
             RevisionArgs,
             ProbeArgs,

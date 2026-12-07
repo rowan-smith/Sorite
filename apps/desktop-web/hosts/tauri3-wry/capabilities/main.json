@@ -16,6 +16,7 @@
     "allow-list-recoverable",
     "allow-recover-document",
     "allow-discard-recovery",
+    "allow-set-workspace-permission",
     "allow-sync-document",
     "allow-undo",
     "allow-redo",

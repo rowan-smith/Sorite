@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use sorite_web::documents::{SyncReply, WireChange, WireHint, WireUpdate};
-use sorite_web::owner::{OwnerHandle, OwnerOptions, WorkspaceSwitch};
+use sorite_web::owner::{OwnerHandle, OwnerOptions, WorkspacePermission, WorkspaceSwitch};
 use sorite_web::protocol::{BridgeError, Event};
 
 fn start() -> (tempfile::TempDir, OwnerHandle, String) {
@@ -788,4 +788,56 @@ fn a_discarded_snapshot_is_gone() {
         !recovery.join(format!("{key}.rec")).exists(),
         "record deleted"
     );
+}
+
+#[test]
+fn permissions_change_only_for_the_folder_that_was_confirmed() {
+    let (dir, owner, g) = start();
+    let rx = events(&owner, &g);
+    let root = owner
+        .call_blocking(&g, |o| Ok(o.workspace_root()))
+        .unwrap()
+        .unwrap();
+    let hello = owner.call_blocking(&g, |o| Ok(o.hello())).unwrap();
+    let info = hello.workspace.unwrap();
+    assert!(!info.trusted, "restricted by default");
+    assert!(info.sharing, "sharing allowed by default");
+    // A confirmation for another folder changes nothing.
+    let other = dir.path().to_path_buf();
+    let err = owner
+        .call_blocking(&g, move |o| {
+            o.set_workspace_permission(WorkspacePermission::Trust, true, &other)
+        })
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    let r = root.clone();
+    let info = owner
+        .call_blocking(&g, move |o| {
+            o.set_workspace_permission(WorkspacePermission::Trust, true, &r)
+        })
+        .unwrap();
+    assert!(info.trusted);
+    let changed = wait_for(&rx, |e| matches!(e, Event::PermissionsChanged { .. }));
+    assert!(matches!(changed, Event::PermissionsChanged { workspace } if workspace.trusted));
+    let r = root.clone();
+    let info = owner
+        .call_blocking(&g, move |o| {
+            o.set_workspace_permission(WorkspacePermission::Sharing, false, &r)
+        })
+        .unwrap();
+    assert!(info.trusted && !info.sharing);
+    // Saved: a new session for the same config sees the decisions.
+    drop(owner);
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(dir.path().join("config")),
+        workspace: Some(dir.path().join("ws")),
+        capacity: None,
+    });
+    let g = owner.generation().to_owned();
+    let info = owner
+        .call_blocking(&g, |o| Ok(o.hello()))
+        .unwrap()
+        .workspace
+        .unwrap();
+    assert!(info.trusted && !info.sharing);
 }
