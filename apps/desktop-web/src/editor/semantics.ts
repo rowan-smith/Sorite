@@ -5,12 +5,17 @@
 // change). This module draws what the core reports and sends keys and
 // clicks back. Offsets from the core belong to its revision: they are used
 // only when that is the replica's confirmed revision, mapped through
-// unconfirmed edits, and through later edits by CodeMirror.
+// unconfirmed edits, and through later edits by CodeMirror. The shortcuts
+// that ask (completion, signature help, definition, references, code
+// actions) are core commands run by the workbench, so user keybindings
+// apply; navigation, location lists and the review of a code
+// action's edit are the workbench's.
 import { type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 import type {
   SemanticReply,
   SemanticState,
+  WireCodeAction,
   WireCompletionEntry,
   WireSemanticAction,
   WireSemanticRequest,
@@ -54,14 +59,21 @@ export interface ShownCompletion {
   loading: boolean;
 }
 
+export interface ShownActions {
+  items: WireCodeAction[];
+  /** Moved locally; the core only hears the choice. */
+  selected: number;
+}
+
 export interface Shown {
   completion: ShownCompletion | null;
   signature: WireSignature | null;
+  codeActions: ShownActions | null;
 }
 
 export const setSemantic = StateEffect.define<Shown>();
 
-const EMPTY: Shown = { completion: null, signature: null };
+const EMPTY: Shown = { completion: null, signature: null, codeActions: null };
 
 export const semanticField = StateField.define<Shown>({
   create: () => EMPTY,
@@ -76,6 +88,7 @@ export const semanticField = StateField.define<Shown>({
       const tips: Tooltip[] = [];
       if (shown.completion) tips.push(completionTooltip(shown.completion));
       if (shown.signature) tips.push(signatureTooltip(state, shown.signature));
+      if (shown.codeActions) tips.push(actionsTooltip(state, shown.codeActions));
       return tips;
     }),
 });
@@ -141,6 +154,40 @@ function completionTooltip(c: ShownCompletion): Tooltip {
   };
 }
 
+function actionsTooltip(state: EditorState, a: ShownActions): Tooltip {
+  return {
+    pos: state.selection.main.head,
+    above: false,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "cm-sem-actions";
+      dom.setAttribute("role", "menu");
+      const list = document.createElement("ul");
+      if (a.items.length === 0) {
+        const li = document.createElement("li");
+        li.className = "cm-sem-item cm-sem-loading";
+        li.textContent = "No code actions here";
+        list.appendChild(li);
+      }
+      a.items.forEach((item, i) => {
+        const li = document.createElement("li");
+        li.className = i === a.selected ? "cm-sem-item cm-sem-action cm-sem-selected" : "cm-sem-item cm-sem-action";
+        li.setAttribute("role", "menuitem");
+        li.dataset.action = String(i);
+        li.textContent = item.preferred ? `★ ${item.title}` : item.title;
+        if (item.disabled) {
+          li.classList.add("cm-sem-disabled");
+          li.setAttribute("aria-disabled", "true");
+          li.title = item.disabled;
+        }
+        list.appendChild(li);
+      });
+      dom.appendChild(list);
+      return { dom };
+    },
+  };
+}
+
 function signatureTooltip(state: EditorState, s: WireSignature): Tooltip {
   return {
     pos: state.selection.main.head,
@@ -189,6 +236,8 @@ export interface SemanticBinding {
   extensions: Extension;
   /** Pull the core's state (after `semanticChanged`). */
   refresh(): void;
+  /** Ask the core (the workbench's commands, with the user's shortcuts). */
+  request(request: WireSemanticRequest): void;
   /** The replica confirmed a revision: retry an answer kept back. */
   confirmed(): void;
   dispose(): void;
@@ -198,7 +247,12 @@ const HOVER_WAIT_MS = 3000;
 
 /** Bind the editor to the core's popups. `view` is read lazily: the
  * extensions are created before the view exists. */
-export function semantics(source: SemanticSource, sync: SemanticSync, getView: () => EditorView | null): SemanticBinding {
+export function semantics(
+  source: SemanticSource,
+  sync: SemanticSync,
+  getView: () => EditorView | null,
+  onUnavailable?: (message: string) => void,
+): SemanticBinding {
   const doc = sync.doc;
   let disposed = false;
   let stale = false;
@@ -223,7 +277,17 @@ export function semantics(source: SemanticSource, sync: SemanticSync, getView: (
       hoverWaiter = null;
     }
     const completion = state.completion && { ...state.completion, anchor: map(state.completion.anchor, -1) };
-    const next: Shown = { completion, signature: state.signature };
+    const before = view.state.field(semanticField).codeActions;
+    const codeActions =
+      state.codeActions &&
+      ({
+        items: state.codeActions,
+        selected:
+          before && JSON.stringify(before.items) === JSON.stringify(state.codeActions)
+            ? before.selected
+            : Math.max(0, state.codeActions.findIndex((a) => a.preferred && !a.disabled)),
+      } satisfies ShownActions);
+    const next: Shown = { completion, signature: state.signature, codeActions };
     // Only a real change dispatches: any update cancels a pending hover.
     if (JSON.stringify(next) !== JSON.stringify(view.state.field(semanticField))) {
       view.dispatch({ effects: setSemantic.of(next) });
@@ -270,11 +334,30 @@ export function semantics(source: SemanticSource, sync: SemanticSync, getView: (
   };
 
   const select = (delta: number) => (view: EditorView) => {
-    if (!shown(view).completion) return false;
+    const s = shown(view);
+    if (s.codeActions && s.codeActions.items.length) {
+      const n = s.codeActions.items.length;
+      const selected = (((s.codeActions.selected + delta) % n) + n) % n;
+      view.dispatch({ effects: setSemantic.of({ ...s, codeActions: { ...s.codeActions, selected } }) });
+      return true;
+    }
+    if (!s.completion) return false;
     act({ kind: "select", delta });
     return true;
   };
+  const choose = (view: EditorView, index: number) => {
+    const s = shown(view);
+    const item = s.codeActions?.items[index];
+    if (!item || item.disabled) return;
+    view.dispatch({ effects: setSemantic.of({ ...s, codeActions: null }) });
+    act({ kind: "chooseCodeAction", index });
+  };
   const accept = (view: EditorView) => {
+    const actions = shown(view).codeActions;
+    if (actions) {
+      choose(view, actions.selected);
+      return true;
+    }
     if (!shown(view).completion?.entries.length) return false;
     hideCompletion(view);
     // The core accepts against its text: send pending typing first.
@@ -284,8 +367,6 @@ export function semantics(source: SemanticSource, sync: SemanticSync, getView: (
 
   const keys = Prec.highest(
     keymap.of([
-      { key: "Ctrl-Space", run: () => (void request({ kind: "completion" }), true) },
-      { key: "Mod-Shift-Space", run: () => (void request({ kind: "signatureHelp" }), true) },
       { key: "ArrowDown", run: select(1) },
       { key: "ArrowUp", run: select(-1) },
       { key: "PageDown", run: select(10) },
@@ -296,6 +377,11 @@ export function semantics(source: SemanticSource, sync: SemanticSync, getView: (
         key: "Escape",
         run: (view) => {
           const s = shown(view);
+          if (s.codeActions) {
+            view.dispatch({ effects: setSemantic.of({ ...s, codeActions: null }) });
+            act({ kind: "closeCodeActions" });
+            return true;
+          }
           if (s.completion) {
             hideCompletion(view);
             act({ kind: "closeCompletion" });
@@ -318,14 +404,21 @@ export function semantics(source: SemanticSource, sync: SemanticSync, getView: (
     if (!update.selectionSet || update.docChanged) return;
     if (update.transactions.some((tr) => tr.effects.some((e) => e.is(setSemantic)))) return;
     const s = update.state.field(semanticField);
-    if (!s.completion && !s.signature) return;
+    if (!s.completion && !s.signature && !s.codeActions) return;
     update.view.dispatch({ effects: setSemantic.of(EMPTY) });
     if (s.completion) act({ kind: "closeCompletion" });
     if (s.signature) act({ kind: "closeSignature" });
+    if (s.codeActions) act({ kind: "closeCodeActions" });
   });
 
   const clicks = EditorView.domEventHandlers({
     mousedown(event, view) {
+      const action = (event.target as HTMLElement).closest?.(".cm-sem-action") as HTMLElement | null;
+      if (action?.dataset.action !== undefined) {
+        event.preventDefault();
+        choose(view, Number(action.dataset.action));
+        return true;
+      }
       const item = (event.target as HTMLElement).closest?.(".cm-sem-item") as HTMLElement | null;
       const index = item?.dataset.index;
       const c = shown(view).completion;
@@ -376,6 +469,9 @@ export function semantics(source: SemanticSource, sync: SemanticSync, getView: (
   return {
     extensions: [keys, semanticField, caretWatch, clicks, hover],
     refresh,
+    request: (req) => void request(req).then((reply) => {
+      if (reply?.status === "unavailable") onUnavailable?.(reply.message);
+    }),
     confirmed: () => {
       if (stale) refresh();
     },

@@ -1,7 +1,8 @@
 //! Language features over the bridge, against the core with the
 //! deterministic fake language server (`ide-fake-lsp --semantic`, built
 //! from the main workspace): diagnostics and problems; completion, hover
-//! and signature help triggered by replica typing.
+//! and signature help triggered by replica typing; definition, references
+//! and reviewed code actions.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::ServerConfig;
 use sorite_web::diagnostics::WireSeverity;
 use sorite_web::documents::{SyncReply, WireChange, WireHint, WireUpdate};
+use sorite_web::navigation::{ReviewOutcome, WireLocationAction};
 use sorite_web::owner::{OwnerHandle, OwnerOptions};
 use sorite_web::protocol::Event;
 use sorite_web::semantics::{
@@ -370,4 +372,197 @@ fn typing_triggers_completion_signature_help_and_hover_answers() {
         }],
     );
     state_until(&s, &doc, "signature closed", |st| st.signature.is_none());
+}
+
+fn caret_at(s: &Session, doc: &str, base: &str, at: usize) -> String {
+    sync(
+        s,
+        doc,
+        base,
+        vec![WireUpdate {
+            changes: vec![],
+            hint: WireHint::Standalone,
+            seal: false,
+            selection: Some((at, at)),
+            secondary: None,
+        }],
+    )
+}
+
+fn request(s: &Session, doc: &str, revision: &str, request: WireSemanticRequest) -> SemanticReply {
+    let (d, r) = (doc.to_owned(), revision.to_owned());
+    s.owner
+        .call_blocking(&s.g, move |o| o.semantic_request(&d, &r, &request))
+        .unwrap()
+}
+
+#[test]
+fn definition_references_and_reviewed_code_actions() {
+    let main = "fn main() { helper(); ERROR }\n";
+    let s = session(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/main.rs", main),
+        ("src/lib.rs", "// 😀\nfn helper() {}\n"),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    let lib = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/lib.rs", None, r))
+        .unwrap();
+    let opened = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let doc = opened.doc.clone();
+    // The ERROR diagnostic also shows the server is up.
+    for _ in 0..10 {
+        wait_for(&s.events, "diagnosticsChanged", |e| {
+            matches!(e, Event::DiagnosticsChanged)
+        });
+        let d = doc.clone();
+        let r = owner
+            .call_blocking(g, move |o| o.document_diagnostics(&d))
+            .unwrap();
+        if !r.items.is_empty() {
+            break;
+        }
+    }
+
+    // One definition navigates: to lib.rs, caret at `helper` (UTF-16 column
+    // on the line after the emoji).
+    let at_helper = main.find("helper").unwrap() + 2;
+    let revision = caret_at(&s, &doc, &opened.state.revision, at_helper);
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::Definition),
+        SemanticReply::Requested
+    );
+    let mut target = None;
+    wait_for(&s.events, "navigate", |e| match e {
+        Event::Navigate {
+            doc,
+            line,
+            character,
+        } => {
+            target = Some((doc.clone(), *line, *character));
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(target, Some((lib.doc.clone(), 1, 3)));
+    // Another view of it attaches to the same core document.
+    let l = lib.doc.clone();
+    let attached = owner
+        .call_blocking(g, move |o| o.attach_document(&l))
+        .unwrap();
+    assert_eq!(
+        (attached.doc.as_str(), attached.path.as_str()),
+        (lib.doc.as_str(), "src/lib.rs")
+    );
+
+    // References become a location list.
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::References),
+        SemanticReply::Requested
+    );
+    wait_for(&s.events, "locationsChanged", |e| {
+        matches!(e, Event::LocationsChanged)
+    });
+    let list = owner
+        .call_blocking(g, |o| Ok(o.locations()))
+        .unwrap()
+        .expect("a location list");
+    assert!(list.references);
+    let found: Vec<(&str, u32, u32, bool)> = list
+        .items
+        .iter()
+        .map(|i| (i.path.as_str(), i.line, i.character, i.outside))
+        .collect();
+    assert_eq!(
+        found,
+        [("src/lib.rs", 1, 3, false), ("src/main.rs", 0, 12, false)]
+    );
+    owner
+        .call_blocking(g, |o| {
+            o.location_action(&WireLocationAction::Open { index: 1 })
+        })
+        .unwrap();
+    wait_for(
+        &s.events,
+        "navigate to main.rs",
+        |e| matches!(e, Event::Navigate { doc: d, line: 0, character: 12 } if *d == doc),
+    );
+    assert!(
+        owner
+            .call_blocking(g, |o| o
+                .location_action(&WireLocationAction::Open { index: 9 }))
+            .is_err()
+    );
+
+    // Code actions at ERROR: the menu, then a reviewed edit.
+    let at_error = main.find("ERROR").unwrap() + 1;
+    let revision = caret_at(&s, &doc, &revision, at_error);
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::CodeActions),
+        SemanticReply::Requested
+    );
+    let state = state_until(&s, &doc, "code actions", |st| st.code_actions.is_some());
+    let actions = state.code_actions.unwrap();
+    let titles: Vec<&str> = actions.iter().map(|a| a.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Replace ERROR with OK",
+            "Replace ERROR with FIXED (resolved)",
+            "Run server fix",
+            "Unavailable fix"
+        ]
+    );
+    assert!(actions[0].preferred);
+    assert!(actions[2].disabled.is_some() && actions[3].disabled.is_some());
+    let d = doc.clone();
+    owner
+        .call_blocking(g, move |o| {
+            o.semantic_action(&d, &WireSemanticAction::ChooseCodeAction { index: 0 })
+        })
+        .unwrap();
+    wait_for(&s.events, "reviewRequested", |e| {
+        matches!(e, Event::ReviewRequested)
+    });
+    let review = owner
+        .call_blocking(g, |o| Ok(o.review_state()))
+        .unwrap()
+        .expect("a review");
+    assert_eq!(review.title, "Replace ERROR with OK");
+    assert_eq!(review.files.len(), 1);
+    assert_eq!(review.files[0].path, "src/main.rs");
+    // The whole lines touched, without their line break.
+    assert_eq!(review.files[0].edits[0].before, main.trim_end());
+    assert_eq!(review.files[0].edits[0].after, "fn main() { helper(); OK }");
+    // Nothing changed before the answer.
+    let d = doc.clone();
+    let before = owner
+        .call_blocking(g, move |o| o.document_snapshot(&d))
+        .unwrap();
+    assert_eq!(before.text, main);
+    let outcome = owner
+        .call_blocking(g, |o| o.review_answer(true, &[]))
+        .unwrap();
+    assert_eq!(outcome, ReviewOutcome::Applied);
+    wait_for(
+        &s.events,
+        "documentChanged",
+        |e| matches!(e, Event::DocumentChanged { doc: d, .. } if *d == doc),
+    );
+    let d = doc.clone();
+    let after = owner
+        .call_blocking(g, move |o| o.document_snapshot(&d))
+        .unwrap();
+    assert_eq!(after.text, "fn main() { helper(); OK }\n");
+    // The review is gone once answered.
+    assert!(
+        owner
+            .call_blocking(g, |o| o.review_answer(true, &[]))
+            .is_err()
+    );
 }

@@ -125,6 +125,7 @@ impl OwnerHandle {
                     diagnostics_seen: 0,
                     semantic_seen: 0,
                     semantic_docs: Vec::new(),
+                    nav: Default::default(),
                     quit: false,
                     shut_down: false,
                     initial_file: None,
@@ -277,6 +278,8 @@ pub struct Owner {
     semantic_seen: u64,
     /// Documents with a popup at the last `semanticChanged`.
     semantic_docs: Vec<DocumentId>,
+    /// Location list and pending review (`navigation`).
+    pub(crate) nav: crate::navigation::NavState,
 }
 
 impl std::fmt::Debug for Owner {
@@ -325,6 +328,7 @@ pub const CAPABILITIES: &[&str] = &[
     "find",
     "diagnostics",
     "semantics",
+    "navigation",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -377,27 +381,8 @@ impl Owner {
             self.semantic_seen = fingerprint;
             self.emit_semantic_changed();
         }
-        for event in events {
-            match event {
-                IdeEvent::Notice(notice) => self.emit_notice(&notice),
-                IdeEvent::Changed => {
-                    self.emit(Event::Changed);
-                }
-                IdeEvent::Saved(id) => {
-                    self.emit(Event::Saved {
-                        doc: id.as_u64().to_string(),
-                        state: self.ide.replica_state(id).map(Into::into),
-                    });
-                }
-                IdeEvent::SaveFailed { id, error } => {
-                    self.emit(Event::SaveFailed {
-                        doc: id.as_u64().to_string(),
-                        message: error.to_string(),
-                    });
-                }
-                IdeEvent::Navigate(_) | IdeEvent::Review(_) => {}
-            }
-        }
+        self.handle_ide_events(events);
+        self.check_locations();
         for notice in self.ide.take_notices() {
             self.emit_notice(&notice);
         }
@@ -431,6 +416,7 @@ impl Owner {
             self.ide.completion().map(|c| c.doc),
             self.ide.hover().map(|h| h.doc),
             self.ide.signature_help().map(|s| s.doc),
+            self.ide.code_actions_document(),
         ];
         let mut current = Vec::new();
         for id in docs.into_iter().flatten() {
@@ -453,7 +439,7 @@ impl Owner {
         }
     }
 
-    fn emit_notice(&mut self, notice: &Notice) {
+    pub(crate) fn emit_notice(&mut self, notice: &Notice) {
         let (level, text) = match notice {
             Notice::Info(t) => (NoticeLevel::Info, t),
             Notice::Warning(t) => (NoticeLevel::Warning, t),
@@ -476,6 +462,7 @@ impl Owner {
             // One `changed` per turn says everything.
             Event::Changed if self.outbox.contains(&Event::Changed) => {}
             Event::DiagnosticsChanged if self.outbox.contains(&Event::DiagnosticsChanged) => {}
+            Event::LocationsChanged | Event::ReviewRequested if self.outbox.contains(&event) => {}
             Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}
             // Only the latest revision of a document matters: the frontend
             // pulls every change since its own revision anyway.

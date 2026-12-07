@@ -149,6 +149,9 @@ fn save_reports_through_the_event_channel() {
             .expect("saved event")
         {
             Event::Saved { doc, state } => break (doc, state),
+            // The open was answered by its reply: no `navigate` (the core
+            // reports finished background opens as navigation).
+            Event::Navigate { .. } => panic!("navigate for an open the frontend asked for"),
             _ => continue,
         }
     };

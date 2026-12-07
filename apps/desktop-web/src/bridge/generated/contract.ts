@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -129,11 +129,11 @@ truncated: boolean, };
 
 export type ReplaceReply = { "status": "replaced", count: number, } | { "status": "stale" };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" };
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
-export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" };
+export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" };
 
 export type WireCompletionEntry = { label: string, kind: string | null, detail: string | null, documentation: string | null, deprecated: boolean, };
 
@@ -171,7 +171,51 @@ export type SemanticState = {
 /**
  * The core revision the offsets belong to.
  */
-revision: string, completion: WireCompletion | null, hover: WireHover | null, signature: WireSignature | null, };
+revision: string, completion: WireCompletion | null, hover: WireHover | null, signature: WireSignature | null, 
+/**
+ * The code-action menu at the selection (empty: none offered).
+ */
+codeActions: Array<WireCodeAction> | null, };
+
+export type WireCodeAction = { title: string, kind: string | null, preferred: boolean, 
+/**
+ * Why it cannot be chosen.
+ */
+disabled: string | null, };
+
+export type WireLocation = { 
+/**
+ * Workspace-relative, or the file name outside the folder.
+ */
+path: string, outside: boolean, 
+/**
+ * Zero-based line and UTF-16 column.
+ */
+line: number, character: number, preview: string | null, };
+
+export type LocationsReply = { title: string, 
+/**
+ * References (a panel) rather than definitions (a picker).
+ */
+references: boolean, items: Array<WireLocation>, truncated: boolean, };
+
+export type WireLocationAction = { "kind": "open", index: number, } | { "kind": "close" };
+
+export type WireReviewEdit = { 
+/**
+ * Zero-based first line.
+ */
+line: number, 
+/**
+ * The whole lines touched, before and after.
+ */
+before: string, after: string, };
+
+export type WireReviewFile = { path: string, isNew: boolean, edits: Array<WireReviewEdit>, };
+
+export type WireReview = { title: string, explanation: string, evidence: Array<string>, files: Array<WireReviewFile>, };
+
+export type ReviewOutcome = { "status": "applied" } | { "status": "cancelled" } | { "status": "conflicts", messages: Array<string>, };
 
 export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
 /**
@@ -340,6 +384,10 @@ export type SemanticArgs = { generation: string, doc: string, revision: string, 
 
 export type SemanticActionArgs = { generation: string, doc: string, action: WireSemanticAction, };
 
+export type LocationActionArgs = { generation: string, action: WireLocationAction, };
+
+export type ReviewAnswerArgs = { generation: string, apply: boolean, rejected: [number, number][], };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -392,6 +440,11 @@ export interface Commands {
   semantic_request: { args: SemanticArgs; reply: SemanticReply };
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };
+  locations: { args: GenerationArgs; reply: LocationsReply | null };
+  location_action: { args: LocationActionArgs; reply: null };
+  attach_document: { args: DocArgs; reply: OpenedDocument };
+  review_state: { args: GenerationArgs; reply: WireReview | null };
+  review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
   probe_transaction: { args: ProbeArgs; reply: TxnProbe };
   document_snapshot: { args: DocArgs; reply: Snapshot };
   syntax_spans: { args: SpansArgs; reply: SpansReply };

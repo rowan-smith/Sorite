@@ -5,6 +5,8 @@
 //! egui editor). The frontend asks for a request at a confirmed revision,
 //! hears `semanticChanged` when anything it may show changed, and pulls the
 //! state for its document. Offsets are UTF-16; answers are bounded.
+//! Definition, references and code actions are asked for here too; their
+//! results are handled in [`crate::navigation`].
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -19,6 +21,8 @@ use crate::protocol::BridgeError;
 
 /// Largest completion step accepted (one page in a long list).
 pub const MAX_SELECT_DELTA: isize = 1000;
+/// Code actions returned for one menu.
+pub const MAX_CODE_ACTIONS: usize = 200;
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
@@ -35,6 +39,13 @@ pub enum WireSemanticRequest {
     Hover { at: usize },
     /// Signature help at the caret.
     SignatureHelp,
+    /// Definition of the symbol at the caret: one result navigates,
+    /// several become a location list.
+    Definition,
+    /// References to the symbol at the caret (a location list).
+    References,
+    /// Code actions (quick fixes) at the selection.
+    CodeActions,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -73,6 +84,23 @@ pub enum WireSemanticAction {
     CloseCompletion,
     CloseHover,
     CloseSignature,
+    /// Choose entry `index` of the code-action menu: its edit is proposed
+    /// for review (`reviewRequested`); nothing changes before that.
+    ChooseCodeAction {
+        index: usize,
+    },
+    CloseCodeActions,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireCodeAction {
+    pub title: String,
+    pub kind: Option<String>,
+    pub preferred: bool,
+    /// Why it cannot be chosen.
+    pub disabled: Option<String>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -130,6 +158,8 @@ pub struct SemanticState {
     pub completion: Option<WireCompletion>,
     pub hover: Option<WireHover>,
     pub signature: Option<WireSignature>,
+    /// The code-action menu at the selection (empty: none offered).
+    pub code_actions: Option<Vec<WireCodeAction>>,
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -172,6 +202,9 @@ impl Owner {
                 self.ide.request_hover(id, offset)
             }
             WireSemanticRequest::SignatureHelp => self.ide.request_signature_help(id, None, false),
+            WireSemanticRequest::Definition => self.ide.goto_definition(id),
+            WireSemanticRequest::References => self.ide.find_references(id),
+            WireSemanticRequest::CodeActions => self.ide.request_code_actions(id),
         };
         Ok(match result {
             Ok(()) => SemanticReply::Requested,
@@ -219,6 +252,21 @@ impl Owner {
                     self.ide.close_signature_help();
                 }
             }
+            WireSemanticAction::ChooseCodeAction { index } => {
+                if self.ide.code_actions_document() != Some(id) {
+                    return Err(BridgeError::NotFound("code actions".into()));
+                }
+                let events = self
+                    .ide
+                    .choose_code_action(*index)
+                    .map_err(|e| BridgeError::Refused(bounded(&e)))?;
+                self.handle_ide_events(events);
+            }
+            WireSemanticAction::CloseCodeActions => {
+                if self.ide.code_actions_document() == Some(id) {
+                    self.ide.close_code_actions();
+                }
+            }
         }
         Ok(())
     }
@@ -263,11 +311,27 @@ impl Owner {
                 overloads: s.overloads.clone(),
             }
         });
+        let code_actions = (self.ide.code_actions_document() == Some(id))
+            .then(|| self.ide.code_actions())
+            .flatten()
+            .map(|actions| {
+                actions
+                    .into_iter()
+                    .take(MAX_CODE_ACTIONS)
+                    .map(|a| WireCodeAction {
+                        title: bounded(&a.title),
+                        kind: a.kind,
+                        preferred: a.preferred,
+                        disabled: a.disabled.as_deref().map(bounded),
+                    })
+                    .collect()
+            });
         SemanticState {
             revision: text.revision().0.to_string(),
             completion,
             hover,
             signature,
+            code_actions,
         }
     }
 
@@ -279,14 +343,18 @@ impl Owner {
             self.ide.completion().map(|c| c.doc),
             self.ide.hover().map(|x| x.doc),
             self.ide.signature_help().map(|s| s.doc),
+            self.ide.code_actions_document(),
         ];
+        let mut any = false;
         for id in docs.into_iter().flatten() {
             if self.ide.document(id).is_some() {
+                any = true;
                 id.as_u64().hash(&mut h);
                 self.state_of(id).hash(&mut h);
             }
         }
-        h.finish()
+        // Nothing open is 0, as at the start.
+        if any { h.finish() | 1 } else { 0 }
     }
 }
 

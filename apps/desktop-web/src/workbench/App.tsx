@@ -15,7 +15,7 @@ import {
   type WireState,
   type WorkspaceInfo,
 } from "../bridge/protocol";
-import type { CommandInfo, ProblemsReply, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
+import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
@@ -25,7 +25,9 @@ import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { CommandPalette } from "./CommandPalette";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
 import { FindBar } from "./FindBar";
+import { LocationsView } from "./Locations";
 import { ProblemsView } from "./Problems";
+import { ReviewDialog } from "./Review";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Splitter } from "./Splitter";
@@ -91,7 +93,11 @@ export function App({ transport }: { transport: Transport }) {
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [panelTab, setPanelTab] = useState<"problems" | "output">("output");
+  const [panelTab, setPanelTab] = useState<"problems" | "locations" | "output">("output");
+  const [locations, setLocations] = useState<LocationsReply | null>(null);
+  const [review, setReview] = useState<WireReview | null>(null);
+  const navigateRef = useRef<(doc: string, line: number, character: number) => void>(() => undefined);
+  const layoutRef = useRef<(patch: Partial<WireLayout>) => void>(() => undefined);
   const [compare, setCompare] = useState<DiffBlock | null>(null);
   const handles = useRef(new Map<string, EditorHandle>()).current;
   const registry = useRef(new SyncRegistry()).current;
@@ -117,6 +123,7 @@ export function App({ transport }: { transport: Transport }) {
   // ---- layout -------------------------------------------------------------
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  layoutRef.current = (patch: Partial<WireLayout>) => changeLayout(patch);
   const changeLayout = (patch: Partial<WireLayout>, commit = true) => {
     setLayout((l) => {
       const next = { ...l, ...patch };
@@ -183,6 +190,8 @@ export function App({ transport }: { transport: Transport }) {
     setDocUi({});
     setPrompt(null);
     setProblems(null);
+    setLocations(null);
+    setReview(null);
     setWorkspace(info);
     const h = hostRef.current;
     void h?.listFiles().then(setFiles, () => setFiles([]));
@@ -235,6 +244,21 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "semanticChanged":
           semanticEvents.emit(event.doc);
+          break;
+        case "navigate":
+          navigateRef.current(event.doc, event.line, event.character);
+          break;
+        case "locationsChanged":
+          void hostRef.current?.locations().then((list) => {
+            setLocations(list);
+            if (list) {
+              setPanelTab("locations");
+              layoutRef.current({ panelVisible: true });
+            }
+          }, () => undefined);
+          break;
+        case "reviewRequested":
+          void hostRef.current?.reviewState().then(setReview, () => undefined);
           break;
         case "changed":
           break;
@@ -343,6 +367,37 @@ export function App({ transport }: { transport: Transport }) {
     }
     pendingReveal.current = { path, line, character };
     await open(path);
+  };
+
+  /** Show a document the core navigated to (definition, a chosen
+   * location), attaching a view when no tab shows it yet. */
+  navigateRef.current = (doc: string, line: number, character: number) => {
+    const existing = tabsRef.current.find((t) => t.doc === doc);
+    const handle = existing ? handles.get(doc) : undefined;
+    if (existing && handle) {
+      setActive(doc);
+      revealIn(handle, line, character);
+      return;
+    }
+    if (existing) {
+      // Shown but not mounted yet: reveal once it is.
+      pendingReveal.current = { path: existing.path, line, character };
+      setActive(doc);
+      return;
+    }
+    if (!host) return;
+    void host.attach(doc).then((opened) => {
+      pendingReveal.current = { path: opened.path, line, character };
+      showDoc(opened);
+    }, (err) => fail("Could not show the location", err));
+  };
+
+  const answerReview = (apply: boolean, rejected: [number, number][]) => {
+    setReview(null);
+    void host?.reviewAnswer(apply, rejected).then((outcome) => {
+      if (outcome.status === "conflicts") say("warning", `Nothing was changed: ${outcome.messages.join("; ")}`);
+    }, (err) => fail("Could not apply the change", err));
+    editor.current?.view.focus();
   };
 
   /** Open a snapshot from an earlier session in a new tab. */
@@ -474,6 +529,12 @@ export function App({ transport }: { transport: Transport }) {
     "edit.find": active ? () => openFind(false) : undefined,
     "edit.replace": active ? () => openFind(true) : undefined,
     "view.commandPalette": () => setPalette(true),
+    // Language features: the editor asks the core at a confirmed revision.
+    "editor.triggerSuggest": semanticCommand("completion"),
+    "editor.signatureHelp": semanticCommand("signatureHelp"),
+    "language.gotoDefinition": semanticCommand("definition"),
+    "language.findReferences": semanticCommand("references"),
+    "language.quickFix": semanticCommand("codeActions"),
     "view.toggleProblems": () => {
       setPanelTab("problems");
       changeLayout({ panelVisible: !(layout.panelVisible && panelTab === "problems") });
@@ -486,6 +547,11 @@ export function App({ transport }: { transport: Transport }) {
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
     "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
   };
+
+  function semanticCommand(kind: "completion" | "signatureHelp" | "definition" | "references" | "codeActions") {
+    // The view may mount after this list is built: look it up when run.
+    return active && host?.has("semantics") ? () => editor.current?.semantic?.request({ kind }) : undefined;
+  }
 
   function openFind(replace: boolean) {
     const view = editor.current?.view;
@@ -855,7 +921,7 @@ export function App({ transport }: { transport: Transport }) {
                   settings={typingSettings}
                   diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
                   diagnosticsTick={diagnosticsTick}
-                  semantics={host.has("semantics") ? { source: host, events: semanticEvents } : undefined}
+                  semantics={host.has("semantics") ? { source: host, events: semanticEvents, unavailable: (m) => say("info", m) } : undefined}
                 />
               </div>
             ))}
@@ -884,9 +950,9 @@ export function App({ transport }: { transport: Transport }) {
             />
             <section className="panel" aria-label="Panel">
               <div className="panel-tabs" role="tablist">
-                {(["problems", "output"] as const).map((p) => (
+                {(["problems", "locations", "output"] as const).map((p) => (
                   <button key={p} type="button" role="tab" aria-selected={panelTab === p} onClick={() => setPanelTab(p)}>
-                    {p === "problems" ? "Problems" : "Output"}
+                    {p === "problems" ? "Problems" : p === "locations" ? "References" : "Output"}
                   </button>
                 ))}
                 <button type="button" className="panel-close" aria-label="Close panel" onClick={() => changeLayout({ panelVisible: false })}>
@@ -896,6 +962,8 @@ export function App({ transport }: { transport: Transport }) {
               <div className="panel-body" role="tabpanel">
                 {panelTab === "problems" ? (
                   <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
+                ) : panelTab === "locations" ? (
+                  <LocationsView list={locations} open={(index) => void host?.locationAction({ kind: "open", index })} />
                 ) : output.length === 0 ? (
                   <p className="muted">No messages.</p>
                 ) : (
@@ -947,6 +1015,7 @@ export function App({ transport }: { transport: Transport }) {
       </footer>
       {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
       {menu && <ContextMenu menu={menu} close={() => setMenu(null)} />}
+      {review && <ReviewDialog review={review} answer={answerReview} />}
     </div>
   );
 }

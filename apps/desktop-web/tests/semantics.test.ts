@@ -21,7 +21,7 @@ function source(states: SemanticState[]) {
   const src: SemanticSource = {
     semanticRequest: async () => ({ status: "requested" }),
     semanticAction: async (_doc, action) => void actions.push(action),
-    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null },
+    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null },
   };
   return { src, actions };
 }
@@ -38,6 +38,7 @@ const completionAt = (revision: string, anchor: number): SemanticState => ({
   },
   hover: null,
   signature: { label: "fn f(a: i32)", active: [5, 11], documentation: null, overloads: null },
+  codeActions: null,
 });
 
 describe("semantic popups", () => {
@@ -59,7 +60,7 @@ describe("semantic popups", () => {
 
   it("maps the anchor through later edits and refuses a length mismatch", async () => {
     const view = fakeView("fn main() { al }");
-    view.dispatch({ effects: setSemantic.of({ completion: completionAt("1", 12).completion, signature: null }) });
+    view.dispatch({ effects: setSemantic.of({ completion: completionAt("1", 12).completion, signature: null, codeActions: null }) });
     view.dispatch({ changes: { from: 0, insert: "// x\n" } });
     expect(view.state.field(semanticField).completion?.anchor).toBe(17);
 
@@ -87,6 +88,32 @@ describe("semantic popups", () => {
     binding.refresh();
     await tick();
     expect(dispatches).toBe(1);
+  });
+
+  it("selects the preferred code action and keeps a local selection across refreshes", async () => {
+    const view = fakeView("fn main() { ERROR }");
+    const sync = { doc: "1", confirmedRevision: "2", confirmedLen: 19, unconfirmed: () => 0, settled: async () => undefined };
+    const actions = [
+      { title: "Run server fix", kind: null, preferred: false, disabled: "runs a server command" },
+      { title: "Replace ERROR with OK", kind: "quickfix", preferred: true, disabled: null },
+      { title: "Other", kind: "quickfix", preferred: false, disabled: null },
+    ];
+    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions });
+    const { src } = source([state(), state(), { ...state(), codeActions: actions.slice(1) }]);
+    const binding = semantics(src, sync, () => view as unknown as EditorView);
+    binding.refresh();
+    await tick();
+    expect(view.state.field(semanticField).codeActions?.selected).toBe(1);
+    // The user moved to "Other"; the same menu again keeps it.
+    const s = view.state.field(semanticField);
+    view.dispatch({ effects: setSemantic.of({ ...s, codeActions: { ...s.codeActions!, selected: 2 } }) });
+    binding.refresh();
+    await tick();
+    expect(view.state.field(semanticField).codeActions?.selected).toBe(2);
+    // A different menu starts at its preferred entry again.
+    binding.refresh();
+    await tick();
+    expect(view.state.field(semanticField).codeActions?.selected).toBe(0);
   });
 
   it("routes semanticChanged to every view of a document", () => {

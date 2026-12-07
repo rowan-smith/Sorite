@@ -35,6 +35,8 @@ export function editorLifecycle(): Readonly<typeof lifecycle> {
 export interface EditorHandle {
   view: EditorView;
   sync: DocumentSync;
+  /** Completion, hover, navigation and code actions (when the host has them). */
+  semantic: SemanticBinding | null;
 }
 
 interface Props {
@@ -59,7 +61,7 @@ interface Props {
   diagnostics?: ((doc: string) => Promise<DiagnosticsReply>) | undefined;
   diagnosticsTick?: number;
   /** Completion, hover and signature help from the core. */
-  semantics?: { source: SemanticSource; events: SemanticEvents } | undefined;
+  semantics?: { source: SemanticSource; events: SemanticEvents; unavailable?: (message: string) => void } | undefined;
 }
 
 const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
@@ -149,7 +151,7 @@ export function Editor({
       }, () => undefined);
     };
     requestDiagnosticsRef.current = requestDiagnostics;
-    semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView) : null;
+    semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
     const coreKeys = Prec.highest(
       keymap.of([
@@ -210,7 +212,7 @@ export function Editor({
     requestSpans();
     requestDiagnostics();
     if (!diag.includes("no-focus")) view.focus();
-    callbacks.current.onReady?.({ view: view, sync });
+    callbacks.current.onReady?.({ view, sync, semantic });
     return () => {
       disposed = true;
       if (spanTimer) clearTimeout(spanTimer);

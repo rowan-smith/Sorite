@@ -273,7 +273,7 @@ impl Owner {
         }
     }
 
-    fn opened(&mut self, id: DocumentId, relative: &str) -> OpenedDocument {
+    pub(crate) fn opened(&mut self, id: DocumentId, relative: &str) -> OpenedDocument {
         self.remember(id);
         // Each open answered is one view; the core document stays open
         // until the last view closes.

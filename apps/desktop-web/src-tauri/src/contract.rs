@@ -110,9 +110,10 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, OpenArgs,
-    ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs, RevisionArgs, SaveAsArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs,
+    LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs,
+    ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SyncArgs,
 };
 
 commands! {
@@ -146,6 +147,11 @@ commands! {
     semantic_request: SemanticArgs => sorite_session_host::semantics::SemanticReply;
     semantic_action: SemanticActionArgs => ();
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
+    locations: GenerationArgs => Option<sorite_session_host::navigation::LocationsReply>;
+    location_action: LocationActionArgs => ();
+    attach_document: DocArgs => OpenedDocument;
+    review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
+    review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
     probe_transaction: ProbeArgs => TxnProbe;
     document_snapshot: DocArgs => Snapshot;
     syntax_spans: SpansArgs => SpansReply;
@@ -210,6 +216,14 @@ mod tests {
             sorite_session_host::semantics::WireHover,
             sorite_session_host::semantics::WireSignature,
             sorite_session_host::semantics::SemanticState,
+            sorite_session_host::semantics::WireCodeAction,
+            sorite_session_host::navigation::WireLocation,
+            sorite_session_host::navigation::LocationsReply,
+            sorite_session_host::navigation::WireLocationAction,
+            sorite_session_host::navigation::WireReviewEdit,
+            sorite_session_host::navigation::WireReviewFile,
+            sorite_session_host::navigation::WireReview,
+            sorite_session_host::navigation::ReviewOutcome,
             HelloReply,
             crate::app::EngineReport,
             crate::sandbox::SandboxState,
@@ -252,6 +266,8 @@ mod tests {
             ReplaceArgs,
             SemanticArgs,
             SemanticActionArgs,
+            LocationActionArgs,
+            ReviewAnswerArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

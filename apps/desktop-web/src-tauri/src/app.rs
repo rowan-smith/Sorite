@@ -27,9 +27,10 @@ use crate::owner::{
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, OpenArgs,
-    ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs, RevisionArgs, SaveAsArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs,
+    LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs,
+    ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SyncArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -867,6 +868,63 @@ async fn semantic_state(
 }
 
 #[tauri::command]
+async fn locations(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Option<sorite_session_host::navigation::LocationsReply>, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.locations()))
+        .await
+}
+
+#[tauri::command]
+async fn location_action(
+    host: State<'_, Host>,
+    args: LocationActionArgs,
+) -> Result<(), BridgeError> {
+    let LocationActionArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.location_action(&action))
+        .await
+}
+
+#[tauri::command]
+async fn attach_document(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<OpenedDocument, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.attach_document(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn review_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Option<sorite_session_host::navigation::WireReview>, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.review_state()))
+        .await
+}
+
+#[tauri::command]
+async fn review_answer(
+    host: State<'_, Host>,
+    args: ReviewAnswerArgs,
+) -> Result<sorite_session_host::navigation::ReviewOutcome, BridgeError> {
+    let ReviewAnswerArgs {
+        generation,
+        apply,
+        rejected,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.review_answer(apply, &rejected))
+        .await
+}
+
+#[tauri::command]
 async fn replace_in_document(
     host: State<'_, Host>,
     args: ReplaceArgs,
@@ -1137,6 +1195,11 @@ pub fn run_with<R: Runtime>(
             semantic_request,
             semantic_action,
             semantic_state,
+            locations,
+            location_action,
+            attach_document,
+            review_state,
+            review_answer,
             probe_transaction,
             document_snapshot,
             syntax_spans,

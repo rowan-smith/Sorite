@@ -10,6 +10,10 @@ import type {
   ReplaceReply,
   SemanticReply,
   SemanticState,
+  LocationsReply,
+  ReviewOutcome,
+  WireLocationAction,
+  WireReview,
   WireQuery,
   WireSemanticAction,
   WireSemanticRequest,
@@ -179,6 +183,31 @@ export class Host implements DocumentTransport {
   /** What the core's popups show for a document (UTF-16, at `revision`). */
   semanticState(doc: string): Promise<SemanticState> {
     return this.transport.call("semantic_state", { generation: this.generation, doc });
+  }
+
+  /** The definition or reference list, if one is open. */
+  locations(): Promise<LocationsReply | null> {
+    return this.transport.call("locations", { generation: this.generation });
+  }
+
+  /** Go to a listed location (a `navigate` event follows), or close the list. */
+  async locationAction(action: WireLocationAction): Promise<void> {
+    await this.transport.call("location_action", { generation: this.generation, action });
+  }
+
+  /** Another view of a document the core has open (after `navigate`). */
+  attach(doc: string): Promise<OpenedDocument> {
+    return this.transport.call("attach_document", { generation: this.generation, doc });
+  }
+
+  /** The change waiting for review, if any. */
+  reviewState(): Promise<WireReview | null> {
+    return this.transport.call("review_state", { generation: this.generation });
+  }
+
+  /** Apply the reviewed change but the `rejected` `[file, edit]` pairs, or cancel. */
+  reviewAnswer(apply: boolean, rejected: [number, number][]): Promise<ReviewOutcome> {
+    return this.transport.call("review_answer", { generation: this.generation, apply, rejected });
   }
 
   /** Problems in the folder, grouped by file (bounded). */

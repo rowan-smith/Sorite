@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-location-action"
+description = "Enables the location_action command without any pre-configured scope."
+commands.allow = ["location_action"]
+
+[[permission]]
+identifier = "deny-location-action"
+description = "Denies the location_action command without any pre-configured scope."
+commands.deny = ["location_action"]

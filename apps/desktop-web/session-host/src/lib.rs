@@ -12,6 +12,7 @@ pub mod contract;
 pub mod diagnostics;
 pub mod documents;
 pub mod editing;
+pub mod navigation;
 pub mod owner;
 pub mod protocol;
 pub mod semantics;

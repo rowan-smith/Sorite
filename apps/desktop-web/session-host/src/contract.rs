@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::documents::WireUpdate;
 use crate::editing::WireQuery;
+use crate::navigation::WireLocationAction;
 use crate::semantics::{WireSemanticAction, WireSemanticRequest};
 
 /// Commands that only need the session generation.
@@ -208,4 +209,26 @@ pub struct SemanticActionArgs {
     pub generation: String,
     pub doc: String,
     pub action: WireSemanticAction,
+}
+
+/// Go to an entry of the location list, or close it.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocationActionArgs {
+    pub generation: String,
+    pub action: WireLocationAction,
+}
+
+/// Answer the pending review: apply all edits but `rejected` (`[file,
+/// edit]` indices into the review), or cancel.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewAnswerArgs {
+    pub generation: String,
+    pub apply: bool,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "[number, number][]"))]
+    pub rejected: Vec<(usize, usize)>,
 }

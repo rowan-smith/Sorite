@@ -95,6 +95,18 @@ pub enum Event {
     SemanticChanged {
         doc: String,
     },
+    /// Show `doc` with the caret at the zero-based line and UTF-16 column
+    /// (go to definition, a chosen location). A document the frontend
+    /// does not show yet is attached with `attach_document`.
+    Navigate {
+        doc: String,
+        line: u32,
+        character: u32,
+    },
+    /// The definition or reference list changed: pull `locations`.
+    LocationsChanged,
+    /// A change waits for review: pull `review_state`.
+    ReviewRequested,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

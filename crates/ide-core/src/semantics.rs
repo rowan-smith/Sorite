@@ -1405,6 +1405,11 @@ impl Ide {
         )
     }
 
+    /// The document the open code-action menu belongs to.
+    pub fn code_actions_document(&self) -> Option<DocumentId> {
+        self.semantic.code_actions.as_ref().map(|m| m.doc)
+    }
+
     pub fn close_code_actions(&mut self) {
         self.semantic.code_actions = None;
         self.cancel_semantic(SemanticOp::CodeActionResolve);
