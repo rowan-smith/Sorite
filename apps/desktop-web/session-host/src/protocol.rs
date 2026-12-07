@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 /// Structured error returned by every command.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(tag = "kind", content = "detail", rename_all = "camelCase")]
 pub enum BridgeError {
@@ -37,6 +38,7 @@ impl BridgeError {
 }
 
 /// Events pushed to the frontend over the subscription channel.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "type",
@@ -63,9 +65,18 @@ pub enum Event {
         message: String,
     },
     Notice {
-        level: String,
+        level: NoticeLevel,
         text: String,
     },
     /// Window close requested: flush and call `quit`.
     CloseRequested,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoticeLevel {
+    Info,
+    Warning,
+    Error,
 }

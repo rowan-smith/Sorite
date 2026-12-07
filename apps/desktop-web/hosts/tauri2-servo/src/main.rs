@@ -2,6 +2,8 @@
 //! session host and frontend, unchanged, on Tauri 2 with the community
 //! Servo runtime (`tauri-runtime-servo`, in-process libservo).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// `contract_types` is set only by src-tauri's build script (contract test).
+#![allow(unexpected_cfgs)]
 
 use std::time::Instant;
 
@@ -10,6 +12,10 @@ pub use sorite_session_host::{documents, owner, protocol};
 /// The Tauri 2 candidate's shell, compiled against the Servo runtime (no fork).
 #[path = "../../../src-tauri/src/app.rs"]
 pub mod app;
+
+/// The shell's command argument types.
+#[path = "../../../src-tauri/src/contract.rs"]
+pub mod contract;
 
 /// Renderer choice used by the shell's arguments (004K).
 #[path = "../../../src-tauri/src/renderer.rs"]

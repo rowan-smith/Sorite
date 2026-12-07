@@ -186,6 +186,7 @@ impl ProbeCache {
 }
 
 /// What the host decided before creating the WebView.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Decision {

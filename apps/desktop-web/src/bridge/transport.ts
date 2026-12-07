@@ -4,45 +4,14 @@
 // the Servo runtime alike) and in memory (memory.ts, tests). A future local
 // or remote socket adapter implements the same interface against the same
 // shared session host. There is no generic gateway: `Commands` is a closed
-// list and the host side registers each command explicitly.
-import type {
-  BridgeError,
-  BridgeEvent,
-  Digest,
-  Hello,
-  OpenedDocument,
-  QuitReply,
-  SpansReply,
-  SyncReply,
-  TxnProbe,
-  WireState,
-  WireUpdate,
-} from "./protocol";
+// list, generated from the host's contract, and the host side registers
+// each command explicitly. Each command takes one argument object.
+import type { BridgeError, BridgeEvent } from "./protocol";
+import type { Commands } from "./generated/contract";
 
-type Gen = { generation: string };
-type Doc = Gen & { doc: string };
-type Txn = { txn: string | null };
-
-/** Every command the frontend may send, with its arguments and reply. */
-export interface Commands {
-  hello: { args: Record<string, never>; reply: Hello };
-  list_files: { args: Gen; reply: string[] };
-  open_document: { args: Gen & { path: string }; reply: OpenedDocument };
-  close_document: { args: Doc & { force: boolean }; reply: void };
-  sync_document: { args: Doc & Txn & { base: string; updates: WireUpdate[] }; reply: SyncReply };
-  undo: { args: Doc & Txn & { base: string }; reply: SyncReply };
-  redo: { args: Doc & Txn & { base: string }; reply: SyncReply };
-  save_document: { args: Doc & Txn & { base: string }; reply: SyncReply };
-  probe_transaction: { args: Doc & { txn: string }; reply: TxnProbe };
-  document_digest: { args: Doc; reply: Digest };
-  document_snapshot: { args: Doc; reply: { text: string; state: WireState } };
-  document_state: { args: Doc; reply: WireState };
-  syntax_spans: { args: Doc & { fromLine: number; toLine: number }; reply: SpansReply };
-  perf_mark: { args: { name: string }; reply: void };
-  renderer_report: { args: { renderer: string }; reply: { software: boolean } };
-  selftest_report: { args: { report: unknown }; reply: void };
-  quit: { args: Gen & { force: boolean }; reply: QuitReply };
-}
+/** Every command the frontend may send, with its arguments and reply,
+ * generated from the host's contract (src-tauri/src/contract.rs). */
+export type { Commands };
 
 export type Command = keyof Commands;
 

@@ -17,6 +17,7 @@ use ide_core::OpenRequest;
 /// Lines of syntax spans per request (a few screens).
 pub const MAX_SPAN_LINES: usize = 2000;
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WireState {
@@ -37,6 +38,7 @@ impl From<ReplicaState> for WireState {
     }
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenedDocument {
@@ -47,6 +49,7 @@ pub struct OpenedDocument {
     pub state: WireState,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WireChange {
@@ -55,6 +58,7 @@ pub struct WireChange {
     pub insert: String,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WireHint {
@@ -63,6 +67,7 @@ pub enum WireHint {
     Standalone,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WireUpdate {
@@ -73,6 +78,7 @@ pub struct WireUpdate {
     pub selection: Option<(usize, usize)>,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WireFeedEntry {
@@ -94,6 +100,7 @@ impl From<FeedEntry> for WireFeedEntry {
 }
 
 /// Answer to every request that carries a base revision.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(
     tag = "status",
@@ -454,6 +461,7 @@ impl Owner {
     }
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -461,13 +469,16 @@ pub struct Snapshot {
     pub state: WireState,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpansReply {
     pub revision: String,
+    #[cfg_attr(feature = "ts", ts(type = "[number, number, string][]"))]
     pub spans: Vec<(usize, usize, &'static str)>,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(
     tag = "status",
@@ -479,6 +490,7 @@ pub enum TxnProbe {
     NotApplied,
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Digest {

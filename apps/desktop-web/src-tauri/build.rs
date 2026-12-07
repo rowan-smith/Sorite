@@ -1,4 +1,8 @@
 fn main() {
+    // The contract test (src/contract.rs) derives TypeScript declarations
+    // only in this crate's own tests; hosts that reuse app.rs never do.
+    println!("cargo::rustc-check-cfg=cfg(contract_types)");
+    println!("cargo::rustc-cfg=contract_types");
     // App commands must be granted explicitly in capabilities/main.json.
     let manifest = tauri_build::AppManifest::new().commands(sorite_commands());
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))

@@ -52,8 +52,8 @@ export class Host implements DocumentTransport {
     return cancellable(this.transport.call("open_document", { generation: this.generation, path }), signal);
   }
 
-  close(doc: string, force: boolean): Promise<void> {
-    return this.transport.call("close_document", { generation: this.generation, doc, force });
+  async close(doc: string, force: boolean): Promise<void> {
+    await this.transport.call("close_document", { generation: this.generation, doc, force });
   }
 
   sync(doc: string, base: string, updates: WireUpdate[], txn?: string): Promise<SyncReply> {
@@ -92,18 +92,18 @@ export class Host implements DocumentTransport {
     return cancellable(this.transport.call("syntax_spans", { generation: this.generation, doc, fromLine, toLine }), signal);
   }
 
-  perfMark(name: string): Promise<void> {
-    return this.transport.call("perf_mark", { name });
+  async perfMark(name: string): Promise<void> {
+    await this.transport.call("perf_mark", { name });
   }
 
-  /** Perf and self-test modes only: print a JSON report and exit. */
   /** The one-time WebGL renderer probe result (ADR 0028). */
   rendererReport(renderer: string): Promise<{ software: boolean }> {
     return this.transport.call("renderer_report", { renderer });
   }
 
-  report(report: unknown): Promise<void> {
-    return this.transport.call("selftest_report", { report });
+  /** Perf and self-test modes only: print a JSON report and exit. */
+  async report(report: unknown): Promise<void> {
+    await this.transport.call("selftest_report", { report });
   }
 
   /** Self-test only: a malformed request, to check the host's validation. */

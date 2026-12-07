@@ -1,0 +1,89 @@
+//! Command arguments of the document bridge, shared by every transport.
+//!
+//! Each command takes one argument object. With the `ts` feature the types
+//! derive TypeScript declarations; the host's contract test writes them to
+//! `src/bridge/generated/contract.ts` and fails when the committed file
+//! differs (see `docs/docs/architecture/desktop-web.md`, "Typed contract").
+
+use serde::Deserialize;
+
+use crate::documents::WireUpdate;
+
+/// Commands that only need the session generation.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GenerationArgs {
+    pub generation: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenArgs {
+    pub generation: String,
+    /// Workspace-relative path.
+    pub path: String,
+}
+
+/// Commands on one open document.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocArgs {
+    pub generation: String,
+    pub doc: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloseArgs {
+    pub generation: String,
+    pub doc: String,
+    /// Close even with unsaved changes (the user confirmed).
+    pub force: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncArgs {
+    pub generation: String,
+    pub doc: String,
+    /// Revision the updates were made against (decimal string).
+    pub base: String,
+    /// Transaction id; a repeat answers `duplicate`.
+    pub txn: Option<String>,
+    pub updates: Vec<WireUpdate>,
+}
+
+/// Undo, redo and save: an operation at a base revision.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevisionArgs {
+    pub generation: String,
+    pub doc: String,
+    pub base: String,
+    pub txn: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProbeArgs {
+    pub generation: String,
+    pub doc: String,
+    pub txn: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpansArgs {
+    pub generation: String,
+    pub doc: String,
+    pub from_line: usize,
+    pub to_line: usize,
+}

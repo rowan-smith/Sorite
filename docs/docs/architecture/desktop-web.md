@@ -101,7 +101,7 @@ flowchart LR
 
 | Concern | Where it lives |
 |---|---|
-| Typed commands, replies, structured errors | `Commands` and `ClientError` (`transport.ts`), wire types in `protocol.ts`, mirrored from `session-host/src/protocol.rs` |
+| Typed commands, replies, structured errors | Generated from Rust (see [Typed contract](#typed-contract)); `ClientError` (`transport.ts`) adds client-side failures |
 | Events | `Transport.subscribe(generation, onEvent)`: ordered, tagged with the session generation |
 | Document transactions | `sync`/`undo`/`redo`/`save` carry a base revision and a transaction id (see [Document sync](#document-sync)) |
 | Session identity | The generation from `hello`, added by the client to every call |
@@ -110,6 +110,15 @@ flowchart LR
 | Streaming | Not built. Long results (search, AI output) should arrive as events on the same subscription, tagged with a request id, with a bounded buffer |
 
 **A future local or remote host** would add one adapter on each side and nothing else. The Rust side would be a socket server that owns a `sorite-session-host` `Owner`, exactly as the Tauri shell does, and maps each message to the same owner calls. It would need what Tauri provides today: authentication of the peer, per-command authorisation (the capability files), message size limits and origin checks. None of that exists yet, and no HTTP or WebSocket server is part of the candidate. The core (`ide-core`) and the session owner are not duplicated: they are the same crate for every transport.
+
+### Typed contract
+
+The Rust host is the source of truth for the wire format. Every command takes one argument object (`deny_unknown_fields`, so an extra or misspelt field is refused before the handler runs) and returns one reply type.
+
+- Document command arguments (`OpenArgs`, `SyncArgs`, ...) live in `sorite_session_host::contract`, because every transport uses them. App commands and the command table (`commands!` in `src-tauri/src/contract.rs`) live in the Tauri shell.
+- A test renders every wire type and the `Commands` map to TypeScript with [ts-rs](https://github.com/Aleph-Alpha/ts-rs) into `src/bridge/generated/contract.ts`. It fails if the committed file differs, so the frontend's `tsc` check always runs against the host's real types. To regenerate after changing a wire type, run `UPDATE_CONTRACT=1 cargo test contract` in `src-tauri`.
+- A second test checks that `build.rs` (permissions) and the invoke handler register exactly the commands in the table.
+- The Tauri adapter sends `{ args }`. Other adapters (in memory, a future socket) pass the same object.
 
 ## Coordinates
 

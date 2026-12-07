@@ -14,11 +14,15 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, Runtime, State, WindowEvent};
 
+use crate::contract::{HelloArgs, PerfMarkArgs, QuitArgs, RendererReportArgs, SelftestReportArgs};
 use crate::documents::{
-    Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState, WireUpdate,
+    Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
 use crate::owner::{Hello, OwnerHandle, OwnerOptions};
 use crate::protocol::{BridgeError, Event};
+use sorite_session_host::contract::{
+    CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs, SyncArgs,
+};
 
 /// Command-line options.
 #[derive(Debug, Default, Clone)]
@@ -57,6 +61,7 @@ impl Args {
 }
 
 /// Engine decisions reported to the frontend in `hello`.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineReport {
@@ -174,6 +179,7 @@ impl Host {
     }
 }
 
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloReply {
@@ -190,7 +196,8 @@ pub struct HelloReply {
 }
 
 #[tauri::command]
-async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
+async fn hello(host: State<'_, Host>, args: HelloArgs) -> Result<HelloReply, BridgeError> {
+    let HelloArgs {} = args;
     let generation = host.owner.generation().to_owned();
     let mut hello = host.owner.call(&generation, |o| Ok(o.hello())).await?;
     host.connected.store(true, Ordering::Relaxed);
@@ -215,6 +222,7 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
     })
 }
 
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RendererReply {
@@ -227,8 +235,9 @@ pub struct RendererReply {
 #[tauri::command]
 async fn renderer_report(
     host: State<'_, Host>,
-    renderer: String,
+    args: RendererReportArgs,
 ) -> Result<RendererReply, BridgeError> {
+    let RendererReportArgs { renderer } = args;
     if !host.args.engine.renderer.probe {
         return Err(BridgeError::invalid("no renderer probe was requested"));
     }
@@ -292,9 +301,9 @@ async fn subscribe(
 #[tauri::command]
 async fn open_document(
     host: State<'_, Host>,
-    generation: String,
-    path: String,
+    args: OpenArgs,
 ) -> Result<OpenedDocument, BridgeError> {
+    let OpenArgs { generation, path } = args;
     let opened = host
         .owner
         .call_deferred(&generation, move |o, reply| o.open_document(&path, reply))
@@ -304,26 +313,26 @@ async fn open_document(
 }
 
 #[tauri::command]
-async fn close_document(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    force: bool,
-) -> Result<(), BridgeError> {
+async fn close_document(host: State<'_, Host>, args: CloseArgs) -> Result<(), BridgeError> {
+    let CloseArgs {
+        generation,
+        doc,
+        force,
+    } = args;
     host.owner
         .call(&generation, move |o| o.close_document(&doc, force))
         .await
 }
 
 #[tauri::command]
-async fn sync_document(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    base: String,
-    txn: Option<String>,
-    updates: Vec<WireUpdate>,
-) -> Result<SyncReply, BridgeError> {
+async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
+    let SyncArgs {
+        generation,
+        doc,
+        base,
+        txn,
+        updates,
+    } = args;
     host.owner
         .call(&generation, move |o| {
             o.sync_document(&doc, &base, txn.as_deref(), updates)
@@ -332,13 +341,13 @@ async fn sync_document(
 }
 
 #[tauri::command]
-async fn undo(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    base: String,
-    txn: Option<String>,
-) -> Result<SyncReply, BridgeError> {
+async fn undo(host: State<'_, Host>, args: RevisionArgs) -> Result<SyncReply, BridgeError> {
+    let RevisionArgs {
+        generation,
+        doc,
+        base,
+        txn,
+    } = args;
     host.owner
         .call(&generation, move |o| {
             o.history(&doc, &base, txn.as_deref(), false)
@@ -347,13 +356,13 @@ async fn undo(
 }
 
 #[tauri::command]
-async fn redo(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    base: String,
-    txn: Option<String>,
-) -> Result<SyncReply, BridgeError> {
+async fn redo(host: State<'_, Host>, args: RevisionArgs) -> Result<SyncReply, BridgeError> {
+    let RevisionArgs {
+        generation,
+        doc,
+        base,
+        txn,
+    } = args;
     host.owner
         .call(&generation, move |o| {
             o.history(&doc, &base, txn.as_deref(), true)
@@ -364,11 +373,14 @@ async fn redo(
 #[tauri::command]
 async fn save_document(
     host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    base: String,
-    txn: Option<String>,
+    args: RevisionArgs,
 ) -> Result<SyncReply, BridgeError> {
+    let RevisionArgs {
+        generation,
+        doc,
+        base,
+        txn,
+    } = args;
     host.owner
         .call(&generation, move |o| {
             o.save_document(&doc, &base, txn.as_deref())
@@ -379,56 +391,50 @@ async fn save_document(
 #[tauri::command]
 async fn probe_transaction(
     host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    txn: String,
+    args: ProbeArgs,
 ) -> Result<TxnProbe, BridgeError> {
+    let ProbeArgs {
+        generation,
+        doc,
+        txn,
+    } = args;
     host.owner
         .call(&generation, move |o| o.probe_transaction(&doc, &txn))
         .await
 }
 
 #[tauri::command]
-async fn document_digest(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-) -> Result<Digest, BridgeError> {
+async fn document_digest(host: State<'_, Host>, args: DocArgs) -> Result<Digest, BridgeError> {
+    let DocArgs { generation, doc } = args;
     host.owner
         .call(&generation, move |o| o.document_digest(&doc))
         .await
 }
 
 #[tauri::command]
-async fn document_snapshot(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-) -> Result<Snapshot, BridgeError> {
+async fn document_snapshot(host: State<'_, Host>, args: DocArgs) -> Result<Snapshot, BridgeError> {
+    let DocArgs { generation, doc } = args;
     host.owner
         .call(&generation, move |o| o.document_snapshot(&doc))
         .await
 }
 
 #[tauri::command]
-async fn document_state(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-) -> Result<WireState, BridgeError> {
+async fn document_state(host: State<'_, Host>, args: DocArgs) -> Result<WireState, BridgeError> {
+    let DocArgs { generation, doc } = args;
     host.owner
         .call(&generation, move |o| o.document_state(&doc))
         .await
 }
 
 #[tauri::command]
-async fn syntax_spans(
-    host: State<'_, Host>,
-    generation: String,
-    doc: String,
-    from_line: usize,
-    to_line: usize,
-) -> Result<SpansReply, BridgeError> {
+async fn syntax_spans(host: State<'_, Host>, args: SpansArgs) -> Result<SpansReply, BridgeError> {
+    let SpansArgs {
+        generation,
+        doc,
+        from_line,
+        to_line,
+    } = args;
     host.owner
         .call(&generation, move |o| {
             o.syntax_spans(&doc, from_line, to_line)
@@ -437,8 +443,11 @@ async fn syntax_spans(
 }
 
 #[tauri::command]
-async fn list_files(host: State<'_, Host>, generation: String) -> Result<Vec<String>, BridgeError> {
-    host.owner.call(&generation, |o| o.list_files()).await
+async fn list_files(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<String>, BridgeError> {
+    host.owner.call(&args.generation, |o| o.list_files()).await
 }
 
 /// Record a named point in time (milliseconds since process start). With
@@ -447,8 +456,9 @@ async fn list_files(host: State<'_, Host>, generation: String) -> Result<Vec<Str
 async fn perf_mark<R: Runtime>(
     app: tauri::AppHandle<R>,
     host: State<'_, Host>,
-    name: String,
+    args: PerfMarkArgs,
 ) -> Result<(), BridgeError> {
+    let PerfMarkArgs { name } = args;
     if name.len() > 64 {
         return Err(BridgeError::invalid("mark name too long"));
     }
@@ -503,8 +513,9 @@ async fn perf_mark<R: Runtime>(
 async fn selftest_report<R: Runtime>(
     app: tauri::AppHandle<R>,
     host: State<'_, Host>,
-    report: serde_json::Value,
+    args: SelftestReportArgs,
 ) -> Result<(), BridgeError> {
+    let SelftestReportArgs { report } = args;
     if !(host.args.selftest
         || host.args.compat
         || host.args.perf_bridge
@@ -522,6 +533,7 @@ async fn selftest_report<R: Runtime>(
     Ok(())
 }
 
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum QuitReply {
@@ -537,9 +549,9 @@ pub enum QuitReply {
 async fn quit<R: Runtime>(
     app: tauri::AppHandle<R>,
     host: State<'_, Host>,
-    generation: String,
-    force: bool,
+    args: QuitArgs,
 ) -> Result<QuitReply, BridgeError> {
+    let QuitArgs { generation, force } = args;
     let reply = host
         .owner
         .call(&generation, move |o| {

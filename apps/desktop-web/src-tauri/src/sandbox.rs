@@ -21,6 +21,7 @@ pub const DISABLE_ENV: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
 /// Where WebKitGTK looks for bubblewrap (compiled in).
 pub const BWRAP: &str = "/usr/bin/bwrap";
 
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SandboxState {

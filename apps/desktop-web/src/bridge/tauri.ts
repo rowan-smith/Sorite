@@ -12,7 +12,8 @@ function normalise(err: unknown): ClientError {
 export const tauriTransport: Transport = {
   async call<C extends Command>(command: C, args: Commands[C]["args"]): Promise<Commands[C]["reply"]> {
     try {
-      return await invoke<Commands[C]["reply"]>(command, args);
+      // Every command takes one argument object named `args` on the host.
+      return await invoke<Commands[C]["reply"]>(command, { args });
     } catch (err) {
       throw normalise(err);
     }
@@ -28,7 +29,7 @@ export const tauriTransport: Transport = {
   },
   async unchecked(command: string, args: Record<string, unknown>): Promise<unknown> {
     try {
-      return await invoke(command, args);
+      return await invoke(command, { args });
     } catch (err) {
       throw normalise(err);
     }

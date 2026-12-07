@@ -185,6 +185,10 @@ export async function runSelftest(host: Host): Promise<void> {
         host.sync(opened.doc, opened.state.revision, Array.from({ length: 1025 }, () => ({ changes: [], hint: "standalone" as const, seal: false, selection: null }))),
         "invalid",
       ),
+      // Argument objects are closed (deny_unknown_fields): an extra or
+      // misspelt field is refused by the IPC layer before the handler runs.
+      await expectError(host.raw("document_state", { generation: host.generation, doc: opened.doc, extra: 1 }), "transport"),
+      await expectError(host.raw("document_state", { generation: host.generation }), "transport"),
     ].filter((x) => x !== null);
     const after = await host.snapshot(opened.doc);
     if (after.text !== opened.text) bad.push("text changed by refused requests");

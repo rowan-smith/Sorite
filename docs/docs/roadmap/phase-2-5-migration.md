@@ -15,7 +15,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | Task | Scope | Status |
 |---|---|---|
 | Review | Sandbox on by default, renderer before creation, lazy loading, mounted memory cycles | Done |
-| 005 | Production bridge | Not started |
+| 005 | Production bridge | In progress |
 | 006 | Workbench | Not started |
 | 007 | Editor features | Not started |
 | 008 | Appearance and decorations | Not started |
@@ -87,3 +87,17 @@ What this shows:
 
 - **Editor views are reclaimed.** Every closed view was destroyed, and the garbage collector reclaimed all 500. The web process's memory stops growing after about 20 cycles, and it drops back below its pre-cycle level once idle (149 MiB against 160 MiB). Mounting CodeMirror adds about 50 to 90 MiB of web-process memory while cycling. That is the GC's working set and is returned at idle.
 - **The host's retention is unchanged.** It is the same plateau as 004K (about 200 MiB after the first cycles, flat to 500), and 004K showed it is glibc arena memory, not live data. Per the review, the default allocator stays. Mimalloc will be evaluated once concurrent workbench, indexing and language-service workloads exist.
+
+## 005 — Production bridge
+
+Task 005 lands in slices, one commit each. The task file is deleted when the last one is in.
+
+### Typed contract with a drift test
+
+- **What changed.** Every command now takes one argument object, closed with `deny_unknown_fields`. Document command arguments live in the shared session host (`sorite_session_host::contract`); app commands and the command table live in `src-tauri/src/contract.rs`. The frontend's wire types and its `Commands` map come from a file generated from the Rust types (`src/bridge/generated/contract.ts`, via ts-rs). `protocol.ts` re-exports them under the existing names. Notice levels became a Rust enum, so the generated type keeps the `"info" | "warning" | "error"` union the frontend relied on.
+- **Drift tests.**
+  - `contract_typescript_matches_the_rust_types` fails when the committed TypeScript differs from what the Rust types render.
+  - `contract_lists_exactly_the_registered_commands` fails when `build.rs` (permissions) or the invoke handler list a different set of commands.
+  - In the WebView, the self-test now also checks that an argument object with an extra field, or with a missing one, is refused before any handler runs.
+- **Checks run** (VM, Xvfb, sandbox on): `cargo fmt --check`, `cargo clippy --all-targets -D warnings` and `cargo test --locked` in `src-tauri`; clippy in `session-host` with and without the `ts` feature; `cargo check` of the Tauri 3 host; `npm run check`, `npm test` (27 passed), `npm run build`. In the app: self-test PASS, compatibility 41/41, input checks pass.
+- **Limitation.** The Servo record host includes the new module but was not rebuilt (it is not maintained, per ADR 0028).

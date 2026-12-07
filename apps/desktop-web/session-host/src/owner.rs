@@ -18,7 +18,7 @@ use ide_core::documents::DocumentId;
 use ide_core::{Ide, IdeEvent, IdeOptions, Notice};
 use serde::Serialize;
 
-use crate::protocol::{BridgeError, Event};
+use crate::protocol::{BridgeError, Event, NoticeLevel};
 
 /// Requests that may wait for the owner at once. Each in-flight frontend
 /// call holds one slot; the frontend keeps at most one sync per document.
@@ -243,12 +243,14 @@ impl std::fmt::Debug for Owner {
     }
 }
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
     /// Wire protocol version; a client refuses a version it does not know.
     pub protocol: u32,
     /// Optional features this session host offers (see [`CAPABILITIES`]).
+    #[cfg_attr(feature = "ts", ts(type = "string[]"))]
     pub capabilities: &'static [&'static str],
     pub generation: String,
     /// File given on the command line, relative to the workspace.
@@ -271,6 +273,7 @@ pub const CAPABILITIES: &[&str] = &[
     "contentDigest",
 ];
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
@@ -354,12 +357,12 @@ impl Owner {
 
     fn emit_notice(&self, notice: &Notice) {
         let (level, text) = match notice {
-            Notice::Info(t) => ("info", t),
-            Notice::Warning(t) => ("warning", t),
-            Notice::Error(t) => ("error", t),
+            Notice::Info(t) => (NoticeLevel::Info, t),
+            Notice::Warning(t) => (NoticeLevel::Warning, t),
+            Notice::Error(t) => (NoticeLevel::Error, t),
         };
         let _ = self.emit(Event::Notice {
-            level: level.into(),
+            level,
             text: text.clone(),
         });
     }

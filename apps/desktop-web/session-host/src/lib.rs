@@ -7,6 +7,7 @@
 //! desktop host (Tauri 2 or 3, Wry or Servo) and a future local or remote
 //! transport reuse it unchanged. See `docs/docs/architecture/desktop-web.md`.
 
+pub mod contract;
 pub mod documents;
 pub mod owner;
 pub mod protocol;
