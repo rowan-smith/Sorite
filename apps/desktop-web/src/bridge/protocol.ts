@@ -1,4 +1,4 @@
-// Wire types mirrored from src-tauri/src/protocol.rs and owner.rs.
+// Wire types mirrored from session-host/src/protocol.rs and owner.rs.
 // Ids and revisions are decimal strings: JavaScript numbers cannot hold
 // every u64.
 
@@ -12,6 +12,10 @@ export type BridgeError =
   | { kind: "refused"; detail: string };
 
 export interface Hello {
+  /** Wire protocol version (session-host PROTOCOL_VERSION). */
+  protocol: number;
+  /** Optional features the session host offers. */
+  capabilities: string[];
   generation: string;
   workspace: { name: string; trusted: boolean } | null;
   notices: string[];
@@ -21,6 +25,8 @@ export interface Hello {
   selftest: boolean;
   /** `--compat`: run the engine compatibility checks and report. */
   compat: boolean;
+  /** `--perf-bridge`: run the bridge workloads in perf/bridge.ts and report. */
+  perfBridge: boolean;
 }
 
 export type BridgeEvent =

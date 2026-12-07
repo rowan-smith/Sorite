@@ -29,6 +29,7 @@ pub struct Args {
     pub perf_typing: Option<usize>,
     pub selftest: bool,
     pub compat: bool,
+    pub perf_bridge: bool,
 }
 
 pub const USAGE: &str = "\
@@ -43,6 +44,7 @@ Options:
   --perf-typing <N>         Type N characters into the opened FILE, print timings, exit (no save)
   --selftest                Run the bridge self-test in the real WebView against the real core, exit
   --compat                  Run the in-page engine compatibility checks, print them, exit
+  --perf-bridge             Measure open latency, edit+undo and open/close cycles in FOLDER, exit
   -h, --help                Show this help
 ";
 
@@ -63,6 +65,7 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--selftest" => out.selftest = true,
             "--compat" => out.compat = true,
+            "--perf-bridge" => out.perf_bridge = true,
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => out.path = Some(s.into()),
@@ -99,6 +102,7 @@ pub struct HelloReply {
     pub perf_typing: Option<usize>,
     pub selftest: bool,
     pub compat: bool,
+    pub perf_bridge: bool,
 }
 
 #[tauri::command]
@@ -111,6 +115,7 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
         perf_typing: host.args.perf_typing,
         selftest: host.args.selftest,
         compat: host.args.compat,
+        perf_bridge: host.args.perf_bridge,
     })
 }
 
@@ -299,6 +304,19 @@ async fn perf_mark<R: Runtime>(
             serde_json::Value::String(name.clone())
         );
     }
+    if host.args.perf_bridge && name == "cycles done" {
+        // Process-tree memory right after the open/close cycles.
+        if let Some(memory) = process_tree_memory(std::process::id()) {
+            println!(
+                "{{\"metric\":\"memory_after_cycles\",\"frontend\":\"web\",\"processes\":{},\"rss_kib\":{},\"pss_kib\":{}}}",
+                memory.processes.len(),
+                memory.total_rss_kib(),
+                memory
+                    .total_pss_kib()
+                    .map_or_else(|| "null".into(), |v| v.to_string()),
+            );
+        }
+    }
     let mut marks = host.marks.lock().map_err(|_| BridgeError::SessionEnded)?;
     marks.push((name.clone(), ms));
     if host.args.perf_startup && name == "ready" {
@@ -330,7 +348,11 @@ async fn selftest_report<R: Runtime>(
     host: State<'_, Host>,
     report: serde_json::Value,
 ) -> Result<(), BridgeError> {
-    if !(host.args.selftest || host.args.compat || host.args.perf_typing.is_some()) {
+    if !(host.args.selftest
+        || host.args.compat
+        || host.args.perf_bridge
+        || host.args.perf_typing.is_some())
+    {
         return Err(BridgeError::Refused("not in a test mode".into()));
     }
     let line = report.to_string();

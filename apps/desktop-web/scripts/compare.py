@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Run the same workloads on the egui app and the WebView candidate.
+"""Run the same workloads on the egui app and the WebView candidates.
 
 Advisory measurements for the Phase 2.5 feasibility assessment; never a CI
-gate. Needs release builds of both apps and a display (Xvfb on headless
-Linux):
+gate. Needs release builds and a display (Xvfb on headless Linux):
 
     cargo build --release -p axiom-desktop             # repository root
     (cd apps/desktop-web && npm ci && npm run build && cd src-tauri && cargo build --release)
     DISPLAY=:99 python3 apps/desktop-web/scripts/compare.py --runs 10
+
+More candidates (004G), each NAME=PATH with optional :ENV=VALUE,...:
+
+    --app tauri3-wry=apps/desktop-web/hosts/tauri3-wry/target/release/sorite-web-tauri3
+    --app tauri2-wry-dmabuf-off=.../sorite-web:WEBKIT_DISABLE_DMABUF_RENDERER=1
+    --app tauri2-servo=.../sorite-web-servo
 
 Prints one JSON object per measurement, then a summary table.
 """
@@ -95,16 +100,45 @@ def cpu_ticks(pids: list[int]) -> int:
     return total
 
 
+def threads(pids: list[int]) -> int:
+    total = 0
+    for pid in pids:
+        try:
+            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+                if line.startswith("Threads:"):
+                    total += int(line.split()[1])
+        except (OSError, ValueError):
+            pass
+    return total
+
+
+def tree_pss_kib(pids: list[int]) -> dict:
+    """PSS per process name (Linux smaps_rollup), and the total."""
+    by_name: dict[str, int] = {}
+    for pid in pids:
+        try:
+            name = Path(f"/proc/{pid}/comm").read_text().strip()
+            for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+                if line.startswith("Pss:"):
+                    by_name[name] = by_name.get(name, 0) + int(line.split()[1])
+        except (OSError, ValueError):
+            pass
+    return {"total": sum(by_name.values()), "by_process": by_name}
+
+
 def idle_cpu(cmd, env, settle=5.0, window=10.0) -> dict:
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     try:
         time.sleep(settle)
         pids = tree_pids(proc.pid)
         before = cpu_ticks(pids)
+        pss_start = tree_pss_kib(pids)
         time.sleep(window)
-        after = cpu_ticks(tree_pids(proc.pid))
+        pids = tree_pids(proc.pid)
+        after = cpu_ticks(pids)
         hz = os.sysconf("SC_CLK_TCK")
-        return {"processes": len(pids), "cpu_seconds": (after - before) / hz, "window_s": window}
+        return {"processes": len(pids), "threads": threads(pids), "cpu_seconds": (after - before) / hz,
+                "window_s": window, "pss_start_kib": pss_start, "pss_end_kib": tree_pss_kib(pids)}
     finally:
         proc.send_signal(signal.SIGTERM)
         try:
@@ -117,7 +151,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--typing", type=int, default=300)
-    ap.add_argument("--only", choices=["egui", "web"])
+    ap.add_argument("--only", help="run only the app with this name")
+    ap.add_argument("--app", action="append", default=[], help="NAME=PATH[:ENV=VALUE,...] (WebView candidate)")
+    ap.add_argument("--no-default-apps", action="store_true", help="skip egui and the Tauri 2 candidate")
+    ap.add_argument("--sustained", type=float, default=0, help="also measure N seconds of sustained idle")
     args = ap.parse_args()
     results = []
 
@@ -150,10 +187,25 @@ def main() -> int:
             env["AXIOM_CONFIG_DIR"] = fresh_config("egui")
             return [str(EGUI), *a]
 
-        apps = {
-            "egui": egui_cmd,
-            "web": lambda *a: [str(WEB), "--config", fresh_config("web"), *a],
-        }
+        def web_cmd(binary: str, extra: dict):
+            def cmd(*a):
+                env.clear()
+                env.update(os.environ)
+                env.update(extra)
+                return [binary, "--config", fresh_config("web"), *a]
+            return cmd
+
+        def egui_cmd_clean(*a):
+            env.clear()
+            env.update(os.environ)
+            return egui_cmd(*a)
+
+        apps = {} if args.no_default_apps else {"egui": egui_cmd_clean, "web": web_cmd(str(WEB), {})}
+        for spec in args.app:
+            name, _, rest = spec.partition("=")
+            binary, _, envs = rest.partition(":")
+            extra = dict(kv.split("=", 1) for kv in envs.split(",") if kv)
+            apps[name] = web_cmd(str(Path(binary).resolve()), extra)
         if args.only:
             apps = {args.only: apps[args.only]}
         for name, cmd in apps.items():
@@ -167,6 +219,18 @@ def main() -> int:
             for line in run_json(cmd("--perf-idle-memory", "5", str(ws / "small.rs")), env):
                 emit({"app": name, "workload": "idle memory small.rs", **line})
             emit({"app": name, "workload": "idle cpu small.rs", **idle_cpu(cmd(str(ws / "small.rs")), env)})
+            if args.sustained:
+                emit({"app": name, "workload": f"sustained idle {args.sustained:.0f}s small.rs",
+                      **idle_cpu(cmd(str(ws / "small.rs")), env, window=args.sustained)})
+            if name != "egui":
+                bridge_ws = base / "bridge-ws"
+                if not bridge_ws.exists():
+                    bridge_ws.mkdir()
+                    for f in ("small.rs", "r100k.rs", "r900k.rs", "t1m.txt", "t10m.txt", "longline.txt"):
+                        (bridge_ws / f).write_bytes((ws / f).read_bytes())
+                for i in range(3):
+                    for line in run_json(cmd("--perf-bridge", str(bridge_ws)), env, timeout=300):
+                        emit({"app": name, "workload": "bridge", "run": i, **line})
             for f in ("r100k.rs", "r900k.rs"):
                 for i in range(3):
                     for line in run_json(cmd("--perf-typing", str(args.typing), str(ws / f)), env, timeout=300):

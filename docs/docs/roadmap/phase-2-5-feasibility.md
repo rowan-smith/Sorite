@@ -21,7 +21,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004C | Servo integration investigation | Done |
 | 004D | Minimal Servo candidate | Done (blocked: see section) |
 | 004E | Browser compatibility matrix | Done |
-| 004F | Transport independence | Planned |
+| 004F | Transport independence | Done |
 | 004G | Comparative performance | Planned |
 | 004H | Security and isolation | Planned |
 | 004I | Licensing and maintenance | Planned |
@@ -495,3 +495,21 @@ Self-test with CSP off: 13 of 15 cases pass. The two reload cases fail for the s
 Firefox: **not run**. No Firefox build is installed here, and the environment does not allow installing Playwright browsers. Totals: Tauri 2 36/36 in-page and 4/4 real input; Tauri 3 36/36 and 4/4; Servo 27/36 and 0/4; Chromium 42/42 at scale 1 and at scale 2.
 
 **What this does not show:** behaviour on GPU drivers, Wayland, macOS (WKWebView) or Windows (WebView2), with a real input method, or with assistive technology. Those remain the open items from the 004 recommendation.
+
+## 004F — Transport independence
+
+**Result: the frontend now reaches the core only through a small typed `Transport` interface. One Tauri adapter serves Tauri 2, Tauri 3 and the Servo runtime.** Design: [WebView frontend bridge, Transports](../architecture/desktop-web.md#transports).
+
+| Requirement | Status | How it was checked |
+|---|---|---|
+| Components never import Tauri | Done | Vitest `transport.test.ts`: fails if any module other than `src/bridge/tauri.ts` imports `@tauri-apps`, or if a component imports the adapter. Verified to fail when a violation is added. `main.tsx` picks the adapter and passes it to `App` |
+| Typed client, structured errors | Done | `Commands` maps each of the 16 commands to its argument and reply types (no string-keyed gateway on either side). Adapter failures become `{kind: "transport"}`; host errors pass through unchanged (Vitest) |
+| Events | Done | `subscribe(generation, onEvent)`; ordering tested with the in-memory adapter, and over real IPC by the self-test's backend-edit case |
+| Transactions, session identity | Done (004A) | Base revision + transaction id; generation added by the client (Vitest checks the exact arguments sent) |
+| Capability discovery | Done | `hello` returns `protocol: 1` and `capabilities` from `sorite-session-host` (`PROTOCOL_VERSION`, `CAPABILITIES`), the same for every transport. The client refuses an unknown version (Vitest) |
+| Cancellation | Partial | Client-side `AbortSignal` on read calls (`listFiles`, `open`, `spans`) rejects with `cancelled` (Vitest). Nothing on the host can be cancelled yet, because no command is long-running |
+| Streaming | Not built | No streaming command exists yet. The intended shape is events with a request id over the same subscription, bounded |
+| Adapters | Tauri IPC, in-memory | The Servo runtime needed no adapter of its own: it changes how `invoke` travels inside the WebView (postMessage), not the API. After the refactor the self-test gives the same results as before on all three hosts: Tauri 2 17/17, Tauri 3 17/17, Servo (CSP off) 13/15 |
+| Future socket host | Documented, not built | Reuses `sorite-session-host` and `ide-core` unchanged; needs peer authentication, per-command authorisation and size limits before it exists |
+
+No HTTP daemon, WebSocket server, generic command gateway or remote authentication was added.

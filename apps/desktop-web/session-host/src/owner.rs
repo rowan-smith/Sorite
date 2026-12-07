@@ -246,12 +246,30 @@ impl std::fmt::Debug for Owner {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
+    /// Wire protocol version; a client refuses a version it does not know.
+    pub protocol: u32,
+    /// Optional features this session host offers (see [`CAPABILITIES`]).
+    pub capabilities: &'static [&'static str],
     pub generation: String,
     /// File given on the command line, relative to the workspace.
     pub initial_file: Option<String>,
     pub workspace: Option<WorkspaceInfo>,
     pub notices: Vec<String>,
 }
+
+/// Version of the frontend <-> session host protocol. Bump on any
+/// incompatible change to commands, replies or events.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Features a client may rely on only if listed in `hello`. Every transport
+/// (Tauri IPC today, a local or remote socket later) reports the same list,
+/// because it comes from the shared session host, not from the transport.
+pub const CAPABILITIES: &[&str] = &[
+    "documents",
+    "syntaxSpans",
+    "transactionProbe",
+    "contentDigest",
+];
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -395,6 +413,8 @@ impl Owner {
 
     pub fn hello(&mut self) -> Hello {
         Hello {
+            protocol: PROTOCOL_VERSION,
+            capabilities: CAPABILITIES,
             initial_file: self.initial_file.clone(),
             generation: self.generation.clone(),
             workspace: self.ide.workspace().map(|w| WorkspaceInfo {

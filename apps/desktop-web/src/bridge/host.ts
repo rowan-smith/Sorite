@@ -1,97 +1,113 @@
-// The only module that talks to Tauri. Everything else receives a Host.
-import { Channel, invoke } from "@tauri-apps/api/core";
+// Typed client for the session host. Components receive a Host and never see
+// the transport underneath (see transport.ts).
 import type {
   BridgeEvent,
   Digest,
-  TxnProbe,
   DocumentTransport,
   Hello,
   OpenedDocument,
   QuitReply,
   SpansReply,
   SyncReply,
+  TxnProbe,
   WireState,
   WireUpdate,
 } from "./protocol";
+import { cancellable, type ClientError, type Transport } from "./transport";
+
+/** Protocol versions this client understands (session-host PROTOCOL_VERSION). */
+const SUPPORTED_PROTOCOLS = [1];
 
 export class Host implements DocumentTransport {
-  private constructor(readonly hello: Hello) {}
+  private constructor(
+    readonly hello: Hello,
+    private readonly transport: Transport,
+  ) {}
 
-  static async connect(onEvent: (event: BridgeEvent) => void): Promise<Host> {
-    const hello = await invoke<Hello>("hello");
-    const channel = new Channel<BridgeEvent>();
-    channel.onmessage = onEvent;
-    await invoke("subscribe", { generation: hello.generation, channel });
-    return new Host(hello);
+  /** Connect over `transport`: check the protocol, then subscribe to events. */
+  static async connect(onEvent: (event: BridgeEvent) => void, transport: Transport): Promise<Host> {
+    const hello = await transport.call("hello", {});
+    if (!SUPPORTED_PROTOCOLS.includes(hello.protocol)) {
+      throw { kind: "unsupported", detail: `protocol ${hello.protocol}` } satisfies ClientError;
+    }
+    await transport.subscribe(hello.generation, onEvent);
+    return new Host(hello, transport);
   }
 
+  /** Session identity: every call carries it; a restarted host refuses old ones. */
   get generation(): string {
     return this.hello.generation;
   }
 
-  listFiles(): Promise<string[]> {
-    return invoke<string[]>("list_files", { generation: this.generation });
+  /** Capability discovery: only use optional features the host lists. */
+  has(capability: string): boolean {
+    return this.hello.capabilities.includes(capability);
   }
 
-  open(path: string): Promise<OpenedDocument> {
-    return invoke<OpenedDocument>("open_document", { generation: this.generation, path });
+  listFiles(signal?: AbortSignal): Promise<string[]> {
+    return cancellable(this.transport.call("list_files", { generation: this.generation }), signal);
+  }
+
+  open(path: string, signal?: AbortSignal): Promise<OpenedDocument> {
+    return cancellable(this.transport.call("open_document", { generation: this.generation, path }), signal);
   }
 
   close(doc: string, force: boolean): Promise<void> {
-    return invoke("close_document", { generation: this.generation, doc, force });
+    return this.transport.call("close_document", { generation: this.generation, doc, force });
   }
 
   sync(doc: string, base: string, updates: WireUpdate[], txn?: string): Promise<SyncReply> {
-    return invoke<SyncReply>("sync_document", { generation: this.generation, doc, base, updates, txn: txn ?? null });
+    return this.transport.call("sync_document", { generation: this.generation, doc, base, updates, txn: txn ?? null });
   }
 
   undo(doc: string, base: string, txn?: string): Promise<SyncReply> {
-    return invoke<SyncReply>("undo", { generation: this.generation, doc, base, txn: txn ?? null });
+    return this.transport.call("undo", { generation: this.generation, doc, base, txn: txn ?? null });
   }
 
   redo(doc: string, base: string, txn?: string): Promise<SyncReply> {
-    return invoke<SyncReply>("redo", { generation: this.generation, doc, base, txn: txn ?? null });
+    return this.transport.call("redo", { generation: this.generation, doc, base, txn: txn ?? null });
   }
 
   save(doc: string, base: string, txn?: string): Promise<SyncReply> {
-    return invoke<SyncReply>("save_document", { generation: this.generation, doc, base, txn: txn ?? null });
+    return this.transport.call("save_document", { generation: this.generation, doc, base, txn: txn ?? null });
   }
 
   probe(doc: string, txn: string): Promise<TxnProbe> {
-    return invoke<TxnProbe>("probe_transaction", { generation: this.generation, doc, txn });
+    return this.transport.call("probe_transaction", { generation: this.generation, doc, txn });
   }
 
   digest(doc: string): Promise<Digest> {
-    return invoke<Digest>("document_digest", { generation: this.generation, doc });
+    return this.transport.call("document_digest", { generation: this.generation, doc });
   }
 
   snapshot(doc: string): Promise<{ text: string; state: WireState }> {
-    return invoke("document_snapshot", { generation: this.generation, doc });
+    return this.transport.call("document_snapshot", { generation: this.generation, doc });
   }
 
   state(doc: string): Promise<WireState> {
-    return invoke<WireState>("document_state", { generation: this.generation, doc });
+    return this.transport.call("document_state", { generation: this.generation, doc });
   }
 
-  spans(doc: string, fromLine: number, toLine: number): Promise<SpansReply> {
-    return invoke<SpansReply>("syntax_spans", { generation: this.generation, doc, fromLine, toLine });
+  spans(doc: string, fromLine: number, toLine: number, signal?: AbortSignal): Promise<SpansReply> {
+    return cancellable(this.transport.call("syntax_spans", { generation: this.generation, doc, fromLine, toLine }), signal);
   }
 
   perfMark(name: string): Promise<void> {
-    return invoke("perf_mark", { name });
+    return this.transport.call("perf_mark", { name });
   }
 
   /** Perf and self-test modes only: print a JSON report and exit. */
   report(report: unknown): Promise<void> {
-    return invoke("selftest_report", { report });
+    return this.transport.call("selftest_report", { report });
   }
 
-  /** Raw call for self-tests of the bridge's input validation. */
+  /** Self-test only: a malformed request, to check the host's validation. */
   raw<T>(command: string, args: Record<string, unknown>): Promise<T> {
-    return invoke<T>(command, args);
+    if (!this.transport.unchecked) return Promise.reject({ kind: "refused", detail: "transport has no unchecked calls" });
+    return this.transport.unchecked(command, args) as Promise<T>;
   }
 
   quit(force: boolean): Promise<QuitReply> {
-    return invoke<QuitReply>("quit", { generation: this.generation, force });
+    return this.transport.call("quit", { generation: this.generation, force });
   }
 }

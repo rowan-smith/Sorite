@@ -2,9 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./workbench/App";
 import "./workbench/workbench.css";
-import { invoke } from "@tauri-apps/api/core";
+import { tauriTransport } from "./bridge/tauri";
 
-void invoke("perf_mark", { name: "script" }).catch(() => undefined);
+void tauriTransport.call("perf_mark", { name: "script" }).catch(() => undefined);
 
 const root = document.getElementById("root");
 if (!("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).has("compat")) {
@@ -19,7 +19,7 @@ if (!("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).h
 } else if (root) {
   createRoot(root).render(
     <StrictMode>
-      <App />
+      <App transport={tauriTransport} />
     </StrictMode>,
   );
 }

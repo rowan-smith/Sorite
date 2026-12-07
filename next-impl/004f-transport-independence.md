@@ -1,3 +1,0 @@
-# 004F — Transport independence
-Depends: 004A. Skills: architecture, security.
-Minimum abstraction so React components never import Tauri APIs: typed client (commands, responses, structured errors), event subscriptions, document transactions, session identity, cancellation, streaming, capability discovery. Adapters only as needed: Tauri IPC (2 and 3 share one), in-memory test transport (used by Vitest), and whatever the Servo host needs. No generic command gateway, no HTTP daemon, no remote auth. Document how a future local/remote WebSocket host would reuse the shared session host (ide-core + session owner) without duplicating the core. A lint/test proves components do not import @tauri-apps.

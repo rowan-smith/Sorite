@@ -5,14 +5,17 @@ import { Editor, type EditorHandle } from "../editor/Editor";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { runPerfTyping } from "../perf/typing";
 import { runSelftest } from "../perf/selftest";
+import type { Transport } from "../bridge/transport";
 import { runCompat } from "../perf/compat";
+import { runPerfBridge } from "../perf/bridge";
 
 interface Notice {
   level: string;
   text: string;
 }
 
-export function App() {
+/** `transport` reaches the session host; main.tsx picks the adapter. */
+export function App({ transport }: { transport: Transport }) {
   const [host, setHost] = useState<Host | null>(null);
   const [files, setFiles] = useState<string[]>([]);
   const [opened, setOpened] = useState<OpenedDocument | null>(null);
@@ -59,7 +62,7 @@ export function App() {
           break;
       }
     };
-    Host.connect(onEvent).then(
+    Host.connect(onEvent, transport).then(
       async (h) => {
         if (cancelled) return;
         hostRef.current = h;
@@ -74,6 +77,10 @@ export function App() {
           void runCompat().then((r) => h.report({ metric: "compat", ...r }));
           return;
         }
+        if (h.hello.perfBridge) {
+          void runPerfBridge(h);
+          return;
+        }
         if (h.hello.initialFile) setOpened(await h.open(h.hello.initialFile));
         else markReady(h);
       },
@@ -82,7 +89,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [quit]);
+  }, [quit, transport]);
 
   const open = async (path: string) => {
     if (!host) return;

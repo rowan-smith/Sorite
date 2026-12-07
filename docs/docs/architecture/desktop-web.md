@@ -10,7 +10,7 @@ This page describes `apps/desktop-web`, the Phase 2.5 candidate frontend ([ADR 0
 
 :::
 
-The candidate is a Tauri 2 window whose WebView runs React and CodeMirror 6. The WebView never touches files, processes or the network. It sends typed commands to the Tauri host, which forwards them to one thread that owns the `Ide` session.
+The candidate is a Tauri window whose WebView runs React and CodeMirror 6. The WebView never touches files, processes or the network. It sends typed commands to the Tauri host, which forwards them to one thread that owns the `Ide` session. The owner thread, document bridge and wire types are the `sorite-session-host` crate (`apps/desktop-web/session-host`), which has no Tauri dependency; the Tauri 2, Tauri 3 and Servo hosts all reuse it.
 
 ```mermaid
 flowchart LR
@@ -82,6 +82,34 @@ sequenceDiagram
 - **Conflicts stay.** Local text that could not be reconciled (a refused request, a journal that cannot be rebased or read) is kept as a conflict, stored next to the journal, shown until the user copies or discards it, and never replaced by ordinary sync status.
 - **WebView reload.** Unconfirmed edits are journaled in `sessionStorage` (per session generation and path, up to 1 MiB) as the in-flight request (with its transaction id) and the edits after it, against the confirmed base. After a reload the client asks the core whether the in-flight id was applied (`probe_transaction`; an unknown id is marked abandoned, so a late copy of the old page's request is refused), rebases what is still local over the changes since and sends it. A journal too large to write removes the previous one (and the UI says reloads would lose the edits); an unreadable or other-session journal becomes a conflict.
 - **Opening** reads the file on the core's background reader; the owner keeps serving other requests and answers the open when the document arrives (at most 16 opens at once).
+
+## Transports
+
+The frontend never imports Tauri outside one adapter. Components and the editor receive a typed `Host` client (`src/bridge/host.ts`). The client sends commands from a closed list (`Commands` in `src/bridge/transport.ts`) through a `Transport`. A Vitest test fails if any other module imports `@tauri-apps` or the Tauri adapter.
+
+```mermaid
+flowchart LR
+  UI[React + CodeMirror] --> C["Host client (typed commands, events)"]
+  C --> T{Transport}
+  T --> A1["Tauri IPC adapter (Tauri 2, Tauri 3, Servo runtime)"]
+  T --> A2[In-memory adapter: tests]
+  T -.-> A3["Socket adapter: future, not built"]
+  A1 --> S["sorite-session-host (owner thread, documents, protocol)"]
+  A3 -.-> S
+  S --> I["ide-core::Ide"]
+```
+
+| Concern | Where it lives |
+|---|---|
+| Typed commands, replies, structured errors | `Commands` and `ClientError` (`transport.ts`), wire types in `protocol.ts`, mirrored from `session-host/src/protocol.rs` |
+| Events | `Transport.subscribe(generation, onEvent)`: ordered, tagged with the session generation |
+| Document transactions | `sync`/`undo`/`redo`/`save` carry a base revision and a transaction id (see [Document sync](#document-sync)) |
+| Session identity | The generation from `hello`, added by the client to every call |
+| Capability discovery | `hello` returns `protocol` (version) and `capabilities`; the client refuses an unknown version and checks `host.has(...)` before optional features |
+| Cancellation | An `AbortSignal` on read calls rejects the caller with `cancelled`. The request is not withdrawn: commands are short, and edits are idempotent by transaction id. Host-side cancellation is needed once long-running commands exist (search, AI) |
+| Streaming | Not built. Long results (search, AI output) should arrive as events on the same subscription, tagged with a request id, with a bounded buffer |
+
+**A future local or remote host** would add one adapter on each side and nothing else. The Rust side would be a socket server that owns a `sorite-session-host` `Owner`, exactly as the Tauri shell does, and maps each message to the same owner calls. It would need what Tauri provides today: authentication of the peer, per-command authorisation (the capability files), message size limits and origin checks. None of that exists yet, and no HTTP or WebSocket server is part of the candidate. The core (`ide-core`) and the session owner are not duplicated: they are the same crate for every transport.
 
 ## Coordinates
 
