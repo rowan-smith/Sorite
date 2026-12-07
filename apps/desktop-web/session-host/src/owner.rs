@@ -293,6 +293,7 @@ pub const CAPABILITIES: &[&str] = &[
     "saveAs",
     "reload",
     "switchWorkspace",
+    "recovery",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

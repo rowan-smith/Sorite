@@ -2703,6 +2703,7 @@ impl Ide {
             self.services.next_deadline(),
             self.semantics_deadline(),
             self.debug.next_deadline(),
+            self.recovery_deadline(),
         ]
         .into_iter()
         .flatten()

@@ -18,13 +18,13 @@ use crate::contract::{
     HelloArgs, PerfMarkArgs, QuitArgs, RendererReportArgs, SelftestReportArgs, SwitchWorkspaceArgs,
 };
 use crate::documents::{
-    Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
+    Digest, OpenedDocument, RecoverableBuffer, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
 use crate::owner::{Hello, OwnerHandle, OwnerOptions, WorkspaceSwitch};
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, ReloadArgs, RevisionArgs,
-    SaveAsArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RecoveryArgs, ReloadArgs,
+    RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
 };
 
 /// Command-line options.
@@ -516,6 +516,35 @@ async fn switch_workspace(
 }
 
 #[tauri::command]
+async fn list_recoverable(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<RecoverableBuffer>, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.list_recoverable()))
+        .await
+}
+
+#[tauri::command]
+async fn recover_document(
+    host: State<'_, Host>,
+    args: RecoveryArgs,
+) -> Result<OpenedDocument, BridgeError> {
+    let RecoveryArgs { generation, key } = args;
+    host.owner
+        .call(&generation, move |o| o.recover_document(&key))
+        .await
+}
+
+#[tauri::command]
+async fn discard_recovery(host: State<'_, Host>, args: RecoveryArgs) -> Result<(), BridgeError> {
+    let RecoveryArgs { generation, key } = args;
+    host.owner
+        .call(&generation, move |o| o.discard_recovery(&key))
+        .await
+}
+
+#[tauri::command]
 async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
     let SyncArgs {
         generation,
@@ -830,6 +859,9 @@ pub fn run_with<R: Runtime>(
             save_document_as,
             reload_document,
             switch_workspace,
+            list_recoverable,
+            recover_document,
+            discard_recovery,
             sync_document,
             undo,
             redo,

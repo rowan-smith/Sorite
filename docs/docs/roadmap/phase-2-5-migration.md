@@ -165,3 +165,16 @@ Task 005 lands in slices, one commit each. The task file is deleted when the las
   - Rust: `src-tauri` and `session-host` fmt and clippy pass, `src-tauri` tests pass (documents: 11), and the Tauri 3 reference host `cargo check` passes; its capability file was brought up to date with the command list.
   - Frontend: `npm run check` passes, `npm test` gives 36 passed, and `npm run build` passes.
   - In the app (debug build, Xvfb): self-test PASS, dialog check 5/5 (three runs), input check 4/4, keyboard check 5/5.
+
+### Recovery store over the bridge
+
+- **Host.** New commands `list_recoverable`, `recover_document` and `discard_recovery`, plus the capability `recovery`. They use the core's existing recovery store unchanged. A recovered document is one more view; the file on disk is never written.
+- **Core fix.** `Ide::next_wakeup` did not include the recovery debounce. An idle host that polls only when woken (the WebView host's owner thread) therefore never wrote the debounced copy of the last edits, if they came within 2 s of the previous copy. Typing `zz` and then killing the app recovered only one `z`. The deadline is now included (`Ide::recovery_deadline`). The egui app also schedules its repaints from `next_wakeup`, so it benefits too.
+- **Frontend.** A banner lists unsaved changes from earlier sessions (newest first, five at a time) with Recover and Discard. The dirty marker now starts from the opened document's state, so a recovered document shows as modified at once.
+- **Tests.**
+  - `ide-core/tests/files.rs`: the last edit is backed up without another event. This test fails without the fix.
+  - `src-tauri/tests/documents.rs`: unsaved changes from session 1 are offered to session 2 once session 1's lock is gone. They recover as unsaved text, the file stays untouched, and the snapshot is no longer offered. A discarded snapshot's record is deleted.
+  - WebView self-test: a fresh config offers nothing; unknown and empty keys are refused.
+  - By hand in the app (Xvfb): open, type, kill -9, restart. The banner offers the file, and Recover shows every typed character with the modified marker.
+- **Checks run.** `cargo fmt --all --check` passes. `ide-core` clippy and tests (lib and integration) pass, as do the egui app's tests (22 passed). `src-tauri` tests pass (documents: 13). The self-test passes.
+

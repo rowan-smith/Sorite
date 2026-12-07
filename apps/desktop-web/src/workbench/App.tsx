@@ -4,6 +4,7 @@ import {
   isBridgeError,
   type BridgeEvent,
   type OpenedDocument,
+  type RecoverableBuffer,
   type WireState,
   type WorkspaceInfo,
 } from "../bridge/protocol";
@@ -43,6 +44,7 @@ export function App({ transport }: { transport: Transport }) {
   const [caret, setCaret] = useState<[number, number]>([1, 1]);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  const [recoverable, setRecoverable] = useState<RecoverableBuffer[]>([]);
   const editor = useRef<EditorHandle | null>(null);
   const registry = useRef(new SyncRegistry()).current;
   const [compare, setCompare] = useState<DiffBlock | null>(null);
@@ -109,6 +111,7 @@ export function App({ transport }: { transport: Transport }) {
           setPrompt(null);
           setWorkspace(event.workspace);
           void hostRef.current?.listFiles().then(setFiles, () => setFiles([]));
+          void hostRef.current?.listRecoverable().then(setRecoverable, () => setRecoverable([]));
           break;
         case "changed":
           break;
@@ -122,6 +125,7 @@ export function App({ transport }: { transport: Transport }) {
         setWorkspace(h.hello.workspace);
         for (const n of h.hello.notices) setNotice({ level: "warning", text: n });
         if (h.hello.workspace) setFiles(await h.listFiles());
+        if (h.has("recovery")) void h.listRecoverable().then(setRecoverable, () => undefined);
         // Diagnostic, self-test and benchmark modes load their code only
         // when asked for, so normal startup never parses it.
         if (h.hello.selftest) {
@@ -158,6 +162,9 @@ export function App({ transport }: { transport: Transport }) {
 
   // A newer open supersedes one still loading: the older is cancelled on
   // the host too, so a slow large file is not opened behind the user's back.
+  // Each shown document starts from its own state, not the previous one's.
+  useEffect(() => setCore(opened?.state ?? null), [opened?.doc]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const pendingOpen = useRef<AbortController | null>(null);
   const open = async (path: string) => {
     if (!host) return;
@@ -179,6 +186,27 @@ export function App({ transport }: { transport: Transport }) {
     } finally {
       if (pendingOpen.current === controller) pendingOpen.current = null;
     }
+  };
+
+  /** Open a snapshot from an earlier session in place of the shown file. */
+  const recover = async (key: string) => {
+    if (!host) return;
+    await editor.current?.sync.settled();
+    const previous = editor.current?.sync.doc;
+    try {
+      const doc = await host.recover(key);
+      setOpened(doc);
+      if (previous) void host.close(previous, false).catch(() => undefined);
+    } catch (err) {
+      fail("Could not recover", err);
+    }
+    setRecoverable(await host.listRecoverable().catch(() => []));
+  };
+
+  const discardRecovery = async (key: string) => {
+    if (!host) return;
+    await host.discardRecovery(key).catch((err: unknown) => fail("Could not discard", err));
+    setRecoverable(await host.listRecoverable().catch(() => []));
   };
 
   /** Close the shown document. Unsaved changes ask first. */
@@ -298,7 +326,9 @@ export function App({ transport }: { transport: Transport }) {
     host?.hello.diag.includes("no-scrollbar") && ".cm-scroller{scrollbar-width:none}.cm-scroller::-webkit-scrollbar{display:none}",
     host?.hello.diag.includes("no-overflow") && ".cm-scroller{overflow:hidden!important}",
   ].filter(Boolean).join("");
-  const dirty = (core?.dirty ?? false) || status.kind === "pending";
+  // `core` follows the shown document's replies; a document just opened
+  // (or recovered) starts from its open state.
+  const dirty = (core?.dirty ?? opened?.state.dirty ?? false) || status.kind === "pending";
   return (
     <div className="workbench">
       {diagCss && <style>{diagCss}</style>}
@@ -381,6 +411,21 @@ export function App({ transport }: { transport: Transport }) {
           </div>
         )}
         {status.kind === "stalled" && <div className="banner">Waiting for the core: {status.reason}</div>}
+        {recoverable.length > 0 && (
+          <div className="banner" role="region" aria-label="Unsaved changes from an earlier session">
+            Unsaved changes from an earlier session:
+            <ul className="recoverable">
+              {recoverable.slice(0, 5).map((r) => (
+                <li key={r.key}>
+                  {r.path} ({new Date(r.savedAt * 1000).toLocaleString()}){" "}
+                  <button type="button" onClick={() => void recover(r.key)}>Recover</button>{" "}
+                  <button type="button" onClick={() => void discardRecovery(r.key)}>Discard</button>
+                </li>
+              ))}
+            </ul>
+            {recoverable.length > 5 && <span>{recoverable.length - 5} more after these.</span>}
+          </div>
+        )}
         {prompt && (
           <PromptBanner
             prompt={prompt}

@@ -47,3 +47,4 @@ body { background: var(--bg); color: var(--fg); font: 13px var(--font-ui); }
 .file-actions { margin-left: auto; display: flex; gap: 4px; }
 .file-actions button { padding: 0 6px; }
 .open-folder { margin-top: 8px; opacity: 0.8; }
+.recoverable { margin: 4px 0 0; padding-left: 18px; }

@@ -599,6 +599,23 @@ impl Ide {
         }
     }
 
+    /// When the next debounced snapshot is due: a document changed after
+    /// its last write and nothing else would wake the host to write it.
+    /// Part of [`Ide::next_wakeup`], so an idle host (one that only polls
+    /// on events) still backs up the last edits.
+    pub(super) fn recovery_deadline(&self) -> Option<Instant> {
+        let debounce = self.recovery.limits.debounce;
+        self.documents
+            .values()
+            .filter(|doc| doc.is_dirty())
+            .filter_map(|doc| {
+                let t = self.recovery.tracked.get(&doc.id)?;
+                (t.queued.is_none() && t.committed != Some(doc.revision()) && !t.warned)
+                    .then(|| t.last_write + debounce)
+            })
+            .min()
+    }
+
     /// Snapshot changed unsaved documents; drop snapshots of documents that
     /// are clean again. Called from [`Ide::poll`].
     pub(super) fn recovery_tick(&mut self, now: Instant) {

@@ -121,3 +121,12 @@ pub struct ReloadArgs {
     /// Discard unsaved changes (the user confirmed).
     pub force: bool,
 }
+
+/// Recover or discard a snapshot from an earlier session.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecoveryArgs {
+    pub generation: String,
+    pub key: String,
+}

@@ -23,6 +23,7 @@ export type {
   NoticeLevel,
   OpenedDocument,
   QuitReply,
+  RecoverableBuffer,
   Snapshot,
   WorkspaceInfo,
   WorkspaceSwitch,

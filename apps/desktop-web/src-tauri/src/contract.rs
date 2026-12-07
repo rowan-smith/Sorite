@@ -99,8 +99,8 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, ReloadArgs, RevisionArgs,
-    SaveAsArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RecoveryArgs, ReloadArgs,
+    RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
 };
 
 commands! {
@@ -112,6 +112,9 @@ commands! {
     save_document_as: SaveAsArgs => SyncReply;
     reload_document: ReloadArgs => ();
     switch_workspace: SwitchWorkspaceArgs => crate::owner::WorkspaceSwitch;
+    list_recoverable: GenerationArgs => Vec<crate::documents::RecoverableBuffer>;
+    recover_document: RecoveryArgs => OpenedDocument;
+    discard_recovery: RecoveryArgs => ();
     sync_document: SyncArgs => SyncReply;
     undo: RevisionArgs => SyncReply;
     redo: RevisionArgs => SyncReply;
@@ -165,6 +168,7 @@ mod tests {
             CancelReply,
             WireState,
             OpenedDocument,
+            crate::documents::RecoverableBuffer,
             crate::documents::WireChange,
             crate::documents::WireHint,
             crate::documents::WireUpdate,
@@ -184,6 +188,7 @@ mod tests {
             SaveAsArgs,
             ReloadArgs,
             SwitchWorkspaceArgs,
+            RecoveryArgs,
             SyncArgs,
             RevisionArgs,
             ProbeArgs,

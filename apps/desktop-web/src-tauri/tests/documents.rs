@@ -635,3 +635,157 @@ fn switching_workspace_reports_unsaved_documents_then_discards_on_force() {
         "discarded, not saved"
     );
 }
+
+#[test]
+fn unsaved_changes_are_offered_to_the_next_session_and_recovered_as_unsaved() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "hello\n").unwrap();
+    let start = || {
+        let owner = OwnerHandle::start(OwnerOptions {
+            config: Some(dir.path().join("config")),
+            workspace: Some(ws.clone()),
+            capacity: None,
+        });
+        let g = owner.generation().to_owned();
+        (owner, g)
+    };
+    // Session 1 edits and ends without saving.
+    let (owner, g) = start();
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
+    owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, "kept ")])
+        })
+        .unwrap();
+    let recovery = dir.path().join("config/recovery");
+    let written = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        fs::read_dir(&recovery).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "rec"))
+        })
+    });
+    assert!(written, "a recovery record is written while unsaved");
+    owner
+        .call_blocking(&g, |o| {
+            o.request_quit();
+            Ok(())
+        })
+        .unwrap();
+    drop(owner);
+    // Session 2 lists it once session 1's lock is gone.
+    let mut found = None;
+    for _ in 0..50 {
+        let (owner, g) = start();
+        let list = owner
+            .call_blocking(&g, |o| Ok(o.list_recoverable()))
+            .unwrap();
+        if !list.is_empty() {
+            found = Some((owner, g, list));
+            break;
+        }
+        drop(owner);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (owner, g, list) = found.expect("the next session offers the unsaved changes");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].path, "a.txt");
+    assert!(!list[0].untitled);
+    let key = list[0].key.clone();
+    let err = owner
+        .call_blocking(&g, |o| o.recover_document(""))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Invalid(_)), "{err:?}");
+    let k = key.clone();
+    let recovered = owner
+        .call_blocking(&g, move |o| o.recover_document(&k))
+        .unwrap();
+    assert_eq!(recovered.path, "a.txt");
+    assert_eq!(recovered.text, "kept hello\n");
+    assert!(recovered.state.dirty, "recovered as unsaved changes");
+    assert_eq!(
+        fs::read(ws.join("a.txt")).unwrap(),
+        b"hello\n",
+        "the file is not written"
+    );
+    let list = owner
+        .call_blocking(&g, |o| Ok(o.list_recoverable()))
+        .unwrap();
+    assert!(list.is_empty(), "a recovered snapshot is no longer offered");
+}
+
+#[test]
+fn a_discarded_snapshot_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "x\n").unwrap();
+    let start = || {
+        let owner = OwnerHandle::start(OwnerOptions {
+            config: Some(dir.path().join("config")),
+            workspace: Some(ws.clone()),
+            capacity: None,
+        });
+        let g = owner.generation().to_owned();
+        (owner, g)
+    };
+    let (owner, g) = start();
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
+    owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, "y")])
+        })
+        .unwrap();
+    let recovery = dir.path().join("config/recovery");
+    assert!((0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        fs::read_dir(&recovery).is_ok_and(|mut e| {
+            e.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "rec")))
+        })
+    }));
+    owner
+        .call_blocking(&g, |o| {
+            o.request_quit();
+            Ok(())
+        })
+        .unwrap();
+    drop(owner);
+    let mut key = None;
+    for _ in 0..50 {
+        let (owner, g) = start();
+        if let Some(first) = owner
+            .call_blocking(&g, |o| Ok(o.list_recoverable()))
+            .unwrap()
+            .first()
+        {
+            let k = first.key.clone();
+            owner
+                .call_blocking(&g, move |o| o.discard_recovery(&k))
+                .unwrap();
+            key = Some(first.key.clone());
+            assert!(
+                owner
+                    .call_blocking(&g, |o| Ok(o.list_recoverable()))
+                    .unwrap()
+                    .is_empty()
+            );
+            break;
+        }
+        drop(owner);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let key = key.expect("offered");
+    assert!(
+        !recovery.join(format!("{key}.rec")).exists(),
+        "record deleted"
+    );
+}

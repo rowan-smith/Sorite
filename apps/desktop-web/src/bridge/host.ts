@@ -7,6 +7,7 @@ import type {
   Hello,
   OpenedDocument,
   QuitReply,
+  RecoverableBuffer,
   SpansReply,
   WorkspaceSwitch,
   SyncReply,
@@ -99,6 +100,20 @@ export class Host implements DocumentTransport {
   /** Open another folder: the host shows its native folder chooser. */
   switchWorkspace(force: boolean): Promise<WorkspaceSwitch> {
     return this.transport.call("switch_workspace", { generation: this.generation, force });
+  }
+
+  /** Unsaved changes kept from earlier sessions, newest first. */
+  listRecoverable(): Promise<RecoverableBuffer[]> {
+    return this.transport.call("list_recoverable", { generation: this.generation });
+  }
+
+  /** Open a snapshot as unsaved changes (the file on disk is not written). */
+  recover(key: string): Promise<OpenedDocument> {
+    return this.transport.call("recover_document", { generation: this.generation, key });
+  }
+
+  async discardRecovery(key: string): Promise<void> {
+    await this.transport.call("discard_recovery", { generation: this.generation, key });
   }
 
   probe(doc: string, txn: string): Promise<TxnProbe> {

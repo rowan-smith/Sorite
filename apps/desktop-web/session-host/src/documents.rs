@@ -150,6 +150,20 @@ pub enum SyncReply {
     },
 }
 
+/// Unsaved changes kept from an earlier session.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoverableBuffer {
+    pub key: String,
+    /// Workspace-relative path, or the buffer's name if untitled.
+    pub path: String,
+    pub untitled: bool,
+    /// Seconds since the Unix epoch.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub saved_at: u64,
+}
+
 pub fn parse_u64(value: &str, what: &str) -> Result<u64, BridgeError> {
     if value.is_empty() || value.len() > 20 || !value.bytes().all(|b| b.is_ascii_digit()) {
         return Err(BridgeError::invalid(format!(
@@ -515,6 +529,46 @@ impl Owner {
             )));
         }
         self.ide.reload_async(id).map_err(|_| BridgeError::Busy)
+    }
+
+    /// Unsaved changes from earlier sessions that crashed or quit without
+    /// saving, for the open folder (and untitled buffers), newest first.
+    pub fn list_recoverable(&self) -> Vec<RecoverableBuffer> {
+        self.ide
+            .recoverable()
+            .iter()
+            .map(|b| RecoverableBuffer {
+                key: b.key.clone(),
+                path: self.relative_of(&b.path),
+                untitled: b.untitled,
+                saved_at: b
+                    .saved_at
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()),
+            })
+            .collect()
+    }
+
+    /// Open a recovered snapshot as unsaved changes (one view). The file on
+    /// disk is never written; if it changed since, the text opens as an
+    /// untitled buffer (with a notice) to be saved with Save As.
+    pub fn recover_document(&mut self, key: &str) -> Result<OpenedDocument, BridgeError> {
+        if key.is_empty() || key.len() > 256 {
+            return Err(BridgeError::invalid("recovery key length"));
+        }
+        let id = self.ide.recover(key).map_err(BridgeError::Refused)?;
+        let path = self.ide.document(id).expect("recovered").path.clone();
+        let relative = self.relative_of(&path);
+        Ok(self.opened(id, &relative))
+    }
+
+    /// Delete a snapshot from an earlier session (the user chose to).
+    pub fn discard_recovery(&mut self, key: &str) -> Result<(), BridgeError> {
+        if key.is_empty() || key.len() > 256 {
+            return Err(BridgeError::invalid("recovery key length"));
+        }
+        self.ide.discard_recovery(key);
+        Ok(())
     }
 
     /// Full text for a replica that diverged or is starting again.

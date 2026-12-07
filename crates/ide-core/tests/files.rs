@@ -508,3 +508,41 @@ fn moving_or_deleting_a_file_waits_for_its_save() {
     settle(&mut ide);
     assert!(!path.exists() && f.root.join("src/b.rs").exists());
 }
+
+#[test]
+fn the_last_edit_is_backed_up_without_another_event() {
+    // A host that polls only when woken (the WebView host) relies on
+    // `next_wakeup` for the debounced snapshot of the last edits.
+    let f = fixture();
+    let path = f.root.join("notes.txt");
+    let mut ide = ide_with(
+        &f,
+        RecoveryLimits {
+            debounce: Duration::from_millis(200),
+            ..RecoveryLimits::default()
+        },
+    );
+    let a = ide.open_file(&path).unwrap();
+    ide.set_selection(a, Selection::caret(0));
+    ide.edit(a, EditCommand::Type("one ".into()));
+    settle(&mut ide);
+    ide.edit(a, EditCommand::Type("two ".into()));
+    ide.poll(Instant::now());
+    let due = ide.next_wakeup().expect("a snapshot is due later");
+    assert!(due <= Instant::now() + Duration::from_millis(200));
+    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    settle(&mut ide);
+    assert!(ide.next_wakeup().is_none(), "nothing left to write");
+    ide.abandon_for_tests();
+    let ide = ide_with(&f, limits());
+    let key = ide.recoverable()[0].key.clone();
+    let mut ide = ide;
+    let id = ide.recover(&key).unwrap();
+    assert!(
+        ide.document(id)
+            .unwrap()
+            .text
+            .text()
+            .starts_with("one two notes")
+    );
+}

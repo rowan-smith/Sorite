@@ -437,6 +437,15 @@ export async function runSelftest(host: Host): Promise<void> {
     }
   });
 
+  await check("recovery: nothing from earlier sessions; unknown snapshots refused", async () => {
+    const list = await host.listRecoverable();
+    if (list.length !== 0) return `fresh config offers ${JSON.stringify(list)}`;
+    const unknown = await expectError(host.recover("no-such-snapshot"), "refused");
+    if (unknown) return `unknown key: ${unknown}`;
+    const empty = await expectError(host.recover(""), "invalid");
+    return empty ? `empty key: ${empty}` : null;
+  });
+
   await check("another folder opens only through the native chooser", async () => {
     // Unattended runs never show a dialog, so the page alone cannot switch,
     // not even when it asks to discard unsaved changes (`force`).

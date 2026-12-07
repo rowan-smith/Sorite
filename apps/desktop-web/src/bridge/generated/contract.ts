@@ -75,6 +75,16 @@ secondary: Array<[number, number]>, };
 
 export type OpenedDocument = { doc: string, path: string, language: string, text: string, state: WireState, };
 
+export type RecoverableBuffer = { key: string, 
+/**
+ * Workspace-relative path, or the buffer's name if untitled.
+ */
+path: string, untitled: boolean, 
+/**
+ * Seconds since the Unix epoch.
+ */
+savedAt: number, };
+
 export type WireChange = { from: number, to: number, insert: string, };
 
 export type WireHint = "typing" | "deleting" | "standalone";
@@ -140,6 +150,8 @@ export type SwitchWorkspaceArgs = { generation: string,
  */
 force: boolean, };
 
+export type RecoveryArgs = { generation: string, key: string, };
+
 export type SyncArgs = { generation: string, doc: string, 
 /**
  * Revision the updates were made against (decimal string).
@@ -186,6 +198,9 @@ export interface Commands {
   save_document_as: { args: SaveAsArgs; reply: SyncReply };
   reload_document: { args: ReloadArgs; reply: null };
   switch_workspace: { args: SwitchWorkspaceArgs; reply: WorkspaceSwitch };
+  list_recoverable: { args: GenerationArgs; reply: Array<RecoverableBuffer> };
+  recover_document: { args: RecoveryArgs; reply: OpenedDocument };
+  discard_recovery: { args: RecoveryArgs; reply: null };
   sync_document: { args: SyncArgs; reply: SyncReply };
   undo: { args: RevisionArgs; reply: SyncReply };
   redo: { args: RevisionArgs; reply: SyncReply };

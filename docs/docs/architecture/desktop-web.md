@@ -98,6 +98,8 @@ The core decides about unsaved changes; the workbench flushes first, so the core
 | Open another folder | `switch_workspace` | Unsaved documents are listed before the chooser appears; `force` discards them. Opens still reading answer `cancelled`; the workbench resets on `workspaceChanged` |
 | Quit | `quit` | Unsaved documents are listed; `saveAll` saves them first (and quits only if every save succeeds), `force` quits without saving |
 
+**Recovery.** While a document has unsaved changes the core keeps a private copy in the recovery store (`ide_core::recovery`, the same store as the egui app). The next session offers the copies for its folder: `list_recoverable`, then `recover_document` (opens the text as unsaved changes, as one more view; the file on disk is never written, and a file that changed since opens as an untitled buffer for Save As) or `discard_recovery`. The workbench shows them in a banner with Recover and Discard. The debounced copy of the last edits is part of `Ide::next_wakeup`, so a host that only polls when woken still writes it.
+
 Before closing, switching or quitting, the workbench waits up to 5 s for every view's unconfirmed edits. If they are still not confirmed, it does not act: quitting then asks whether to quit without them, since the core cannot list edits it never received.
 
 ## Transports
