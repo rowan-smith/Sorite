@@ -6,7 +6,7 @@ title: Phase 2.5 feasibility
 
 :::info[Status]
 
-Feasibility tasks 001–004 of the Phase 2.5 queue. The egui app is unchanged and remains the product frontend. Migration (tasks 005–014) waits for the owner's decision on [ADR 0027](../adr/0027-webview-frontend-candidate.md).
+Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. The egui app is unchanged and remains the product frontend. Migration (tasks 005–014) waits for the owner's decision on [ADR 0027](../adr/0027-webview-frontend-candidate.md).
 
 :::
 
@@ -15,7 +15,17 @@ Feasibility tasks 001–004 of the Phase 2.5 queue. The egui app is unchanged an
 | 001 | Architecture review, dependency review, ADR, benchmark plan | Done |
 | 002 | Minimal Tauri 2 + React host on the real core | Done |
 | 003 | CodeMirror replica with revision-aware sync | Done |
-| 004 | Bridge correctness, measurements, recommendation | Done; awaiting decision |
+| 004 | Bridge correctness, measurements, recommendation | Done |
+| 004A | Bridge correctness fixes from the review | Planned |
+| 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Planned |
+| 004C | Servo integration investigation | Planned |
+| 004D | Minimal Servo candidate | Planned |
+| 004E | Browser compatibility matrix | Planned |
+| 004F | Transport independence | Planned |
+| 004G | Comparative performance | Planned |
+| 004H | Security and isolation | Planned |
+| 004I | Licensing and maintenance | Planned |
+| 004J | Extended assessment, runtime ADR | Planned |
 
 ## 001 — Architecture and baseline review
 

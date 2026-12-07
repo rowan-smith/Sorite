@@ -1,0 +1,3 @@
+# 004J — Extended assessment and runtime ADR
+Depends: 004A–004I. Skills: architecture, documentation.
+Comparative report (architecture, compatibility, editor correctness, performance, memory, startup, accessibility, platforms, security, licensing, footprint, developer experience, maintenance, browser/cloud portability) evaluating options A–F (retain Tauri 2 + Wry; Tauri 3 + Wry when stable; Servo for alpha builds; Servo optional with Wry fallback; defer Servo; reconsider the web frontend). Recommend one with evidence, measured results separated from expectations. Proposed ADR on rendering runtime independence. STOP for the owner's runtime selection; no 005–014 or Phase 3 work.

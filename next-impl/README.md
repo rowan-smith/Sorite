@@ -4,7 +4,7 @@ Baseline: ce2494c (main, hardened Phase 2). Source: the Phase 2.5 specification 
 
 ## Approval gate
 
-001–004 are the feasibility effort. **Stop after 004** and present the assessment for an architectural decision. 005–014 must not start until the owner approves ADR 0027 (or a revision of it). If feasibility is rejected, delete 005–014 and this README, keep the egui app, and keep the assessment as the record.
+001–004 are the feasibility effort, extended by 004A–004J at the owner's request. **Stop after 004J** and present the assessment for the runtime selection. 005–014 must not start until the owner approves ADR 0027 (or a revision of it) and a runtime. If feasibility is rejected, delete 005–014 and this README, keep the egui app, and keep the assessment as the record.
 
 ## Worker protocol
 1. Read AGENTS.md, .skills/README.md, this file, the lowest remaining numbered file ONLY, ADR 0027 and docs/docs/architecture/desktop-web.md. Inspect current code; names in task files are proposals unless marked existing.
@@ -23,5 +23,9 @@ Baseline: ce2494c (main, hardened Phase 2). Source: the Phase 2.5 specification 
 - Bounded queues, payloads and event subscriptions with explicit overload behaviour; stale events rejected by session generation and revision.
 - New dependencies need licence, maintenance and size review in docs/docs/development/dependencies.md; lockfiles committed.
 
+## Extended feasibility (004A–004J)
+
+Requested by the owner after 004 (Tauri 3, Servo, runtime independence). Same protocol and invariants. Experimental hosts live in their own Cargo workspaces with pinned versions and are never part of mandatory CI; the egui app and the Tauri 2 candidate stay working. Stop a Servo line of work and record the reason if basic CodeMirror editing is incompatible, document correctness or security boundaries cannot be kept, it needs a substantial engine fork, dependencies cannot be resolved, the platform prevents evaluation, or performance cannot be measured reliably. No open-ended Servo repair. **Stop after 004J** for the owner's runtime selection.
+
 ## Order
-001 architecture review, ADR, benchmark plan; 002 Tauri + React host; 003 CodeMirror bridge; 004 bridge correctness and feasibility assessment. STOP. Then, if approved: 005 production bridge; 006 workbench; 007 editor features; 008 appearance and decorations; 009 workspace and languages; 010 tasks, terminal, debugging; 011 AI and extensions; 012 platforms, accessibility, security; 013 performance and parity; 014 integration and handoff.
+001 architecture review, ADR, benchmark plan; 002 Tauri + React host; 003 CodeMirror bridge; 004 bridge correctness and feasibility assessment; 004A bridge correctness fixes; 004B Tauri 3 + Wry; 004C Servo integrations; 004D Servo candidate; 004E browser compatibility; 004F transport independence; 004G comparative performance; 004H security; 004I licensing and maintenance; 004J assessment and runtime ADR. STOP. Then, if approved: 005 production bridge; 006 workbench; 007 editor features; 008 appearance and decorations; 009 workspace and languages; 010 tasks, terminal, debugging; 011 AI and extensions; 012 platforms, accessibility, security; 013 performance and parity; 014 integration and handoff.

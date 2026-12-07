@@ -1,0 +1,3 @@
+# 004D — Minimal Servo candidate
+Depends: 004C (an integration is viable). Skills: testing, performance.
+Reversible Servo host (own Cargo workspace, pinned revisions, lockfile, not in mandatory CI) running the unchanged React/TypeScript/CodeMirror frontend and the same Rust session host: launch, restricted workspace, list files, open, Tree-sitter highlighting, edit, incremental sync, undo/redo through Rust, safe save, backend edits, close and clean exit. No Servo forks of app components; at most a narrowly scoped, documented patch. If the build or basics fail, record the exact reason and stop (see stop conditions in the extended spec summary in the feasibility page).

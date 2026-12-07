@@ -1,0 +1,3 @@
+# 004C — Servo integration investigation
+Depends: 004A. Skills: dependencies, security, licensing.
+Check the actual current state of copse-dev/tauri-runtime-servo, versotile-org/tauri-runtime-verso (and Verso itself), servo/servo embedding (crates.io `servo`), tauri-apps/tauri runtime interface. For each: supported Tauri and Servo versions, maintenance activity, in-process vs subprocess, platforms and windowing, rendering backend (GPU/software), required Servo patches, licensing (MPL-2.0, SpiderMonkey), isolation, build cost and footprint. Community integrations are not official Tauri runtimes; say so. Tauri 2 + Servo first; Tauri 3 + Servo only if the runtime interface makes it reasonable.
