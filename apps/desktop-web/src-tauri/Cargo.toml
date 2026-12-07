@@ -36,6 +36,9 @@ thiserror = "2.0"
 env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
 
 [dev-dependencies]
+# examples/bare_wry.rs (004K): the same versions Tauri already pulls in.
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 tempfile = "3.27"
 
 [lints.rust]

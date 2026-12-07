@@ -813,3 +813,44 @@ The two bubblewrap helpers add two processes and almost no memory. The faster st
 3. Keep the current rule that timers only run in response to input, and add an idle-CPU check to the perf suite (`idle_cpu.py` with `blank` and the shipped configuration) so that a regression shows up.
 
 **Not measured:** a real GPU (where the `llvmpipe` threads disappear and the per-frame cost is different), Wayland, and macOS and Windows, whose WebViews have their own compositors.
+
+### Startup by stage
+
+**Result: WebKit itself is most of the startup time and memory. A bare Wry window with a static page, with no Tauri, React, CodeMirror or core, takes 784 ms to its first frames and 292 MiB on this VM, against 984 ms and 372 MiB for the complete candidate. Of the 200 ms the app adds, mounting CodeMirror on the document takes about 100–130 ms. Tauri, the core, the 565 KB bundle and React add 50–80 ms together. About 400 ms of the bare window's time is the same WebKit stall that disappears with the sandbox (see [above](#webkitgtk-sandbox)).**
+
+**Method.** `scripts/startup_breakdown.py APP BARE --runs 5` launches five stages with a fresh configuration directory each time and reads the marks they print. `ready` is two animation frames after the stage's last DOM change in every stage.
+
+- **bare-wry**: `examples/bare_wry.rs` (new). tao and Wry, the versions Tauri uses, open a 1200×800 window with a static HTML page. The page reports through Wry's IPC handler. No Tauri, no JS bundle, no core.
+- **tauri-blank**: the candidate with `--diag blank`. Tauri, the core's owner thread, the full JS bundle and the bridge handshake run, then the page renders nothing.
+- **workbench**: `--diag no-editor`. The React workbench (file list, status bar) renders, without an editor.
+- **codemirror**: `--diag no-spans` with a file. The document opens through the core and CodeMirror mounts on it, without syntax highlighting.
+- **full**: the candidate as shipped, with the same 160-line Rust file open.
+
+Medians of 5 runs; ready time in ms, then PSS in MiB at ready:
+
+| Stage | Default renderer | DMA-BUF off | Sandboxed (patched Wry, default renderer) |
+|---|---|---|---|
+| bare-wry | 784 ms · 292 MiB | 666 · 168 | 378 · 293 |
+| tauri-blank | 834 · 316 | 778 · 199 | 395 · 317 |
+| workbench | 865 · 333 | 744 · 201 | 405 · 334 |
+| codemirror | 966 · 363 | 808 · 215 | 536 · 365 |
+| full | 984 · 372 | 844 · 215 | 545 · 372 |
+
+Run-to-run spread is about ±40 ms, so differences under 50 ms between neighbouring stages are noise. With DMA-BUF off, the workbench stage measured faster than tauri-blank for that reason.
+
+**Inside the stages** (default renderer, medians):
+
+- Window: tao creates the window in 63 ms; Wry creates the view in 115 ms after process start.
+- Bare Wry's page script runs at 716 ms, so about 600 ms passes between creating the view and the first script. That gap shrinks to about 150 ms with the sandbox on. The earlier `strace` shows a 500 ms timed wait in the UI process in that interval.
+- In the candidate, the host's Tauri setup finishes at 115–127 ms and the bundle's first statement runs at 784–799 ms: the same WebKit wait, plus about 70 ms for loading 565 KB through the custom scheme and parsing it.
+- The bridge handshake, React's first render and the workbench take about 30–80 ms together.
+- Opening the document through the core and mounting CodeMirror takes 100–130 ms. Syntax spans add about 10–20 ms, within the noise.
+
+**Proposed changes:**
+
+1. Find the WebKit startup wait upstream (with debug symbols, or by reporting the trace to WebKitGTK). It is the largest single item and it is not in the app. On this VM, the sandboxed launch path avoids it.
+2. Split the bundle so the self-test, compatibility and perf code (`src/perf`: 49 KB of the app's 110 KB of TypeScript before minification; most of the 565 KB bundle is React and CodeMirror) loads only in those modes. The expected saving is tens of milliseconds; it should be measured, not assumed.
+3. Show the workbench before the document opens, then mount the editor, so the window is useful about 100 ms earlier. This is a design choice for task 005, not a measured gain.
+4. No change can bring this stack near the egui app's 120–130 ms: the bare engine alone takes 3–6 times as long on this VM. Real-hardware numbers are needed before drawing conclusions (instructions below).
+
+**Not measured:** cold starts by stage, real GPUs, macOS and Windows.

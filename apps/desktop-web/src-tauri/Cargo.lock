@@ -3242,11 +3242,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sorite-session-host",
+ "tao",
  "tauri",
  "tauri-build",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "wry",
 ]
 
 [[package]]
