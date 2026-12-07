@@ -23,6 +23,23 @@ export class SyncRegistry {
     return [...(this.byDoc.get(doc) ?? [])];
   }
 
+  all(): DocumentSync[] {
+    return [...this.byDoc.values()].flatMap((set) => [...set]);
+  }
+
+  /** Resolves true once every view has nothing pending, false after
+   * `timeoutMs` (the core is unreachable or very slow). */
+  async settled(timeoutMs: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), timeoutMs)));
+    const all = Promise.all(this.all().map((s) => s.settled())).then(() => true);
+    try {
+      return await Promise.race([all, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Views of `doc` currently open. */
   count(doc: string): number {
     return this.byDoc.get(doc)?.size ?? 0;

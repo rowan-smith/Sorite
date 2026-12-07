@@ -8,6 +8,7 @@ import type {
   OpenedDocument,
   QuitReply,
   SpansReply,
+  WorkspaceSwitch,
   SyncReply,
   TxnProbe,
   WireState,
@@ -86,6 +87,20 @@ export class Host implements DocumentTransport {
     return this.transport.call("save_document", { generation: this.generation, doc, base, txn: txn ?? null });
   }
 
+  saveAs(doc: string, base: string, path: string, txn?: string): Promise<SyncReply> {
+    return this.transport.call("save_document_as", { generation: this.generation, doc, base, path, txn: txn ?? null });
+  }
+
+  /** Replace the text with the file on disk; refused with unsaved changes unless `force`. */
+  async reload(doc: string, force: boolean): Promise<void> {
+    await this.transport.call("reload_document", { generation: this.generation, doc, force });
+  }
+
+  /** Open another folder: the host shows its native folder chooser. */
+  switchWorkspace(force: boolean): Promise<WorkspaceSwitch> {
+    return this.transport.call("switch_workspace", { generation: this.generation, force });
+  }
+
   probe(doc: string, txn: string): Promise<TxnProbe> {
     return this.transport.call("probe_transaction", { generation: this.generation, doc, txn });
   }
@@ -126,7 +141,7 @@ export class Host implements DocumentTransport {
     return this.transport.unchecked(command, args) as Promise<T>;
   }
 
-  quit(force: boolean): Promise<QuitReply> {
-    return this.transport.call("quit", { generation: this.generation, force });
+  quit(force: boolean, saveAll = false): Promise<QuitReply> {
+    return this.transport.call("quit", { generation: this.generation, force, saveAll });
   }
 }

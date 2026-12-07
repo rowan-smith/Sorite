@@ -134,7 +134,12 @@ export const MAX_VERIFY_UNITS = 32 << 20;
 const CLIENT_ID = "webview";
 const CORE_ID = "core";
 
-type Op = "undo" | "redo" | "save";
+/** Result of Save As: the new place, or the host's reason for refusing. */
+export type SaveAsResult = { ok: true; path: string; language: string } | { ok: false; error: unknown };
+
+type Op =
+  | { kind: "undo" | "redo" | "save" }
+  | { kind: "saveAs"; path: string; settle: (result: SaveAsResult) => void };
 
 type InFlight =
   | { kind: "sync"; txn: string; base: string; updates: WireUpdate[]; sent: { changes: ChangeSet; clientID: string }[] }
@@ -165,6 +170,8 @@ export class DocumentSync {
   private conflictState: Conflict | null = null;
   private journalOk = true;
 
+  private journal: JournalOptions | null;
+  private saveWaiters: (() => void)[] = [];
   private journalPending: JournalRecord | null = null;
   private journalScheduled = false;
 
@@ -173,8 +180,9 @@ export class DocumentSync {
     private readonly transport: DocumentTransport,
     initial: WireState,
     private readonly observer: SyncObserver = {},
-    private readonly journal: JournalOptions | null = null,
+    journal: JournalOptions | null = null,
   ) {
+    this.journal = journal;
     this.confirmed = initial.revision;
     this.confirmedLength = initial.lenUtf16;
     if (!journal) return;
@@ -394,18 +402,57 @@ export class DocumentSync {
   }
 
   undo(): void {
-    this.ops.push("undo");
+    this.ops.push({ kind: "undo" });
     this.schedule();
   }
 
   redo(): void {
-    this.ops.push("redo");
+    this.ops.push({ kind: "redo" });
     this.schedule();
   }
 
   save(): void {
-    this.ops.push("save");
+    this.ops.push({ kind: "save" });
     this.schedule();
+  }
+
+  /** Save, then wait for the host's `saved` or `saveFailed` event (passed in
+   * through `saveFinished`), at most `timeoutMs`. The caller asks the core
+   * for the outcome (`dirty`) afterwards; this only waits. */
+  async saveAndWait(timeoutMs = 10_000): Promise<void> {
+    const finished = new Promise<void>((resolve) => this.saveWaiters.push(resolve));
+    this.save();
+    await this.settled();
+    await Promise.race([finished, new Promise((r) => setTimeout(r, timeoutMs))]);
+  }
+
+  /** The host reported the end of a save of this document. */
+  saveFinished(): void {
+    for (const w of this.saveWaiters.splice(0)) w();
+  }
+
+  /** Save As: queued behind pending edits like save, so the file gets
+   * exactly the text the user sees. Resolves with the new place, or with
+   * the host's refusal (the file exists, the path is outside the workspace). */
+  saveAs(path: string): Promise<SaveAsResult> {
+    return new Promise((settle) => {
+      this.ops.push({ kind: "saveAs", path, settle });
+      this.schedule();
+    });
+  }
+
+  /** The document's journal moves with it (after Save As). */
+  renameJournal(key: string): void {
+    const journal = this.journal;
+    if (!journal || journal.key === key) return;
+    for (const [from, to] of [
+      [journal.key, key],
+      [conflictKey(journal.key), conflictKey(key)],
+    ] as const) {
+      const value = safeGet(journal.store, from);
+      if (value !== null && safeSet(journal.store, to, value)) safeRemove(journal.store, from);
+    }
+    this.journal = { ...journal, key };
   }
 
   /** The core reports a newer revision (backend-originated change). */
@@ -610,17 +657,36 @@ export class DocumentSync {
       this.handle(target, reply, req.sent);
       return;
     }
-    const reply =
-      req.op === "save"
-        ? await this.transport.save(this.doc, req.base, req.txn)
-        : await this.transport[req.op](this.doc, req.base, req.txn);
+    const op = req.op;
+    let reply: SyncReply;
+    try {
+      reply =
+        op.kind === "saveAs"
+          ? await this.transport.saveAs(this.doc, req.base, op.path, req.txn)
+          : await this.transport[op.kind](this.doc, req.base, req.txn);
+    } catch (err) {
+      // A refused Save As (file exists, bad path) would be refused again:
+      // report it instead of retrying. Transport failures retry as usual.
+      if (op.kind === "saveAs" && isFinal(err)) {
+        this.inflight = null;
+        this.ops.shift();
+        op.settle({ ok: false, error: err });
+        return;
+      }
+      throw err;
+    }
     this.inflight = null;
     // "behind": nothing happened. Catch up, then run the operation again
     // (with a new transaction id); otherwise it is done.
     if (reply.status !== "behind") this.ops.shift();
     this.handle(target, reply, []);
-    if (req.op === "save" && reply.status === "saving") {
+    if (op.kind === "save" && reply.status === "saving") {
       this.observer.status?.({ kind: "pending", updates: 0 });
+    }
+    if (op.kind === "saveAs" && reply.status === "savedAs") {
+      op.settle({ ok: true, path: reply.path, language: reply.language });
+    } else if (op.kind === "saveAs" && reply.status !== "behind") {
+      op.settle({ ok: false, error: { kind: "refused", detail: `unexpected reply ${reply.status}` } });
     }
   }
 
@@ -672,6 +738,9 @@ export class DocumentSync {
       }
       case "saving":
         this.observer.state?.(reply.state);
+        break;
+      case "savedAs":
+        this.confirm(target, reply.state);
         break;
     }
   }
@@ -833,6 +902,12 @@ function randomId(): string {
   const bytes = new Uint8Array(8);
   globalThis.crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Host answers that a retry would only repeat. */
+function isFinal(err: unknown): boolean {
+  const kind = typeof err === "object" && err !== null ? (err as { kind?: string }).kind : undefined;
+  return kind === "refused" || kind === "invalid" || kind === "notFound" || kind === "noWorkspace";
 }
 
 function isInvalid(err: unknown): boolean {

@@ -24,6 +24,8 @@ export type {
   OpenedDocument,
   QuitReply,
   Snapshot,
+  WorkspaceInfo,
+  WorkspaceSwitch,
   SpansReply,
   SyncReply,
   TxnProbe,
@@ -45,6 +47,8 @@ export interface DocumentTransport {
   undo(doc: string, base: string, txn?: string): Promise<SyncReply>;
   redo(doc: string, base: string, txn?: string): Promise<SyncReply>;
   save(doc: string, base: string, txn?: string): Promise<SyncReply>;
+  /** Save As to a new workspace-relative path; answers `savedAs` or catches up. */
+  saveAs(doc: string, base: string, path: string, txn?: string): Promise<SyncReply>;
   spans(doc: string, fromLine: number, toLine: number): Promise<SpansReply>;
   snapshot(doc: string): Promise<{ text: string; state: WireState }>;
   /** After a reload: was this transaction applied? (Unknown ones are abandoned.) */

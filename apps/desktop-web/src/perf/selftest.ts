@@ -52,6 +52,7 @@ class GatedTransport implements DocumentTransport {
   undo = (d: string, b: string, t?: string) => this.pass(() => this.lossy(() => this.host.undo(d, b, t)));
   redo = (d: string, b: string, t?: string) => this.pass(() => this.lossy(() => this.host.redo(d, b, t)));
   save = (d: string, b: string, t?: string) => this.pass(() => this.lossy(() => this.host.save(d, b, t)));
+  saveAs = (d: string, b: string, p: string, t?: string) => this.pass(() => this.lossy(() => this.host.saveAs(d, b, p, t)));
   spans = (d: string, f: number, t: number) => this.host.spans(d, f, t);
   snapshot = (d: string) => this.host.snapshot(d);
   probe = (d: string, t: string) => this.host.probe(d, t);
@@ -400,6 +401,55 @@ export async function runSelftest(host: Host): Promise<void> {
         await new Promise((r) => setTimeout(r, 20));
       }
       return "document still dirty after save";
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("save as, reload and close with unsaved changes", async () => {
+    const m = await mount(host, "life.txt");
+    const doc = m.opened.doc;
+    try {
+      type(m.view, "edited ", 0);
+      // Queued behind the typing; refusals come back once, nothing retried.
+      if ((await m.sync.saveAs("crlf.txt")).ok) return "save as overwrote an existing file";
+      if ((await m.sync.saveAs("../escape.txt")).ok) return "save as left the workspace";
+      const saved = await m.sync.saveAs("sub/life-copy.txt");
+      if (!saved.ok || saved.path !== "sub/life-copy.txt") return `save as: ${JSON.stringify(saved)}`;
+      if ((await host.state(doc)).dirty) return "still dirty after save as";
+      type(m.view, "more ", 0);
+      await m.sync.settled();
+      const close = await expectError(host.close(doc, false), "refused");
+      if (close) return `close with unsaved changes: ${close}`;
+      const reload = await expectError(host.reload(doc, false), "refused");
+      if (reload) return `reload with unsaved changes: ${reload}`;
+      // Discard and reload: the file at its new place, as saved.
+      await host.reload(doc, true);
+      for (let i = 0; i < 100 && (await host.state(doc)).dirty; i++) await new Promise((r) => setTimeout(r, 20));
+      m.sync.backendChanged((await host.state(doc)).revision);
+      await m.sync.settled();
+      if (m.view.state.doc.toString() !== "edited life\n") return `after reload: ${JSON.stringify(m.view.state.doc.toString())}`;
+      await host.close(doc, false);
+      const gone = await expectError(host.state(doc), "notFound");
+      return gone ? `clean close: ${gone}` : null;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("another folder opens only through the native chooser", async () => {
+    // Unattended runs never show a dialog, so the page alone cannot switch,
+    // not even when it asks to discard unsaved changes (`force`).
+    const m = await mount(host, "views.txt");
+    try {
+      type(m.view, "unsaved ", 0);
+      await m.sync.settled();
+      const first = await host.switchWorkspace(false);
+      if (first.status !== "unsaved") return `unsaved documents not reported: ${JSON.stringify(first)}`;
+      const refused = await expectError(host.switchWorkspace(true), "refused");
+      if (refused) return refused;
+      if (!(await host.state(m.opened.doc)).dirty) return "unsaved changes were discarded";
+      return (await host.listFiles()).includes("views.txt") ? null : "the workspace changed";
     } finally {
       m.destroy();
     }

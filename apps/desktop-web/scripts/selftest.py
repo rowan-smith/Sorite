@@ -31,9 +31,15 @@ FILES = {
     "digest.txt": b"same length\n",
     "multi.txt": b"a\nb\nc\n",
     "views.txt": b"shared\n",
+    "life.txt": b"life\n",
+    "sub/keep.txt": b"",
     "main.rs": b"fn main() {\n    let x = 1;\n}\n",
 }
-EXPECT_ON_DISK = {"crlf.txt": b"\xef\xbb\xbfzero\r\none\r\ntwo\r\n"}
+EXPECT_ON_DISK = {
+    "crlf.txt": b"\xef\xbb\xbfzero\r\none\r\ntwo\r\n",
+    "life.txt": b"life\n",
+    "sub/life-copy.txt": b"edited life\n",
+}
 
 
 def main() -> int:
@@ -43,6 +49,7 @@ def main() -> int:
         ws.mkdir()
         (base / "outside.txt").write_bytes(b"secret\n")
         for name, data in FILES.items():
+            (ws / name).parent.mkdir(parents=True, exist_ok=True)
             (ws / name).write_bytes(data)
         proc = subprocess.run(
             [str(BINARY), "--config", str(base / "config"), "--selftest", str(ws)],

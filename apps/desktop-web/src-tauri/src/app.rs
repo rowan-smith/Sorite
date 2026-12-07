@@ -14,15 +14,17 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, Runtime, State, WindowEvent};
 
-use crate::contract::{HelloArgs, PerfMarkArgs, QuitArgs, RendererReportArgs, SelftestReportArgs};
+use crate::contract::{
+    HelloArgs, PerfMarkArgs, QuitArgs, RendererReportArgs, SelftestReportArgs, SwitchWorkspaceArgs,
+};
 use crate::documents::{
     Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
-use crate::owner::{Hello, OwnerHandle, OwnerOptions};
+use crate::owner::{Hello, OwnerHandle, OwnerOptions, WorkspaceSwitch};
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs,
-    SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, ReloadArgs, RevisionArgs,
+    SaveAsArgs, SpansArgs, SyncArgs,
 };
 
 /// Command-line options.
@@ -160,6 +162,74 @@ pub struct Host {
     /// (set by the Tauri 2 host's setup hook).
     pub switch_to_software: OnceLock<Box<dyn Fn() + Send + Sync>>,
     probe_reported: AtomicBool,
+    /// The host's native dialogs (set by the Tauri 2 host's setup hook on
+    /// Linux). Unset: every question is answered `Unavailable`.
+    pub dialogs: OnceLock<DialogFn>,
+    dialog_open: AtomicBool,
+}
+
+/// A question the host asks the user in a native dialog, never through the
+/// WebView: choosing what the core may read (a folder) and confirming
+/// security-relevant changes must not be possible for page content alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogRequest {
+    PickFolder {
+        title: String,
+        /// Folder the chooser starts in.
+        start: Option<PathBuf>,
+    },
+    Confirm {
+        title: String,
+        message: String,
+        /// Label of the accepting button; the default button cancels.
+        accept: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogAnswer {
+    Folder(Option<PathBuf>),
+    Confirmed(bool),
+    /// No dialog could be shown (unattended run, no implementation on this
+    /// platform yet, another dialog open). The request is refused.
+    Unavailable(String),
+}
+
+/// Shows a dialog and calls the callback once with the answer (from any
+/// thread).
+pub type DialogFn = Box<dyn Fn(DialogRequest, Box<dyn FnOnce(DialogAnswer) + Send>) + Send + Sync>;
+
+impl Host {
+    /// Ask the user natively. One dialog at a time; unattended runs never
+    /// show one.
+    pub async fn ask(&self, request: DialogRequest) -> DialogAnswer {
+        if self.args.unattended() {
+            return DialogAnswer::Unavailable("no dialogs in unattended runs".into());
+        }
+        let Some(show) = self.dialogs.get() else {
+            return DialogAnswer::Unavailable(
+                "native dialogs are not implemented on this platform yet".into(),
+            );
+        };
+        if self.dialog_open.swap(true, Ordering::AcqRel) {
+            return DialogAnswer::Unavailable("another dialog is open".into());
+        }
+        log::info!("dialog shown: {request:?}");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        show(
+            request,
+            Box::new(move |answer| {
+                let _ = tx.try_send(answer);
+            }),
+        );
+        let answer = rx
+            .recv()
+            .await
+            .unwrap_or_else(|| DialogAnswer::Unavailable("the dialog went away".into()));
+        self.dialog_open.store(false, Ordering::Release);
+        log::info!("dialog answered: {answer:?}");
+        answer
+    }
 }
 
 impl std::fmt::Debug for Host {
@@ -359,6 +429,93 @@ async fn close_document(host: State<'_, Host>, args: CloseArgs) -> Result<(), Br
 }
 
 #[tauri::command]
+async fn save_document_as(
+    host: State<'_, Host>,
+    args: SaveAsArgs,
+) -> Result<SyncReply, BridgeError> {
+    let SaveAsArgs {
+        generation,
+        doc,
+        base,
+        txn,
+        path,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.save_document_as(&doc, &base, txn.as_deref(), &path)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn reload_document(host: State<'_, Host>, args: ReloadArgs) -> Result<(), BridgeError> {
+    let ReloadArgs {
+        generation,
+        doc,
+        force,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.reload_document(&doc, force))
+        .await
+}
+
+/// Open another folder, chosen in the native folder chooser. Unsaved
+/// documents are reported before the chooser appears; `force` discards
+/// them (the user confirmed in the workbench).
+#[tauri::command]
+async fn switch_workspace(
+    host: State<'_, Host>,
+    args: SwitchWorkspaceArgs,
+) -> Result<WorkspaceSwitch, BridgeError> {
+    let SwitchWorkspaceArgs { generation, force } = args;
+    if !force {
+        let paths = host
+            .owner
+            .call(&generation, |o| {
+                Ok(o.ide
+                    .unsaved_paths()
+                    .iter()
+                    .map(|p| o.relative_of(p))
+                    .collect::<Vec<_>>())
+            })
+            .await?;
+        if !paths.is_empty() {
+            return Ok(WorkspaceSwitch::Unsaved { paths });
+        }
+    }
+    // Start next to the current folder, where related projects usually are.
+    let start = host
+        .owner
+        .call(&generation, |o| {
+            Ok(o.ide
+                .workspace()
+                .and_then(|w| w.root().parent().map(PathBuf::from)))
+        })
+        .await?;
+    let folder = match host
+        .ask(DialogRequest::PickFolder {
+            title: "Open Folder".into(),
+            start,
+        })
+        .await
+    {
+        DialogAnswer::Folder(Some(folder)) => folder,
+        DialogAnswer::Folder(None) | DialogAnswer::Confirmed(_) => {
+            return Ok(WorkspaceSwitch::Cancelled);
+        }
+        DialogAnswer::Unavailable(reason) => return Err(BridgeError::Refused(reason)),
+    };
+    let reply = host
+        .owner
+        .call(&generation, move |o| o.switch_workspace(&folder, force))
+        .await?;
+    if let WorkspaceSwitch::Opened { workspace } = &reply {
+        log::info!("workspace switched to {}", workspace.name);
+    }
+    Ok(reply)
+}
+
+#[tauri::command]
 async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
     let SyncArgs {
         generation,
@@ -485,7 +642,7 @@ async fn list_files(
         .owner
         .call(&args.generation, |o| o.list_files())
         .await?;
-    log::info!("files listed");
+    log::info!("files listed: {}", files.len());
     Ok(files)
 }
 
@@ -577,9 +734,13 @@ async fn selftest_report<R: Runtime>(
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum QuitReply {
     /// Unsaved documents: the frontend asks the user, then calls again with
-    /// `force`.
+    /// `force` or `saveAll`.
     Unsaved {
         paths: Vec<String>,
+    },
+    /// `saveAll` could not save these; nothing was quit.
+    SaveFailed {
+        messages: Vec<String>,
     },
     Quitting,
 }
@@ -590,14 +751,26 @@ async fn quit<R: Runtime>(
     host: State<'_, Host>,
     args: QuitArgs,
 ) -> Result<QuitReply, BridgeError> {
-    let QuitArgs { generation, force } = args;
+    let QuitArgs {
+        generation,
+        force,
+        save_all,
+    } = args;
     let reply = host
         .owner
         .call(&generation, move |o| {
+            if save_all {
+                let errors = o.ide.save_all();
+                if !errors.is_empty() {
+                    return Ok(QuitReply::SaveFailed {
+                        messages: errors.iter().map(ToString::to_string).collect(),
+                    });
+                }
+            }
             let unsaved = o.ide.unsaved_paths();
             if !unsaved.is_empty() && !force {
                 return Ok(QuitReply::Unsaved {
-                    paths: unsaved.iter().map(|p| p.display().to_string()).collect(),
+                    paths: unsaved.iter().map(|p| o.relative_of(p)).collect(),
                 });
             }
             o.request_quit();
@@ -641,6 +814,8 @@ pub fn run_with<R: Runtime>(
         connected: AtomicBool::new(false),
         switch_to_software: OnceLock::new(),
         probe_reported: AtomicBool::new(false),
+        dialogs: OnceLock::new(),
+        dialog_open: AtomicBool::new(false),
     };
     host.mark("owner_ready");
     let app = builder
@@ -652,6 +827,9 @@ pub fn run_with<R: Runtime>(
             open_document,
             cancel_request,
             close_document,
+            save_document_as,
+            reload_document,
+            switch_workspace,
             sync_document,
             undo,
             redo,

@@ -11,8 +11,9 @@ use ide_core::text::{EditGroupHint, Revision};
 use serde::{Deserialize, Serialize};
 
 use crate::owner::{MAX_PENDING_OPENS, MAX_REQUEST_ID, Owner, PendingOpen, Responder};
-use crate::protocol::BridgeError;
+use crate::protocol::{BridgeError, Event};
 use ide_core::OpenRequest;
+use ide_core::documents::SaveError;
 
 /// Lines of syntax spans per request (a few screens).
 pub const MAX_SPAN_LINES: usize = 2000;
@@ -140,6 +141,13 @@ pub enum SyncReply {
     },
     /// A save started at `state.revision`; `saved` or `saveFailed` follows.
     Saving { state: WireState },
+    /// Save As wrote the text at `state.revision` to `path` (workspace
+    /// relative); the document now lives there, in `language`.
+    SavedAs {
+        path: String,
+        language: String,
+        state: WireState,
+    },
 }
 
 pub fn parse_u64(value: &str, what: &str) -> Result<u64, BridgeError> {
@@ -434,6 +442,79 @@ impl Owner {
         Ok(SyncReply::Saving {
             state: self.state(id),
         })
+    }
+
+    /// Save As: write the text at `base` to a new file `relative` (inside
+    /// the workspace, not existing yet) and continue editing it there. Like
+    /// save, a client that is behind gets the changes first; a repeated
+    /// transaction answers from the document's current place.
+    pub fn save_document_as(
+        &mut self,
+        doc: &str,
+        base: &str,
+        txn: Option<&str>,
+        relative: &str,
+    ) -> Result<SyncReply, BridgeError> {
+        let id = self.document_id(doc)?;
+        let base = Revision(parse_u64(base, "base")?);
+        if let Some(txn) = txn
+            && let TxnStatus::Applied(_) = self
+                .ide
+                .replica_txn_status(id, txn)
+                .map_err(replica_error)?
+        {
+            return Ok(self.saved_as(id));
+        }
+        if let Some(reply) = self.catch_up(id, base) {
+            return Ok(reply);
+        }
+        let target = self.resolve_new(relative)?;
+        self.ide.save_as(id, &target).map_err(|err| match err {
+            SaveError::InProgress { .. } => BridgeError::Busy,
+            other => BridgeError::Refused(other.to_string()),
+        })?;
+        if let Some(txn) = txn {
+            self.ide
+                .replica_record_txn(id, txn)
+                .map_err(replica_error)?;
+        }
+        let reply = self.saved_as(id);
+        if let SyncReply::SavedAs { path, language, .. } = &reply {
+            // Other views of the document follow it to its new name.
+            self.emit(Event::DocumentRenamed {
+                doc: doc.to_owned(),
+                path: path.clone(),
+                language: language.clone(),
+            });
+        }
+        self.remember(id);
+        Ok(reply)
+    }
+
+    fn saved_as(&self, id: DocumentId) -> SyncReply {
+        let doc = self.ide.document(id).expect("exists");
+        SyncReply::SavedAs {
+            path: self.relative_of(&doc.path),
+            language: doc.language.to_string(),
+            state: self.state(id),
+        }
+    }
+
+    /// Replace the text with the file on disk (in the background). Refused
+    /// while the document has unsaved changes, unless `force` (the user
+    /// chose to discard them). The new text reaches every view as
+    /// `documentChanged`; edits made meanwhile win and the reload is
+    /// dropped with a notice.
+    pub fn reload_document(&mut self, doc: &str, force: bool) -> Result<(), BridgeError> {
+        let id = self.document_id(doc)?;
+        let document = self.ide.document(id).expect("exists");
+        if document.is_dirty() && !force {
+            return Err(BridgeError::Refused(format!(
+                "{} has unsaved changes",
+                document.file_name()
+            )));
+        }
+        self.ide.reload_async(id).map_err(|_| BridgeError::Busy)
     }
 
     /// Full text for a replica that diverged or is starting again.

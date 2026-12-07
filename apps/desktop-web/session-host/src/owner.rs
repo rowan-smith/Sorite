@@ -290,10 +290,13 @@ pub const CAPABILITIES: &[&str] = &[
     "syntaxSpans",
     "transactionProbe",
     "contentDigest",
+    "saveAs",
+    "reload",
+    "switchWorkspace",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
     pub name: String,
@@ -495,16 +498,103 @@ impl Owner {
         }
     }
 
+    fn workspace_info(&self) -> Option<WorkspaceInfo> {
+        self.ide.workspace().map(|w| WorkspaceInfo {
+            name: w.name().to_owned(),
+            trusted: w.trust().is_trusted(),
+        })
+    }
+
+    /// Open another folder. With unsaved documents nothing happens and
+    /// their paths come back, unless `force` (the user chose to discard
+    /// them). Every document of the old folder closes; opens still
+    /// reading answer `cancelled`; the frontend gets `workspaceChanged`.
+    pub fn switch_workspace(
+        &mut self,
+        folder: &Path,
+        force: bool,
+    ) -> Result<WorkspaceSwitch, BridgeError> {
+        let unsaved = self.ide.unsaved_paths();
+        if !unsaved.is_empty() && !force {
+            return Ok(WorkspaceSwitch::Unsaved {
+                paths: unsaved.iter().map(|p| self.relative_of(p)).collect(),
+            });
+        }
+        // Check the folder before discarding anything for it.
+        std::fs::read_dir(folder)
+            .map_err(|e| BridgeError::NotFound(format!("{}: {e}", folder.display())))?;
+        if force {
+            let dirty: Vec<DocumentId> = self
+                .ide
+                .documents()
+                .filter(|d| d.is_dirty())
+                .map(|d| d.id)
+                .collect();
+            for id in dirty {
+                let _ = self.ide.close_document(id, true);
+            }
+        }
+        self.ide
+            .open_workspace(folder)
+            .map_err(|e| BridgeError::Refused(e.to_string()))?;
+        for open in self.pending_opens.drain(..) {
+            if let Some(reply) = open.reply {
+                reply(Err(BridgeError::Cancelled));
+            }
+        }
+        self.views.clear();
+        self.known.clear();
+        self.initial_file = None;
+        let workspace = self.workspace_info().expect("just opened");
+        self.emit(Event::WorkspaceChanged {
+            workspace: workspace.clone(),
+        });
+        Ok(WorkspaceSwitch::Opened { workspace })
+    }
+
+    /// A document path as the frontend names it: relative to the workspace,
+    /// or the file name for a buffer outside it.
+    pub fn relative_of(&self, path: &Path) -> String {
+        self.ide
+            .workspace()
+            .and_then(|w| path.strip_prefix(w.root()).ok())
+            .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str())))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Resolve a workspace-relative path for a file that does not exist
+    /// yet (Save As): its folder must exist inside the workspace.
+    pub fn resolve_new(&self, relative: &str) -> Result<PathBuf, BridgeError> {
+        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
+        if relative.is_empty() || relative.len() > 4096 {
+            return Err(BridgeError::invalid("path length"));
+        }
+        let path = Path::new(relative);
+        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(BridgeError::invalid("path must be workspace-relative"));
+        }
+        let name = path
+            .file_name()
+            .ok_or_else(|| BridgeError::invalid("no file name"))?;
+        let parent = workspace
+            .root()
+            .join(path.parent().unwrap_or(Path::new("")));
+        let parent = ide_core::workspace::canonicalize(&parent)
+            .map_err(|e| BridgeError::NotFound(e.to_string()))?;
+        if !parent.starts_with(workspace.root()) {
+            return Err(BridgeError::invalid("path resolves outside the workspace"));
+        }
+        Ok(parent.join(name))
+    }
+
     pub fn hello(&mut self) -> Hello {
         Hello {
             protocol: PROTOCOL_VERSION,
             capabilities: CAPABILITIES,
             initial_file: self.initial_file.clone(),
             generation: self.generation.clone(),
-            workspace: self.ide.workspace().map(|w| WorkspaceInfo {
-                name: w.name().to_owned(),
-                trusted: w.trust().is_trusted(),
-            }),
+            workspace: self.workspace_info(),
             notices: std::mem::take(&mut self.notices),
         }
     }
@@ -545,6 +635,27 @@ impl Owner {
         }
         Ok(canonical)
     }
+}
+
+/// Answer to a workspace switch.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum WorkspaceSwitch {
+    /// Nothing changed: these documents have unsaved changes. Ask the
+    /// user, then switch again with `force` (or save first).
+    Unsaved {
+        paths: Vec<String>,
+    },
+    /// The user closed the folder chooser.
+    Cancelled,
+    Opened {
+        workspace: WorkspaceInfo,
+    },
 }
 
 /// A random 64-bit session generation as hex.

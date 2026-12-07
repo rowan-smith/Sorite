@@ -99,3 +99,25 @@ pub struct SpansArgs {
     pub from_line: usize,
     pub to_line: usize,
 }
+
+/// Save As: the text at `base` goes to a new workspace-relative `path`.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveAsArgs {
+    pub generation: String,
+    pub doc: String,
+    pub base: String,
+    pub txn: Option<String>,
+    pub path: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReloadArgs {
+    pub generation: String,
+    pub doc: String,
+    /// Discard unsaved changes (the user confirmed).
+    pub force: bool,
+}

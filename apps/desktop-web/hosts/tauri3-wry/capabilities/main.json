@@ -8,7 +8,11 @@
     "allow-subscribe",
     "allow-list-files",
     "allow-open-document",
+    "allow-cancel-request",
     "allow-close-document",
+    "allow-save-document-as",
+    "allow-reload-document",
+    "allow-switch-workspace",
     "allow-sync-document",
     "allow-undo",
     "allow-redo",
@@ -19,6 +23,7 @@
     "allow-document-digest",
     "allow-probe-transaction",
     "allow-perf-mark",
+    "allow-renderer-report",
     "allow-selftest-report",
     "allow-quit"
   ]

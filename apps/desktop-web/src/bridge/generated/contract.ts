@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -22,6 +22,8 @@ capabilities: string[], generation: string,
 initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, };
 
 export type WorkspaceInfo = { name: string, trusted: boolean, };
+
+export type WorkspaceSwitch = { "status": "unsaved", paths: Array<string>, } | { "status": "cancelled" } | { "status": "opened", workspace: WorkspaceInfo, };
 
 export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
 /**
@@ -57,7 +59,7 @@ probe: boolean, };
 
 export type RendererReply = { software: boolean, };
 
-export type QuitReply = { "status": "unsaved", paths: Array<string>, } | { "status": "quitting" };
+export type QuitReply = { "status": "unsaved", paths: Array<string>, } | { "status": "saveFailed", messages: Array<string>, } | { "status": "quitting" };
 
 export type CancelReply = { 
 /**
@@ -86,7 +88,7 @@ secondary: Array<[number, number]> | null, };
 
 export type WireFeedEntry = { revision: string, from: number, to: number, insert: string, };
 
-export type SyncReply = { "status": "applied", state: WireState, } | { "status": "behind", changes: Array<WireFeedEntry>, state: WireState, } | { "status": "changes", changes: Array<WireFeedEntry>, state: WireState, } | { "status": "resync", text: string, state: WireState, } | { "status": "duplicate", applied: string, changes: Array<WireFeedEntry> | null, state: WireState, } | { "status": "saving", state: WireState, };
+export type SyncReply = { "status": "applied", state: WireState, } | { "status": "behind", changes: Array<WireFeedEntry>, state: WireState, } | { "status": "changes", changes: Array<WireFeedEntry>, state: WireState, } | { "status": "resync", text: string, state: WireState, } | { "status": "duplicate", applied: string, changes: Array<WireFeedEntry> | null, state: WireState, } | { "status": "saving", state: WireState, } | { "status": "savedAs", path: string, language: string, state: WireState, };
 
 export type Snapshot = { text: string, state: WireState, };
 
@@ -124,6 +126,20 @@ export type CloseArgs = { generation: string, doc: string,
  */
 force: boolean, };
 
+export type SaveAsArgs = { generation: string, doc: string, base: string, txn: string | null, path: string, };
+
+export type ReloadArgs = { generation: string, doc: string, 
+/**
+ * Discard unsaved changes (the user confirmed).
+ */
+force: boolean, };
+
+export type SwitchWorkspaceArgs = { generation: string, 
+/**
+ * Discard unsaved changes (the user confirmed).
+ */
+force: boolean, };
+
 export type SyncArgs = { generation: string, doc: string, 
 /**
  * Revision the updates were made against (decimal string).
@@ -154,7 +170,11 @@ export type QuitArgs = { generation: string,
 /**
  * Quit even with unsaved changes (the user confirmed).
  */
-force: boolean, };
+force: boolean, 
+/**
+ * Save every unsaved document first; quit only if all saves succeed.
+ */
+saveAll: boolean, };
 
 /** Every command the frontend may send, with its arguments and reply. */
 export interface Commands {
@@ -163,6 +183,9 @@ export interface Commands {
   open_document: { args: OpenArgs; reply: OpenedDocument };
   cancel_request: { args: CancelArgs; reply: CancelReply };
   close_document: { args: CloseArgs; reply: null };
+  save_document_as: { args: SaveAsArgs; reply: SyncReply };
+  reload_document: { args: ReloadArgs; reply: null };
+  switch_workspace: { args: SwitchWorkspaceArgs; reply: WorkspaceSwitch };
   sync_document: { args: SyncArgs; reply: SyncReply };
   undo: { args: RevisionArgs; reply: SyncReply };
   redo: { args: RevisionArgs; reply: SyncReply };

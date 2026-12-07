@@ -67,6 +67,16 @@ pub enum Event {
         doc: String,
         message: String,
     },
+    /// Save As moved a document to `path` (workspace relative).
+    DocumentRenamed {
+        doc: String,
+        path: String,
+        language: String,
+    },
+    /// Another folder was opened: every document of the old one is closed.
+    WorkspaceChanged {
+        workspace: crate::owner::WorkspaceInfo,
+    },
     Notice {
         level: NoticeLevel,
         text: String,

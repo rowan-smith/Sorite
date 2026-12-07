@@ -37,7 +37,7 @@ mod linux {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use sorite_web::app::{Args, EngineReport, Host};
+    use sorite_web::app::{Args, DialogAnswer, DialogRequest, EngineReport, Host};
     use sorite_web::renderer::{ProbeCache, decide, find_render_node};
     use sorite_web::sandbox::{self, SandboxState};
     use tauri::Manager;
@@ -112,6 +112,13 @@ mod linux {
         let Some(window) = app.get_webview_window("main") else {
             return Ok(());
         };
+        let dialog_app = app.handle().clone();
+        let _ = app
+            .state::<Host>()
+            .dialogs
+            .set(Box::new(move |request, done| {
+                show_dialog(&dialog_app, request, done)
+            }));
         let handle = app.handle().clone();
         let switch_window = window.clone();
         let _ = app
@@ -167,5 +174,86 @@ mod linux {
             });
         })?;
         Ok(())
+    }
+
+    /// Native GTK dialogs, modal to the main window, on the GTK thread.
+    fn show_dialog(
+        app: &tauri::AppHandle<tauri::Wry>,
+        request: DialogRequest,
+        done: Box<dyn FnOnce(DialogAnswer) + Send>,
+    ) {
+        let window = app.get_webview_window("main");
+        // `done` moves to the GTK thread; if that fails it comes back here.
+        let slot = std::sync::Arc::new(Mutex::new(Some(done)));
+        let on_gtk = slot.clone();
+        let posted = app.run_on_main_thread(move || {
+            use gtk::prelude::*;
+            let Some(done) = on_gtk.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                return;
+            };
+            let parent = window.and_then(|w| w.gtk_window().ok());
+            let done = std::cell::RefCell::new(Some(done));
+            let answer = move |a: DialogAnswer| {
+                if let Some(done) = done.borrow_mut().take() {
+                    done(a);
+                }
+            };
+            match request {
+                DialogRequest::PickFolder { title, start } => {
+                    let chooser = gtk::FileChooserDialog::with_buttons(
+                        Some(title.as_str()),
+                        parent.as_ref(),
+                        gtk::FileChooserAction::SelectFolder,
+                        &[
+                            ("Cancel", gtk::ResponseType::Cancel),
+                            ("Open", gtk::ResponseType::Accept),
+                        ],
+                    );
+                    chooser.set_modal(true);
+                    if let Some(start) = &start {
+                        chooser.set_current_folder(start);
+                    }
+                    chooser.set_default_response(gtk::ResponseType::Accept);
+                    chooser.connect_response(move |chooser, response| {
+                        let folder = (response == gtk::ResponseType::Accept)
+                            .then(|| chooser.filename())
+                            .flatten();
+                        answer(DialogAnswer::Folder(folder));
+                        chooser.close();
+                    });
+                    chooser.show_all();
+                }
+                DialogRequest::Confirm {
+                    title,
+                    message,
+                    accept,
+                } => {
+                    let dialog = gtk::MessageDialog::new(
+                        parent.as_ref(),
+                        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
+                        gtk::MessageType::Warning,
+                        gtk::ButtonsType::None,
+                        &message,
+                    );
+                    dialog.set_title(&title);
+                    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+                    dialog.add_button(&accept, gtk::ResponseType::Accept);
+                    // Enter or Escape alone never accepts.
+                    dialog.set_default_response(gtk::ResponseType::Cancel);
+                    dialog.connect_response(move |dialog, response| {
+                        answer(DialogAnswer::Confirmed(
+                            response == gtk::ResponseType::Accept,
+                        ));
+                        dialog.close();
+                    });
+                    dialog.show_all();
+                }
+            }
+        });
+        if posted.is_err()
+            && let Some(done) = slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            done(DialogAnswer::Unavailable("the window is gone".into()));
+        }
     }
 }

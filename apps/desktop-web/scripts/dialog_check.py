@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""005: the host's native folder chooser, driven like a user (xdotool).
+
+Opens the app on workspace A, activates "Open Folder…" from the keyboard,
+cancels the GTK chooser (nothing changes), opens it again, types the path
+of workspace B and accepts. Checks the host's log and that the file list
+shows B's files. Linux/X11 only; needs xdotool.
+
+Usage: dialog_check.py BINARY
+"""
+import argparse
+import os
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from app_log import App
+
+
+def xdo(*args: str) -> str:
+    return subprocess.run(["xdotool", *args], capture_output=True, text=True, check=False).stdout.strip()
+
+
+def find_window(name: str, timeout: float = 30) -> str:
+    """A mapped window whose title matches (a closed dialog may linger unmapped)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        found = xdo("search", "--onlyvisible", "--name", name)
+        if found:
+            return found.splitlines()[0]
+        time.sleep(0.3)
+    return ""
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("binary")
+    a = ap.parse_args()
+    results = []
+
+    def record(name: str, ok: bool, detail: str = "") -> None:
+        results.append({"area": "dialogs", "name": name, "ok": ok, "detail": "" if ok else detail})
+
+    with tempfile.TemporaryDirectory() as tmp:
+        first = Path(tmp) / "first"
+        second = Path(tmp) / "second"
+        first.mkdir()
+        second.mkdir()
+        (first / "a.txt").write_bytes(b"a\n")
+        (second / "b.txt").write_bytes(b"b\n")
+        app = App([a.binary, "--config", str(Path(tmp) / "config"), str(first)])
+        try:
+            win = find_window("Sorite")
+            if not win or not app.wait_for("frontend connected") or not app.wait_for("files listed"):
+                record("window appears", False, app.tail())
+                raise SystemExit
+            time.sleep(1)
+
+            geo = dict(line.strip().split(": ", 1) for line in xdo("getwindowgeometry", win).splitlines()[1:])
+            ox, oy = (int(v) for v in geo["Position"].split(" ")[0].split(","))
+
+            def open_chooser() -> str:
+                xdo("windowactivate", "--sync", win)
+                # "Open Folder…" below the one file in the sidebar.
+                xdo("mousemove", str(ox + 50), str(oy + 69))
+                time.sleep(0.2)
+                xdo("click", "1")
+                return find_window("Open Folder", 15)
+
+            chooser = open_chooser()
+            record("Open Folder shows the native chooser", bool(chooser), app.tail())
+            if not chooser:
+                raise SystemExit
+            xdo("windowactivate", "--sync", chooser)
+            xdo("key", "Escape")
+            record("cancel answers no folder", app.wait_for("dialog answered: Folder(None)", 15), app.tail())
+            gone = not find_window("Open Folder", 2)
+            record("the chooser closes", gone, "still open")
+
+            chooser = open_chooser()
+            if not chooser:
+                record("the chooser opens again", False, app.tail())
+                raise SystemExit
+            xdo("windowactivate", "--sync", chooser)
+            xdo("key", "ctrl+l")
+            time.sleep(0.3)
+            xdo("type", "--delay", "20", str(second))
+            time.sleep(0.5)
+            if os.environ.get("DIALOG_SHOT"):
+                subprocess.run(["import", "-window", "root", os.environ["DIALOG_SHOT"]], check=False)
+            xdo("key", "Return")
+            switched = app.wait_for("workspace switched to second", 20)
+            for retry in ("Return", "alt+o"):
+                if switched or not find_window("Open Folder", 1):
+                    break
+                # Some GTK versions navigate into the folder first.
+                xdo("key", retry)
+                switched = app.wait_for("workspace switched to second", 10)
+            if os.environ.get("DIALOG_SHOT"):
+                subprocess.run(["import", "-window", "root", os.environ["DIALOG_SHOT"] + ".after.png"], check=False)
+            record("accepting a folder switches the workspace", switched, app.tail())
+            record("the new folder's files are listed", app.wait_for("files listed: 1", 15), app.tail())
+        except SystemExit:
+            pass
+        finally:
+            app.stop()
+    ok = all(r["ok"] for r in results) and bool(results)
+    for r in results:
+        print(f"{'ok  ' if r['ok'] else 'FAIL'} {r['name']}" + (f" -- {r['detail']}" if r["detail"] else ""))
+    print(json.dumps({"metric": "dialog_check", "ok": ok, "results": results}))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

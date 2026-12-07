@@ -122,6 +122,22 @@ class ModelCore implements DocumentTransport {
     if (txn) this.txns.set(txn, this.revision);
     return this.reply({ status: "saving", state: this.state() });
   }
+  /** Files that exist (Save As refuses them); the document's path. */
+  files = new Set<string>(["a.txt"]);
+  path = "a.txt";
+  savedText: string | null = null;
+  async saveAs(_doc: string, base: string, path: string, txn?: string): Promise<SyncReply> {
+    await this.wait();
+    if (txn && this.txns.has(txn)) return this.reply({ status: "savedAs", path: this.path, language: "text", state: this.state() });
+    if (BigInt(base) !== this.revision) return this.reply({ status: "behind", changes: this.since(base), state: this.state() });
+    if (this.files.has(path)) throw { kind: "refused", detail: "a file with that name already exists" };
+    this.files.add(path);
+    this.path = path;
+    this.savedText = this.text;
+    this.saves++;
+    if (txn) this.txns.set(txn, this.revision);
+    return this.reply({ status: "savedAs", path, language: "text", state: this.state() });
+  }
   async probe(_doc: string, txn: string): Promise<TxnProbe> {
     const known = this.txns.get(txn);
     if (known === undefined || known === "abandoned") {
@@ -600,6 +616,54 @@ describe("diffBlock", () => {
     const block = diffBlock("", big, 100)!;
     expect(block.mine.length).toBe(100);
     expect(block.omitted.mine).toBe(400);
+  });
+});
+
+describe("save as", () => {
+  it("waits for pending edits, so the new file has exactly the text shown", async () => {
+    const core = new ModelCore("hello");
+    core.delayMs = 5;
+    const h = new Holder(core);
+    h.type(5, " world");
+    h.type(11, "!");
+    const result = await h.sync.saveAs("b.txt");
+    expect(result).toEqual({ ok: true, path: "b.txt", language: "text" });
+    expect(core.savedText).toBe("hello world!");
+    expect(h.state.doc.toString()).toBe("hello world!");
+  });
+
+  it("reports a refusal once instead of retrying", async () => {
+    const core = new ModelCore("x");
+    const h = new Holder(core);
+    const before = core.requests;
+    const result = await h.sync.saveAs("a.txt");
+    expect(result.ok).toBe(false);
+    expect(core.requests - before).toBe(1);
+    // The sync keeps working afterwards.
+    h.type(1, "y");
+    await h.sync.settled();
+    expect(core.text).toBe("xy");
+  });
+
+  it("a lost reply is answered from the record, not saved twice", async () => {
+    const core = new ModelCore("x");
+    const h = new Holder(core);
+    core.loseReplies = 1;
+    const result = await h.sync.saveAs("b.txt");
+    expect(result).toEqual({ ok: true, path: "b.txt", language: "text" });
+    expect(core.saves).toBe(1);
+  });
+
+  it("the journal follows the document to its new name", () => {
+    const store = new Map<string, string>([["k/a.txt", JSON.stringify({ v: 2, generation: null, base: "0", baseLength: 0, inflight: null, rest: null })], ["k/a.txt#conflict", '{"reason":"resync","localText":"z"}']]);
+    const journal = {
+      get: (k: string) => store.get(k) ?? null,
+      set: (k: string, v: string) => void store.set(k, v),
+      remove: (k: string) => void store.delete(k),
+    };
+    const sync = new DocumentSync("1", new ModelCore(""), new ModelCore("").state(), {}, { store: journal, key: "k/a.txt" });
+    sync.renameJournal("k/b.txt");
+    expect([...store.keys()].sort()).toEqual(["k/b.txt", "k/b.txt#conflict"]);
   });
 });
 

@@ -48,6 +48,18 @@ pub struct QuitArgs {
     pub generation: String,
     /// Quit even with unsaved changes (the user confirmed).
     pub force: bool,
+    /// Save every unsaved document first; quit only if all saves succeed.
+    pub save_all: bool,
+}
+
+/// Open another folder (chosen natively by the host).
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SwitchWorkspaceArgs {
+    pub generation: String,
+    /// Discard unsaved changes (the user confirmed).
+    pub force: bool,
 }
 
 /// Declares the command table once: names for the handler check, and (in
@@ -87,8 +99,8 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RevisionArgs, SpansArgs,
-    SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, ReloadArgs, RevisionArgs,
+    SaveAsArgs, SpansArgs, SyncArgs,
 };
 
 commands! {
@@ -97,6 +109,9 @@ commands! {
     open_document: OpenArgs => OpenedDocument;
     cancel_request: CancelArgs => CancelReply;
     close_document: CloseArgs => ();
+    save_document_as: SaveAsArgs => SyncReply;
+    reload_document: ReloadArgs => ();
+    switch_workspace: SwitchWorkspaceArgs => crate::owner::WorkspaceSwitch;
     sync_document: SyncArgs => SyncReply;
     undo: RevisionArgs => SyncReply;
     redo: RevisionArgs => SyncReply;
@@ -140,6 +155,7 @@ mod tests {
             crate::protocol::NoticeLevel,
             crate::owner::Hello,
             crate::owner::WorkspaceInfo,
+            crate::owner::WorkspaceSwitch,
             HelloReply,
             crate::app::EngineReport,
             crate::sandbox::SandboxState,
@@ -165,6 +181,9 @@ mod tests {
             CancelArgs,
             DocArgs,
             CloseArgs,
+            SaveAsArgs,
+            ReloadArgs,
+            SwitchWorkspaceArgs,
             SyncArgs,
             RevisionArgs,
             ProbeArgs,

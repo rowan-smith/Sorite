@@ -50,6 +50,8 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
   // Callbacks may change identity; the editor is created once per document.
   const callbacks = useRef({ onCaret, onReady });
   callbacks.current = { onCaret, onReady };
+  const syncRef = useRef<DocumentSync | null>(null);
+  const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
 
   useEffect(() => {
     const parent = host.current;
@@ -65,10 +67,9 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
           requestSpans();
         },
       },
-      journal
-        ? { store: journal.store, key: `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}`, generation: journal.generation }
-        : null,
+      journal && journalKey ? { store: journal.store, key: journalKey, generation: journal.generation } : null,
     );
+    syncRef.current = sync;
     const unregister = registry?.add(sync);
     let spanTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
@@ -135,12 +136,18 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
       if (spanTimer) clearTimeout(spanTimer);
       unregister?.();
       sync.close();
+      syncRef.current = null;
       view.destroy();
       lifecycle.destroyed++;
     };
     // One editor per opened document.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened.doc, transport]);
+
+  // Save As moved the document: its journal follows (same view, same sync).
+  useEffect(() => {
+    if (journalKey) syncRef.current?.renameJournal(journalKey);
+  }, [journalKey]);
 
   return <div className="editor-host" ref={host} />;
 }

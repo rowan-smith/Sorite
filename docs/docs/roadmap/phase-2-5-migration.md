@@ -141,3 +141,27 @@ Task 005 lands in slices, one commit each. The task file is deleted when the las
   - Vitest: two views converge under interleaved edits; keeping my version after a resync replaces the text as one edit; `diffBlock` trimming and limits.
   - WebView self-test: two views of one document converge, and closing one keeps the other working.
 - **Checks run.** `src-tauri` and `session-host` fmt and clippy pass; `src-tauri` tests pass (documents: 8); `npm run check` passes, `npm test` gives 32 passed, `npm run build` passes; in the app (debug build) the self-test passes, including the new check.
+
+### Save As, reload, close, folder switch and quit with unsaved changes
+
+- **Host.** New commands `save_document_as`, `reload_document` and `switch_workspace`; `quit` gained `saveAll`. New events `documentRenamed` and `workspaceChanged`. Save As resolves the target inside the workspace (an absolute path or `..` is refused, an existing file is never replaced) and records its transaction, so a lost reply is not written twice. Reload is refused with unsaved changes unless forced. Folder switch lists unsaved documents first; with `force` it closes them, checks the folder before discarding anything, answers opens still reading with `cancelled` and resets the view counts.
+- **Native dialogs.** The host shows the folder chooser (GTK `FileChooserDialog`, modal, starting next to the current folder) through `Host::ask`, which the Tauri 2 host implements on Linux. Unattended runs never show one, and other platforms refuse until task 012. The same mechanism carries the trust confirmation (next slice).
+- **Frontend.** The sync queues Save As behind pending edits like save, reports a refusal once instead of retrying, and moves the journal with the document. The workbench offers Save, Save As…, Reload and Close in the tab row, and Open Folder… in the sidebar. These are placeholders until task 006 builds the toolbar; the tab row keeps the editor in place for the window checks. Questions about unsaved changes always offer Cancel, and nothing is discarded without an explicit button. Switching files closes the previous view; a document with unsaved changes stays open in the core, covered by the recovery store.
+- **Tests.**
+  - `src-tauri/tests/documents.rs`:
+    - Save As refuses paths outside the workspace and existing files, catches up from a stale base, moves the language with the name, emits `documentRenamed` and answers a repeat from the record.
+    - Reload is refused with unsaved changes, and forced reload reads the disk.
+    - Folder switch reports unsaved documents, refuses a missing folder without discarding, then discards on `force` and lists the new folder.
+  - Vitest:
+    - Save As waits for pending edits.
+    - A refusal is reported once.
+    - A lost reply is not saved twice.
+    - The journal follows the rename.
+  - WebView self-test:
+    - Save As, reload and close with unsaved changes against the real core, with the bytes on disk checked.
+    - Another folder only opens through the native chooser: refused in an unattended run even with `force`, and the unsaved document is kept.
+  - `scripts/dialog_check.py` (new, in CI as the unprivileged user) drives the real GTK chooser with xdotool. It opens the chooser from the sidebar, cancels (nothing changes), opens it again, types the other folder and accepts. Then it checks that the workspace switched and the new folder's files are listed.
+- **Checks run.**
+  - Rust: `src-tauri` and `session-host` fmt and clippy pass, `src-tauri` tests pass (documents: 11), and the Tauri 3 reference host `cargo check` passes; its capability file was brought up to date with the command list.
+  - Frontend: `npm run check` passes, `npm test` gives 36 passed, and `npm run build` passes.
+  - In the app (debug build, Xvfb): self-test PASS, dialog check 5/5 (three runs), input check 4/4, keyboard check 5/5.

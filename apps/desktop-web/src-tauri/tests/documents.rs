@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use sorite_web::documents::{SyncReply, WireChange, WireHint, WireUpdate};
-use sorite_web::owner::{OwnerHandle, OwnerOptions};
+use sorite_web::owner::{OwnerHandle, OwnerOptions, WorkspaceSwitch};
 use sorite_web::protocol::{BridgeError, Event};
 
 fn start() -> (tempfile::TempDir, OwnerHandle, String) {
@@ -442,4 +442,196 @@ fn two_views_share_one_document_until_the_last_closes() {
         .call_blocking(&g, move |o| o.document_state(&d))
         .unwrap_err();
     assert!(matches!(err, BridgeError::NotFound(_)), "{err:?}");
+}
+
+fn events(owner: &OwnerHandle, g: &str) -> mpsc::Receiver<Event> {
+    let (tx, rx) = mpsc::channel();
+    owner
+        .call_blocking(g, move |o| {
+            o.set_sink(Box::new(move |e| {
+                let _ = tx.send(e);
+            }));
+            Ok(())
+        })
+        .unwrap();
+    rx
+}
+
+fn wait_for(rx: &mpsc::Receiver<Event>, what: impl Fn(&Event) -> bool) -> Event {
+    loop {
+        let e = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("expected event");
+        if what(&e) {
+            return e;
+        }
+    }
+}
+
+#[test]
+fn save_as_writes_a_new_file_inside_the_workspace_only() {
+    let (dir, owner, g) = start();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    let rx = events(&owner, &g);
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
+    let SyncReply::Applied { state } = owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, ">")])
+        })
+        .unwrap()
+    else {
+        panic!()
+    };
+    let save_as = |base: &str, txn: &str, path: &str| {
+        let (d, b, t, p) = (
+            opened.doc.clone(),
+            base.to_owned(),
+            txn.to_owned(),
+            path.to_owned(),
+        );
+        owner.call_blocking(&g, move |o| o.save_document_as(&d, &b, Some(&t), &p))
+    };
+    // Outside the workspace, through `..` or an absolute path: refused.
+    for bad in ["../escape.txt", "/tmp/escape.txt", "sub/../../escape.txt"] {
+        let err = save_as(&state.revision, "t:0", bad).unwrap_err();
+        assert!(matches!(err, BridgeError::Invalid(_)), "{bad}: {err:?}");
+    }
+    // An existing file is never overwritten.
+    let err = save_as(&state.revision, "t:0", "a.txt").unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    // A stale base catches up first and saves nothing.
+    let reply = save_as(&opened.state.revision, "t:1", "sub/b.rs").unwrap();
+    assert!(matches!(reply, SyncReply::Behind { .. }), "{reply:?}");
+    assert!(!ws.join("sub/b.rs").exists());
+    let reply = save_as(&state.revision, "t:2", "sub/b.rs").unwrap();
+    let SyncReply::SavedAs {
+        path,
+        language,
+        state: saved,
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(path, "sub/b.rs");
+    assert_eq!(language, "rust", "language follows the new name");
+    assert!(!saved.dirty);
+    assert_eq!(fs::read(ws.join("sub/b.rs")).unwrap(), b">hello\r\n");
+    assert_eq!(
+        fs::read(ws.join("a.txt")).unwrap(),
+        b"hello\r\n",
+        "original untouched"
+    );
+    let renamed = wait_for(&rx, |e| matches!(e, Event::DocumentRenamed { .. }));
+    assert_eq!(
+        renamed,
+        Event::DocumentRenamed {
+            doc: opened.doc.clone(),
+            path: "sub/b.rs".into(),
+            language: "rust".into()
+        }
+    );
+    // A lost reply repeated: answered from the record, not written again.
+    let reply = save_as(&state.revision, "t:2", "sub/b.rs").unwrap();
+    assert!(matches!(reply, SyncReply::SavedAs { .. }), "{reply:?}");
+}
+
+#[test]
+fn reload_refuses_unsaved_changes_unless_forced() {
+    let (dir, owner, g) = start();
+    let rx = events(&owner, &g);
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
+    owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, ">")])
+        })
+        .unwrap();
+    fs::write(dir.path().join("ws/a.txt"), "from disk\n").unwrap();
+    let d = opened.doc.clone();
+    let err = owner
+        .call_blocking(&g, move |o| o.reload_document(&d, false))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    let d = opened.doc.clone();
+    owner
+        .call_blocking(&g, move |o| o.reload_document(&d, true))
+        .unwrap();
+    wait_for(&rx, |e| matches!(e, Event::DocumentChanged { .. }));
+    let d = opened.doc.clone();
+    let snap = owner
+        .call_blocking(&g, move |o| o.document_snapshot(&d))
+        .unwrap();
+    assert_eq!(snap.text, "from disk\n");
+    assert!(!snap.state.dirty);
+}
+
+#[test]
+fn switching_workspace_reports_unsaved_documents_then_discards_on_force() {
+    let (dir, owner, g) = start();
+    let other = dir.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("c.txt"), "c\n").unwrap();
+    let rx = events(&owner, &g);
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
+    owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, ">")])
+        })
+        .unwrap();
+    let target = other.clone();
+    let reply = owner
+        .call_blocking(&g, move |o| o.switch_workspace(&target, false))
+        .unwrap();
+    assert_eq!(
+        reply,
+        WorkspaceSwitch::Unsaved {
+            paths: vec!["a.txt".into()]
+        }
+    );
+    // A folder that cannot be read refuses before anything is discarded.
+    let missing = dir.path().join("missing");
+    let err = owner
+        .call_blocking(&g, move |o| o.switch_workspace(&missing, true))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::NotFound(_)), "{err:?}");
+    let d = opened.doc.clone();
+    assert!(
+        owner
+            .call_blocking(&g, move |o| o.document_state(&d))
+            .unwrap()
+            .dirty
+    );
+    let target = other.clone();
+    let reply = owner
+        .call_blocking(&g, move |o| o.switch_workspace(&target, true))
+        .unwrap();
+    let WorkspaceSwitch::Opened { workspace } = reply else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(workspace.name, "other");
+    wait_for(&rx, |e| matches!(e, Event::WorkspaceChanged { .. }));
+    let d = opened.doc.clone();
+    let err = owner
+        .call_blocking(&g, move |o| o.document_state(&d))
+        .unwrap_err();
+    assert!(
+        matches!(err, BridgeError::NotFound(_)),
+        "old documents closed"
+    );
+    let files = owner.call_blocking(&g, |o| o.list_files()).unwrap();
+    assert_eq!(files, vec!["c.txt".to_owned()]);
+    assert_eq!(
+        fs::read(dir.path().join("ws/a.txt")).unwrap(),
+        b"hello\r\n",
+        "discarded, not saved"
+    );
 }

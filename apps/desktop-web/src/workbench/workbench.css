@@ -44,3 +44,6 @@ body { background: var(--bg); color: var(--fg); font: 13px var(--font-ui); }
 .compare > p { grid-column: 1 / -1; margin: 0; }
 .compare-side { margin: 0; min-width: 0; }
 .compare-side pre { max-height: 240px; overflow: auto; background: rgba(0, 0, 0, 0.25); padding: 4px; margin: 2px 0 0; }
+.file-actions { margin-left: auto; display: flex; gap: 4px; }
+.file-actions button { padding: 0 6px; }
+.open-folder { margin-top: 8px; opacity: 0.8; }

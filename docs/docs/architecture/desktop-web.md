@@ -85,6 +85,21 @@ sequenceDiagram
 - **Several views of one document.** Opening a document that is already open returns the same document id and counts one more view on the host; `close_document` only closes the core document when its last view closes. Each view is its own sync client with its own transaction ids, so the views reconcile through the core exactly as two clients would: one view's confirmed edit reaches the other as a `documentChanged` pull. The workbench routes `documentChanged` to every view of the document (`SyncRegistry`), and each view journals under its own key (path plus `#slot`).
 - **Reconciling a conflict.** The conflict banner offers Compare (the first differing block of lines between the core's text and the kept local text, up to 200 lines each side), Copy, Discard and, for a conflict left by a resync, Keep my version. Keep my version replaces the document with the local text as one ordinary edit, so it syncs, undoes and journals like typing; it is not offered for refused requests, which would only be refused again.
 
+## Document lifecycle
+
+The core decides about unsaved changes; the workbench flushes first, so the core judges the text the user sees.
+
+| Action | Command | With unsaved changes |
+|---|---|---|
+| Save | `save_document` (queued behind pending edits) | Writes the text at the base revision |
+| Save As | `save_document_as` (queued like save) | Writes a new file inside the workspace, never over an existing one; the document, its language and its journal move there; other views get `documentRenamed`. A repeated transaction answers from the record |
+| Reload | `reload_document` | Refused unless `force` (the user chose Discard and reload); the new text reaches every view as `documentChanged` |
+| Close | `close_document` | The last view's close is refused unless `force`; the workbench offers Save and close, Close without saving, Cancel |
+| Open another folder | `switch_workspace` | Unsaved documents are listed before the chooser appears; `force` discards them. Opens still reading answer `cancelled`; the workbench resets on `workspaceChanged` |
+| Quit | `quit` | Unsaved documents are listed; `saveAll` saves them first (and quits only if every save succeeds), `force` quits without saving |
+
+Before closing, switching or quitting, the workbench waits up to 5 s for every view's unconfirmed edits. If they are still not confirmed, it does not act: quitting then asks whether to quit without them, since the core cannot list edits it never received.
+
 ## Transports
 
 The frontend never imports Tauri outside one adapter. Components and the editor receive a typed `Host` client (`src/bridge/host.ts`). The client sends commands from a closed list (`Commands` in `src/bridge/transport.ts`) through a `Transport`. A Vitest test fails if any other module imports `@tauri-apps` or the Tauri adapter.
@@ -132,6 +147,7 @@ CodeMirror counts UTF-16 code units and treats every line break as one character
 - Tauri capabilities list only the app's own commands; no plugins are enabled. The CSP allows only bundled scripts.
 - Paths from the WebView are workspace-relative and resolved by the core's workspace checks.
 - The WebView cannot change trust, sharing or AI approvals. Those decisions need confirmation outside the WebView (task 005).
+- **Native dialogs.** Choosing a folder for the core to read, and confirming security-relevant changes, happen in host dialogs (GTK on Linux, modal to the window), never in the page: `Host::ask` in `app.rs`. The page can only request them. Unattended runs (self-test, benchmarks) never show a dialog, so such requests are refused there, which the self-test checks (`switch_workspace`, even with `force`, changes nothing). Only one dialog is open at a time. Windows and macOS have no implementation yet (task 012); there the requests are refused.
 - On Linux every WebKit web process runs in WebKit's sandbox (see [Linux engine setup](#linux-engine-setup)). The network process and the X11 connection are not isolated.
 - Payloads are bounded: request size, updates per request, inserted bytes, snapshot size (the core's document limit).
 

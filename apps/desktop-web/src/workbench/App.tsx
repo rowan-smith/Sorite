@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Host } from "../bridge/host";
-import { isBridgeError, type BridgeEvent, type OpenedDocument, type WireState } from "../bridge/protocol";
+import {
+  isBridgeError,
+  type BridgeEvent,
+  type OpenedDocument,
+  type WireState,
+  type WorkspaceInfo,
+} from "../bridge/protocol";
 import { EditorView } from "@codemirror/view";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
@@ -13,6 +19,17 @@ interface Notice {
   text: string;
 }
 
+/** A question about unsaved changes, asked in the workbench. */
+type Prompt =
+  | { kind: "close"; doc: string; path: string }
+  | { kind: "reload"; doc: string; path: string }
+  | { kind: "switch"; paths: string[] }
+  | { kind: "quit"; paths: string[]; unconfirmed: boolean }
+  | { kind: "saveAs"; path: string };
+
+/** How long closing, switching and quitting wait for unconfirmed edits. */
+const FLUSH_TIMEOUT_MS = 5000;
+
 /** `transport` reaches the session host; main.tsx picks the adapter. */
 export function App({ transport }: { transport: Transport }) {
   const [host, setHost] = useState<Host | null>(null);
@@ -24,20 +41,38 @@ export function App({ transport }: { transport: Transport }) {
   const [journalOk, setJournalOk] = useState(true);
   const [core, setCore] = useState<WireState | null>(null);
   const [caret, setCaret] = useState<[number, number]>([1, 1]);
-  const [unsaved, setUnsaved] = useState<string[] | null>(null);
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const editor = useRef<EditorHandle | null>(null);
   const registry = useRef(new SyncRegistry()).current;
   const [compare, setCompare] = useState<DiffBlock | null>(null);
   const hostRef = useRef<Host | null>(null);
 
-  const quit = useCallback(async (force: boolean) => {
-    const h = hostRef.current;
-    if (!h) return;
-    // Flush pending edits so the core decides on the real state.
-    await editor.current?.sync.settled();
-    const reply = await h.quit(force);
-    if (reply.status === "unsaved") setUnsaved(reply.paths);
-  }, []);
+  const fail = (what: string, err: unknown) =>
+    setNotice({ level: "error", text: `${what}: ${isBridgeError(err) && "detail" in err ? String(err.detail) : JSON.stringify(err)}` });
+
+  const quit = useCallback(
+    async (force: boolean, saveAll = false) => {
+      const h = hostRef.current;
+      if (!h) return;
+      // Flush pending edits in every view so the core decides on the real
+      // state. Edits the core never confirmed are not in its unsaved list:
+      // ask before quitting without them.
+      const flushed = await registry.settled(FLUSH_TIMEOUT_MS);
+      if (!flushed && !force) {
+        setPrompt({ kind: "quit", paths: [], unconfirmed: true });
+        return;
+      }
+      try {
+        const reply = await h.quit(force, saveAll);
+        if (reply.status === "unsaved") setPrompt({ kind: "quit", paths: reply.paths, unconfirmed: false });
+        else if (reply.status === "saveFailed") setNotice({ level: "error", text: reply.messages.join("; ") });
+      } catch (err) {
+        fail("Could not quit", err);
+      }
+    },
+    [registry],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -55,10 +90,25 @@ export function App({ transport }: { transport: Transport }) {
           for (const sync of registry.forDoc(event.doc)) sync.backendChanged(event.revision);
           break;
         case "saved":
+          for (const sync of registry.forDoc(event.doc)) sync.saveFinished();
           if (current && current.sync.doc === event.doc && event.state) setCore(event.state);
           break;
         case "saveFailed":
+          for (const sync of registry.forDoc(event.doc)) sync.saveFinished();
           setNotice({ level: "error", text: `Save failed: ${event.message}` });
+          break;
+        case "documentRenamed":
+          setOpened((o) => (o && o.doc === event.doc ? { ...o, path: event.path, language: event.language } : o));
+          void hostRef.current?.listFiles().then(setFiles, () => undefined);
+          break;
+        case "workspaceChanged":
+          // Every document of the old folder is closed on the host.
+          pendingOpen.current?.abort();
+          editor.current = null;
+          setOpened(null);
+          setPrompt(null);
+          setWorkspace(event.workspace);
+          void hostRef.current?.listFiles().then(setFiles, () => setFiles([]));
           break;
         case "changed":
           break;
@@ -69,6 +119,7 @@ export function App({ transport }: { transport: Transport }) {
         if (cancelled) return;
         hostRef.current = h;
         setHost(h);
+        setWorkspace(h.hello.workspace);
         for (const n of h.hello.notices) setNotice({ level: "warning", text: n });
         if (h.hello.workspace) setFiles(await h.listFiles());
         // Diagnostic, self-test and benchmark modes load their code only
@@ -103,7 +154,7 @@ export function App({ transport }: { transport: Transport }) {
     return () => {
       cancelled = true;
     };
-  }, [quit, transport]);
+  }, [quit, registry, transport]);
 
   // A newer open supersedes one still loading: the older is cancelled on
   // the host too, so a slow large file is not opened behind the user's back.
@@ -114,14 +165,87 @@ export function App({ transport }: { transport: Transport }) {
     const controller = new AbortController();
     pendingOpen.current = controller;
     await editor.current?.sync.settled();
+    const previous = editor.current?.sync.doc;
     try {
       const doc = await host.open(path, controller.signal);
-      if (!controller.signal.aborted) setOpened(doc);
+      if (controller.signal.aborted) return;
+      setOpened(doc);
+      // The previous view goes away. Its document stays open in the core
+      // only while it has unsaved changes (the host refuses that close).
+      if (previous) void host.close(previous, false).catch(() => undefined);
     } catch (err) {
       if (isBridgeError(err) && err.kind === "cancelled") return;
       setNotice({ level: "error", text: `Could not open ${path}: ${JSON.stringify(err)}` });
     } finally {
       if (pendingOpen.current === controller) pendingOpen.current = null;
+    }
+  };
+
+  /** Close the shown document. Unsaved changes ask first. */
+  const closeDocument = async (force: boolean) => {
+    const current = editor.current;
+    if (!host || !current || !opened) return;
+    if (!(await registry.settled(FLUSH_TIMEOUT_MS)) && !force) {
+      setNotice({ level: "error", text: "Some edits are not confirmed by the core yet; try again shortly." });
+      return;
+    }
+    try {
+      await host.close(current.sync.doc, force);
+      editor.current = null;
+      setOpened(null);
+      setPrompt(null);
+    } catch (err) {
+      if (isBridgeError(err) && err.kind === "refused") setPrompt({ kind: "close", doc: current.sync.doc, path: opened.path });
+      else fail("Could not close", err);
+    }
+  };
+
+  const saveAndClose = async () => {
+    const current = editor.current;
+    if (!host || !current) return;
+    await current.sync.saveAndWait();
+    const state = await host.state(current.sync.doc).catch(() => null);
+    if (state && !state.dirty) await closeDocument(false);
+    else setNotice({ level: "error", text: "The document was not saved, so it stays open." });
+  };
+
+  /** Replace the text with the file on disk. Unsaved changes ask first. */
+  const reloadDocument = async (force: boolean) => {
+    const current = editor.current;
+    if (!host || !current || !opened) return;
+    await registry.settled(FLUSH_TIMEOUT_MS);
+    try {
+      await host.reload(current.sync.doc, force);
+      setPrompt(null);
+    } catch (err) {
+      if (isBridgeError(err) && err.kind === "refused" && !force) {
+        setPrompt({ kind: "reload", doc: current.sync.doc, path: opened.path });
+      } else fail("Could not reload", err);
+    }
+  };
+
+  const saveAs = async (path: string) => {
+    const current = editor.current;
+    if (!current) return;
+    const result = await current.sync.saveAs(path);
+    if (result.ok) setPrompt(null);
+    else fail(`Could not save as ${path}`, result.error);
+  };
+
+  /** Open another folder (chosen in the host's native folder chooser). */
+  const switchWorkspace = async (force: boolean) => {
+    if (!host) return;
+    if (!(await registry.settled(FLUSH_TIMEOUT_MS)) && !force) {
+      setNotice({ level: "error", text: "Some edits are not confirmed by the core yet; try again shortly." });
+      return;
+    }
+    try {
+      const reply = await host.switchWorkspace(force);
+      if (reply.status === "unsaved") setPrompt({ kind: "switch", paths: reply.paths });
+      else setPrompt(null);
+      // "opened" arrives as the workspaceChanged event too.
+    } catch (err) {
+      fail("Could not open another folder", err);
     }
   };
 
@@ -174,7 +298,6 @@ export function App({ transport }: { transport: Transport }) {
     host?.hello.diag.includes("no-scrollbar") && ".cm-scroller{scrollbar-width:none}.cm-scroller::-webkit-scrollbar{display:none}",
     host?.hello.diag.includes("no-overflow") && ".cm-scroller{overflow:hidden!important}",
   ].filter(Boolean).join("");
-  const workspace = host?.hello.workspace;
   const dirty = (core?.dirty ?? false) || status.kind === "pending";
   return (
     <div className="workbench">
@@ -186,6 +309,11 @@ export function App({ transport }: { transport: Transport }) {
             {f}
           </button>
         ))}
+        {host && (
+          <button type="button" className="open-folder" onClick={() => void switchWorkspace(false)}>
+            Open Folder…
+          </button>
+        )}
       </nav>
       <main className="main">
         {opened && (
@@ -193,6 +321,14 @@ export function App({ transport }: { transport: Transport }) {
             <span role="tab" aria-selected="true">
               {opened.path}
               {dirty ? " •" : ""}
+            </span>
+            {/* In the tab row, so the editor does not move (window checks
+                click at fixed positions). Task 006 builds the real toolbar. */}
+            <span className="file-actions" role="toolbar" aria-label="File">
+              <button type="button" onClick={() => editor.current?.sync.save()}>Save</button>
+              <button type="button" onClick={() => setPrompt({ kind: "saveAs", path: opened.path })}>Save As…</button>
+              <button type="button" onClick={() => void reloadDocument(false)}>Reload</button>
+              <button type="button" onClick={() => void closeDocument(false)}>Close</button>
             </span>
           </div>
         )}
@@ -245,12 +381,20 @@ export function App({ transport }: { transport: Transport }) {
           </div>
         )}
         {status.kind === "stalled" && <div className="banner">Waiting for the core: {status.reason}</div>}
-        {unsaved && (
-          <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-            Unsaved changes in {unsaved.join(", ")}.{" "}
-            <button type="button" onClick={() => void quit(true)}>Quit without saving</button>{" "}
-            <button type="button" onClick={() => setUnsaved(null)}>Cancel</button>
-          </div>
+        {prompt && (
+          <PromptBanner
+            prompt={prompt}
+            cancel={() => setPrompt(null)}
+            actions={{
+              saveAndClose: () => void saveAndClose(),
+              closeWithoutSaving: () => void closeDocument(true),
+              reloadDiscarding: () => void reloadDocument(true),
+              switchDiscarding: () => void switchWorkspace(true),
+              saveAllAndQuit: () => void quit(false, true),
+              quitWithoutSaving: () => void quit(true),
+              saveAs: (path) => void saveAs(path),
+            }}
+          />
         )}
         {opened && host ? (
           <Editor
@@ -284,6 +428,82 @@ export function App({ transport }: { transport: Transport }) {
       </footer>
     </div>
   );
+}
+
+interface PromptActions {
+  saveAndClose(): void;
+  closeWithoutSaving(): void;
+  reloadDiscarding(): void;
+  switchDiscarding(): void;
+  saveAllAndQuit(): void;
+  quitWithoutSaving(): void;
+  saveAs(path: string): void;
+}
+
+/** Questions about unsaved changes. The safe choice (Cancel) is always
+ * offered; nothing is discarded without an explicit button. */
+function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; cancel: () => void; actions: PromptActions }) {
+  const cancelButton = (
+    <button type="button" onClick={cancel}>
+      Cancel
+    </button>
+  );
+  switch (prompt.kind) {
+    case "close":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          {prompt.path} has unsaved changes.{" "}
+          <button type="button" onClick={actions.saveAndClose}>Save and close</button>{" "}
+          <button type="button" onClick={actions.closeWithoutSaving}>Close without saving</button> {cancelButton}
+        </div>
+      );
+    case "reload":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          Reloading {prompt.path} discards its unsaved changes.{" "}
+          <button type="button" onClick={actions.reloadDiscarding}>Discard and reload</button> {cancelButton}
+        </div>
+      );
+    case "switch":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another folder.{" "}
+          <button type="button" onClick={actions.switchDiscarding}>Discard and open another folder</button> {cancelButton}
+        </div>
+      );
+    case "quit":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          {prompt.unconfirmed
+            ? "Some edits have not reached the core yet and would be lost."
+            : `Unsaved changes in ${prompt.paths.join(", ")}.`}{" "}
+          {!prompt.unconfirmed && (
+            <>
+              <button type="button" onClick={actions.saveAllAndQuit}>Save all and quit</button>{" "}
+            </>
+          )}
+          <button type="button" onClick={actions.quitWithoutSaving}>Quit without saving</button> {cancelButton}
+        </div>
+      );
+    case "saveAs":
+      return (
+        <form
+          className="banner"
+          aria-label="Save As"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = new FormData(e.currentTarget).get("path");
+            if (typeof value === "string" && value.trim()) actions.saveAs(value.trim());
+          }}
+        >
+          <label>
+            Save as (in the folder):{" "}
+            <input name="path" defaultValue={prompt.path} autoFocus spellCheck={false} />
+          </label>{" "}
+          <button type="submit">Save</button> {cancelButton}
+        </form>
+      );
+  }
 }
 
 /** The differing lines of the core's text and the user's version. */

@@ -3458,6 +3458,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-runtime-wry",
+ "tokio",
 ]
 
 [[package]]
