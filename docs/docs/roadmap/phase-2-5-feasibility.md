@@ -22,7 +22,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004D | Minimal Servo candidate | Done (blocked: see section) |
 | 004E | Browser compatibility matrix | Done |
 | 004F | Transport independence | Done |
-| 004G | Comparative performance | Planned |
+| 004G | Comparative performance | Done |
 | 004H | Security and isolation | Planned |
 | 004I | Licensing and maintenance | Planned |
 | 004J | Extended assessment, runtime ADR | Planned |
@@ -513,3 +513,60 @@ Firefox: **not run**. No Firefox build is installed here, and the environment do
 | Future socket host | Documented, not built | Reuses `sorite-session-host` and `ide-core` unchanged; needs peer authentication, per-command authorisation and size limits before it exists |
 
 No HTTP daemon, WebSocket server, generic command gateway or remote authentication was added.
+
+## 004G — Comparative performance
+
+**Result: no runtime meets the advisory targets on this VM. WebKitGTK with its DMA-BUF renderer off comes closest among the web candidates: about 213 MiB idle, 0.03 s of CPU per idle second, and 15 ms from keystroke to the next frame. Tauri 3 measures the same as Tauri 2 within noise, as expected with the same WebKitGTK. Servo starts about twice as fast but stalls on any document over about 8 KB, so most of its workloads cannot be measured.** egui remains far ahead on startup, memory and idle CPU.
+
+**Method.** `scripts/compare.py --runs 5 --cold 3 --sustained 60` with one `--app` per candidate. All runs used release builds of the same commit and the same generated workspace. Every launch got a fresh configuration directory, and runs were sequential with nothing else running. Results are medians. Advisory only; nothing here is a CI gate.
+
+- **Machine:** VM with 4 vCPU (Intel Xeon @ 2.10 GHz) and 16 GB RAM. Ubuntu 24.04.5, kernel 6.18. Xvfb with no window manager. Mesa 25.2.8 llvmpipe (software GL; no GPU). WebKitGTK 2.52.6. egui build from this branch. Servo 0.5.0 through `tauri-runtime-servo` 0.1.0 (CSP-off diagnostic build, the only one that renders; see 004D).
+- **Startup:** time from process start to the frontend's `ready` mark, which is two animation frames after the editor mounted. For egui it is `first_frame_presented`. "Cold" drops the page cache first (`/proc/sys/vm/drop_caches`).
+- **Memory** is PSS from `smaps_rollup`, summed over the app's process tree. Xvfb and the compositor are outside the tree and not counted. RSS double-counts shared pages and is not compared.
+- **Keystroke to next frame** is the time from a CodeMirror dispatch to the next `requestAnimationFrame` callback. **It is not verified input-to-display latency**: no photon or compositor timestamp was measured. egui's number is frame CPU, a different quantity.
+
+| Metric | egui | Tauri 2 + Wry | Tauri 2 + Wry, DMA-BUF off | Tauri 3 + Wry | Tauri 3 + Wry, DMA-BUF off | Tauri 2 + Servo |
+|---|---|---|---|---|---|---|
+| Startup, empty folder (n = 5) | 119 ms | 816 ms | 778 ms | 849 ms | 782 ms | 320 ms |
+| Startup, small file (n = 5) | 132 ms | 918 ms | 819 ms | 1015 ms | 863 ms | 422 ms |
+| Cold startup, small file (n = 3) | 231 ms (177–946) | 1068 ms | 1029 ms | 1141 ms | 1036 ms | 587 ms (771 ms in an earlier run) |
+| Startup, 1 MB / 10 MB / one 1 MB line (n = 3) | 112 / 120 / 114 ms | 941 / 1047 / 895 ms | 861 / 1082 / 869 ms | 950 / 1089 / 929 ms | 849 / 1014 / 835 ms | **Never ready** (1 MB: timed out at 120 s ×2; 10 MB and long line not run) |
+| PSS at ready, small file | 103 MiB | 366 MiB | 209 MiB | 369 MiB | 210 MiB | 303 MiB |
+| Idle PSS after 5 s (host / web / network process) | 103 MiB | 358 MiB (99 / 237 / 22) | 213 MiB (81 / 110 / 21) | 359 MiB (99 / 238 / 22) | 214 MiB (82 / 110 / 22) | 309 MiB (one process) |
+| Idle CPU, 10 s | 0.00 s | 2.50 s | 0.28 s | 2.31 s | 0.26 s | 0.79 s |
+| Sustained idle CPU, 60 s; PSS drift | 0.00 s; none | 7.79 s; −5 MiB | 1.01 s; −6 MiB | 7.62 s; −6 MiB | 0.96 s; −5 MiB | 4.49 s; +1 MiB |
+| Processes / threads at idle | 1 / 16 | 3 / 70 | 3 / 48 | 3 / 71 | 3 / 49 | 1 / 60 |
+| Typing 100 KB Rust: keystroke to next frame, median / p95 (n = 3 × 300) | frame CPU 1.5 / 2.2 ms | 42 / 53 ms | 15 / 20 ms | 41 / 52 ms | 15 / 20 ms | Not measurable (stalls); a 1.4 KB file: 13 / 27 ms at a 30 ms idle frame interval |
+| Typing 900 KB Rust, same | frame CPU 1.4 / 1.8 ms | 43 / 53 ms | 15 / 19 ms | 40 / 49 ms | 16 / 22 ms | Not measurable |
+| JS transaction per keystroke, median / p95 | — | 1 / 5 ms | 1 / 4 ms | 1 / 5 ms | 1–2 / 5 ms | 0.8 / 1.9 ms (1.4 KB file) |
+| IPC round trip (empty sync), median / p95 | — | ≤ 1 / 1–2 ms | ≤ 1 / 1 ms | ≤ 1 / 1 ms | 1 / 1 ms | 0.2 / 0.7 ms |
+| Open latency: 100 KB / 900 KB / 1 MB / 10 MB / long line (n = 3) | Not measured | 7 / 24 / 16 / 164 / 15 ms | 3 / 16 / 14 / 137 / 17 ms | 3 / 16 / 14 / 177 / 23 ms | 3 / 19 / 18 / 167 / 17 ms | **No reply for any document over ~8 KB** |
+| Edit + undo through the core, median / p95 | Not measured | 2 / 3 ms | 2 / 3 ms | 2 / 3 ms | 2 / 3 ms | 0.7 / 1.5 ms (small file) |
+| Open + close a 10 MB file (n = 3 × 20) | Not measured | 109 ms | 112 ms | 111 ms | 105 ms | Not measurable |
+| PSS right after those 20 cycles | Not measured | 548 MiB | 430 MiB | 571 MiB | 425 MiB | — |
+| JS heap | — | Not exposed by WebKitGTK | Not exposed | Not exposed | Not exposed | Not exposed |
+
+WebKit's timers have 1 ms resolution, so sub-millisecond Wry values read 0 or 1. The idle frame interval was 16 ms in every WebKit run and 30 ms in Servo, so Servo's "next frame" numbers are not comparable.
+
+**Servo IPC stall.** Opening a document of up to 7,800 bytes returns in under 21 ms. At 8,100 bytes or more the reply never arrives (bisected with single-line files of 5,000, 6,000, 7,000, 7,800, 8,100 and 9,000 bytes; 30–60 s timeouts). That points to a limit of about 8 KiB on IPC responses in the runtime's postMessage path. The cause was not investigated further. It is what makes the large-file, typing and bridge workloads unmeasurable, and it alone would block a real editor.
+
+**Memory after close.** After 20 open/close cycles of a 10 MB file, the Wry candidates hold about 190–215 MiB more than at idle, in both renderer modes. The extra memory sits in the host and web processes together; this run did not split it by process. Whether that memory is retained by the core, by the allocator or by WebKit is not known yet. It is worth a follow-up before any migration.
+
+**Footprint** (Linux x86-64 release builds):
+
+| | egui | Tauri 2 + Wry | Tauri 3 + Wry | Tauri 2 + Servo |
+|---|---|---|---|---|
+| Stripped binary | 34.6 MiB | 23.6 MiB | 24.1 MiB | 137.8 MiB |
+| Engine outside the binary | — | System WebKitGTK 4.1 (122 MiB installed: WebKit 91 MiB + JavaScriptCore 31 MiB) | Same | None (statically linked) |
+| Unique normal dependencies (`cargo tree -e normal`) / lockfile packages | 378 / 493 | 372 / 475 | 419 / 501 | 1,010 / 1,029 |
+| Release build | Not re-measured | 85 s incremental (host + shell) | 265 s from cold cache (004B) | 1,253 s with Servo partly cached; 350 s to relink after any frontend change |
+
+**Against the advisory targets** (idle under 150 MiB, about 200 MiB at first; warm startup under 300 ms; cold under 1 s; input p95 under 25 ms; near-zero idle CPU):
+
+- **Idle memory:** only egui meets it. WebKitGTK with DMA-BUF off (213 MiB) is near the 200 MiB initial allowance; the default renderer (358 MiB) and Servo (309 MiB) are not.
+- **Warm startup:** only egui. All WebView candidates exceed 300 ms; Servo is closest at 320–422 ms.
+- **Cold startup:** egui and Servo are under 1 s. The Wry candidates are at 1.03–1.14 s.
+- **Input:** WebKit with DMA-BUF off has a p95 of 19–22 ms to the next frame, a rAF measure only. The default renderer (49–53 ms) is not.
+- **Idle CPU:** egui is near zero. Measured as a share of one core over 10 s and over 60 s: WebKit with DMA-BUF off uses 2–3%, the default renderer 13–25%, and Servo 7–8%.
+
+**Not measured:** Tauri 3 + Servo (no runtime exists), a Chromium or Firefox reference (the browser test host has no core), GPU hardware, Wayland, macOS and Windows, input-to-photon latency, and egui's bridge-equivalent workloads (it has no bridge).

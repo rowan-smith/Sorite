@@ -64,7 +64,11 @@ def text_file(path: Path, target_bytes: int) -> None:
 
 
 def run_json(cmd, env, timeout=120):
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        # A hang is a result, not a harness failure (run() kills the child).
+        return [{"metric": "none", "error": f"timed out after {timeout} s"}]
     lines = [json.loads(l) for l in proc.stdout.splitlines() if l.startswith("{") and '"metric"' in l]
     if not lines:
         lines = [{"metric": "none", "error": f"no measurement (exit {proc.returncode})"}]
@@ -155,6 +159,8 @@ def main() -> int:
     ap.add_argument("--app", action="append", default=[], help="NAME=PATH[:ENV=VALUE,...] (WebView candidate)")
     ap.add_argument("--no-default-apps", action="store_true", help="skip egui and the Tauri 2 candidate")
     ap.add_argument("--sustained", type=float, default=0, help="also measure N seconds of sustained idle")
+    ap.add_argument("--cold", type=int, default=0,
+                    help="also N cold starts: drop the page cache before each (Linux, needs root)")
     args = ap.parse_args()
     results = []
 
@@ -209,6 +215,15 @@ def main() -> int:
         if args.only:
             apps = {args.only: apps[args.only]}
         for name, cmd in apps.items():
+            for i in range(args.cold):
+                subprocess.run(["sync"], check=False)
+                try:
+                    Path("/proc/sys/vm/drop_caches").write_text("3\n")
+                except OSError as e:
+                    emit({"app": name, "workload": "startup cold small.rs", "error": f"cannot drop caches: {e}"})
+                    break
+                for line in run_json(cmd("--perf-startup", str(ws / "small.rs")), env):
+                    emit({"app": name, "workload": "startup cold small.rs", "run": i, **line})
             for label, target in [("empty folder", ws / "empty"), ("small.rs", ws / "small.rs"),
                                   ("t1m.txt", ws / "t1m.txt"), ("t10m.txt", ws / "t10m.txt"),
                                   ("longline.txt", ws / "longline.txt")]:
