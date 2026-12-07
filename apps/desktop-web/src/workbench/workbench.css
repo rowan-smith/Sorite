@@ -134,7 +134,23 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .cm-diag-row { white-space: pre-wrap; }
 .cm-diag-row.cm-diag-error { color: #f17c7c; }
 .cm-diag-row.cm-diag-warning { color: #e0b252; }
-.cm-tooltip { background: var(--panel); color: var(--fg); border: 1px solid var(--border); }
+.editor-host .cm-editor .cm-tooltip { background: var(--panel); color: var(--fg); border: 1px solid var(--border); }
+.cm-sem-completion { display: flex; align-items: flex-start; font: 12px var(--font-mono, monospace); }
+.cm-sem-completion ul { list-style: none; margin: 0; padding: 2px 0; max-height: 220px; min-width: 220px; max-width: 420px; overflow-y: auto; }
+.cm-sem-item { display: flex; gap: 8px; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
+.cm-sem-item:hover { background: rgba(255, 255, 255, 0.06); }
+.cm-sem-selected, .cm-sem-selected:hover { background: #2f4f7a; }
+.cm-sem-kind { min-width: 64px; color: #8a93a3; font: 11px var(--font-ui); }
+.cm-sem-label { overflow: hidden; text-overflow: ellipsis; }
+.cm-sem-deprecated .cm-sem-label { text-decoration: line-through; }
+.cm-sem-loading { color: #8a93a3; cursor: default; }
+.cm-sem-info { min-width: 220px; max-width: 360px; max-height: 220px; overflow-y: auto; padding: 4px 8px; border-left: 1px solid var(--border); font: 12px var(--font-ui); }
+.cm-sem-detail { font-family: var(--font-mono, monospace); margin-bottom: 4px; white-space: pre-wrap; }
+.cm-sem-doc { white-space: pre-wrap; color: #c3cad6; }
+.cm-sem-signature, .cm-sem-hover { max-width: 600px; max-height: 300px; overflow-y: auto; padding: 4px 8px; font: 12px var(--font-ui); white-space: pre-wrap; }
+.cm-sem-sig-label { font-family: var(--font-mono, monospace); }
+.cm-sem-sig-label strong { color: #e0b252; }
+.cm-sem-overloads { color: #8a93a3; }
 .problems h3 { font-size: 12px; margin: 6px 0 2px; font-weight: 600; }
 .problems ul { list-style: none; margin: 0; padding: 0; }
 .problem { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); font: inherit; padding: 1px 8px; cursor: pointer; }

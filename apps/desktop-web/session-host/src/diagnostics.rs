@@ -96,7 +96,7 @@ pub struct ProblemsReply {
     pub dropped_files: usize,
 }
 
-fn bounded(message: &str) -> String {
+pub(crate) fn bounded(message: &str) -> String {
     if message.len() <= MAX_MESSAGE_BYTES {
         return message.to_owned();
     }

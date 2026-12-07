@@ -112,7 +112,7 @@ use crate::documents::{
 use sorite_session_host::contract::{
     CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, OpenArgs,
     ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs, RevisionArgs, SaveAsArgs,
-    SpansArgs, SyncArgs,
+    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
 };
 
 commands! {
@@ -143,6 +143,9 @@ commands! {
     problems: GenerationArgs => sorite_session_host::diagnostics::ProblemsReply;
     find_in_document: FindArgs => sorite_session_host::editing::FindReply;
     replace_in_document: ReplaceArgs => sorite_session_host::editing::ReplaceReply;
+    semantic_request: SemanticArgs => sorite_session_host::semantics::SemanticReply;
+    semantic_action: SemanticActionArgs => ();
+    semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
     probe_transaction: ProbeArgs => TxnProbe;
     document_snapshot: DocArgs => Snapshot;
     syntax_spans: SpansArgs => SpansReply;
@@ -199,6 +202,14 @@ mod tests {
             sorite_session_host::diagnostics::ProblemsReply,
             sorite_session_host::editing::FindReply,
             sorite_session_host::editing::ReplaceReply,
+            sorite_session_host::semantics::WireSemanticRequest,
+            sorite_session_host::semantics::SemanticReply,
+            sorite_session_host::semantics::WireSemanticAction,
+            sorite_session_host::semantics::WireCompletionEntry,
+            sorite_session_host::semantics::WireCompletion,
+            sorite_session_host::semantics::WireHover,
+            sorite_session_host::semantics::WireSignature,
+            sorite_session_host::semantics::SemanticState,
             HelloReply,
             crate::app::EngineReport,
             crate::sandbox::SandboxState,
@@ -239,6 +250,8 @@ mod tests {
             SpansArgs,
             FindArgs,
             ReplaceArgs,
+            SemanticArgs,
+            SemanticActionArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

@@ -29,7 +29,7 @@ use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
     CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, OpenArgs,
     ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs, RevisionArgs, SaveAsArgs,
-    SpansArgs, SyncArgs,
+    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -823,6 +823,50 @@ async fn find_in_document(
 }
 
 #[tauri::command]
+async fn semantic_request(
+    host: State<'_, Host>,
+    args: SemanticArgs,
+) -> Result<sorite_session_host::semantics::SemanticReply, BridgeError> {
+    let SemanticArgs {
+        generation,
+        doc,
+        revision,
+        request,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.semantic_request(&doc, &revision, &request)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn semantic_action(
+    host: State<'_, Host>,
+    args: SemanticActionArgs,
+) -> Result<(), BridgeError> {
+    let SemanticActionArgs {
+        generation,
+        doc,
+        action,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.semantic_action(&doc, &action))
+        .await
+}
+
+#[tauri::command]
+async fn semantic_state(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::semantics::SemanticState, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.semantic_state(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn replace_in_document(
     host: State<'_, Host>,
     args: ReplaceArgs,
@@ -1090,6 +1134,9 @@ pub fn run_with<R: Runtime>(
             problems,
             find_in_document,
             replace_in_document,
+            semantic_request,
+            semantic_action,
+            semantic_state,
             probe_transaction,
             document_snapshot,
             syntax_spans,

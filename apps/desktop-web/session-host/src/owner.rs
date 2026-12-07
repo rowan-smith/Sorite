@@ -123,6 +123,8 @@ impl OwnerHandle {
                     sink: None,
                     known: HashMap::new(),
                     diagnostics_seen: 0,
+                    semantic_seen: 0,
+                    semantic_docs: Vec::new(),
                     quit: false,
                     shut_down: false,
                     initial_file: None,
@@ -271,6 +273,10 @@ pub struct Owner {
     /// What the frontend was last told about diagnostics (see
     /// [`Owner::diagnostics_fingerprint`]).
     diagnostics_seen: u64,
+    /// The same for completion, hover and signature help.
+    semantic_seen: u64,
+    /// Documents with a popup at the last `semanticChanged`.
+    semantic_docs: Vec<DocumentId>,
 }
 
 impl std::fmt::Debug for Owner {
@@ -318,6 +324,7 @@ pub const CAPABILITIES: &[&str] = &[
     "workbenchState",
     "find",
     "diagnostics",
+    "semantics",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -363,6 +370,12 @@ impl Owner {
                 self.diagnostics_seen = fingerprint;
                 self.emit(Event::DiagnosticsChanged);
             }
+        }
+        // Popups change after any job (typing, closing) or answer.
+        let fingerprint = self.semantic_fingerprint();
+        if fingerprint != self.semantic_seen {
+            self.semantic_seen = fingerprint;
+            self.emit_semantic_changed();
         }
         for event in events {
             match event {
@@ -413,6 +426,33 @@ impl Owner {
         }
     }
 
+    fn emit_semantic_changed(&mut self) {
+        let docs = [
+            self.ide.completion().map(|c| c.doc),
+            self.ide.hover().map(|h| h.doc),
+            self.ide.signature_help().map(|s| s.doc),
+        ];
+        let mut current = Vec::new();
+        for id in docs.into_iter().flatten() {
+            if !current.contains(&id) {
+                current.push(id);
+            }
+        }
+        // A popup that closed belongs to a document the frontend heard
+        // about before: tell it too.
+        let mut sent = std::mem::replace(&mut self.semantic_docs, current.clone());
+        for id in current {
+            if !sent.contains(&id) {
+                sent.push(id);
+            }
+        }
+        for id in sent {
+            let _ = self.emit(Event::SemanticChanged {
+                doc: id.as_u64().to_string(),
+            });
+        }
+    }
+
     fn emit_notice(&mut self, notice: &Notice) {
         let (level, text) = match notice {
             Notice::Info(t) => (NoticeLevel::Info, t),
@@ -436,6 +476,7 @@ impl Owner {
             // One `changed` per turn says everything.
             Event::Changed if self.outbox.contains(&Event::Changed) => {}
             Event::DiagnosticsChanged if self.outbox.contains(&Event::DiagnosticsChanged) => {}
+            Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}
             // Only the latest revision of a document matters: the frontend
             // pulls every change since its own revision anyway.
             Event::DocumentChanged { doc, .. } => {

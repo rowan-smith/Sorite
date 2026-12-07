@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::documents::WireUpdate;
 use crate::editing::WireQuery;
+use crate::semantics::{WireSemanticAction, WireSemanticRequest};
 
 /// Commands that only need the session generation.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -186,4 +187,25 @@ pub struct ReplaceArgs {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "[number, number] | null"))]
     pub at: Option<(usize, usize)>,
+}
+
+/// Ask for completion, hover or signature help at a confirmed revision.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SemanticArgs {
+    pub generation: String,
+    pub doc: String,
+    pub revision: String,
+    pub request: WireSemanticRequest,
+}
+
+/// Act on the core's completion, hover or signature popup.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SemanticActionArgs {
+    pub generation: String,
+    pub doc: String,
+    pub action: WireSemanticAction,
 }

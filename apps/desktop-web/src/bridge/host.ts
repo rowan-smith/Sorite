@@ -8,7 +8,11 @@ import type {
   ProblemsReply,
   FindReply,
   ReplaceReply,
+  SemanticReply,
+  SemanticState,
   WireQuery,
+  WireSemanticAction,
+  WireSemanticRequest,
   Digest,
   DocumentTransport,
   Hello,
@@ -159,6 +163,22 @@ export class Host implements DocumentTransport {
   /** A document's diagnostics, for the core revision named in the reply. */
   diagnostics(doc: string): Promise<DiagnosticsReply> {
     return this.transport.call("document_diagnostics", { generation: this.generation, doc });
+  }
+
+  /** Ask the core for completion, hover or signature help at a confirmed
+   * revision; the answer arrives as `semanticChanged`. */
+  semanticRequest(doc: string, revision: string, request: WireSemanticRequest): Promise<SemanticReply> {
+    return this.transport.call("semantic_request", { generation: this.generation, doc, revision, request });
+  }
+
+  /** Move, accept or close the core's completion, hover or signature popup. */
+  async semanticAction(doc: string, action: WireSemanticAction): Promise<void> {
+    await this.transport.call("semantic_action", { generation: this.generation, doc, action });
+  }
+
+  /** What the core's popups show for a document (UTF-16, at `revision`). */
+  semanticState(doc: string): Promise<SemanticState> {
+    return this.transport.call("semantic_state", { generation: this.generation, doc });
   }
 
   /** Problems in the folder, grouped by file (bounded). */

@@ -402,10 +402,15 @@ impl Ide {
             let before = SelectionSet::new(doc.selection, doc.secondary_selections.clone());
             let after = update.selection.unwrap_or_else(|| before.clone());
             if update.edits.is_empty() {
+                let moved = doc.selection.head != after.primary.head;
                 doc.selection = after.primary;
                 doc.secondary_selections = after.secondary;
+                if moved {
+                    self.semantics_caret_moved(id);
+                }
                 continue;
             }
+            let typing = typing_of(&update.edits, update.hint, after.primary.head);
             match doc
                 .text
                 .apply_set(update.edits, before, after.clone(), update.hint)
@@ -415,6 +420,13 @@ impl Ide {
                     doc.preferred_column = None;
                     self.after_changes(id, &applied);
                     self.set_secondary_selections(id, after.secondary);
+                    // The same completion and signature-help triggers as
+                    // typing in the core's own editor.
+                    match typing {
+                        Typing::Typed(text) => self.semantics_typed(id, Some(&text), false),
+                        Typing::Deleted => self.semantics_typed(id, None, true),
+                        Typing::Other => self.semantics_caret_moved(id),
+                    }
                 }
                 // `plan` validated the same ranges on the same text.
                 Err(err) => unreachable!("validated replica edit rejected: {err}"),
@@ -577,6 +589,42 @@ pub fn utf16_digest(rope: &Rope) -> u64 {
 }
 
 /// Validate every update on a scratch rope and convert to char offsets.
+/// What a replica update did, for the semantic typing hooks.
+#[derive(Debug, PartialEq, Eq)]
+enum Typing {
+    /// Typed text: the inserted text up to the caret, so an auto-closed
+    /// pair (`()` with the caret between) counts as typing `(`.
+    Typed(String),
+    Deleted,
+    Other,
+}
+
+fn typing_of(edits: &[Edit], hint: EditGroupHint, head: usize) -> Typing {
+    match hint {
+        EditGroupHint::Deleting if edits.iter().all(|e| e.text.is_empty()) => Typing::Deleted,
+        EditGroupHint::Typing => {
+            let Some(first) = edits.first() else {
+                return Typing::Other;
+            };
+            if first.text.is_empty() || edits.iter().any(|e| e.text != first.text) {
+                return Typing::Other;
+            }
+            let len = first.text.chars().count();
+            // One edit: the caret ends inside or after the inserted text.
+            let typed = if edits.len() == 1
+                && head > first.range.start
+                && head - first.range.start <= len
+            {
+                first.text.chars().take(head - first.range.start).collect()
+            } else {
+                first.text.clone()
+            };
+            Typing::Typed(typed)
+        }
+        _ => Typing::Other,
+    }
+}
+
 fn plan(mut scratch: Rope, updates: &[ReplicaUpdate]) -> Result<Vec<Planned>, ReplicaError> {
     let mut planned = Vec::with_capacity(updates.len());
     for (index, update) in updates.iter().enumerate() {
@@ -643,4 +691,48 @@ fn plan(mut scratch: Rope, updates: &[ReplicaUpdate]) -> Result<Vec<Planned>, Re
         });
     }
     Ok(planned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn insert(at: usize, text: &str) -> Edit {
+        Edit::replace(at..at, text.to_owned())
+    }
+
+    #[test]
+    fn typing_is_the_text_up_to_the_caret() {
+        let typed = |edits: &[Edit], hint, head| typing_of(edits, hint, head);
+        assert_eq!(
+            typed(&[insert(3, "a")], EditGroupHint::Typing, 4),
+            Typing::Typed("a".into())
+        );
+        // Auto-closed pair: the caret sits between.
+        assert_eq!(
+            typed(&[insert(3, "()")], EditGroupHint::Typing, 4),
+            Typing::Typed("(".into())
+        );
+        // Multi-cursor typing of the same text.
+        assert_eq!(
+            typed(&[insert(1, "."), insert(5, ".")], EditGroupHint::Typing, 7),
+            Typing::Typed(".".into())
+        );
+        assert_eq!(
+            typed(&[insert(1, "a"), insert(5, "b")], EditGroupHint::Typing, 7),
+            Typing::Other
+        );
+        assert_eq!(
+            typed(
+                &[Edit::replace(2..3, String::new())],
+                EditGroupHint::Deleting,
+                2
+            ),
+            Typing::Deleted
+        );
+        assert_eq!(
+            typed(&[insert(3, "pasted")], EditGroupHint::Standalone, 9),
+            Typing::Other
+        );
+    }
 }

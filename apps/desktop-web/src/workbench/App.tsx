@@ -20,6 +20,7 @@ import type { Transport } from "../bridge/transport";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
 import { SyncRegistry } from "../editor/registry";
+import { SemanticEvents } from "../editor/semantics";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { CommandPalette } from "./CommandPalette";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
@@ -94,6 +95,7 @@ export function App({ transport }: { transport: Transport }) {
   const [compare, setCompare] = useState<DiffBlock | null>(null);
   const handles = useRef(new Map<string, EditorHandle>()).current;
   const registry = useRef(new SyncRegistry()).current;
+  const semanticEvents = useRef(new SemanticEvents()).current;
   const hostRef = useRef<Host | null>(null);
   const activeRef = useRef<string | null>(null);
   activeRef.current = active;
@@ -230,6 +232,9 @@ export function App({ transport }: { transport: Transport }) {
               void hostRef.current?.problems().then(setProblems, () => undefined);
             }, 100);
           }
+          break;
+        case "semanticChanged":
+          semanticEvents.emit(event.doc);
           break;
         case "changed":
           break;
@@ -850,6 +855,7 @@ export function App({ transport }: { transport: Transport }) {
                   settings={typingSettings}
                   diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
                   diagnosticsTick={diagnosticsTick}
+                  semantics={host.has("semantics") ? { source: host, events: semanticEvents } : undefined}
                 />
               </div>
             ))}

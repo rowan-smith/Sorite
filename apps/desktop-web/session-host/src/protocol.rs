@@ -90,6 +90,11 @@ pub enum Event {
     /// Diagnostics changed somewhere: pull `document_diagnostics` for open
     /// documents and `problems` for the panel.
     DiagnosticsChanged,
+    /// Completion, hover or signature help changed: pull `semantic_state`
+    /// for the document.
+    SemanticChanged {
+        doc: String,
+    },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

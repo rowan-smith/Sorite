@@ -111,6 +111,7 @@ The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sideba
 - **Typing conveniences.** The core owns the rules and the user's settings; the editor applies them locally (`conveniences.ts`), so typing never waits for IPC. A table generated from the core (`tests/typing-vectors.json`, Rust test `typing_vectors`) is checked against the TypeScript rules in Vitest.
 - **Find and replace** run in the core (`find_in_document`, `replace_in_document`). Matches are tagged with the core revision and drawn only for the text the editor shows; replacements are core edits that reach the editor like any backend change.
 - **Diagnostics** come from the core (`document_diagnostics`, `problems`) when the host announces `diagnosticsChanged`; like spans they are tagged with a core revision and drawn only for the text the editor shows.
+- **Completion, hover and signature help** are the core's: replica typing runs the same triggers as the egui editor, and the editor draws what `semantic_state` reports after `semanticChanged`, sending keys and clicks back with `semantic_action`. An accepted completion is a core edit.
 - **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
 
 ## Transports

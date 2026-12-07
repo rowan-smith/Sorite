@@ -20,6 +20,7 @@ import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
+import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
 import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
 
 // Editor view lifecycle counters, read by the memory cycle benchmark to
@@ -57,6 +58,8 @@ interface Props {
   /** Where diagnostics come from; asked again whenever `diagnosticsTick` moves. */
   diagnostics?: ((doc: string) => Promise<DiagnosticsReply>) | undefined;
   diagnosticsTick?: number;
+  /** Completion, hover and signature help from the core. */
+  semantics?: { source: SemanticSource; events: SemanticEvents } | undefined;
 }
 
 const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
@@ -75,6 +78,7 @@ export function Editor({
   readOnly = false,
   diagnostics,
   diagnosticsTick = 0,
+  semantics,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
@@ -88,6 +92,8 @@ export function Editor({
     const parent = host.current;
     if (!parent) return;
     let diagnosticsStale = false;
+    let semantic: SemanticBinding | null = null;
+    let currentView: EditorView | null = null;
     const sync = new DocumentSync(
       opened.doc,
       transport,
@@ -98,6 +104,7 @@ export function Editor({
           observer.state?.(s);
           requestSpans();
           if (diagnosticsStale) requestDiagnostics();
+          semantic?.confirmed();
         },
       },
       journal && journalKey ? { store: journal.store, key: journalKey, generation: journal.generation } : null,
@@ -142,6 +149,8 @@ export function Editor({
       }, () => undefined);
     };
     requestDiagnosticsRef.current = requestDiagnostics;
+    semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView) : null;
+    const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
     const coreKeys = Prec.highest(
       keymap.of([
         { key: "Mod-z", run: () => (sync.undo(), true) },
@@ -157,6 +166,7 @@ export function Editor({
         selection: { anchor: opened.state.selection[0], head: opened.state.selection[1] },
         extensions: [
           sync.extensions(),
+          semantic ? semantic.extensions : [],
           coreKeys,
           // Multi-cursor: the core keeps every range (selections of record)
           // and one multi-range edit is one core undo step.
@@ -193,17 +203,20 @@ export function Editor({
         ],
       }),
     });
+    currentView = view;
     lifecycle.created++;
     collector?.register(view, null);
     sync.attach(view);
     requestSpans();
     requestDiagnostics();
     if (!diag.includes("no-focus")) view.focus();
-    callbacks.current.onReady?.({ view, sync });
+    callbacks.current.onReady?.({ view: view, sync });
     return () => {
       disposed = true;
       if (spanTimer) clearTimeout(spanTimer);
       unregister?.();
+      unsubscribeSemantic?.();
+      semantic?.dispose();
       sync.close();
       syncRef.current = null;
       view.destroy();

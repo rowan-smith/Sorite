@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -128,6 +128,50 @@ matches: [number, number][],
 truncated: boolean, };
 
 export type ReplaceReply = { "status": "replaced", count: number, } | { "status": "stale" };
+
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" };
+
+export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
+
+export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" };
+
+export type WireCompletionEntry = { label: string, kind: string | null, detail: string | null, documentation: string | null, deprecated: boolean, };
+
+export type WireCompletion = { 
+/**
+ * Start of the completed word (UTF-16); the popup goes under it.
+ */
+anchor: number, entries: Array<WireCompletionEntry>, selected: number, 
+/**
+ * A request is still running (the list may change).
+ */
+loading: boolean, };
+
+export type WireHover = { 
+/**
+ * The UTF-16 offset the hover was asked for.
+ */
+at: number, 
+/**
+ * Plain text (the core converts Markdown).
+ */
+text: string, };
+
+export type WireSignature = { label: string, 
+/**
+ * The active parameter within `label`, UTF-16 `[from, to)`.
+ */
+active: [number, number] | null, documentation: string | null, 
+/**
+ * e.g. "1/2" when there are overloads.
+ */
+overloads: string | null, };
+
+export type SemanticState = { 
+/**
+ * The core revision the offsets belong to.
+ */
+revision: string, completion: WireCompletion | null, hover: WireHover | null, signature: WireSignature | null, };
 
 export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
 /**
@@ -292,6 +336,10 @@ export type FindArgs = { generation: string, doc: string, query: WireQuery, };
 
 export type ReplaceArgs = { generation: string, doc: string, query: WireQuery, replacement: string, revision: string, at: [number, number] | null, };
 
+export type SemanticArgs = { generation: string, doc: string, revision: string, request: WireSemanticRequest, };
+
+export type SemanticActionArgs = { generation: string, doc: string, action: WireSemanticAction, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -341,6 +389,9 @@ export interface Commands {
   problems: { args: GenerationArgs; reply: ProblemsReply };
   find_in_document: { args: FindArgs; reply: FindReply };
   replace_in_document: { args: ReplaceArgs; reply: ReplaceReply };
+  semantic_request: { args: SemanticArgs; reply: SemanticReply };
+  semantic_action: { args: SemanticActionArgs; reply: null };
+  semantic_state: { args: DocArgs; reply: SemanticState };
   probe_transaction: { args: ProbeArgs; reply: TxnProbe };
   document_snapshot: { args: DocArgs; reply: Snapshot };
   syntax_spans: { args: SpansArgs; reply: SpansReply };
