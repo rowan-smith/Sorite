@@ -127,9 +127,21 @@ async function expectError(p: Promise<unknown>, kind: string): Promise<string | 
   }
 }
 
+/** Why the session store cannot be used here, or null if it can (an engine
+ * may refuse storage, e.g. for an opaque origin). */
+function storageProblem(): string | null {
+  try {
+    sessionStorage.getItem(PHASE_KEY);
+    return null;
+  } catch (err) {
+    return `sessionStorage unavailable: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`;
+  }
+}
+
 export async function runSelftest(host: Host): Promise<void> {
-  const phase = sessionStorage.getItem(PHASE_KEY);
-  const results: Case[] = JSON.parse(sessionStorage.getItem(RESULTS_KEY) ?? "[]") as Case[];
+  const noStorage = storageProblem();
+  const phase = noStorage ? null : sessionStorage.getItem(PHASE_KEY);
+  const results: Case[] = noStorage ? [] : (JSON.parse(sessionStorage.getItem(RESULTS_KEY) ?? "[]") as Case[]);
   const check = async (name: string, f: () => Promise<string | null>) => {
     await host.perfMark(name.slice(0, 60));
     try {
@@ -390,6 +402,14 @@ export async function runSelftest(host: Host): Promise<void> {
 
   // Reload phase: leave an unconfirmed edit in the session journal, then
   // reload the WebView. The next page load replays it.
+  if (noStorage) {
+    // Without a session store there is no journal to replay: report both
+    // reload cases as failed instead of reloading into an unknown state.
+    results.push({ name: "prepare reload with an unconfirmed edit", ok: false, detail: noStorage });
+    results.push({ name: "frontend reload: same session, journaled edit replayed", ok: false, detail: noStorage });
+    await host.report({ metric: "selftest", ok: false, results });
+    return;
+  }
   await check("prepare reload with an unconfirmed edit", async () => {
     const m = await mount(host, "reload.txt", sessionJournal);
     m.transport.gate = true;

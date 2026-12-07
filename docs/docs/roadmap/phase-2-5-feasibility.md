@@ -19,7 +19,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004A | Bridge correctness fixes from the review | Done |
 | 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Done |
 | 004C | Servo integration investigation | Done |
-| 004D | Minimal Servo candidate | Planned |
+| 004D | Minimal Servo candidate | Done (blocked: see section) |
 | 004E | Browser compatibility matrix | Planned |
 | 004F | Transport independence | Planned |
 | 004G | Comparative performance | Planned |
@@ -398,3 +398,53 @@ Other forks of the runtime exist (EinTim23, Airodonack, legatus-ai, leynos, Turv
 **Decision for 004D:** build the minimal candidate on Tauri 2.11.5 + `tauri-runtime-servo` 0.1.0 (unpatched), reusing the shared shell and session host. Tauri 3 + Servo is blocked: there is no runtime for the Tauri 3 trait, and writing one is the kind of engine integration the brief excludes.
 
 **Not verified:** macOS and Windows builds, Wayland, GPU rendering, the `patched-servo` feature, Servo 0.6–0.8 with this runtime.
+
+## 004D — Minimal Servo candidate
+
+**Result: the candidate builds and the bridge works, but the editor is not usable on stock Servo.** The Tauri 2 shell, session host and React/CodeMirror bundle compile unchanged against `tauri-runtime-servo` 0.1.0. With the product CSP the page stays blank. With CSP switched off (a diagnostic build only), 13 of the 15 bridge checks pass, but real mouse and keyboard input never reaches the page and the process crashes on exit. Each failure below is an engine or runtime limitation, not a frontend or core one. Under the brief's stop conditions (no extensive Servo patches, no weakened security, no open-ended Servo repair), the Servo slice stops here.
+
+**What was built** (`apps/desktop-web/hosts/tauri2-servo`, own workspace and lockfile, not in CI):
+
+- `main.rs` includes the same `src-tauri/src/app.rs` and selects `tauri_runtime_servo::Servo` with `invoke_system(INVOKE_SYSTEM_SCRIPT)`. Configuration and capabilities are copied from the Wry hosts with the same CSP.
+- The only difference from the other hosts is that `env_logger` is not initialised. libservo installs its own global logger and panics (`Failed to set logger.: SetLoggerError`) if the app has already set one.
+- Pins as found in 004C: `tauri` =2.11.5, `tauri-runtime-servo` =0.1.0 (Servo 0.5.0), `pkcs1` 0.8.0-rc.4. 1,029 lockfile packages, 1,010 unique normal dependencies including `ide-core`.
+- Release build from a warm Servo cache: 21 min (1,253 s) on 4 vCPU. Each relink after a frontend change: 6 min, because the frontend is embedded at compile time. Binary 570 MiB with line tables, 138 MiB stripped.
+
+```sh
+cd apps/desktop-web && npm ci && npm run build
+cd hosts/tauri2-servo
+RUSTFLAGS="-C link-arg=-fuse-ld=lld" cargo build --release --locked          # product CSP
+TAURI_CONFIG='{"app":{"security":{"csp":null}}}' \
+  RUSTFLAGS="-C link-arg=-fuse-ld=lld" cargo build --release --locked        # diagnostic only
+SORITE_WEB=target/release/sorite-web-servo xvfb-run python3 ../../scripts/selftest.py
+```
+
+**Vertical slice** (Linux x86-64 VM, Xvfb, Mesa llvmpipe, 2026-12-07):
+
+| Step | Result | Evidence |
+|---|---|---|
+| Build against the shared shell and session host | Passed | No source changes beyond the logger |
+| Launch, window, first paint | Passed | File list and empty editor rendered (CSP off). `ready` mark at 295 ms after process start in one run; measured properly in 004G |
+| Load the app under the product CSP | **Failed** | `Fetching module script failed Blocked by Content-Security-Policy`; the page stays blank. Cause: the app is served from `tauri://localhost`, which the URL standard gives an opaque origin, so CSP `'self'` can never match. The runtime's own patch notes describe the same thing (patches 0008 + csp-0001). |
+| Restricted workspace, path checks | Passed (CSP off) | Self-test: "workspace is restricted…", "malformed and stale requests are refused", file outside the workspace untouched |
+| List files, open | Passed (CSP off) | Through the self-test's bridge calls |
+| Tree-sitter highlighting | Passed (CSP off) | "syntax spans are tagged with the core revision" |
+| Edit and incremental sync | Passed (CSP off) | Rapid typing (2,000 transactions), delayed and lost acknowledgements, unicode, bounded queue. Edits are dispatched as CodeMirror transactions, not as real keystrokes |
+| Undo and redo through Rust | Passed (CSP off) | "undo and redo run in the core after pending edits" |
+| Safe save | Passed (CSP off) | CRLF + BOM bytes on disk exact |
+| Backend edits | Passed (CSP off) | "backend edit while local edits are unconfirmed: both kept" |
+| Journal and reload recovery | **Failed** | `SecurityError: Cannot access sessionStorage from opaque origin`. The sync layer already treats storage errors as "no journal" (no crash, no loss of confirmed edits), but unconfirmed edits do not survive a reload. Same root cause as the CSP failure. |
+| Real pointer and keyboard input | **Failed** | Clicks and keys sent with xdotool produced no DOM events at all (`mousemove`, `mousedown`, `keydown` listeners logged nothing; no Servo or runtime log lines at `RUST_LOG=trace`). Tried with and without a window manager (openbox), with pointer motion before each click. Control: the Wry build received the same xdotool sequence and saved the typed text. Root cause not isolated. Separately, the runtime's notes say stock Servo does not route keyboard input into `contenteditable` (its patch 0002), which CodeMirror depends on; that is not verified here because no input arrived. |
+| Close and clean exit | **Failed** | Exit status 139 (SIGSEGV) in 3 of 3 runs. gdb: `mozilla::detail::MutexImpl::~MutexImpl` in `__run_exit_handlers`, after the runtime calls `std::process::exit` while Servo threads still hold SpiderMonkey mutexes. Files saved before exit were intact. |
+
+Self-test with CSP off: 13 of 15 cases pass. The two reload cases fail for the storage reason above. The harness change in this task makes it report that instead of hanging when `sessionStorage` throws.
+
+**What would be needed, and why it is not done here:**
+
+- **Origin, CSP and storage:** the runtime's optional `patched-servo` set (Servo 0001 + 0008, `content-security-policy` csp-0001) gives `tauri://localhost` a tuple origin. Using it means building against forks of Servo, Stylo and the CSP crate pinned by git revision, which bring the full series of 24 + 5 + 1 patches. That is a browser fork Sorite would have to track, which the brief excludes. Running without CSP is not acceptable for the product (004H).
+- **Input:** an unexplained input-delivery failure in the runtime or engine. Repairing it is open-ended Servo or runtime work, which the brief also excludes.
+- **Exit crash:** needs a teardown fix in the runtime (shutting Servo down before `exit`) or in mozjs.
+
+**Tauri 3 + Servo:** not built. No Servo runtime implements the Tauri 3 alpha runtime trait (004C).
+
+**Not verified:** GPU rendering, Wayland, macOS and Windows, the patched build, IME and accessibility (no input reached the page).
