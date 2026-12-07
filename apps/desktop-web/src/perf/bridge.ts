@@ -3,6 +3,7 @@
 // and open/close cycles (the driver measures process memory when the
 // "cycles done" mark appears). JS heap only where the engine exposes it.
 import type { Host } from "../bridge/host";
+import type { OpenedDocument } from "../bridge/protocol";
 import { stats } from "./stats";
 
 function heap(): number | null {
@@ -61,11 +62,23 @@ export async function runPerfBridge(host: Host): Promise<void> {
   });
 }
 
-/** --perf-cycles N: open and close the largest file N times. At each
- * checkpoint (start, after one open, 20, 100, 500, N cycles, then 30 s idle) it announces
- * "mem <label>" and pauses 2 s so an external driver
- * (scripts/memory_cycles.py) can sample every process. */
-export async function runPerfCycles(host: Host, total: number): Promise<void> {
+/** Mounts an opened document in the real workbench editor (CodeMirror) and
+ * unmounts it again; supplied by the workbench for `--perf-cycles`. */
+export interface EditorMount {
+  show(opened: OpenedDocument): Promise<void>;
+  hide(): Promise<void>;
+  lifecycle(): { created: number; destroyed: number; collected: number };
+}
+
+/** --perf-cycles N: open and close the largest file N times. With `mount`
+ * each cycle mounts the document in CodeMirror, scrolls to its end (so the
+ * viewport, highlighting and span requests run) and unmounts the editor
+ * view before the core closes the document; `--diag cycles-bridge` keeps
+ * the older bridge-only cycle. At each checkpoint (start, after one open,
+ * 20, 100, 500, N cycles, then 30 s idle) it announces "mem <label>" and
+ * pauses 2 s so an external driver (scripts/memory_cycles.py) can sample
+ * every process. */
+export async function runPerfCycles(host: Host, total: number, mount: EditorMount | null): Promise<void> {
   await host.perfMark("mem start");
   await new Promise((r) => setTimeout(r, 2000));
   const files = await host.listFiles();
@@ -81,24 +94,48 @@ export async function runPerfCycles(host: Host, total: number): Promise<void> {
     return;
   }
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const editorDom = () => document.querySelectorAll(".cm-editor").length;
   const checkpoint = async (label: string, wait = 2000) => {
     await host.perfMark(`mem ${label}`);
     await pause(wait);
   };
+  const cycle = async () => {
+    const d = await host.open(file);
+    if (mount) {
+      await mount.show(d);
+      await mount.hide();
+    }
+    await host.close(d.doc, true);
+  };
   await checkpoint("before");
+  await cycle();
+  await checkpoint("after 1");
   const stops = [20, 100, 500, total].filter((n, i, a) => n <= total && a.indexOf(n) === i);
   const timings: number[] = [];
-  let done = 0;
+  let done = 1;
+  const views: Record<string, unknown> = {};
   for (const stop of stops) {
     for (; done < stop; done++) {
       const t0 = performance.now();
-      const d = await host.open(file);
-      await host.close(d.doc, true);
+      await cycle();
       timings.push(performance.now() - t0);
     }
     await checkpoint(`cycles ${stop}`);
+    if (mount) views[`cycles_${stop}`] = { ...mount.lifecycle(), dom_editors: editorDom() };
   }
   await pause(28000);
   await checkpoint("idle 30s");
-  await host.report({ metric: "cycles", file, cycles: total, open_close: stats(timings) });
+  const lifecycle = mount?.lifecycle();
+  await host.report({
+    metric: "cycles",
+    file,
+    cycles: total,
+    editor_mounted: mount !== null,
+    open_close: stats(timings),
+    // created == destroyed and no .cm-editor left: every closed view was
+    // torn down. collected counts views the GC has since reclaimed
+    // (FinalizationRegistry; timing is up to the engine).
+    editor_views: mount ? { ...views, idle_30s: { ...lifecycle, dom_editors: editorDom() } } : null,
+    ok: !mount || (lifecycle!.created === lifecycle!.destroyed && editorDom() === 0),
+  });
 }

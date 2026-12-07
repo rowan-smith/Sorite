@@ -12,7 +12,12 @@ glibc malloc_trim(0) inside the host process: memory that this releases was
 free memory the allocator kept, not live allocations. (Diagnostic only: the
 app itself never calls malloc_trim.)
 
-Usage: memory_cycles.py BINARY [--cycles 500] [--size-mb 10] [--env K=V ...] [--trim]
+Each cycle mounts the document in the real CodeMirror editor, scrolls to its
+end and unmounts the view before the core closes it; the report counts editor
+views created, destroyed and garbage collected (FinalizationRegistry), and the
+script fails if a closed view was not destroyed. --bridge-only runs the older
+004K cycle without mounting an editor.
+Usage: memory_cycles.py BINARY [--cycles 500] [--size-mb 10] [--env K=V ...] [--trim] [--bridge-only]
 """
 import argparse
 import json
@@ -68,6 +73,7 @@ def main() -> int:
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--label", default="")
     ap.add_argument("--trim", action="store_true", help="also sample after gdb calls malloc_trim(0) in the host")
+    ap.add_argument("--bridge-only", action="store_true", help="open/close through the bridge without mounting CodeMirror")
     a = ap.parse_args()
     env = dict(os.environ)
     for kv in a.env:
@@ -78,7 +84,8 @@ def main() -> int:
         ws = Path(tmp) / "ws"
         ws.mkdir()
         (ws / "big.txt").write_text(line * (a.size_mb * 1_000_000 // len(line) + 1))
-        proc = subprocess.Popen([a.binary, "--config", str(Path(tmp) / "cfg"), "--perf-cycles", str(a.cycles), str(ws)],
+        proc = subprocess.Popen([a.binary, "--config", str(Path(tmp) / "cfg"), "--perf-cycles", str(a.cycles),
+                                 *(["--diag", "cycles-bridge"] if a.bridge_only else []), str(ws)],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         report = None
         assert proc.stdout
@@ -101,7 +108,7 @@ def main() -> int:
                 report = rec
         proc.wait(timeout=60)
     print(json.dumps({"label": a.label, **(report or {"metric": "cycles", "error": "no report"})}), flush=True)
-    return 0 if report else 1
+    return 0 if report and report.get("ok", True) else 1
 
 
 if __name__ == "__main__":

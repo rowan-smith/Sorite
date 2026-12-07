@@ -14,6 +14,15 @@ import type { DocumentTransport, OpenedDocument } from "../bridge/protocol";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
 
+// Editor view lifecycle counters, read by the memory cycle benchmark to
+// show that closed views are destroyed and then garbage collected.
+const lifecycle = { created: 0, destroyed: 0, collected: 0 };
+const collector =
+  typeof FinalizationRegistry === "function" ? new FinalizationRegistry<null>(() => void lifecycle.collected++) : null;
+export function editorLifecycle(): Readonly<typeof lifecycle> {
+  return { ...lifecycle };
+}
+
 export interface EditorHandle {
   view: EditorView;
   sync: DocumentSync;
@@ -107,14 +116,18 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
         ],
       }),
     });
+    lifecycle.created++;
+    collector?.register(view, null);
     sync.attach(view);
     requestSpans();
     if (!diag.includes("no-focus")) view.focus();
     callbacks.current.onReady?.({ view, sync });
     return () => {
       disposed = true;
+      if (spanTimer) clearTimeout(spanTimer);
       sync.close();
       view.destroy();
+      lifecycle.destroyed++;
     };
     // One editor per opened document.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -79,6 +79,7 @@ module.exports = {
         'roadmap/phase-2-validation',
         'roadmap/phase-2-hardening',
         'roadmap/phase-2-5-feasibility',
+        'roadmap/phase-2-5-migration',
       ],
     },
     {

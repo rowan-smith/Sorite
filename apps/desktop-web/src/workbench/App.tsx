@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Host } from "../bridge/host";
 import type { BridgeEvent, OpenedDocument, WireState } from "../bridge/protocol";
-import { Editor, type EditorHandle } from "../editor/Editor";
+import { EditorView } from "@codemirror/view";
+import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import type { Transport } from "../bridge/transport";
 
@@ -77,7 +78,8 @@ export function App({ transport }: { transport: Transport }) {
         }
         if (h.hello.perfCycles) {
           const cycles = h.hello.perfCycles;
-          void import("../perf/bridge").then(({ runPerfCycles }) => runPerfCycles(h, cycles));
+          const mount = h.hello.diag.includes("cycles-bridge") ? null : editorMount();
+          void import("../perf/bridge").then(({ runPerfCycles }) => runPerfCycles(h, cycles, mount));
           return;
         }
         if (h.hello.perfBridge) {
@@ -116,8 +118,35 @@ export function App({ transport }: { transport: Transport }) {
     refused: (reason) => setNotice({ level: "error", text: `Edit refused: ${reason}` }),
   };
 
+  // `--perf-cycles`: mount documents in the real editor and wait until the
+  // view is ready, and later until it has been unmounted.
+  const mounted = useRef<{ doc: string; done: () => void } | null>(null);
+  const editorMount = () => ({
+    show: (doc: OpenedDocument) =>
+      new Promise<void>((resolve) => {
+        mounted.current = { doc: doc.doc, done: resolve };
+        setOpened(doc);
+      }),
+    hide: async () => {
+      await editor.current?.sync.settled();
+      editor.current = null;
+      setOpened(null);
+      // Two frames: React commits the unmount (destroying the view) first.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    },
+    lifecycle: editorLifecycle,
+  });
+
   const onReady = (handle: EditorHandle) => {
     editor.current = handle;
+    const waiting = mounted.current;
+    if (waiting && waiting.doc === handle.sync.doc) {
+      mounted.current = null;
+      // Scroll to the end so the viewport, gutter and spans really render.
+      handle.view.dispatch({ effects: EditorView.scrollIntoView(handle.view.state.doc.length) });
+      requestAnimationFrame(() => requestAnimationFrame(() => waiting.done()));
+      return;
+    }
     const h = hostRef.current;
     if (!h) return;
     const typing = h.hello.perfTyping;

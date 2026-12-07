@@ -1,0 +1,89 @@
+---
+title: Phase 2.5 migration
+---
+
+# Phase 2.5 migration: WebView workbench
+
+:::info[Status]
+
+On 2026-12-07 the owner accepted the feasibility work and Task 004K and approved migrating incrementally through tasks 005–013 with Tauri 2 + Wry ([ADR 0027](../adr/0027-webview-frontend-candidate.md), [ADR 0028](../adr/0028-rendering-runtime-independence.md)). The egui app stays the product frontend and the working fallback throughout. Work stops after task 013 for a final architectural and feature-parity review. Task 014 (making the new frontend the default, possibly retiring egui) needs separate approval.
+
+:::
+
+Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). This page logs the migration: the review follow-ups first, then one section per task. Performance targets are advisory and not CI gates. Numbers come from the development VM (no GPU, llvmpipe, Xvfb) unless a section says otherwise. Nothing here is a native-platform result unless it names the hardware.
+
+| Task | Scope | Status |
+|---|---|---|
+| Review | Sandbox on by default, renderer before creation, lazy loading, mounted memory cycles | Done |
+| 005 | Production bridge | Not started |
+| 006 | Workbench | Not started |
+| 007 | Editor features | Not started |
+| 008 | Appearance and decorations | Not started |
+| 009 | Workspace and languages | Not started |
+| 010 | Tasks, terminal and debugging | Not started |
+| 011 | AI and extensions | Not started |
+| 012 | Platforms, accessibility and security | Not started |
+| 013 | Performance and parity | Not started |
+
+## Review follow-ups
+
+### WebKitGTK sandbox on by default
+
+Design and limitations: [Linux engine setup](../architecture/desktop-web.md#linux-engine-setup). Wry 0.58.2 is vendored with a reviewed patch (`apps/desktop-web/patches/wry-0.58.2-sorite.patch`) and pinned with `=0.58.2`.
+
+| Check | As root | As uid 65534 (`setpriv`) |
+|---|---|---|
+| `selftest.py` | Pass | Pass |
+| `compat.py` | 41/41 | Pass |
+| `input_check.py` | 4/4 | Pass |
+| `keyboard_ime_check.py` | 5/5 | Pass |
+| `sandbox_check.py --assert` | Pass | Pass (own user, PID, network, mount and UTS namespaces) |
+
+- With `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`, `sandbox_check.py --assert` fails as it should, and the window shows a notice.
+- With xdg-dbus-proxy missing, the app prints the cause and the fix and exits with status 78. It does not fall back to running unsandboxed.
+- CI (`web-candidate` job) installs bubblewrap and xdg-dbus-proxy and runs the isolation assertion, input and keyboard checks as the runner's non-root user.
+
+### Renderer policy before WebView creation
+
+`--renderer auto|gpu|software` is decided before the WebView exists, from the render node, its kernel driver and the cached result of an earlier probe. The post-paint probe checks whether the web process really holds the render node open. WebGL's renderer string cannot be used, because WebKit reports "Apple GPU". On the VM, `--renderer gpu --diag renderer-probe` logged `render node open Some(false), software true` and cached the switch.
+
+| Measure (VM, sandbox on) | 004K (policy after creation) | Now |
+|---|---|---|
+| Full app, launch to ready | 984 ms | 447 ms |
+| Full app PSS | 372 MiB | 238 MiB |
+| Idle CPU per 10 s | 2.79 s | 0.21 s |
+
+The gain comes from not initialising the accelerated path that the VM cannot use. On a working GPU, `auto` keeps WebKit's default path. That still needs measuring on real hardware.
+
+### Lazy-loaded diagnostics
+
+Self-test, compatibility, bridge, typing and memory benchmark code are dynamic imports, loaded only in their modes. The main chunk went from 565 KB to 538 KB.
+
+### Memory cycles with CodeMirror mounted
+
+`--perf-cycles N` now mounts each opened document in the real workbench editor, scrolls to its end (viewport, gutter and highlight spans render) and unmounts the view before the core closes the document. `--diag cycles-bridge` (`memory_cycles.py --bridge-only`) keeps the 004K bridge-only cycle. The editor counts views created, destroyed and garbage collected (`FinalizationRegistry`). The script fails if a closed view was not destroyed or a `.cm-editor` element is left behind. Closing now also clears the pending span timer and drops the sync's reference to the view.
+
+10 MB document, 500 cycles, release build, sandbox on. PSS in MiB:
+
+| Checkpoint | Host (mounted) | Web process (mounted) | Host (bridge only) | Web process (bridge only) |
+|---|---|---|---|---|
+| Start | 99 | 102 | 99 | 102 |
+| Before cycles | 145 | 160 | 136 | 170 |
+| After 1 | 188 | 180 | 177 | 156 |
+| After 20 | 210 | 274 | 222 | 163 |
+| After 100 | 214 | 256 | 222 | 186 |
+| After 500 | 207 | 259 | 218 | 193 |
+| 30 s idle | 200 | 149 | 210 | 98 |
+
+| Editor views | After 20 | After 100 | After 500 | 30 s idle |
+|---|---|---|---|---|
+| Created / destroyed | 20 / 20 | 100 / 100 | 500 / 500 | 500 / 500 |
+| Collected by GC | 19 | 98 | 500 | 500 |
+| `.cm-editor` left in the DOM | 0 | 0 | 0 | 0 |
+
+Open plus close took a median of 191 ms (p95 217 ms) with the editor mounted and 132 ms (p95 156 ms) through the bridge only. A second mounted run gave a median of 185 ms.
+
+What this shows:
+
+- **Editor views are reclaimed.** Every closed view was destroyed, and the garbage collector reclaimed all 500. The web process's memory stops growing after about 20 cycles, and it drops back below its pre-cycle level once idle (149 MiB against 160 MiB). Mounting CodeMirror adds about 50 to 90 MiB of web-process memory while cycling. That is the GC's working set and is returned at idle.
+- **The host's retention is unchanged.** It is the same plateau as 004K (about 200 MiB after the first cycles, flat to 500), and 004K showed it is glibc arena memory, not live data. Per the review, the default allocator stays. Mimalloc will be evaluated once concurrent workbench, indexing and language-service workloads exist.

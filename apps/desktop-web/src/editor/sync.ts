@@ -429,6 +429,8 @@ export class DocumentSync {
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.cancelVerify();
+    // Drop the view so a closed sync never keeps the editor alive.
+    this.target = null;
   }
 
   private target: StateTarget | null = null;
