@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from app_log import App, screenshot
+from points import EDITOR_LINE_1, FIRST_FILE
 
 
 def xdo(*args: str) -> str:
@@ -45,7 +46,7 @@ def main() -> int:
         try:
             win = ""
             for _ in range(60):
-                win = xdo("search", "--name", "Sorite")
+                win = xdo("search", "--onlyvisible", "--name", "Sorite")
                 if win:
                     break
                 time.sleep(0.5)
@@ -74,7 +75,7 @@ def main() -> int:
             app.wait_for("files listed")
             time.sleep(1)
             for _ in range(3):
-                click(34, 38)  # main.rs in the file list
+                click(*FIRST_FILE)  # main.rs in the Explorer
                 if app.wait_for("document opened", 15):
                     break
             else:
@@ -82,7 +83,7 @@ def main() -> int:
                 record("document opens", False, app.tail() + where)
                 raise SystemExit
             time.sleep(1)
-            click(330, 30)  # first editor line
+            click(*EDITOR_LINE_1)
             time.sleep(0.5)
             xdo("key", "End")
             xdo("type", "--delay", "40", " // ok")

@@ -130,3 +130,33 @@ pub struct RecoveryArgs {
     pub generation: String,
     pub key: String,
 }
+
+/// Run a command the core carries out (see `commands::CORE_EXECUTABLE`).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecuteArgs {
+    pub generation: String,
+    pub id: String,
+    /// The active view's document, for commands that act on one.
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LayoutArgs {
+    pub generation: String,
+    pub layout: crate::workbench::WireLayout,
+}
+
+/// Reopen a folder from the host's recent list, by its place in the list.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecentArgs {
+    pub generation: String,
+    pub index: usize,
+    /// Discard unsaved changes (the user confirmed).
+    pub force: bool,
+}

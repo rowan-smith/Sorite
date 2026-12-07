@@ -33,6 +33,46 @@ export type WorkspacePermission = "trust" | "sharing";
 
 export type PermissionReply = { "status": "changed", workspace: WorkspaceInfo, } | { "status": "cancelled" };
 
+export type CommandInfo = { id: string, title: string, 
+/**
+ * The effective shortcut after the user's overrides.
+ */
+chord: WireChord | null, 
+/**
+ * Shown as typed in settings (`Ctrl+Shift+P`).
+ */
+shortcut: string | null, 
+/**
+ * From an extension (always run by the core).
+ */
+extension: string | null, 
+/**
+ * The core can run it (`execute_command`); otherwise the workbench must.
+ */
+core: boolean, };
+
+export type WireChord = { primary: boolean, shift: boolean, alt: boolean, 
+/**
+ * `A`–`Z`, a digit, or a named key (`Tab`, `F5`, `Slash`, ...).
+ */
+key: string, };
+
+export type CommandRun = "done";
+
+export type WireLayout = { sidebarVisible: boolean, sidebarWidth: number, panelVisible: boolean, panelHeight: number, activity: string, };
+
+export type RecentFolder = { name: string, 
+/**
+ * For display only; reopen with the index.
+ */
+path: string, };
+
+export type WorkbenchInfo = { layout: WireLayout, 
+/**
+ * Most recent first.
+ */
+recent: Array<RecentFolder>, };
+
 export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
 /**
  * Wire protocol version; a client refuses a version it does not know.
@@ -162,6 +202,20 @@ export type RecoveryArgs = { generation: string, key: string, };
 
 export type PermissionArgs = { generation: string, permission: WorkspacePermission, granted: boolean, };
 
+export type ExecuteArgs = { generation: string, id: string, 
+/**
+ * The active view's document, for commands that act on one.
+ */
+doc: string | null, };
+
+export type LayoutArgs = { generation: string, layout: WireLayout, };
+
+export type RecentArgs = { generation: string, index: number, 
+/**
+ * Discard unsaved changes (the user confirmed).
+ */
+force: boolean, };
+
 export type SyncArgs = { generation: string, doc: string, 
 /**
  * Revision the updates were made against (decimal string).
@@ -212,6 +266,11 @@ export interface Commands {
   recover_document: { args: RecoveryArgs; reply: OpenedDocument };
   discard_recovery: { args: RecoveryArgs; reply: null };
   set_workspace_permission: { args: PermissionArgs; reply: PermissionReply };
+  list_commands: { args: GenerationArgs; reply: Array<CommandInfo> };
+  execute_command: { args: ExecuteArgs; reply: CommandRun };
+  workbench_state: { args: GenerationArgs; reply: WorkbenchInfo };
+  save_layout: { args: LayoutArgs; reply: WireLayout };
+  open_recent: { args: RecentArgs; reply: WorkspaceSwitch };
   sync_document: { args: SyncArgs; reply: SyncReply };
   undo: { args: RevisionArgs; reply: SyncReply };
   redo: { args: RevisionArgs; reply: SyncReply };

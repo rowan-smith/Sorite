@@ -110,8 +110,8 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RecoveryArgs, ReloadArgs,
-    RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, GenerationArgs, LayoutArgs, OpenArgs, ProbeArgs,
+    RecentArgs, RecoveryArgs, ReloadArgs, RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
 };
 
 commands! {
@@ -127,6 +127,11 @@ commands! {
     recover_document: RecoveryArgs => OpenedDocument;
     discard_recovery: RecoveryArgs => ();
     set_workspace_permission: PermissionArgs => crate::app::PermissionReply;
+    list_commands: GenerationArgs => Vec<sorite_session_host::commands::CommandInfo>;
+    execute_command: ExecuteArgs => sorite_session_host::commands::CommandRun;
+    workbench_state: GenerationArgs => sorite_session_host::workbench::WorkbenchInfo;
+    save_layout: LayoutArgs => sorite_session_host::workbench::WireLayout;
+    open_recent: RecentArgs => crate::owner::WorkspaceSwitch;
     sync_document: SyncArgs => SyncReply;
     undo: RevisionArgs => SyncReply;
     redo: RevisionArgs => SyncReply;
@@ -173,6 +178,12 @@ mod tests {
             crate::owner::WorkspaceSwitch,
             crate::owner::WorkspacePermission,
             crate::app::PermissionReply,
+            sorite_session_host::commands::CommandInfo,
+            sorite_session_host::commands::WireChord,
+            sorite_session_host::commands::CommandRun,
+            sorite_session_host::workbench::WireLayout,
+            sorite_session_host::workbench::RecentFolder,
+            sorite_session_host::workbench::WorkbenchInfo,
             HelloReply,
             crate::app::EngineReport,
             crate::sandbox::SandboxState,
@@ -204,6 +215,9 @@ mod tests {
             SwitchWorkspaceArgs,
             RecoveryArgs,
             PermissionArgs,
+            ExecuteArgs,
+            LayoutArgs,
+            RecentArgs,
             SyncArgs,
             RevisionArgs,
             ProbeArgs,

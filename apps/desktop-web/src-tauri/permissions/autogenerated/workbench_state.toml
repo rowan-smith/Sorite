@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-state"
+description = "Enables the workbench_state command without any pre-configured scope."
+commands.allow = ["workbench_state"]
+
+[[permission]]
+identifier = "deny-workbench-state"
+description = "Denies the workbench_state command without any pre-configured scope."
+commands.deny = ["workbench_state"]

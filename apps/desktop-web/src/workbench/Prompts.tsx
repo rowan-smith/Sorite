@@ -1,0 +1,107 @@
+// Questions about unsaved changes and the conflict comparison, shown as
+// banners in the workbench.
+import type { DiffBlock } from "../editor/reconcile";
+
+/** A question about unsaved changes, asked in the workbench. */
+export type Prompt =
+  | { kind: "close"; doc: string; path: string }
+  | { kind: "reload"; doc: string; path: string }
+  | { kind: "switch"; paths: string[]; recent: number | null }
+  | { kind: "quit"; paths: string[]; unconfirmed: boolean }
+  | { kind: "saveAs"; path: string };
+
+export interface PromptActions {
+  saveAndClose(): void;
+  closeWithoutSaving(): void;
+  reloadDiscarding(): void;
+  switchDiscarding(): void;
+  saveAllAndQuit(): void;
+  quitWithoutSaving(): void;
+  saveAs(path: string): void;
+}
+
+/** Questions about unsaved changes. The safe choice (Cancel) is always
+ * offered; nothing is discarded without an explicit button. */
+export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; cancel: () => void; actions: PromptActions }) {
+  const cancelButton = (
+    <button type="button" onClick={cancel}>
+      Cancel
+    </button>
+  );
+  switch (prompt.kind) {
+    case "close":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          {prompt.path} has unsaved changes.{" "}
+          <button type="button" onClick={actions.saveAndClose}>Save and close</button>{" "}
+          <button type="button" onClick={actions.closeWithoutSaving}>Close without saving</button> {cancelButton}
+        </div>
+      );
+    case "reload":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          Reloading {prompt.path} discards its unsaved changes.{" "}
+          <button type="button" onClick={actions.reloadDiscarding}>Discard and reload</button> {cancelButton}
+        </div>
+      );
+    case "switch":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another folder.{" "}
+          <button type="button" onClick={actions.switchDiscarding}>Discard and open another folder</button> {cancelButton}
+        </div>
+      );
+    case "quit":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
+          {prompt.unconfirmed
+            ? "Some edits have not reached the core yet and would be lost."
+            : `Unsaved changes in ${prompt.paths.join(", ")}.`}{" "}
+          {!prompt.unconfirmed && (
+            <>
+              <button type="button" onClick={actions.saveAllAndQuit}>Save all and quit</button>{" "}
+            </>
+          )}
+          <button type="button" onClick={actions.quitWithoutSaving}>Quit without saving</button> {cancelButton}
+        </div>
+      );
+    case "saveAs":
+      return (
+        <form
+          className="banner"
+          aria-label="Save As"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = new FormData(e.currentTarget).get("path");
+            if (typeof value === "string" && value.trim()) actions.saveAs(value.trim());
+          }}
+        >
+          <label>
+            Save as (in the folder):{" "}
+            <input name="path" defaultValue={prompt.path} autoFocus spellCheck={false} />
+          </label>{" "}
+          <button type="submit">Save</button> {cancelButton}
+        </form>
+      );
+  }
+}
+
+/** The differing lines of the core's text and the user's version. */
+export function ConflictCompare({ block }: { block: DiffBlock }) {
+  const side = (title: string, lines: string[], omitted: number) => (
+    <figure className="compare-side">
+      <figcaption>{title}</figcaption>
+      <pre>
+        {lines.join("\n")}
+        {omitted > 0 ? `\n… ${omitted} more lines` : ""}
+      </pre>
+    </figure>
+  );
+  return (
+    <div className="compare" aria-label={`Differences from line ${block.line}`}>
+      <p>From line {block.line}:</p>
+      {side("Now in the editor (the core's text)", block.core, block.omitted.core)}
+      {side("Your version", block.mine, block.omitted.mine)}
+    </div>
+  );
+}

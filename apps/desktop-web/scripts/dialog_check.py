@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from app_log import App, screenshot
+from points import OPEN_FOLDER, TRUST_STATUS
 
 
 def xdo(*args: str) -> str:
@@ -35,6 +36,17 @@ def find_window(name: str, timeout: float = 30) -> str:
             return found.splitlines()[0]
         time.sleep(0.3)
     return ""
+
+
+def wait_gone(name: str, timeout: float = 10) -> bool:
+    """True once no mapped window matches: GTK unmaps a dialog shortly
+    after its answer, and a click before then would land on it."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not xdo("search", "--onlyvisible", "--name", name):
+            return True
+        time.sleep(0.2)
+    return False
 
 
 def main() -> int:
@@ -68,8 +80,8 @@ def main() -> int:
 
             def open_chooser() -> str:
                 xdo("windowactivate", "--sync", win)
-                # "Open Folder…" below the one file in the sidebar.
-                xdo("mousemove", str(ox + 50), str(oy + 69))
+                # "Open Folder…" in the toolbar.
+                xdo("mousemove", str(ox + OPEN_FOLDER[0]), str(oy + OPEN_FOLDER[1]))
                 time.sleep(0.2)
                 xdo("click", "1")
                 return find_window("Open Folder", 15)
@@ -81,8 +93,8 @@ def main() -> int:
             xdo("windowactivate", "--sync", chooser)
             xdo("key", "Escape")
             record("cancel answers no folder", app.wait_for("dialog answered: Folder(None)", 15), app.tail())
-            gone = not find_window("Open Folder", 2)
-            record("the chooser closes", gone, "still open")
+            gone = wait_gone("Open Folder")
+            record("the chooser closes", gone, "still open\n" + app.tail())
 
             chooser = open_chooser()
             if not chooser:
@@ -112,7 +124,7 @@ def main() -> int:
             # shows "Restricted" at the bottom left of the 800 px window.
             def ask_trust() -> str:
                 xdo("windowactivate", "--sync", win)
-                xdo("mousemove", str(ox + 38), str(oy + 788))
+                xdo("mousemove", str(ox + TRUST_STATUS[0]), str(oy + TRUST_STATUS[1]))
                 time.sleep(0.2)
                 xdo("click", "1")
                 return find_window("Trust this folder", 15)

@@ -16,6 +16,8 @@ import type {
 
 export type {
   BridgeError,
+  CommandInfo,
+  CommandRun,
   Digest,
   EngineReport,
   Event as BridgeEvent,
@@ -24,6 +26,7 @@ export type {
   OpenedDocument,
   PermissionReply,
   QuitReply,
+  RecentFolder,
   RecoverableBuffer,
   Snapshot,
   WorkspaceInfo,
@@ -36,7 +39,10 @@ export type {
   WireFeedEntry,
   WireHint,
   WireState,
+  WireChord,
+  WireLayout,
   WireUpdate,
+  WorkbenchInfo,
 } from "./generated/contract";
 
 export function isBridgeError(value: unknown): value is BridgeError {

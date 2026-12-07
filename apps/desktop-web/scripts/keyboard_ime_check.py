@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 from app_log import App, screenshot
+from points import EDITOR_LINE_1
 
 
 def xdo(*args: str) -> str:
@@ -63,7 +64,7 @@ def main() -> int:
         try:
             win = ""
             for _ in range(60):
-                win = xdo("search", "--name", "Sorite")
+                win = xdo("search", "--onlyvisible", "--name", "Sorite")
                 if win:
                     break
                 time.sleep(0.5)
@@ -80,9 +81,9 @@ def main() -> int:
             time.sleep(1)
             geo = dict(line.strip().split(": ", 1) for line in xdo("getwindowgeometry", win).splitlines()[1:])
             ox, oy = (int(v) for v in geo["Position"].split(" ")[0].split(","))
-            xdo("mousemove", str(ox + 370), str(oy + 70))
+            xdo("mousemove", str(ox + EDITOR_LINE_1[0] + 40), str(oy + EDITOR_LINE_1[1] + 40))
             time.sleep(0.2)
-            xdo("mousemove", str(ox + 330), str(oy + 30))
+            xdo("mousemove", str(ox + EDITOR_LINE_1[0]), str(oy + EDITOR_LINE_1[1]))
             time.sleep(0.2)
             xdo("click", "1")
             time.sleep(0.5)

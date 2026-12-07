@@ -102,6 +102,10 @@ The core decides about unsaved changes; the workbench flushes first, so the core
 
 Before closing, switching or quitting, the workbench waits up to 5 s for every view's unconfirmed edits. If they are still not confirmed, it does not act: quitting then asks whether to quit without them, since the core cannot list edits it never received.
 
+## Workbench
+
+The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sidebar, editor area with tabs and a bottom panel, and the status bar. Each open document keeps its own CodeMirror view, mounted while its tab is hidden. Commands come from the core's registry (`list_commands`), so titles and shortcuts, including user overrides, match the egui app; the page runs the workbench's own commands and sends core ones to `execute_command`, which runs only extension actions and `language.restartServers`. Layout and recent folders are saved by the host in `workbench.toml` (`ide_core::config::WorkbenchState`), clamped and size-bounded; recent folders are reopened by index, never by a path from the page. Docking is our own split layout; dockview and Radix are not used until a measured need appears.
+
 ## Transports
 
 The frontend never imports Tauri outside one adapter. Components and the editor receive a typed `Host` client (`src/bridge/host.ts`). The client sends commands from a closed list (`Commands` in `src/bridge/transport.ts`) through a `Transport`. A Vitest test fails if any other module imports `@tauri-apps` or the Tauri adapter.

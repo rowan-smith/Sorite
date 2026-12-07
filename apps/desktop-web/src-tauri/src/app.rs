@@ -25,10 +25,12 @@ use crate::owner::{
     Hello, OwnerHandle, OwnerOptions, WorkspaceInfo, WorkspacePermission, WorkspaceSwitch,
 };
 use crate::protocol::{BridgeError, Event};
+use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, GenerationArgs, OpenArgs, ProbeArgs, RecoveryArgs, ReloadArgs,
-    RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, GenerationArgs, LayoutArgs, OpenArgs, ProbeArgs,
+    RecentArgs, RecoveryArgs, ReloadArgs, RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
 };
+use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
 /// Command-line options.
 #[derive(Debug, Default, Clone)]
@@ -634,6 +636,71 @@ async fn set_workspace_permission(
 }
 
 #[tauri::command]
+async fn list_commands(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<CommandInfo>, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.list_commands()))
+        .await
+}
+
+#[tauri::command]
+async fn execute_command(
+    host: State<'_, Host>,
+    args: ExecuteArgs,
+) -> Result<CommandRun, BridgeError> {
+    let ExecuteArgs {
+        generation,
+        id,
+        doc,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.execute_command(&id, doc.as_deref()))
+        .await
+}
+
+#[tauri::command]
+async fn workbench_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<WorkbenchInfo, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.workbench_info()))
+        .await
+}
+
+#[tauri::command]
+async fn save_layout(host: State<'_, Host>, args: LayoutArgs) -> Result<WireLayout, BridgeError> {
+    let LayoutArgs { generation, layout } = args;
+    host.owner
+        .call(&generation, move |o| o.save_layout(layout))
+        .await
+}
+
+/// Reopen a folder from the recent list (the user picked it in the
+/// launcher). Unsaved documents are reported as for Open Folder.
+#[tauri::command]
+async fn open_recent(
+    host: State<'_, Host>,
+    args: RecentArgs,
+) -> Result<WorkspaceSwitch, BridgeError> {
+    let RecentArgs {
+        generation,
+        index,
+        force,
+    } = args;
+    let reply = host
+        .owner
+        .call(&generation, move |o| o.open_recent(index, force))
+        .await?;
+    if let WorkspaceSwitch::Opened { workspace } = &reply {
+        log::info!("workspace switched to {}", workspace.name);
+    }
+    Ok(reply)
+}
+
+#[tauri::command]
 async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
     let SyncArgs {
         generation,
@@ -952,6 +1019,11 @@ pub fn run_with<R: Runtime>(
             recover_document,
             discard_recovery,
             set_workspace_permission,
+            list_commands,
+            execute_command,
+            workbench_state,
+            save_layout,
+            open_recent,
             sync_document,
             undo,
             redo,

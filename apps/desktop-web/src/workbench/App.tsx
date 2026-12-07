@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+// The workbench shell (task 006): toolbar, activity bar, resizable sidebar,
+// editor tabs, resizable bottom panel and status bar. Commands, their titles
+// and shortcuts come from the core's registry; the layout and recent folders
+// are kept by the host (`workbench.toml`). React holds presentation state
+// only: document text lives in the core and in each editor's replica.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EditorView } from "@codemirror/view";
+import { selectAll } from "@codemirror/commands";
 import { Host } from "../bridge/host";
 import {
   isBridgeError,
@@ -8,50 +15,123 @@ import {
   type WireState,
   type WorkspaceInfo,
 } from "../bridge/protocol";
-import { EditorView } from "@codemirror/view";
+import type { CommandInfo, RecentFolder, WireLayout } from "../bridge/generated/contract";
+import type { Transport } from "../bridge/transport";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
 import { SyncRegistry } from "../editor/registry";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
-import type { Transport } from "../bridge/transport";
+import { CommandPalette } from "./CommandPalette";
+import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
+import { matches } from "./keys";
+import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
+import { Splitter } from "./Splitter";
 
 interface Notice {
   level: string;
   text: string;
+  at: number;
 }
 
-/** A question about unsaved changes, asked in the workbench. */
-type Prompt =
-  | { kind: "close"; doc: string; path: string }
-  | { kind: "reload"; doc: string; path: string }
-  | { kind: "switch"; paths: string[] }
-  | { kind: "quit"; paths: string[]; unconfirmed: boolean }
-  | { kind: "saveAs"; path: string };
+/** What the workbench shows about one document's replica. */
+interface DocUi {
+  status: SyncStatus;
+  conflict: Conflict | null;
+  journalOk: boolean;
+  core: WireState | null;
+}
+
+const EMPTY_UI: DocUi = { status: { kind: "synced" }, conflict: null, journalOk: true, core: null };
 
 /** How long closing, switching and quitting wait for unconfirmed edits. */
 const FLUSH_TIMEOUT_MS = 5000;
+/** Notices kept in the Output panel. */
+const MAX_OUTPUT = 200;
+
+const DEFAULT_LAYOUT: WireLayout = {
+  sidebarVisible: true,
+  sidebarWidth: 240,
+  panelVisible: false,
+  panelHeight: 200,
+  activity: "explorer",
+};
 
 /** `transport` reaches the session host; main.tsx picks the adapter. */
 export function App({ transport }: { transport: Transport }) {
   const [host, setHost] = useState<Host | null>(null);
   const [files, setFiles] = useState<string[]>([]);
-  const [opened, setOpened] = useState<OpenedDocument | null>(null);
+  const [tabs, setTabs] = useState<OpenedDocument[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const [docUi, setDocUi] = useState<Record<string, DocUi>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [status, setStatus] = useState<SyncStatus>({ kind: "synced" });
-  const [conflict, setConflict] = useState<Conflict | null>(null);
-  const [journalOk, setJournalOk] = useState(true);
-  const [core, setCore] = useState<WireState | null>(null);
+  const [output, setOutput] = useState<Notice[]>([]);
   const [caret, setCaret] = useState<[number, number]>([1, 1]);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [recoverable, setRecoverable] = useState<RecoverableBuffer[]>([]);
-  const editor = useRef<EditorHandle | null>(null);
-  const registry = useRef(new SyncRegistry()).current;
+  const [recent, setRecent] = useState<RecentFolder[]>([]);
+  const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
+  const [commands, setCommands] = useState<CommandInfo[]>([]);
+  const [palette, setPalette] = useState(false);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [panelTab, setPanelTab] = useState<"problems" | "output">("output");
   const [compare, setCompare] = useState<DiffBlock | null>(null);
+  const handles = useRef(new Map<string, EditorHandle>()).current;
+  const registry = useRef(new SyncRegistry()).current;
   const hostRef = useRef<Host | null>(null);
+  const activeRef = useRef<string | null>(null);
+  activeRef.current = active;
+  /** The shown editor, for actions on "the" document. */
+  const editor = { get current() { return activeRef.current ? handles.get(activeRef.current) ?? null : null; } };
 
+  const say = useCallback((level: string, text: string) => {
+    const n = { level, text, at: Date.now() };
+    setNotice(n);
+    setOutput((o) => [...o.slice(-(MAX_OUTPUT - 1)), n]);
+  }, []);
   const fail = (what: string, err: unknown) =>
-    setNotice({ level: "error", text: `${what}: ${isBridgeError(err) && "detail" in err ? String(err.detail) : JSON.stringify(err)}` });
+    say("error", `${what}: ${isBridgeError(err) && "detail" in err ? String(err.detail) : JSON.stringify(err)}`);
+
+  const ui = (doc: string | null): DocUi => (doc ? docUi[doc] ?? EMPTY_UI : EMPTY_UI);
+  const patchUi = (doc: string, patch: Partial<DocUi>) =>
+    setDocUi((all) => ({ ...all, [doc]: { ...(all[doc] ?? EMPTY_UI), ...patch } }));
+
+  // ---- layout -------------------------------------------------------------
+
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeLayout = (patch: Partial<WireLayout>, commit = true) => {
+    setLayout((l) => {
+      const next = { ...l, ...patch };
+      if (commit) {
+        if (saveTimer.current) clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => void hostRef.current?.saveLayout(next).catch(() => undefined), 300);
+      }
+      return next;
+    });
+  };
+
+  // ---- documents ----------------------------------------------------------
+
+  /** Show `doc` in a tab (a new one, or the tab it already has). */
+  const showDoc = (doc: OpenedDocument) => {
+    setTabs((t) => (t.some((x) => x.doc === doc.doc) ? t.map((x) => (x.doc === doc.doc ? doc : x)) : [...t, doc]));
+    setDocUi((all) => ({ ...all, [doc.doc]: { ...(all[doc.doc] ?? EMPTY_UI), core: doc.state } }));
+    setActive(doc.doc);
+  };
+
+  const dropTab = (doc: string) => {
+    handles.delete(doc);
+    setTabs((t) => {
+      const i = t.findIndex((x) => x.doc === doc);
+      const rest = t.filter((x) => x.doc !== doc);
+      if (activeRef.current === doc) setActive(rest[Math.min(i, rest.length - 1)]?.doc ?? null);
+      return rest;
+    });
+    setDocUi((all) => {
+      const { [doc]: _gone, ...rest } = all;
+      return rest;
+    });
+  };
 
   const quit = useCallback(
     async (force: boolean, saveAll = false) => {
@@ -68,21 +148,35 @@ export function App({ transport }: { transport: Transport }) {
       try {
         const reply = await h.quit(force, saveAll);
         if (reply.status === "unsaved") setPrompt({ kind: "quit", paths: reply.paths, unconfirmed: false });
-        else if (reply.status === "saveFailed") setNotice({ level: "error", text: reply.messages.join("; ") });
+        else if (reply.status === "saveFailed") say("error", reply.messages.join("; "));
       } catch (err) {
         fail("Could not quit", err);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [registry],
   );
+
+  const resetForWorkspace = (info: WorkspaceInfo) => {
+    pendingOpen.current?.abort();
+    handles.clear();
+    setTabs([]);
+    setActive(null);
+    setDocUi({});
+    setPrompt(null);
+    setWorkspace(info);
+    const h = hostRef.current;
+    void h?.listFiles().then(setFiles, () => setFiles([]));
+    void h?.listRecoverable().then(setRecoverable, () => setRecoverable([]));
+    void h?.workbenchState().then((s) => setRecent(s.recent), () => undefined);
+  };
 
   useEffect(() => {
     let cancelled = false;
     const onEvent = (event: BridgeEvent) => {
-      const current = editor.current;
       switch (event.type) {
         case "notice":
-          setNotice({ level: event.level, text: event.text });
+          say(event.level, event.text);
           break;
         case "closeRequested":
           void quit(false);
@@ -93,14 +187,14 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "saved":
           for (const sync of registry.forDoc(event.doc)) sync.saveFinished();
-          if (current && current.sync.doc === event.doc && event.state) setCore(event.state);
+          if (event.state) patchUi(event.doc, { core: event.state });
           break;
         case "saveFailed":
           for (const sync of registry.forDoc(event.doc)) sync.saveFinished();
-          setNotice({ level: "error", text: `Save failed: ${event.message}` });
+          say("error", `Save failed: ${event.message}`);
           break;
         case "documentRenamed":
-          setOpened((o) => (o && o.doc === event.doc ? { ...o, path: event.path, language: event.language } : o));
+          setTabs((t) => t.map((x) => (x.doc === event.doc ? { ...x, path: event.path, language: event.language } : x)));
           void hostRef.current?.listFiles().then(setFiles, () => undefined);
           break;
         case "permissionsChanged":
@@ -108,13 +202,7 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "workspaceChanged":
           // Every document of the old folder is closed on the host.
-          pendingOpen.current?.abort();
-          editor.current = null;
-          setOpened(null);
-          setPrompt(null);
-          setWorkspace(event.workspace);
-          void hostRef.current?.listFiles().then(setFiles, () => setFiles([]));
-          void hostRef.current?.listRecoverable().then(setRecoverable, () => setRecoverable([]));
+          resetForWorkspace(event.workspace);
           break;
         case "changed":
           break;
@@ -126,7 +214,17 @@ export function App({ transport }: { transport: Transport }) {
         hostRef.current = h;
         setHost(h);
         setWorkspace(h.hello.workspace);
-        for (const n of h.hello.notices) setNotice({ level: "warning", text: n });
+        for (const n of h.hello.notices) say("warning", n);
+        if (h.has("commands")) void h.listCommands().then(setCommands, () => undefined);
+        if (h.has("workbenchState")) {
+          void h.workbenchState().then(
+            (s) => {
+              setLayout(s.layout);
+              setRecent(s.recent);
+            },
+            () => undefined,
+          );
+        }
         if (h.hello.workspace) setFiles(await h.listFiles());
         if (h.has("recovery")) void h.listRecoverable().then(setRecoverable, () => undefined);
         // Diagnostic, self-test and benchmark modes load their code only
@@ -153,53 +251,59 @@ export function App({ transport }: { transport: Transport }) {
         // `--diag no-editor` / `blank` (004K): workbench without CodeMirror,
         // or an empty page, for the startup and idle CPU breakdowns.
         const noEditor = h.hello.diag.includes("no-editor") || h.hello.diag.includes("blank");
-        if (h.hello.initialFile && !noEditor) setOpened(await h.open(h.hello.initialFile));
+        if (h.hello.initialFile && !noEditor) showDoc(await h.open(h.hello.initialFile));
         else markReady(h);
       },
-      (err: unknown) => setNotice({ level: "error", text: `Could not connect to the core: ${JSON.stringify(err)}` }),
+      (err: unknown) => say("error", `Could not connect to the core: ${JSON.stringify(err)}`),
     );
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quit, registry, transport]);
+
+  // The shown editor gets the focus and reports its caret.
+  useEffect(() => {
+    const handle = active ? handles.get(active) : undefined;
+    if (!handle) return;
+    const head = handle.view.state.selection.main.head;
+    const line = handle.view.state.doc.lineAt(head);
+    setCaret([line.number, head - line.from + 1]);
+    handle.view.requestMeasure();
+    setCompare(null);
+  }, [active, handles]);
 
   // A newer open supersedes one still loading: the older is cancelled on
   // the host too, so a slow large file is not opened behind the user's back.
-  // Each shown document starts from its own state, not the previous one's.
-  useEffect(() => setCore(opened?.state ?? null), [opened?.doc]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const pendingOpen = useRef<AbortController | null>(null);
   const open = async (path: string) => {
     if (!host) return;
+    const existing = tabs.find((t) => t.path === path);
+    if (existing) {
+      setActive(existing.doc);
+      handles.get(existing.doc)?.view.focus();
+      return;
+    }
     pendingOpen.current?.abort();
     const controller = new AbortController();
     pendingOpen.current = controller;
-    await editor.current?.sync.settled();
-    const previous = editor.current?.sync.doc;
     try {
       const doc = await host.open(path, controller.signal);
       if (controller.signal.aborted) return;
-      setOpened(doc);
-      // The previous view goes away. Its document stays open in the core
-      // only while it has unsaved changes (the host refuses that close).
-      if (previous) void host.close(previous, false).catch(() => undefined);
+      showDoc(doc);
     } catch (err) {
       if (isBridgeError(err) && err.kind === "cancelled") return;
-      setNotice({ level: "error", text: `Could not open ${path}: ${JSON.stringify(err)}` });
+      fail(`Could not open ${path}`, err);
     } finally {
       if (pendingOpen.current === controller) pendingOpen.current = null;
     }
   };
 
-  /** Open a snapshot from an earlier session in place of the shown file. */
+  /** Open a snapshot from an earlier session in a new tab. */
   const recover = async (key: string) => {
     if (!host) return;
-    await editor.current?.sync.settled();
-    const previous = editor.current?.sync.doc;
     try {
-      const doc = await host.recover(key);
-      setOpened(doc);
-      if (previous) void host.close(previous, false).catch(() => undefined);
+      showDoc(await host.recover(key));
     } catch (err) {
       fail("Could not recover", err);
     }
@@ -224,45 +328,49 @@ export function App({ transport }: { transport: Transport }) {
     }
   };
 
-  /** Close the shown document. Unsaved changes ask first. */
-  const closeDocument = async (force: boolean) => {
-    const current = editor.current;
-    if (!host || !current || !opened) return;
-    if (!(await registry.settled(FLUSH_TIMEOUT_MS)) && !force) {
-      setNotice({ level: "error", text: "Some edits are not confirmed by the core yet; try again shortly." });
+  /** Close a tab. Unsaved changes ask first. */
+  const closeTab = async (doc: string, force: boolean) => {
+    const tab = tabs.find((t) => t.doc === doc);
+    if (!host || !tab) return;
+    const flushed = await Promise.race([
+      Promise.all(registry.forDoc(doc).map((s) => s.settled())).then(() => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), FLUSH_TIMEOUT_MS)),
+    ]);
+    if (!flushed && !force) {
+      say("error", "Some edits are not confirmed by the core yet; try again shortly.");
       return;
     }
     try {
-      await host.close(current.sync.doc, force);
-      editor.current = null;
-      setOpened(null);
+      await host.close(doc, force);
+      dropTab(doc);
       setPrompt(null);
     } catch (err) {
-      if (isBridgeError(err) && err.kind === "refused") setPrompt({ kind: "close", doc: current.sync.doc, path: opened.path });
+      if (isBridgeError(err) && err.kind === "refused") setPrompt({ kind: "close", doc, path: tab.path });
       else fail("Could not close", err);
     }
   };
 
-  const saveAndClose = async () => {
-    const current = editor.current;
-    if (!host || !current) return;
-    await current.sync.saveAndWait();
-    const state = await host.state(current.sync.doc).catch(() => null);
-    if (state && !state.dirty) await closeDocument(false);
-    else setNotice({ level: "error", text: "The document was not saved, so it stays open." });
+  const saveAndClose = async (doc: string) => {
+    const handle = handles.get(doc);
+    if (!host || !handle) return;
+    await handle.sync.saveAndWait();
+    const state = await host.state(doc).catch(() => null);
+    if (state && !state.dirty) await closeTab(doc, false);
+    else say("error", "The document was not saved, so it stays open.");
   };
 
   /** Replace the text with the file on disk. Unsaved changes ask first. */
   const reloadDocument = async (force: boolean) => {
     const current = editor.current;
-    if (!host || !current || !opened) return;
+    const tab = tabs.find((t) => t.doc === active);
+    if (!host || !current || !tab) return;
     await registry.settled(FLUSH_TIMEOUT_MS);
     try {
       await host.reload(current.sync.doc, force);
       setPrompt(null);
     } catch (err) {
       if (isBridgeError(err) && err.kind === "refused" && !force) {
-        setPrompt({ kind: "reload", doc: current.sync.doc, path: opened.path });
+        setPrompt({ kind: "reload", doc: current.sync.doc, path: tab.path });
       } else fail("Could not reload", err);
     }
   };
@@ -275,30 +383,106 @@ export function App({ transport }: { transport: Transport }) {
     else fail(`Could not save as ${path}`, result.error);
   };
 
-  /** Open another folder (chosen in the host's native folder chooser). */
-  const switchWorkspace = async (force: boolean) => {
+  /** Open another folder: the host's native chooser, or a recent folder by
+   * its place in the host's list. */
+  const switchWorkspace = async (force: boolean, recentIndex: number | null = null) => {
     if (!host) return;
     if (!(await registry.settled(FLUSH_TIMEOUT_MS)) && !force) {
-      setNotice({ level: "error", text: "Some edits are not confirmed by the core yet; try again shortly." });
+      say("error", "Some edits are not confirmed by the core yet; try again shortly.");
       return;
     }
     try {
-      const reply = await host.switchWorkspace(force);
-      if (reply.status === "unsaved") setPrompt({ kind: "switch", paths: reply.paths });
+      const reply = recentIndex === null ? await host.switchWorkspace(force) : await host.openRecent(recentIndex, force);
+      if (reply.status === "unsaved") setPrompt({ kind: "switch", paths: reply.paths, recent: recentIndex });
       else setPrompt(null);
       // "opened" arrives as the workspaceChanged event too.
     } catch (err) {
-      fail("Could not open another folder", err);
+      fail("Could not open the folder", err);
     }
   };
 
-  const observer: SyncObserver = {
-    status: setStatus,
-    state: setCore,
-    conflict: setConflict,
-    journal: setJournalOk,
-    refused: (reason) => setNotice({ level: "error", text: `Edit refused: ${reason}` }),
+  const cycleTab = (delta: number) => {
+    if (tabs.length === 0) return;
+    const i = tabs.findIndex((t) => t.doc === active);
+    const next = tabs[(i + delta + tabs.length) % tabs.length];
+    if (next) setActive(next.doc);
   };
+
+  // ---- commands -----------------------------------------------------------
+
+  /** Commands the workbench carries out itself (the rest that it lists are
+   * run by the core: `core` in the registry). */
+  const workbenchCommands: Record<string, (() => void) | undefined> = {
+    "file.openFolder": () => void switchWorkspace(false),
+    "file.save": active ? () => editor.current?.sync.save() : undefined,
+    "file.saveAll": tabs.length ? () => registry.all().forEach((s) => s.save()) : undefined,
+    "file.saveAs": active ? () => setPrompt({ kind: "saveAs", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
+    "file.close": active ? () => void closeTab(active, false) : undefined,
+    "file.recover": () => void host?.listRecoverable().then((r) => {
+      setRecoverable(r);
+      if (r.length === 0) say("info", "There are no unsaved changes to recover");
+    }),
+    "edit.undo": active ? () => editor.current?.sync.undo() : undefined,
+    "edit.redo": active ? () => editor.current?.sync.redo() : undefined,
+    "edit.selectAll": active ? () => { const v = editor.current?.view; if (v) selectAll(v); } : undefined,
+    "view.commandPalette": () => setPalette(true),
+    "view.toggleProblems": () => {
+      setPanelTab("problems");
+      changeLayout({ panelVisible: !(layout.panelVisible && panelTab === "problems") });
+    },
+    "view.focusEditor": active ? () => editor.current?.view.focus() : undefined,
+    "app.nextTab": tabs.length > 1 ? () => cycleTab(1) : undefined,
+    "app.previousTab": tabs.length > 1 ? () => cycleTab(-1) : undefined,
+    "workspace.trust": workspace && !workspace.trusted ? () => void setPermission("trust", true) : undefined,
+    "workspace.restrict": workspace?.trusted ? () => void setPermission("trust", false) : undefined,
+    "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
+    "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
+  };
+
+  const runCommand = async (id: string) => {
+    const own = workbenchCommands[id];
+    if (own) return own();
+    const info = commands.find((c) => c.id === id);
+    if (!host || !info?.core) return;
+    // The core acts on its own copy: let it see every edit first.
+    await editor.current?.sync.settled();
+    try {
+      await host.executeCommand(id, active);
+    } catch (err) {
+      fail(info.title, err);
+    }
+  };
+  const runRef = useRef(runCommand);
+  runRef.current = runCommand;
+
+  const available = useMemo(
+    () => commands.filter((c) => c.core || workbenchCommands[c.id]),
+    // workbenchCommands changes with the state it depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [commands, active, tabs.length, workspace],
+  );
+  const availableRef = useRef(available);
+  availableRef.current = available;
+
+  // Shortcuts from the registry. Editing commands stay with the editor
+  // (it handles them in its own keymap); text fields keep their keys,
+  // except for opening the palette.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const command = availableRef.current.find((c) => c.chord && matches(c.chord, e));
+      if (!command || command.id.startsWith("edit.")) return;
+      const target = e.target as HTMLElement | null;
+      const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      if (typing && command.id !== "view.commandPalette") return;
+      e.preventDefault();
+      e.stopPropagation();
+      void runRef.current(command.id);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  // ---- perf hooks ---------------------------------------------------------
 
   // `--perf-cycles`: mount documents in the real editor and wait until the
   // view is ready, and later until it has been unmounted.
@@ -307,20 +491,22 @@ export function App({ transport }: { transport: Transport }) {
     show: (doc: OpenedDocument) =>
       new Promise<void>((resolve) => {
         mounted.current = { doc: doc.doc, done: resolve };
-        setOpened(doc);
+        showDoc(doc);
       }),
     hide: async () => {
       await editor.current?.sync.settled();
-      editor.current = null;
-      setOpened(null);
+      handles.clear();
+      setTabs([]);
+      setActive(null);
       // Two frames: React commits the unmount (destroying the view) first.
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
     lifecycle: editorLifecycle,
   });
 
+  const firstReady = useRef(true);
   const onReady = (handle: EditorHandle) => {
-    editor.current = handle;
+    handles.set(handle.sync.doc, handle);
     const waiting = mounted.current;
     if (waiting && waiting.doc === handle.sync.doc) {
       mounted.current = null;
@@ -330,27 +516,110 @@ export function App({ transport }: { transport: Transport }) {
       return;
     }
     const h = hostRef.current;
-    if (!h) return;
+    if (!h || !firstReady.current) return;
+    firstReady.current = false;
     const typing = h.hello.perfTyping;
     if (typing) void import("../perf/typing").then(({ runPerfTyping }) => runPerfTyping(h, handle, typing));
     else markReady(h);
   };
+
+  const observers = useRef(new Map<string, SyncObserver>()).current;
+  const observerFor = (doc: string): SyncObserver => {
+    let o = observers.get(doc);
+    if (!o) {
+      o = {
+        status: (status) => patchUi(doc, { status }),
+        state: (core) => patchUi(doc, { core }),
+        conflict: (conflict) => patchUi(doc, { conflict }),
+        journal: (journalOk) => patchUi(doc, { journalOk }),
+        refused: (reason) => say("error", `Edit refused: ${reason}`),
+      };
+      observers.set(doc, o);
+    }
+    return o;
+  };
+
+  // ---- render -------------------------------------------------------------
 
   if (host?.hello.diag.includes("blank")) return <div />;
   const diagCss = [
     host?.hello.diag.includes("no-scrollbar") && ".cm-scroller{scrollbar-width:none}.cm-scroller::-webkit-scrollbar{display:none}",
     host?.hello.diag.includes("no-overflow") && ".cm-scroller{overflow:hidden!important}",
   ].filter(Boolean).join("");
-  // `core` follows the shown document's replies; a document just opened
-  // (or recovered) starts from its open state.
-  const dirty = (core?.dirty ?? opened?.state.dirty ?? false) || status.kind === "pending";
+  const tab = tabs.find((t) => t.doc === active) ?? null;
+  const shown = ui(active);
+  const isDirty = (doc: string) => (ui(doc).core?.dirty ?? false) || ui(doc).status.kind === "pending";
+  const dirty = active ? isDirty(active) : false;
+  const conflict = shown.conflict;
+  const tabMenu = (doc: OpenedDocument): MenuItem[] => [
+    { label: "Close", run: () => void closeTab(doc.doc, false) },
+    {
+      label: "Close Others",
+      run: () => tabs.filter((t) => t.doc !== doc.doc).forEach((t) => void closeTab(t.doc, false)),
+      disabled: tabs.length < 2,
+    },
+    { label: "Copy Path", run: () => void navigator.clipboard.writeText(doc.path) },
+  ];
+  const fileMenu = (path: string): MenuItem[] => [
+    { label: "Open", run: () => void open(path) },
+    { label: "Copy Path", run: () => void navigator.clipboard.writeText(path) },
+  ];
+  const style = {
+    "--sidebar-width": `${layout.sidebarVisible ? layout.sidebarWidth : 0}px`,
+    "--panel-height": `${layout.panelVisible ? layout.panelHeight : 0}px`,
+  } as React.CSSProperties;
+
   return (
-    <div className="workbench">
+    <div className={`workbench${layout.sidebarVisible ? "" : " no-sidebar"}`} style={style}>
       {diagCss && <style>{diagCss}</style>}
-      <nav className="sidebar" aria-label="Files">
+      <header className="toolbar" role="toolbar" aria-label="Workbench">
+        <span className="title">{workspace?.name ?? "Sorite"}</span>
+        <button type="button" onClick={() => void switchWorkspace(false)}>Open Folder…</button>
+        <button type="button" disabled={!active} onClick={() => editor.current?.sync.save()}>Save</button>
+        <button type="button" disabled={!active} onClick={() => tab && setPrompt({ kind: "saveAs", path: tab.path })}>
+          Save As…
+        </button>
+        <button type="button" disabled={!active} onClick={() => void reloadDocument(false)}>Reload</button>
+        <span className="spacer" />
+        <button type="button" onClick={() => setPalette(true)}>Commands…</button>
+        <button
+          type="button"
+          aria-pressed={layout.panelVisible}
+          onClick={() => changeLayout({ panelVisible: !layout.panelVisible })}
+        >
+          Panel
+        </button>
+      </header>
+      <nav className="activitybar" aria-label="Views">
+        <button
+          type="button"
+          aria-label="Explorer"
+          title="Explorer"
+          aria-pressed={layout.sidebarVisible && layout.activity === "explorer"}
+          onClick={() =>
+            layout.activity === "explorer"
+              ? changeLayout({ sidebarVisible: !layout.sidebarVisible })
+              : changeLayout({ activity: "explorer", sidebarVisible: true })
+          }
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M4 4h7l2 2h7v14H4z" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+        </button>
+      </nav>
+      <aside className="sidebar" aria-label="Explorer" hidden={!layout.sidebarVisible}>
         <h2>{workspace?.name ?? "No folder"}</h2>
         {files.map((f) => (
-          <button key={f} type="button" aria-current={opened?.path === f} onClick={() => void open(f)}>
+          <button
+            key={f}
+            type="button"
+            aria-current={tab?.path === f}
+            onClick={() => void open(f)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu(menuAt(e, fileMenu(f)));
+            }}
+          >
             {f}
           </button>
         ))}
@@ -359,28 +628,94 @@ export function App({ transport }: { transport: Transport }) {
             Open Folder…
           </button>
         )}
-      </nav>
+      </aside>
+      {layout.sidebarVisible ? (
+        <Splitter
+          label="Resize sidebar"
+          orientation="vertical"
+          value={layout.sidebarWidth}
+          min={120}
+          max={800}
+          direction={1}
+          onChange={(v) => changeLayout({ sidebarWidth: v }, false)}
+          onCommit={(v) => changeLayout({ sidebarWidth: v })}
+        />
+      ) : (
+        <div />
+      )}
       <main className="main">
-        {opened && (
-          <div className="tabs" role="tablist">
-            <span role="tab" aria-selected="true">
-              {opened.path}
-              {dirty ? " •" : ""}
-            </span>
-            {/* In the tab row, so the editor does not move (window checks
-                click at fixed positions). Task 006 builds the real toolbar. */}
-            <span className="file-actions" role="toolbar" aria-label="File">
-              <button type="button" onClick={() => editor.current?.sync.save()}>Save</button>
-              <button type="button" onClick={() => setPrompt({ kind: "saveAs", path: opened.path })}>Save As…</button>
-              <button type="button" onClick={() => void reloadDocument(false)}>Reload</button>
-              <button type="button" onClick={() => void closeDocument(false)}>Close</button>
-            </span>
-          </div>
-        )}
+        <div className="tabs" role="tablist" aria-label="Open editors">
+          {tabs.map((t) => (
+            <div
+              key={t.doc}
+              className="tab"
+              role="tab"
+              aria-selected={t.doc === active}
+              tabIndex={t.doc === active ? 0 : -1}
+              title={t.path}
+              onClick={() => setActive(t.doc)}
+              onAuxClick={(e) => e.button === 1 && void closeTab(t.doc, false)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMenu(menuAt(e, tabMenu(t)));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                  e.preventDefault();
+                  setMenu(menuAt(e, tabMenu(t)));
+                }
+              }}
+            >
+              <span>{t.path.split("/").pop()}</span>
+              {isDirty(t.doc) && <span className="dirty-dot" aria-label="modified"> •</span>}
+              <button
+                type="button"
+                className="tab-close"
+                aria-label={`Close ${t.path}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void closeTab(t.doc, false);
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
         {notice && (
           <div className={`banner ${notice.level === "error" ? "error" : ""}`} role="status">
             {notice.text} <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
           </div>
+        )}
+        {recoverable.length > 0 && (
+          <div className="banner" role="region" aria-label="Unsaved changes from an earlier session">
+            Unsaved changes from an earlier session:
+            <ul className="recoverable">
+              {recoverable.slice(0, 5).map((r) => (
+                <li key={r.key}>
+                  {r.path} ({new Date(r.savedAt * 1000).toLocaleString()}){" "}
+                  <button type="button" onClick={() => void recover(r.key)}>Recover</button>{" "}
+                  <button type="button" onClick={() => void discardRecovery(r.key)}>Discard</button>
+                </li>
+              ))}
+            </ul>
+            {recoverable.length > 5 && <span>{recoverable.length - 5} more after these.</span>}
+          </div>
+        )}
+        {prompt && (
+          <PromptBanner
+            prompt={prompt}
+            cancel={() => setPrompt(null)}
+            actions={{
+              saveAndClose: () => prompt.kind === "close" && void saveAndClose(prompt.doc),
+              closeWithoutSaving: () => prompt.kind === "close" && void closeTab(prompt.doc, true),
+              reloadDiscarding: () => void reloadDocument(true),
+              switchDiscarding: () => prompt.kind === "switch" && void switchWorkspace(true, prompt.recent),
+              saveAllAndQuit: () => void quit(false, true),
+              quitWithoutSaving: () => void quit(true),
+              saveAs: (path) => void saveAs(path),
+            }}
+          />
         )}
         {conflict && (
           <div className="banner error" role="alert">
@@ -420,56 +755,79 @@ export function App({ transport }: { transport: Transport }) {
             {compare && <ConflictCompare block={compare} />}
           </div>
         )}
-        {!journalOk && (
+        {!shown.journalOk && (
           <div className="banner" role="status">
             Unconfirmed edits are too large to keep across a reload; they are still in the editor.
           </div>
         )}
-        {status.kind === "stalled" && <div className="banner">Waiting for the core: {status.reason}</div>}
-        {recoverable.length > 0 && (
-          <div className="banner" role="region" aria-label="Unsaved changes from an earlier session">
-            Unsaved changes from an earlier session:
-            <ul className="recoverable">
-              {recoverable.slice(0, 5).map((r) => (
-                <li key={r.key}>
-                  {r.path} ({new Date(r.savedAt * 1000).toLocaleString()}){" "}
-                  <button type="button" onClick={() => void recover(r.key)}>Recover</button>{" "}
-                  <button type="button" onClick={() => void discardRecovery(r.key)}>Discard</button>
-                </li>
-              ))}
-            </ul>
-            {recoverable.length > 5 && <span>{recoverable.length - 5} more after these.</span>}
-          </div>
-        )}
-        {prompt && (
-          <PromptBanner
-            prompt={prompt}
-            cancel={() => setPrompt(null)}
-            actions={{
-              saveAndClose: () => void saveAndClose(),
-              closeWithoutSaving: () => void closeDocument(true),
-              reloadDiscarding: () => void reloadDocument(true),
-              switchDiscarding: () => void switchWorkspace(true),
-              saveAllAndQuit: () => void quit(false, true),
-              quitWithoutSaving: () => void quit(true),
-              saveAs: (path) => void saveAs(path),
-            }}
-          />
-        )}
-        {opened && host ? (
-          <Editor
-            key={opened.doc}
-            opened={opened}
-            transport={host}
-            observer={observer}
-            onCaret={(line, col) => setCaret([line, col])}
-            onReady={onReady}
-            diag={host.hello.diag}
-            journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
-            registry={registry}
-          />
-        ) : (
-          <div className="empty">Open a file</div>
+        {shown.status.kind === "stalled" && <div className="banner">Waiting for the core: {shown.status.reason}</div>}
+        <div className="editors">
+          {host &&
+            tabs.map((t) => (
+              <div key={t.doc} className="editor-slot" hidden={t.doc !== active}>
+                <Editor
+                  opened={t}
+                  transport={host}
+                  observer={observerFor(t.doc)}
+                  onCaret={(line, col) => activeRef.current === t.doc && setCaret([line, col])}
+                  onReady={onReady}
+                  diag={host.hello.diag}
+                  journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
+                  registry={registry}
+                />
+              </div>
+            ))}
+          {tabs.length === 0 && host && !workspace && (
+            <Launcher recent={recent} openFolder={() => void switchWorkspace(false)} openRecent={(i) => void switchWorkspace(false, i)} />
+          )}
+          {tabs.length === 0 && workspace && (
+            <div className="empty">
+              Open a file from the Explorer.
+              <br />
+              {paletteHint(commands)}
+            </div>
+          )}
+        </div>
+        {layout.panelVisible && (
+          <>
+            <Splitter
+              label="Resize panel"
+              orientation="horizontal"
+              value={layout.panelHeight}
+              min={60}
+              max={1200}
+              direction={-1}
+              onChange={(v) => changeLayout({ panelHeight: v }, false)}
+              onCommit={(v) => changeLayout({ panelHeight: v })}
+            />
+            <section className="panel" aria-label="Panel">
+              <div className="panel-tabs" role="tablist">
+                {(["problems", "output"] as const).map((p) => (
+                  <button key={p} type="button" role="tab" aria-selected={panelTab === p} onClick={() => setPanelTab(p)}>
+                    {p === "problems" ? "Problems" : "Output"}
+                  </button>
+                ))}
+                <button type="button" className="panel-close" aria-label="Close panel" onClick={() => changeLayout({ panelVisible: false })}>
+                  ×
+                </button>
+              </div>
+              <div className="panel-body" role="tabpanel">
+                {panelTab === "problems" ? (
+                  <p className="muted">Problems are not shown in this workbench yet.</p>
+                ) : output.length === 0 ? (
+                  <p className="muted">No messages.</p>
+                ) : (
+                  <ol className="output">
+                    {output.map((n, i) => (
+                      <li key={i} className={n.level}>
+                        <time>{new Date(n.at).toLocaleTimeString()}</time> {n.text}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </section>
+          </>
         )}
       </main>
       <footer className="status">
@@ -493,116 +851,51 @@ export function App({ transport }: { transport: Transport }) {
             </button>
           </>
         )}
-        {opened && (
+        {tab && (
           <>
             <span>
               Ln {caret[0]}, Col {caret[1]}
             </span>
-            <span>{opened.language}</span>
+            <span>{tab.language}</span>
             <span className={dirty ? "dirty" : ""}>{dirty ? "Modified" : "Saved"}</span>
-            <span title="Core revision">r{core?.revision ?? opened.state.revision}</span>
-            <span>{status.kind === "pending" ? `syncing ${status.updates}` : status.kind}</span>
+            <span title="Core revision">r{shown.core?.revision ?? tab.state.revision}</span>
+            <span>{shown.status.kind === "pending" ? `syncing ${shown.status.updates}` : shown.status.kind}</span>
           </>
         )}
       </footer>
+      {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
+      {menu && <ContextMenu menu={menu} close={() => setMenu(null)} />}
     </div>
   );
 }
 
-interface PromptActions {
-  saveAndClose(): void;
-  closeWithoutSaving(): void;
-  reloadDiscarding(): void;
-  switchDiscarding(): void;
-  saveAllAndQuit(): void;
-  quitWithoutSaving(): void;
-  saveAs(path: string): void;
-}
-
-/** Questions about unsaved changes. The safe choice (Cancel) is always
- * offered; nothing is discarded without an explicit button. */
-function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; cancel: () => void; actions: PromptActions }) {
-  const cancelButton = (
-    <button type="button" onClick={cancel}>
-      Cancel
-    </button>
-  );
-  switch (prompt.kind) {
-    case "close":
-      return (
-        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-          {prompt.path} has unsaved changes.{" "}
-          <button type="button" onClick={actions.saveAndClose}>Save and close</button>{" "}
-          <button type="button" onClick={actions.closeWithoutSaving}>Close without saving</button> {cancelButton}
-        </div>
-      );
-    case "reload":
-      return (
-        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-          Reloading {prompt.path} discards its unsaved changes.{" "}
-          <button type="button" onClick={actions.reloadDiscarding}>Discard and reload</button> {cancelButton}
-        </div>
-      );
-    case "switch":
-      return (
-        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another folder.{" "}
-          <button type="button" onClick={actions.switchDiscarding}>Discard and open another folder</button> {cancelButton}
-        </div>
-      );
-    case "quit":
-      return (
-        <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-          {prompt.unconfirmed
-            ? "Some edits have not reached the core yet and would be lost."
-            : `Unsaved changes in ${prompt.paths.join(", ")}.`}{" "}
-          {!prompt.unconfirmed && (
-            <>
-              <button type="button" onClick={actions.saveAllAndQuit}>Save all and quit</button>{" "}
-            </>
-          )}
-          <button type="button" onClick={actions.quitWithoutSaving}>Quit without saving</button> {cancelButton}
-        </div>
-      );
-    case "saveAs":
-      return (
-        <form
-          className="banner"
-          aria-label="Save As"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const value = new FormData(e.currentTarget).get("path");
-            if (typeof value === "string" && value.trim()) actions.saveAs(value.trim());
-          }}
-        >
-          <label>
-            Save as (in the folder):{" "}
-            <input name="path" defaultValue={prompt.path} autoFocus spellCheck={false} />
-          </label>{" "}
-          <button type="submit">Save</button> {cancelButton}
-        </form>
-      );
-  }
-}
-
-/** The differing lines of the core's text and the user's version. */
-function ConflictCompare({ block }: { block: DiffBlock }) {
-  const side = (title: string, lines: string[], omitted: number) => (
-    <figure className="compare-side">
-      <figcaption>{title}</figcaption>
-      <pre>
-        {lines.join("\n")}
-        {omitted > 0 ? `\n… ${omitted} more lines` : ""}
-      </pre>
-    </figure>
-  );
+/** No folder open: open one, or one opened before. */
+function Launcher({ recent, openFolder, openRecent }: { recent: RecentFolder[]; openFolder(): void; openRecent(index: number): void }) {
   return (
-    <div className="compare" aria-label={`Differences from line ${block.line}`}>
-      <p>From line {block.line}:</p>
-      {side("Now in the editor (the core's text)", block.core, block.omitted.core)}
-      {side("Your version", block.mine, block.omitted.mine)}
-    </div>
+    <section className="launcher" aria-label="Start">
+      <h1>Sorite</h1>
+      <button type="button" onClick={openFolder}>Open Folder…</button>
+      {recent.length > 0 && (
+        <>
+          <h2>Recent</h2>
+          <ul>
+            {recent.map((r, i) => (
+              <li key={r.path}>
+                <button type="button" title={r.path} onClick={() => openRecent(i)}>
+                  {r.name} <span className="muted">{r.path}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
+}
+
+function paletteHint(commands: CommandInfo[]): string {
+  const palette = commands.find((c) => c.id === "view.commandPalette");
+  return palette?.shortcut ? `All commands: ${palette.shortcut}` : "";
 }
 
 const sessionJournal = {

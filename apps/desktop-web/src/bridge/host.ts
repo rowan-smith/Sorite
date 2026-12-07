@@ -2,6 +2,8 @@
 // the transport underneath (see transport.ts).
 import type {
   BridgeEvent,
+  CommandInfo,
+  CommandRun,
   Digest,
   DocumentTransport,
   Hello,
@@ -15,7 +17,9 @@ import type {
   SyncReply,
   TxnProbe,
   WireState,
+  WireLayout,
   WireUpdate,
+  WorkbenchInfo,
 } from "./protocol";
 import { cancellable, type ClientError, type Transport } from "./transport";
 
@@ -108,6 +112,31 @@ export class Host implements DocumentTransport {
    * the user to confirm a grant in a native dialog. */
   setPermission(permission: WorkspacePermission, granted: boolean): Promise<PermissionReply> {
     return this.transport.call("set_workspace_permission", { generation: this.generation, permission, granted });
+  }
+
+  /** Commands from the core registry (titles, shortcuts, owner). */
+  listCommands(): Promise<CommandInfo[]> {
+    return this.transport.call("list_commands", { generation: this.generation });
+  }
+
+  /** Run a core command; the host refuses anything that is not core-run. */
+  executeCommand(id: string, doc: string | null): Promise<CommandRun> {
+    return this.transport.call("execute_command", { generation: this.generation, id, doc });
+  }
+
+  /** Saved layout and recent folders. */
+  workbenchState(): Promise<WorkbenchInfo> {
+    return this.transport.call("workbench_state", { generation: this.generation });
+  }
+
+  /** Store the layout; the host clamps it and returns what it kept. */
+  saveLayout(layout: WireLayout): Promise<WireLayout> {
+    return this.transport.call("save_layout", { generation: this.generation, layout });
+  }
+
+  /** Reopen a recent folder by its index in the host's own list. */
+  openRecent(index: number, force: boolean): Promise<WorkspaceSwitch> {
+    return this.transport.call("open_recent", { generation: this.generation, index, force });
   }
 
   /** Unsaved changes kept from earlier sessions, newest first. */

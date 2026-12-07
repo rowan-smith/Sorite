@@ -16,7 +16,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 |---|---|---|
 | Review | Sandbox on by default, renderer before creation, lazy loading, mounted memory cycles | Done |
 | 005 | Production bridge | Done |
-| 006 | Workbench | Not started |
+| 006 | Workbench | Done |
 | 007 | Editor features | Not started |
 | 008 | Appearance and decorations | Not started |
 | 009 | Workspace and languages | Not started |
@@ -111,7 +111,7 @@ Everything is covered by Rust tests against the real core, Vitest, the WebView s
 - AI approvals and debugger-state sharing are not bridged yet (tasks 010 and 011).
 - Recovery and Open Folder read and write on the session owner thread. Both are bounded: one recovery record up to 16 MiB, and for Open Folder only the folder's top-level listing, since the tree expands lazily.
 - No new performance numbers were taken in 005; the review follow-up numbers still apply.
-- In CI, the unprivileged input check has failed since the sandbox became the default (first seen on the 005 runs): the app starts and lists files, but the first click opens nothing. It passes here as root, as an unprivileged user, and with a session D-Bus. The CI job now uploads screenshots of failed window checks to find the cause; until then this check is not green in CI.
+- In CI, the unprivileged input check failed from the sandbox change until task 006. The cause was the check, not the sandbox: it clicked relative to a hidden 10×10 window (see 006, Window checks).
 
 ### Typed contract with a drift test
 
@@ -210,3 +210,22 @@ Everything is covered by Rust tests against the real core, Vitest, the WebView s
   - `scripts/dialog_check.py` now also covers trust. Clicking Restricted shows the native confirmation, Enter alone cancels, Alt+T trusts, and clicking Trusted restricts again without a dialog. Two runs: 9 of 9 checks each.
 - **Checks run.** `src-tauri` and `session-host` fmt, clippy and tests pass (documents: 14), and the Tauri 3 host `cargo check` passes. `npm run check` passes and `npm test` gives 36 passed. In the app: self-test PASS and dialog check 9/9.
 
+## 006 — Workbench
+
+The WebView app now has a full workbench shell instead of the single file list and editor.
+
+- **Layout.** Toolbar, activity bar (Explorer), resizable and collapsible sidebar, editor tabs, resizable and collapsible bottom panel (Problems placeholder and Output), and the status bar. A plain CSS grid with two splitters (`Splitter.tsx`: pointer drag, or arrow keys and Home/End when focused; exposed as ARIA separators).
+- **Tabs.** Several documents stay open, each with its own CodeMirror view, kept mounted while hidden so caret, scroll and pending edits survive a switch. Close with ×, middle-click or the context menu; the dirty marker is per tab.
+- **Command palette.** Lists the core's command registry (`list_commands`: titles, the effective shortcut after user overrides, owning extension) filtered to what can run here. Commands the workbench implements run in the page; core commands go through `execute_command`, which runs only extension actions and `language.restartServers` and refuses everything else (trust in particular). Shortcuts are matched from the same registry by physical key code, with Command as primary on macOS.
+- **Context menus.** Tabs (Close, Close Others, Copy Path) and Explorer files (Open, Copy Path), keyboard-operable.
+- **Launcher.** With no folder open: Open Folder… and up to 10 recent folders. A recent folder is reopened by its index in the host's own list, so the page cannot name an arbitrary path. Opening never runs tasks or starts language engines; those stay lazy.
+- **Saved layout.** `workbench.toml` in the existing configuration folder (`ide_core::config::WorkbenchState`): sidebar and panel visibility and size, active view, recent folders. The host clamps sizes and validates the view id; a damaged or oversized file (over 64 KiB) gives the defaults. Commands `workbench_state`, `save_layout`, `open_recent`; capabilities `commands` and `workbenchState`.
+- **Decisions.** Docking: our own split layout. dockview (floating and tabbed groups) and Radix primitives were not added: nothing measured needs them yet, and each would be a new dependency to review. Revisit when split editors or detachable panels are in scope.
+- **Overlap with the Phase 3 launcher and collapsible areas.** This is that work for the WebView workbench; the egui app is unchanged. When the egui app is retired (task 014), it should not be built again there.
+- **Window checks.** The checks now find the app window with `xdotool search --onlyvisible`. Without it they picked an unmapped 10×10 GTK window at (10,10), so every click was offset by 10 px. The old fixed points absorbed that offset by accident, and on CI it is why the unprivileged input check failed since the sandbox change: the CI log reported `Position: 10,10`. Click points now live in `scripts/points.py`. Failed window checks save a screenshot when `SORITE_SHOTS` is set, and CI uploads them.
+- **Tests.**
+  - `crates/ide-core` config: the workbench state round-trips, sizes and view ids are clamped, recent folders are deduplicated and capped, and a damaged file gives defaults.
+  - `src-tauri/tests/workbench.rs` (2): commands come from the core registry with their effective shortcuts, and only safe core commands run (trust and unknown ids are refused); the layout is clamped and, with recent folders, survives a restart, and `open_recent` reopens by index and refuses an index out of range.
+  - Vitest `tests/workbench.test.ts` (5): key names, exact modifier matching (Ctrl vs Command), chord labels, palette filtering. 41 tests in total.
+- **Checks run.** `npm run check`, `npm test` (41 passed) and `npm run build` pass. `cargo fmt --all --check`, `ide-core` clippy and tests, and `session-host` and `src-tauri` fmt, clippy and tests pass. In the app under Xvfb: self-test PASS, input check 4/4, keyboard and IME check 5/5, dialog check 9/9 (twice).
+- **Limitations.** The Explorer still lists only top-level files (the tree, file operations and quick open are task 009). Problems are not shown yet. Only one activity (Explorer) exists. No split editors or floating panels. The main bundle is 563 kB (179 kB gzip), measured with `npm run build`; no startup or memory numbers were taken for 006.

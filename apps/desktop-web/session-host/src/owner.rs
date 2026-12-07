@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ide_core::config::ConfigPaths;
+use ide_core::config::{ConfigPaths, WorkbenchState};
 use ide_core::documents::DocumentId;
 use ide_core::trust::Permission;
 use ide_core::{Ide, IdeEvent, IdeOptions, Notice};
@@ -101,7 +101,8 @@ impl OwnerHandle {
         thread::Builder::new()
             .name("sorite-session".into())
             .spawn(move || {
-                let mut ide_options = IdeOptions::new(config);
+                let workbench = WorkbenchState::load(&config.workbench_state());
+                let mut ide_options = IdeOptions::new(config.clone());
                 // A full channel already guarantees a wake-up; dropping the
                 // signal then is harmless.
                 ide_options.waker = Box::new(move || {
@@ -120,6 +121,8 @@ impl OwnerHandle {
                     pending_opens: Vec::new(),
                     outbox: Vec::new(),
                     views: HashMap::new(),
+                    config,
+                    workbench,
                 };
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
@@ -253,6 +256,9 @@ pub struct Owner {
     outbox: Vec<Event>,
     /// Open views (answered opens not yet closed) per document.
     pub(crate) views: HashMap<DocumentId, usize>,
+    pub(crate) config: ConfigPaths,
+    /// Layout and recent folders (`workbench.toml`).
+    pub(crate) workbench: WorkbenchState,
 }
 
 impl std::fmt::Debug for Owner {
@@ -296,6 +302,8 @@ pub const CAPABILITIES: &[&str] = &[
     "switchWorkspace",
     "recovery",
     "permissions",
+    "commands",
+    "workbenchState",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -495,6 +503,9 @@ impl Owner {
                 .push(format!("could not open {}: {err}", folder.display()));
             return;
         }
+        if let Some(root) = self.workspace_root() {
+            self.remember_folder(&root);
+        }
         if let (Some(file), Some(ws)) = (file, self.ide.workspace())
             && let Ok(canonical) = ide_core::workspace::canonicalize(&file)
             && let Ok(relative) = canonical.strip_prefix(ws.root())
@@ -555,6 +566,9 @@ impl Owner {
         self.known.clear();
         self.initial_file = None;
         let workspace = self.workspace_info().expect("just opened");
+        if let Some(root) = self.workspace_root() {
+            self.remember_folder(&root);
+        }
         self.emit(Event::WorkspaceChanged {
             workspace: workspace.clone(),
         });

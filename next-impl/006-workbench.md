@@ -1,2 +1,0 @@
-# 006 — Modern workbench (requires approval)
-Depends: 005. Shell, project launcher (no language engines to list recents; no task auto-run), tabs, activity bars, collapsible and resizable sidebars, bottom panel, toolbar, status bar, command palette from the core command registry, context menus, saved layout via existing configuration. Choose docking (evaluate dockview vs own split layout) and primitives (Radix) only with measured need. Overlaps Phase 3 launcher and collapsible areas: record overlap, do not duplicate.
