@@ -34,3 +34,4 @@ Output is one JSON line per metric. Headless machines can use `xvfb-run -a -s "-
 - Compare before and after on the same machine in the same session.
 - Never estimate a number you did not measure. If a target is missed, publish the measurement and open a ticket.
 - Memory figures include child processes. Prefer PSS on Linux; RSS double-counts shared libraries.
+- For the WebView candidate on Windows, macOS and GPU Linux, follow [native-platform benchmarks](native-benchmarks.md).

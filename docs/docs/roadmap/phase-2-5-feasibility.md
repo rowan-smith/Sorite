@@ -854,3 +854,7 @@ Run-to-run spread is about ±40 ms, so differences under 50 ms between neighbour
 4. No change can bring this stack near the egui app's 120–130 ms: the bare engine alone takes 3–6 times as long on this VM. Real-hardware numbers are needed before drawing conclusions (instructions below).
 
 **Not measured:** cold starts by stage, real GPUs, macOS and Windows.
+
+### Native-platform benchmark instructions
+
+**Result: instructions only; no Windows, macOS or GPU Linux numbers exist.** [Native-platform benchmarks](../development/native-benchmarks.md) lists the workloads, build steps, per-OS memory and CPU commands, and what to report. `scripts/native_bench.py` (standard library only) runs every measurement the app reports by itself on any OS: startup by stage, typing and the bridge workloads. It was run here only to check that it works. Memory and idle CPU need OS tools on Windows and macOS, because the app's process-tree memory reader exists only for Linux, and because macOS WebKit processes are not children of the app. The commands for those were written from platform documentation and have not been run.
