@@ -888,3 +888,41 @@ The earlier `input_check.py` (click, type, Enter, Backspace, arrows, Ctrl+Z, cli
 1. Before the migration decision, run a manual pass on a real desktop: IBus with a Chinese or Japanese engine and Fcitx 5 on GNOME (Wayland and X11), Orca reading the editor, Windows with Microsoft Pinyin and NVDA, and macOS with the Japanese IME and VoiceOver. Record the results as these checks are recorded.
 2. Add `keyboard_ime_check.py` to the Linux desktop CI job beside `input_check.py`; both are functional tests, not performance gates.
 3. In task 005, give the workbench a complete ARIA pattern for tabs, a live region for status, and an accessibility test that reads the AT-SPI tree in CI (it needs `at-spi2-core` on the runner).
+
+### Renderer configuration
+
+**Result: the Tauri 2 host now chooses the renderer per machine instead of relying on a global environment variable. With `--renderer auto`, the default, it turns off accelerated compositing for its own WebView only when the machine has no usable GPU render node. That keeps WebKit's GPU renderer, DMA-BUF included, wherever it can work. On this VM, `auto` gets almost all of the benefit of `WEBKIT_DISABLE_DMABUF_RENDERER=1`: idle CPU 0.28 s per 10 s instead of 2.59 s, typing p95 20–21 ms instead of 52–53 ms. Memory falls from 359 to 272 MiB, against 219 MiB with the variable. Whether `auto` picks right on real hardware is untested.**
+
+**What changed.**
+
+- `src-tauri/src/renderer.rs` holds the runtime-independent decision: `--renderer auto|gpu|software`, and `has_render_node`, which looks for a `renderD*` node in `/dev/dri` that the user can open. Both are unit-tested.
+- The Tauri 2 host (`main.rs`) applies it during setup through the new `run_with` hook. It sets the WebView's `hardware-acceleration-policy` to `Never` with `WebKitSettings`. That is a setting on the one view, not an environment variable, so it reaches no other process and needs no `unsafe`.
+- Environment variables that WebKit reads (`WEBKIT_DISABLE_DMABUF_RENDERER`, `WEBKIT_DISABLE_COMPOSITING_MODE`) still apply on top, so a user can always override the choice.
+- The Tauri 3 and Servo hosts accept the option and ignore it.
+
+**Measured** (`compare.py --runs 5 --typing 300 --sustained 60`; on this VM `auto` resolves to software):
+
+| | `auto` | `--renderer gpu` (WebKit default) | `gpu` + `WEBKIT_DISABLE_DMABUF_RENDERER=1` |
+|---|---|---|---|
+| Startup, small file | 923 ms | 983 ms | 837 ms |
+| Startup, 10 MB file | 1075 ms | 1172 ms | 1009 ms |
+| Idle PSS after 5 s | 272 MiB | 359 MiB | 219 MiB |
+| Idle CPU, 10 s / sustained 60 s | 0.28 s / 0.99 s | 2.59 s / 8.30 s | 0.26 s / 0.95 s |
+| Typing 100 KB, keystroke to next frame, median / p95 | 16 / 21 ms | 41 / 53 ms | 16 / 19 ms |
+| Typing 900 KB, same | 16 / 20 ms | 41 / 52 ms | 16 / 21 ms |
+
+With `auto`, `selftest.py`, `compat.py` (41 of 41), `input_check.py` and `keyboard_ime_check.py` all pass.
+
+**Why `auto` keeps about 50 MiB more than the variable:** the policy is applied after Tauri has created the view, so the web process has already set up the DMA-BUF path before compositing is switched off. Applying the setting before the view's first load would need the same kind of Wry hook as the sandbox. A Tauri or Wry option for the policy at creation would remove the gap, and startup would then likely match the variable's 837 ms. That is an expectation, not a measurement.
+
+**Limitations.**
+
+- A render node is necessary for GPU rendering, not sufficient. A VM with a 2D-only virtual GPU, or a broken driver that falls back to llvmpipe, still gets the costly path. A stronger check would read the GL renderer string (for example from WebGL's `UNMASKED_RENDERER_WEBGL` once the page loads) and switch then. That is not implemented.
+- On real GPUs nothing here shows whether DMA-BUF beats the alternatives. The native benchmark instructions ask for all three configurations on GPU Linux, under Wayland and X11.
+- macOS and Windows have no equivalent setting in this app; their WebViews choose their own renderer.
+
+**Proposed changes:**
+
+1. Keep `--renderer auto` as the default, and add a user setting for it in task 005 next to the other display settings.
+2. Upstream: an option in Wry and Tauri to set WebKitGTK's hardware-acceleration policy, and the sandbox, at creation.
+3. Add the renderer-string check once GPU Linux measurements show which machines misreport.

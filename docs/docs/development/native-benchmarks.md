@@ -53,7 +53,7 @@ python3 apps/desktop-web/scripts/native_bench.py \
   --runs 10 --label "<machine>" > native-<machine>.jsonl
 ```
 
-On Linux with a GPU, also run it with `--env WEBKIT_DISABLE_DMABUF_RENDERER=1` and with `--env WEBKIT_DISABLE_COMPOSITING_MODE=1`, under both Wayland and X11 (`--env GDK_BACKEND=x11`) where available, so that [renderer configuration](../roadmap/phase-2-5-feasibility.md#renderer-configuration) can be decided from real data. On Windows, release builds use the GUI subsystem; their JSON output still reaches a redirected stdout. If nothing is printed, rerun with a debug build and say so in the results.
+On Linux with a GPU, the app's `--renderer auto` keeps WebKit's GPU renderer. Also run with `--app-arg=--renderer --app-arg=software` and with `--env WEBKIT_DISABLE_DMABUF_RENDERER=1`, under both Wayland and X11 (`--env GDK_BACKEND=x11`) where available, so that [renderer configuration](../roadmap/phase-2-5-feasibility.md#renderer-configuration) can be decided from real data. On Windows, release builds use the GUI subsystem; their JSON output still reaches a redirected stdout. If nothing is printed, rerun with a debug build and say so in the results.
 
 **Cold starts:** reboot, wait two minutes, then start once. Also flush caches where the OS allows it: `sudo purge` on macOS; `echo 3 | sudo tee /proc/sys/vm/drop_caches` on Linux. On Windows, only a reboot gives a cold start.
 

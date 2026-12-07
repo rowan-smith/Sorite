@@ -10,6 +10,10 @@ pub use sorite_session_host::{documents, owner, protocol};
 #[path = "../../../src-tauri/src/app.rs"]
 pub mod app;
 
+/// Renderer choice used by the shell's arguments (004K).
+#[path = "../../../src-tauri/src/renderer.rs"]
+pub mod renderer;
+
 fn main() {
     let process_start = Instant::now();
     env_logger::init();

@@ -5,4 +5,5 @@
 //! this crate adds only the Tauri shell (`app`).
 
 pub mod app;
+pub mod renderer;
 pub use sorite_session_host::{documents, owner, protocol};

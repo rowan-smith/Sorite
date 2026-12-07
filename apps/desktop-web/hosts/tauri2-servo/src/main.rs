@@ -11,6 +11,10 @@ pub use sorite_session_host::{documents, owner, protocol};
 #[path = "../../../src-tauri/src/app.rs"]
 pub mod app;
 
+/// Renderer choice used by the shell's arguments (004K).
+#[path = "../../../src-tauri/src/renderer.rs"]
+pub mod renderer;
+
 type ServoRuntime = tauri_runtime_servo::Servo<tauri::EventLoopMessage>;
 
 fn main() {

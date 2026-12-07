@@ -34,6 +34,8 @@ pub struct Args {
     /// Diagnostic switches for measurements (`--diag a,b`), passed to the
     /// frontend unchanged. Never needed in normal use.
     pub diag: Vec<String>,
+    /// WebKitGTK renderer choice (Tauri 2 host on Linux; see `renderer`).
+    pub renderer: crate::renderer::Renderer,
 }
 
 pub const USAGE: &str = "\
@@ -50,6 +52,7 @@ Options:
   --compat                  Run the in-page engine compatibility checks, print them, exit
   --perf-bridge             Measure open latency, edit+undo and open/close cycles in FOLDER, exit
   --perf-cycles <N>         Open and close the largest file in FOLDER N times, announcing memory checkpoints, exit
+  --renderer <R>            Linux: auto (default; software compositing without a GPU), gpu, software
   --diag <A,B,...>          Measurement switches: no-blink, no-focus, no-active-line, no-gutter, no-spans,
                             no-scrollbar, no-overflow, no-editor, blank
   -h, --help                Show this help
@@ -77,6 +80,9 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = iter.next().ok_or("--perf-cycles needs a value")?;
                 out.perf_cycles = Some(v.parse().map_err(|_| "a positive number expected")?);
                 out.perf_bridge = true;
+            }
+            "--renderer" => {
+                out.renderer = iter.next().ok_or("--renderer needs a value")?.parse()?;
             }
             "--diag" => {
                 let v = iter.next().ok_or("--diag needs a value")?;
@@ -433,6 +439,20 @@ async fn quit<R: Runtime>(
 /// Run the app on `builder`, whose runtime (Wry, Servo, ...) the caller
 /// chose. The shell is the same for every runtime.
 pub fn run<R: Runtime>(builder: tauri::Builder<R>, args: Args, process_start: Instant) {
+    run_with(builder, args, process_start, |_| Ok(()));
+}
+
+/// A host-specific step during setup, after the main window exists: the
+/// Tauri 2 host applies its renderer choice there (see `renderer`).
+pub type SetupHook<R> = fn(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>>;
+
+/// [`run`], with a host-specific step during setup.
+pub fn run_with<R: Runtime>(
+    builder: tauri::Builder<R>,
+    args: Args,
+    process_start: Instant,
+    host_setup: SetupHook<R>,
+) {
     let owner = OwnerHandle::start(OwnerOptions {
         config: args.config.clone(),
         workspace: args.path.clone(),
@@ -469,6 +489,7 @@ pub fn run<R: Runtime>(builder: tauri::Builder<R>, args: Args, process_start: In
         ])
         .setup(move |app| {
             app.state::<Host>().mark("host_setup");
+            host_setup(app)?;
             if let Some(seconds) = idle_memory {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {

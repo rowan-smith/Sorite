@@ -14,7 +14,7 @@ Memory and idle CPU need OS tools; see the native benchmark instructions in
 docs/docs/development/native-benchmarks.md. Prints one JSON object per
 measurement, the first describing the machine. Standard library only.
 
-Usage: native_bench.py APP [--bare BARE] [--runs 10] [--env K=V ...]
+Usage: native_bench.py APP [--bare BARE] [--runs 10] [--env K=V ...] [--app-arg ARG ...]
                            [--only startup,typing,bridge] [--label TEXT]
 """
 import argparse
@@ -76,7 +76,10 @@ def main() -> int:
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--only", default="startup,typing,bridge")
     ap.add_argument("--label", default="")
+    ap.add_argument("--app-arg", action="append", default=[],
+                    help="extra argument for every app launch, e.g. --app-arg=--renderer --app-arg=software")
     a = ap.parse_args()
+    app = [a.app, *a.app_arg]
     env = dict(os.environ)
     for kv in a.env:
         k, _, v = kv.partition("=")
@@ -102,10 +105,10 @@ def main() -> int:
         if "startup" in only:
             stages = {
                 "bare-wry": (lambda: [a.bare]) if a.bare else None,
-                "tauri-blank": lambda: [a.app, "--config", cfg(), "--perf-startup", "--diag", "blank", str(ws)],
-                "workbench": lambda: [a.app, "--config", cfg(), "--perf-startup", "--diag", "no-editor", str(small)],
-                "codemirror": lambda: [a.app, "--config", cfg(), "--perf-startup", "--diag", "no-spans", str(small)],
-                "full": lambda: [a.app, "--config", cfg(), "--perf-startup", str(small)],
+                "tauri-blank": lambda: [*app, "--config", cfg(), "--perf-startup", "--diag", "blank", str(ws)],
+                "workbench": lambda: [*app, "--config", cfg(), "--perf-startup", "--diag", "no-editor", str(small)],
+                "codemirror": lambda: [*app, "--config", cfg(), "--perf-startup", "--diag", "no-spans", str(small)],
+                "full": lambda: [*app, "--config", cfg(), "--perf-startup", str(small)],
             }
             for name, cmd in stages.items():
                 if cmd is None:
@@ -119,7 +122,7 @@ def main() -> int:
         if "typing" in only:
             for f in ("r100k.rs", "r900k.rs"):
                 for _ in range(3):
-                    for r in run([a.app, "--config", cfg(), "--perf-typing", "300", str(ws / f)], env):
+                    for r in run([*app, "--config", cfg(), "--perf-typing", "300", str(ws / f)], env):
                         emit({"workload": f"typing {f}", **r})
         if "bridge" in only:
             bws = root / "bridge"
@@ -129,7 +132,7 @@ def main() -> int:
             (bws / "t1m.txt").write_text("The quick brown fox jumps over the lazy dog.\n" * 22_000, newline="\n")
             (bws / "t10m.txt").write_text("The quick brown fox jumps over the lazy dog.\n" * 220_000, newline="\n")
             for _ in range(3):
-                for r in run([a.app, "--config", cfg(), "--perf-bridge", str(bws)], env):
+                for r in run([*app, "--config", cfg(), "--perf-bridge", str(bws)], env):
                     emit({"workload": "bridge", **r})
     return 0
 
