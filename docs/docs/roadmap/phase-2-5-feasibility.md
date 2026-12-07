@@ -24,7 +24,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004F | Transport independence | Done |
 | 004G | Comparative performance | Done |
 | 004H | Security and isolation | Done |
-| 004I | Licensing and maintenance | Planned |
+| 004I | Licensing and maintenance | Done |
 | 004J | Extended assessment, runtime ADR | Planned |
 
 ## 001 — Architecture and baseline review
@@ -600,3 +600,29 @@ WebKit's timers have 1 ms resolution, so sub-millisecond Wry values read 0 or 1.
 **Follow-ups, not done here:** enable WebKitGTK's sandbox from the Tauri shell (it must be set before the first web process starts) and re-run these checks. Test navigation to a remote URL and confirm the IPC refuses it. Render AI-generated HTML or Markdown only as sanitised text or in a separate origin with no IPC; nothing renders untrusted HTML yet. Open external links through a confirmed host command, never by in-page navigation (task 005).
 
 Nothing was weakened for an experimental runtime: the Servo host's committed configuration keeps the product CSP, and the CSP-off build exists only as a documented diagnostic.
+
+## 004I — Licensing and maintenance
+
+**Result: Tauri 2 and Tauri 3 with Wry pass the project's licence policy unchanged. The Servo host is licence-compatible with AGPL-3.0-or-later and commercial relicensing only with extra obligations: 76 MPL-2.0 crates and a downloaded SpiderMonkey binary. Using it would make Sorite responsible for tracking a browser engine. Using the runtime's patch series would make Sorite responsible for maintaining one.**
+
+| | Tauri 2 + Wry | Tauri 3 + Wry | Tauri 2 + Servo |
+|---|---|---|---|
+| `cargo deny check licenses` (project policy, `src-tauri/deny.toml`) | Passed | Passed | **Failed: 76 crates rejected**, all MPL-2.0 (75) or MPL-2.0 AND BSD-3-Clause (1): 54 `servo-*` crates, Stylo (6), WebRender (4), `mozjs`/`mozjs_sys` (SpiderMonkey), `app_units`, `dwrote`, `plane-split`, `swapper`, `to_shmem`, `tracy-rs`, `uluru`, `webdriver`, `zeitstempel`. Everything else is permissive |
+| Runtime crate | `tauri-runtime-wry` (Apache-2.0 OR MIT, official) | Same, alpha | `tauri-runtime-servo` (Apache-2.0 OR MIT, community) |
+| Engine licence and how it ships | WebKitGTK: LGPL-2.1+ (some files BSD), system library, dynamically linked, not bundled. Bundling it (AppImage, Flatpak runtime) would bring LGPL relinking and source obligations | Same | Servo, Stylo, WebRender, SpiderMonkey: MPL-2.0, statically linked into our binary. SpiderMonkey arrives as a **prebuilt static library downloaded by `mozjs_sys`'s build script** from servo/mozjs releases. GitHub artifact attestation is available but off by default; building from source is the alternative |
+| AGPL-3.0-or-later | Compatible (dynamic LGPL system library) | Same | Compatible: MPL-2.0 allows combination into a GPL-family work. None of the MPL source files carries the "Incompatible With Secondary Licenses" notice; the 13 hits were all copies of the licence text |
+| Commercial relicensing (draft CLA) | No new constraint | Same | Possible, because MPL-2.0 is file-level. Every binary must say where the MPL source is available, and any **modified** MPL file must be published under MPL-2.0. Using `patched-servo` (about 30 patches) would modify MPL files |
+| Required notices | Existing third-party notices plus the WebKitGTK attribution for bundled builds | Same | Add MPL-2.0 notices and a source offer for about 76 crates, and SpiderMonkey's own third-party notices (NSPR, ICU and others inside `mozjs_sys`) |
+
+**Maintenance:**
+
+| | Tauri 2 + Wry | Tauri 3 + Wry | Tauri 2 + Servo |
+|---|---|---|---|
+| Upstream status | Stable; 2.13.0 on 2026-11-28, regular releases | Alpha (3.0.0-alpha.6, 2026-11-06); the migration guide says to keep production on 2.x | Community, experimental, "none of the API stable". One maintainer organisation (copse-dev) |
+| Engine updates | WebKitGTK security fixes come from the OS vendor, independent of Sorite. macOS and Windows WebViews update with the OS | Same | Sorite must ship every engine fix. The runtime is pinned to Servo 0.5 (Aug 2026) while Servo is at 0.8 (Nov 2026). Its 0.6 and 0.7 bump PRs were closed unmerged, and it requires Tauri ≤ 2.11.5 |
+| Work for Sorite to stay current | Normal dependency updates | Track alpha breaking changes until 3.0 is stable | Wait for, or do, runtime ports to each Servo release; port Tauri updates; build SpiderMonkey or trust prebuilt archives; for the editor to work at all, carry or upstream the CSP, origin, input and IPC fixes (004D, 004G) |
+| Build cost | About 1.5 min incremental | 4.4 min cold | About 21 min with Servo partly cached; 6 min relink per frontend change; 5 GB target directory; clang, lld, cmake and about 20 dev packages |
+
+**Judgement:** with Wry, the engine is the operating system's responsibility. With `tauri-runtime-servo`, keeping the engine current and secure becomes Sorite's job: an engine 3 releases behind, three open advisories, and a runtime that a single small team maintains. The fixes the editor needs (opaque origin, CSP, input, IPC size) are in, or would extend, a patch series against Servo, Stylo and the CSP crate. Carrying that series is maintaining a browser fork, which the brief rules out. Servo itself is healthy (monthly releases); the problem is the integration layer and what it would cost us.
+
+The npm side is unchanged since 004: the shipped frontend dependencies are MIT (16) or Apache-2.0 OR MIT (1); `lightningcss` (MPL-2.0) is build-only and not shipped. `npm audit --omit=dev` reports 0 vulnerabilities.
