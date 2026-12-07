@@ -194,6 +194,8 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
     let generation = host.owner.generation().to_owned();
     let mut hello = host.owner.call(&generation, |o| Ok(o.hello())).await?;
     host.connected.store(true, Ordering::Relaxed);
+    // Scripts that drive the window wait for these lines (RUST_LOG=sorite_web=info).
+    log::info!("frontend connected");
     if host.args.engine.sandbox == crate::sandbox::SandboxState::OffByUser {
         hello.notices.push(format!(
             "WebKit's sandbox is off ({}=1). Web content runs with your full user permissions.",
@@ -276,6 +278,9 @@ async fn subscribe(
     host.owner
         .call(&generation, move |o| {
             o.set_sink(Box::new(move |event| {
+                if matches!(event, Event::Saved { .. }) {
+                    log::info!("document saved");
+                }
                 // A closed WebView drops events; nothing to retry.
                 let _ = channel.send(event);
             }));
@@ -290,9 +295,12 @@ async fn open_document(
     generation: String,
     path: String,
 ) -> Result<OpenedDocument, BridgeError> {
-    host.owner
+    let opened = host
+        .owner
         .call_deferred(&generation, move |o, reply| o.open_document(&path, reply))
-        .await
+        .await?;
+    log::info!("document opened");
+    Ok(opened)
 }
 
 #[tauri::command]

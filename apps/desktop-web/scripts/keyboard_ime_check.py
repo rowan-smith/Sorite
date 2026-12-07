@@ -27,6 +27,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from app_log import App
+
 
 def xdo(*args: str) -> str:
     return subprocess.run(["xdotool", *args], capture_output=True, text=True, check=False).stdout.strip()
@@ -48,12 +50,12 @@ def main() -> int:
         ws.mkdir()
         target = ws / "a.txt"
         target.write_bytes(b"alpha beta gamma\nsecond line\n")
-        proc = subprocess.Popen([a.binary, "--config", str(Path(tmp) / "config"), str(target)],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        app = App([a.binary, "--config", str(Path(tmp) / "config"), str(target)])
 
         def save_and_read() -> bytes:
             xdo("key", "ctrl+s")
-            time.sleep(1.5)
+            # A save of unchanged text may not report; then the bytes decide.
+            app.wait_for("document saved", 15)
             return target.read_bytes()
 
         try:
@@ -67,7 +69,13 @@ def main() -> int:
                 record("window appears", False, "no window within 30 s")
                 raise SystemExit
             win = win.splitlines()[0]
-            time.sleep(4)
+            if not app.wait_for("frontend connected"):
+                record("frontend connects", False, app.tail())
+                raise SystemExit
+            if not app.wait_for("document opened"):
+                record("document opens", False, app.tail())
+                raise SystemExit
+            time.sleep(1)
             geo = dict(line.strip().split(": ", 1) for line in xdo("getwindowgeometry", win).splitlines()[1:])
             ox, oy = (int(v) for v in geo["Position"].split(" ")[0].split(","))
             xdo("mousemove", str(ox + 370), str(oy + 70))
@@ -129,11 +137,7 @@ def main() -> int:
             pass
         finally:
             subprocess.run(["setxkbmap", "-layout", "us"], check=False)
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            app.stop()
     report = {"metric": "keyboard-ime", "runtime": a.label or Path(a.binary).name,
               "ok": bool(results) and all(r["ok"] for r in results), "results": results}
     print(json.dumps(report))
