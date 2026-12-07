@@ -481,7 +481,12 @@ async fn list_files(
     host: State<'_, Host>,
     args: GenerationArgs,
 ) -> Result<Vec<String>, BridgeError> {
-    host.owner.call(&args.generation, |o| o.list_files()).await
+    let files = host
+        .owner
+        .call(&args.generation, |o| o.list_files())
+        .await?;
+    log::info!("files listed");
+    Ok(files)
 }
 
 /// Record a named point in time (milliseconds since process start). With

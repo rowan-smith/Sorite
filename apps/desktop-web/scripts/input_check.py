@@ -67,8 +67,15 @@ def main() -> int:
                 time.sleep(0.2)
                 xdo("click", "1")
 
-            click(34, 38)  # main.rs in the file list
-            if not app.wait_for("document opened"):
+            # The file list renders after `list_files`; on a slow runner the
+            # first click can still land before it, so click again if needed.
+            app.wait_for("files listed")
+            time.sleep(1)
+            for _ in range(3):
+                click(34, 38)  # main.rs in the file list
+                if app.wait_for("document opened", 15):
+                    break
+            else:
                 record("document opens", False, app.tail())
                 raise SystemExit
             time.sleep(1)
