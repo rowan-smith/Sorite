@@ -18,7 +18,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004 | Bridge correctness, measurements, recommendation | Done |
 | 004A | Bridge correctness fixes from the review | Done |
 | 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Done |
-| 004C | Servo integration investigation | Planned |
+| 004C | Servo integration investigation | Done |
 | 004D | Minimal Servo candidate | Planned |
 | 004E | Browser compatibility matrix | Planned |
 | 004F | Transport independence | Planned |
@@ -366,3 +366,35 @@ SORITE_WEB=hosts/tauri3-wry/target/release/sorite-web-tauri3 xvfb-run python3 ..
 
 **Not verified:** Tauri 3 on macOS or Windows, CEF, bundling (`bundle.active` is off in both), and performance (task 004G).
 
+
+## 004C — Servo integration investigation
+
+**Result: one integration is usable for an evaluation, and none is official.** `tauri-runtime-servo` 0.1.0 (a community crate) builds and runs a Tauri 2 window with working IPC here, but only with Tauri pinned to 2.11.5 and Servo 0.5. Verso, the NLnet-funded route, is archived. Tauri 3 has no Servo runtime. Sources were checked on 2026-12-07 (crates.io, GitHub, the crate source in the Cargo registry).
+
+| Integration | Status | Tauri | Servo | Model | Platforms | Verdict |
+|---|---|---|---|---|---|---|
+| [copse-dev/tauri-runtime-servo](https://github.com/copse-dev/tauri-runtime-servo) | Community, experimental: its README says none of the API is stable. Crate 0.1.0 published 2026-08-24; Dependabot bumps to Servo 0.6 and 0.7 were closed unmerged (#16, #19, last activity #22 on 2026-11-17). Grew out of wry PR #1797; wry maintainers prefer separate runtime crates. | `tauri-runtime` ^2.11.3, which in practice needs `tauri` ≤ 2.11.5 (see below). Not Tauri 3. | `servo` ^0.5 (Servo commit 77fccacc, 2026-08-04). Current Servo is 0.8.0 (2026-11-07). | **In process**: libservo statically linked into the app; Tao for windows | Windows, macOS, Linux X11. No Wayland, no mobile | **Evaluate (004D)** |
+| [versotile-org/tauri-runtime-verso](https://github.com/versotile-org/tauri-runtime-verso) + [Verso](https://github.com/versotile-org/verso) | Verso archived 2025-10-08, README says no longer maintained. The runtime is not on crates.io. This is the project NLnet funded as [Servo Webview for Tauri](https://nlnet.nl/project/Tauri-Servo/) (grant 2022-08 to 2024-03). | Tauri 2 | Servo pinned by the Verso build | **Separate process** (`versoview` prebuilt binary, IPC over a channel) | Prebuilt binaries for desktop | **Not viable**: unmaintained engine wrapper |
+| [servo/servo](https://github.com/servo/servo) embedding (crate `servo`) | Official Servo embedding API, roughly monthly releases (0.5 Aug, 0.6 Sep, 0.7 Oct, 0.8 Nov 2026). API still changes between releases. | None: a Tauri runtime must be written on top | 0.8.0 | In process | Desktop; Linux X11/Wayland via the embedder | Only via a runtime crate; writing our own runtime is a general-purpose browser integration Sorite should not own |
+| [tauri-apps/tauri](https://github.com/tauri-apps/tauri) runtime interface | Official. `tauri_runtime::Runtime` is a public trait; Tauri 3 ships `tauri-runtime-wry` and `tauri-runtime-cef` only | 2.x and 3.0 alpha | — | — | — | Tauri 3 + Servo would need someone to port a Servo runtime to the alpha trait; out of scope (stop condition: no substantial fork) |
+
+Other forks of the runtime exist (EinTim23, Airodonack, legatus-ai, leynos, Turvo). None is published or more active than copse-dev; not evaluated.
+
+**How `tauri-runtime-servo` works** (from its 0.1.0 source):
+
+- Rendering goes through Servo's `WindowRenderingContext` / `OffscreenRenderingContext`, i.e. OpenGL/EGL (WebRender). `softbuffer` is only used for transparent windows on Windows. Here it ran on Mesa llvmpipe (software GL) under Xvfb; GPU behaviour is untested.
+- IPC does not use Tauri's custom-protocol `invoke`: Servo cannot read custom-protocol request bodies, so the app must call `Builder::invoke_system(INVOKE_SYSTEM_SCRIPT)`, which routes `invoke` through `window.ipc.postMessage`. Commands, capabilities and `ipc::Channel` stay on the Tauri side; only the transport inside the window changes.
+- An optional `patched-servo` feature applies 24 Servo patches, 5 Stylo patches and 1 CSP patch (native SVG, `contenteditable` fixes, `:has()`), and needs a `[patch]` section in the app's workspace. The unpatched build is evaluated first; carrying that series would make Sorite maintain a browser fork, which the brief rules out.
+- Licence: the runtime is Apache-2.0 OR MIT. Servo is MPL-2.0 (file-level copyleft); SpiderMonkey comes in through `mozjs_sys` 140.14 as a downloaded prebuilt static library (MPL-2.0). Covered in 004I.
+- Isolation: the engine, its JavaScript VM and the Sorite core share one process and one address space. A WebView crash or memory-safety bug in SpiderMonkey/WebRender is a crash of the editor. Wry instead talks to a separate WebKitGTK/WebView2/WKWebView process set. Covered in 004H.
+
+**Probe** (scratch crate, not committed; becomes the 004D host):
+
+- Version pinning was needed to compile at all. `tauri` 2.13 pulls gtk 0.19 while the runtime uses gtk 0.18 (`gtk-sys` links twice); `tauri-runtime` 2.12 changed the trait (`no_redirection_bitmap`, `set_fullscreen_on_monitor`, `primary_monitor` returns `Result`); `tauri` 2.11.6 with `tauri-macros` 2.8 fails (`UnexpectedMenuKind`). Working set, all released on or before the runtime's publish date: `tauri` =2.11.5, `tauri-runtime` =2.11.3, `tauri-macros`/`tauri-codegen`/`tauri-build` =2.6.3, `tauri-utils` =2.9.3, plus `cargo update -p pkcs1 --precise 0.8.0-rc.4` (an `rsa` pre-release mismatch).
+- System packages beyond the Wry set: clang, lld, cmake, gperf, and dev packages for dbus, freetype, GLES/EGL, glib, harfbuzz, lzma, udev, unwind, Vulkan, X11/xcb/xmu, xkbcommon-x11, fontconfig. Linking used `-fuse-ld=lld`.
+- Build: about 25 minutes of compile across attempts on 4 vCPU; the last full release build of the probe took 534 s. Target directory 5.2 GB. Binary 179 MB, 135 MB stripped (Wry candidate: 23.6 MiB stripped). 987 lockfile packages, 968 unique dependencies, without `ide-core`.
+- Run under Xvfb: the window and page came up (Tauri `setup` at 125 ms), user agent `Servo/0.5.0 Firefox/140.0`, `__TAURI_INTERNALS__` present, a `ping` command returned 42 over the postMessage bridge. CSS grid, `contentEditable`, `beforeinput` and `requestAnimationFrame` were present; `:has()` was not. On exit the process printed `MutexImpl::~MutexImpl: pthread_mutex_destroy failed` (SpiderMonkey teardown) and Mesa printed DRI3 warnings. Exit status is checked in 004D.
+
+**Decision for 004D:** build the minimal candidate on Tauri 2.11.5 + `tauri-runtime-servo` 0.1.0 (unpatched), reusing the shared shell and session host. Tauri 3 + Servo is blocked: there is no runtime for the Tauri 3 trait, and writing one is the kind of engine integration the brief excludes.
+
+**Not verified:** macOS and Windows builds, Wayland, GPU rendering, the `patched-servo` feature, Servo 0.6–0.8 with this runtime.
