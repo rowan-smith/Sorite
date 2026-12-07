@@ -125,8 +125,9 @@ def main() -> int:
         ws.mkdir()
         (ws / "main.rs").write_text("fn main() {}\n")
         cfg = Path(tmp) / "cfg"
+        log = open(Path(tmp) / "stderr.txt", "w+")
         proc = subprocess.Popen([a.binary, "--config", str(cfg), str(ws)], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, env=env)
+                                stderr=log, env=env)
         try:
             deadline = time.time() + a.wait
             pids: list[int] = []
@@ -156,13 +157,21 @@ def main() -> int:
                     pass
             print(json.dumps({"metric": "sandbox", "processes": rows}, indent=1))
             if a.check:
-                return check(rows)
+                status_code = check(rows)
+                if status_code:
+                    # Show why: the app's own diagnostics, or that it exited.
+                    log.flush()
+                    log.seek(0)
+                    print(f"app exit status: {proc.poll()}; app stderr (tail):", file=sys.stderr)
+                    print(log.read()[-4000:], file=sys.stderr)
+                return status_code
         finally:
             proc.terminate()
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+            log.close()
     return 0
 
 

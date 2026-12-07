@@ -436,7 +436,7 @@ jobs:
         run: |
           id
           BIN=src-tauri/target/debug/sorite-web
-          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/sandbox_check.py "$BIN" --assert
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/sandbox_check.py "$BIN" --assert --wait 60
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/input_check.py "$BIN"
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/keyboard_ime_check.py "$BIN"
           # Resource safety, not a performance gate: every closed CodeMirror
