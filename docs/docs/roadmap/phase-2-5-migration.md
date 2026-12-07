@@ -15,7 +15,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | Task | Scope | Status |
 |---|---|---|
 | Review | Sandbox on by default, renderer before creation, lazy loading, mounted memory cycles | Done |
-| 005 | Production bridge | In progress |
+| 005 | Production bridge | Done |
 | 006 | Workbench | Not started |
 | 007 | Editor features | Not started |
 | 008 | Appearance and decorations | Not started |
@@ -90,7 +90,28 @@ What this shows:
 
 ## 005 — Production bridge
 
-Task 005 lands in slices, one commit each. The task file is deleted when the last one is in.
+Task 005 landed in slices, one commit each (sections below).
+
+**Summary.** The bridge now has:
+
+- A generated TypeScript contract with drift tests.
+- Request ids with cancellation, plus bounded and coalesced events.
+- Multi-range transactions, so a multi-cursor edit is one core undo step.
+- Several views of one document, and a reconciliation UI for resync conflicts.
+- Save As, reload, close, folder switch and quit with unsaved changes.
+- The recovery store.
+- Native host dialogs for choosing a folder and for granting trust or sharing.
+
+Everything is covered by Rust tests against the real core, Vitest, the WebView self-test, and window checks driven through X11 (input, keyboard, dialogs), which also run in CI as the unprivileged runner user.
+
+**Limitations and what is not verified.**
+
+- Native dialogs exist only on Linux (GTK); on Windows and macOS those requests are refused until task 012, and none of this was run there.
+- The workbench's file actions and banners are placeholders for task 006 (toolbar, tabs, dialogs), and multi-cursor editing is switched on in task 007.
+- AI approvals and debugger-state sharing are not bridged yet (tasks 010 and 011).
+- Recovery and Open Folder read and write on the session owner thread. Both are bounded: one recovery record up to 16 MiB, and for Open Folder only the folder's top-level listing, since the tree expands lazily.
+- No new performance numbers were taken in 005; the review follow-up numbers still apply.
+- In CI, the unprivileged input check has failed since the sandbox became the default (first seen on the 005 runs): the app starts and lists files, but the first click opens nothing. It passes here as root, as an unprivileged user, and with a session D-Bus. The CI job now uploads screenshots of failed window checks to find the cause; until then this check is not green in CI.
 
 ### Typed contract with a drift test
 
