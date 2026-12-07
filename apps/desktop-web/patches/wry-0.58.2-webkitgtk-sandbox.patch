@@ -1,0 +1,15 @@
+diff --git a/wry-0.58.2/src/webkitgtk/web_context.rs b/wry-0.58.2/src/webkitgtk/web_context.rs
+index de5da22..b698251 100644
+--- a/wry-0.58.2/src/webkitgtk/web_context.rs
++++ b/wry-0.58.2/src/webkitgtk/web_context.rs
+@@ -58,6 +58,10 @@ impl WebContextImpl {
+   }
+ 
+   pub fn create_context(context: WebContext) -> Self {
++    // Sorite 004K diagnostic: run every web process of this context under
++    // WebKit's bubblewrap + seccomp sandbox. Must precede the first web
++    // process, i.e. the first WebView created on this context.
++    context.set_sandbox_enabled(true);
+     let automation = false;
+     context.set_automation_allowed(automation);
+ 

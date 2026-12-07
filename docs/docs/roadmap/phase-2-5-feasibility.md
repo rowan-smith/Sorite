@@ -719,3 +719,57 @@ A repeat of the default run gave the same shape (host 196–205 MiB from 20 cycl
 3. Do nothing about the web process: it returns the memory on its own.
 
 **Not measured:** cycles with the CodeMirror editor mounted (CodeMirror's state for a 10 MB document would add to the web process's peak, and its release after close is untested); other allocators; macOS and Windows, whose allocators behave differently.
+
+### WebKitGTK sandbox
+
+**Result: the sandbox works with this app and every security, compatibility and input test still passes, but Tauri 2 and Wry give the app no way to turn it on. It needs a one-line change in Wry. With it, each WebKit web process runs in its own user, PID, network, mount and UTS namespaces under a seccomp filter, and can no longer see the workspace, the app's configuration or the user's home. The network process stays unsandboxed. Memory, idle CPU and typing are unchanged; startup was about 500 ms faster on this VM, for a reason not found.**
+
+**Why the app cannot do it.** `webkit_web_context_set_sandbox_enabled` must be called before the context's first web process starts; afterwards WebKit aborts the process ("Sandboxing cannot be changed after subprocesses were spawned"). WebKitGTK has no environment variable that turns it on (only `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` to turn it off). Wry creates the `WebKitWebContext` and the `WebKitWebView` in one call, and WebKit starts the web process while constructing the view, before any URL loads. Tauri 2.13 exposes the view only after that (`with_webview`). Tried: creating the main window from the shell with no URL and enabling the sandbox in `with_webview` before the first load. WebKit aborted, because the web process already existed. Creating the window from a plugin's setup also deadlocks on Tauri's plugin store. Neither attempt was kept.
+
+**What was tested.** `apps/desktop-web/patches/wry-0.58.2-webkitgtk-sandbox.patch` adds `context.set_sandbox_enabled(true)` to Wry's context constructor, which runs before any view exists. It is a diagnostic build, not part of the product build:
+
+```sh
+cp -r ~/.cargo/registry/src/*/wry-0.58.2 /tmp/ && patch -d /tmp -p1 < apps/desktop-web/patches/wry-0.58.2-webkitgtk-sandbox.patch
+cd apps/desktop-web/src-tauri
+CARGO_TARGET_DIR=/tmp/sb-target cargo build --release --config 'patch.crates-io.wry.path="/tmp/wry-0.58.2"'
+git checkout Cargo.lock   # the patch rewrites the wry entry
+```
+
+`scripts/sandbox_check.py BINARY` launches the app and reads, for every process in its tree, which namespaces differ from the host's, the seccomp mode and `no_new_privs`, which paths are visible through `/proc/PID/root`, and the network interfaces. It was run as an unprivileged user (uid 65534 through `setpriv`; with `XDG_DATA_DIRS` reduced to `/usr/local/share:/usr/share`, since bubblewrap refuses to start if a listed directory is unreadable) and as root.
+
+| Process (unprivileged run) | Own namespaces | Seccomp | Sees workspace / app config / `~/.ssh` | Network interfaces |
+|---|---|---|---|---|
+| Host (`sorite-web`), either build | — | none | yes / yes / yes | all |
+| Web process, stock Wry | none | none | yes / yes / yes | all |
+| Web process, sandboxed | user, pid, net, mnt, uts | filter mode, `no_new_privs` | no / no / no | `lo` only |
+| Network process, either build | none | none | yes / yes / yes | all |
+
+Inside the sandbox the web process has a private `/tmp`, read-only `/usr`, `/etc`, fonts and font cache, the X11 socket, and read-write `~/.cache` and WebKit's own data directory for the app. Run as root, bubblewrap creates no user namespace and the web process keeps root's capabilities, so that case is not isolation; the app is not meant to run as root.
+
+**Tests rerun on the sandboxed build** (root, Xvfb): `selftest.py` passes (17 checks, including the capability refusals for core and plugin commands); `compat.py` passes 41 of 41, including the five CSP checks; `input_check.py` passes 4 of 4 (click, type, Enter, Backspace, arrows, Ctrl+Z, clipboard). Nothing in the frontend, CSP or capabilities changed.
+
+**Cost** (`compare.py --runs 5`, same commit, stock vs sandboxed Wry, both with the default renderer and with DMA-BUF off):
+
+| | Stock | Sandboxed | Stock, DMA-BUF off | Sandboxed, DMA-BUF off |
+|---|---|---|---|---|
+| Startup, small file | 1040 ms | 558 ms | 863 ms | 365 ms |
+| Startup, 10 MB file | 1193 ms | 782 ms | 1030 ms | 532 ms |
+| Idle PSS, small file | 360 MiB (3 processes) | 362 MiB (5 processes) | 219 MiB | 219 MiB |
+| Idle CPU, 10 s | 2.84 s | 1.96 s | 0.28 s | 0.22 s |
+| IPC round trip median / p95 | 1 / 3 ms | 1 / 2 ms | 1 / 2 ms | 1 / 1 ms |
+
+The two bubblewrap helpers add two processes and almost no memory. The faster start reproduces (4 of 4 runs per build, with and without a D-Bus session bus) and disappears when the sandboxed build runs with `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`, so it comes from WebKit's sandboxed launch path, not from the patch otherwise. `strace` shows the stock UI process waiting in a 500 ms timed wait while the web process starts, which does not happen with the sandbox; the WebKit libraries here have no symbols, so the cause was not identified. Do not count on this gain elsewhere.
+
+**Limitations.**
+
+- The network process is not sandboxed by WebKitGTK 4.1. It handles only the custom `tauri://` scheme here (CSP blocks every remote fetch), but it can read everything the user can.
+- The X11 socket is shared, as with any X11 app: a compromised web process can still read and inject input in the X session. Wayland was not tested.
+- Bubblewrap needs unprivileged user namespaces. Distributions that disable them, or restrict them without a profile for `bwrap` (Ubuntu 24.04 ships one), make WebKit fail to start the web process, and the app shows nothing. A packaged app must check this or document it.
+- Flatpak packaging uses a different path (WebKit asks the Flatpak portal for a sub-sandbox); not tested.
+- macOS and Windows sandbox their WebView content processes by default; not checked here.
+
+**Proposed changes:**
+
+1. Upstream: add a way to enable the sandbox in Wry (for example a `WebContext` option or a builder flag on Linux) and expose it in Tauri's window or app configuration. Until that lands, carry the one-line patch through `[patch.crates-io]` on a reviewed fork, or vendor Wry. Either is a maintenance cost to weigh in the architectural review.
+2. When the product build turns it on, make startup fail loudly with a clear message when bubblewrap or user namespaces are missing, rather than showing an empty window. Keep WebKit's own `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` as the only escape hatch.
+3. Run `sandbox_check.py` in the Linux desktop CI job once the sandbox is on, so a dependency update cannot turn it off silently.
