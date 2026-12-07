@@ -19,6 +19,8 @@ export interface Hello {
   perfStartup: boolean;
   perfTyping: number | null;
   selftest: boolean;
+  /** `--compat`: run the engine compatibility checks and report. */
+  compat: boolean;
 }
 
 export type BridgeEvent =

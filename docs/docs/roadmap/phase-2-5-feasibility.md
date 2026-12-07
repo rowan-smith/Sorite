@@ -20,7 +20,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Done |
 | 004C | Servo integration investigation | Done |
 | 004D | Minimal Servo candidate | Done (blocked: see section) |
-| 004E | Browser compatibility matrix | Planned |
+| 004E | Browser compatibility matrix | Done |
 | 004F | Transport independence | Planned |
 | 004G | Comparative performance | Planned |
 | 004H | Security and isolation | Planned |
@@ -448,3 +448,50 @@ Self-test with CSP off: 13 of 15 cases pass. The two reload cases fail for the s
 **Tauri 3 + Servo:** not built. No Servo runtime implements the Tauri 3 alpha runtime trait (004C).
 
 **Not verified:** GPU rendering, Wayland, macOS and Windows, the patched build, IME and accessibility (no input reached the page).
+
+## 004E — Browser compatibility matrix
+
+**Result: WebKitGTK (Tauri 2 and Tauri 3) and Chromium pass everything that could be run here. Stock Servo fails 9 of 36 in-page checks and all real-input checks.** Tauri 2 and Tauri 3 use the same system WebKitGTK (2.52.6), so their results are identical. That is expected: the Tauri version does not change the engine.
+
+**How each item was checked** (Linux x86-64 VM, Xvfb, Mesa llvmpipe, 2026-12-07):
+
+- **In-page checks** (`src/perf/compat.ts`, 36 checks): run inside the real WebView with `--compat`, driven by `scripts/compat.py BINARY`. Each check does the operation and inspects the result: layout boxes, computed styles, CodeMirror state, DOM. No check passes because a feature name merely exists.
+- **Real input in the Tauri hosts** (`scripts/input_check.py BINARY`): xdotool sends XTEST pointer and keyboard events (the same path as physical devices) to the real app with the real core. It opens a file, types, uses Enter, Backspace and arrows, undoes through the core, copies and pastes through the X clipboard, saves, and checks the bytes on disk.
+- **Chromium** (`node scripts/compat-browser.mjs [--scale 2]`): a loopback test host serves `dist/` with no core. It runs the same in-page checks, then sends Playwright keyboard, pointer, clipboard and CDP IME input to a CodeMirror editor and reads the document back.
+- **Servo** uses the CSP-off diagnostic build from 004D. With the product CSP the page is blank, so every item fails.
+
+| Area | Item | Tauri 2 + WebKitGTK | Tauri 3 + WebKitGTK | Tauri 2 + Servo (CSP off) | Chromium 158 |
+|---|---|---|---|---|---|
+| React, bundle | Mount, effect order, unmount cleanup; ES2022 bundle | Passed | Passed | Passed | Passed |
+| Layout | Flex, grid, custom properties and theme switch, overflow scroll, panel resize reflow | Passed | Passed | Passed | Passed |
+| Layout | Inline SVG geometry | Passed | Passed | **Failed** (0×0 box) | Passed |
+| Layout | CSS `:has()` | Passed | Passed | **Failed** (not applied) | Passed |
+| Layout | Modal `<dialog>` opens and takes focus | Passed | Passed | Passed | Passed |
+| Focus | Programmatic focus and restore | Passed | Passed | Passed | Passed |
+| CodeMirror | `contenteditable` DOM, multiple ranges drawn, DOM selection sync, caret coordinates | Passed | Passed | Passed | Passed |
+| CodeMirror | `posAtCoords` round trip (hit testing) | Passed | Passed | **Failed** (position 9 for 5) | Passed |
+| CodeMirror | `beforeinput` (synthetic), composition events | Passed | Passed | Passed | Passed |
+| CodeMirror | Grapheme clusters (ZWJ emoji, combining mark), bidi spans, CJK/emoji fallback widths, ligature control | Passed | Passed | Passed | Passed |
+| CodeMirror | Mark decorations, wavy underline, gutter alignment, tooltip at anchor, DOM update on transaction | Passed | Passed | Passed | Passed |
+| CodeMirror | Ghost-text widget after line end | Passed | Passed | **Failed** (drawn at 131 px, line ends at 173 px) | Passed |
+| CodeMirror | 200k-line document: viewport-only DOM, scroll to end | Passed | Passed | **Failed** (viewport stayed at the top) | Passed |
+| CodeMirror | 1 MB single line, caret at end | Passed | Passed | Passed | Passed |
+| Platform | Async clipboard API | Passed | Passed | **Failed** (missing) | Passed |
+| Platform | `sessionStorage` (edit journal), secure context, tuple origin | Passed | Passed | **Failed** (opaque origin, 004D) | Passed |
+| Platform | ResizeObserver, IntersectionObserver | Passed | Passed | Passed | Passed |
+| Accessibility | Editor is a multi-line textbox and takes focus | Passed | Passed | Passed | Passed |
+| Real input | Click to open and place caret, type, Ctrl+S, bytes on disk | Passed | Passed | **Failed** (no input reaches the page) | Passed (no core: document read back) |
+| Real input | Enter, Backspace, arrows | Passed | Passed | **Failed** | Passed |
+| Real input | Ctrl+Z through the core | Passed | Passed | **Failed** | Not applicable (no core) |
+| Real input | Copy and paste through the system clipboard | Passed | Passed | **Failed** | Passed |
+| Real input | Keyboard only: Tab into the editor | Not run | Not run | Not run | Passed |
+| IME | Composition through the platform input method | Not run (no IBus/Fcitx in the VM) | Not run | Blocked (no input) | Passed via CDP `imeSetComposition` (not an OS input method) |
+| Accessibility | Screen reader (Orca, VoiceOver, Narrator) | Not run | Not run | Not run | Not run |
+| HiDPI | Scale 2 | Passed (`GDK_SCALE=2`, all 36 checks, `devicePixelRatio` 2) | Not run | Not run | Passed (`deviceScaleFactor` 2, 42/42) |
+| Runtime integration | Typed IPC, structured errors, ordered change feed, bounded queue (backpressure), lifecycle, reload | Passed (self-test 17/17) | Passed (self-test 17/17, 004B) | 13/15: reload fails (storage) | Not applicable |
+| Runtime integration | Close and clean exit | Passed (exit 0) | Passed (exit 0) | **Failed** (SIGSEGV, 004D) | Not applicable |
+| Runtime integration | Streaming, cancellation | Not run: the candidate has no streaming or cancellable commands yet (004F) | Not run | Not run | Not applicable |
+
+Firefox: **not run**. No Firefox build is installed here, and the environment does not allow installing Playwright browsers. Totals: Tauri 2 36/36 in-page and 4/4 real input; Tauri 3 36/36 and 4/4; Servo 27/36 and 0/4; Chromium 42/42 at scale 1 and at scale 2.
+
+**What this does not show:** behaviour on GPU drivers, Wayland, macOS (WKWebView) or Windows (WebView2), with a real input method, or with assistive technology. Those remain the open items from the 004 recommendation.

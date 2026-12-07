@@ -28,6 +28,7 @@ pub struct Args {
     pub perf_idle_memory: Option<u64>,
     pub perf_typing: Option<usize>,
     pub selftest: bool,
+    pub compat: bool,
 }
 
 pub const USAGE: &str = "\
@@ -41,6 +42,7 @@ Options:
   --perf-idle-memory <SECS> Print process-tree memory after SECS seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print timings, exit (no save)
   --selftest                Run the bridge self-test in the real WebView against the real core, exit
+  --compat                  Run the in-page engine compatibility checks, print them, exit
   -h, --help                Show this help
 ";
 
@@ -60,6 +62,7 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 out.perf_typing = Some(v.parse().map_err(|_| "a positive number expected")?);
             }
             "--selftest" => out.selftest = true,
+            "--compat" => out.compat = true,
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => out.path = Some(s.into()),
@@ -95,6 +98,7 @@ pub struct HelloReply {
     pub perf_startup: bool,
     pub perf_typing: Option<usize>,
     pub selftest: bool,
+    pub compat: bool,
 }
 
 #[tauri::command]
@@ -106,6 +110,7 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
         perf_startup: host.args.perf_startup,
         perf_typing: host.args.perf_typing,
         selftest: host.args.selftest,
+        compat: host.args.compat,
     })
 }
 
@@ -325,7 +330,7 @@ async fn selftest_report<R: Runtime>(
     host: State<'_, Host>,
     report: serde_json::Value,
 ) -> Result<(), BridgeError> {
-    if !(host.args.selftest || host.args.perf_typing.is_some()) {
+    if !(host.args.selftest || host.args.compat || host.args.perf_typing.is_some()) {
         return Err(BridgeError::Refused("not in a test mode".into()));
     }
     let line = report.to_string();

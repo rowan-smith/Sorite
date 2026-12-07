@@ -5,6 +5,7 @@ import { Editor, type EditorHandle } from "../editor/Editor";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { runPerfTyping } from "../perf/typing";
 import { runSelftest } from "../perf/selftest";
+import { runCompat } from "../perf/compat";
 
 interface Notice {
   level: string;
@@ -67,6 +68,10 @@ export function App() {
         if (h.hello.workspace) setFiles(await h.listFiles());
         if (h.hello.selftest) {
           void runSelftest(h);
+          return;
+        }
+        if (h.hello.compat) {
+          void runCompat().then((r) => h.report({ metric: "compat", ...r }));
           return;
         }
         if (h.hello.initialFile) setOpened(await h.open(h.hello.initialFile));
