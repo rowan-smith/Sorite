@@ -165,7 +165,7 @@ class Tiers(unittest.TestCase):
 
     def test_unclassified_target_is_refused(self):
         ws = {k: dict(v) for k, v in WS.items()}
-        ws["ide-text"] = dict(ws["ide-text"], tests=["brand_new"])
+        ws["ide-text"] = dict(ws["ide-text"], tests=ws["ide-text"]["tests"] + ["brand_new"])
         with self.assertRaisesRegex(ci.PlanError, "unclassified"):
             ci.load_tiers(ws)
 
