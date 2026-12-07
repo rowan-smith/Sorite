@@ -5,14 +5,23 @@
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import type {
+  Digest,
   DocumentTransport,
   SpansReply,
   SyncReply,
+  TxnProbe,
   WireFeedEntry,
   WireState,
   WireUpdate,
 } from "../src/bridge/protocol";
-import { DocumentSync, type JournalStore, type StateTarget } from "../src/editor/sync";
+import {
+  type Conflict,
+  DocumentSync,
+  type JournalStore,
+  MAX_TRANSACTION_UNITS,
+  type StateTarget,
+  utf16Digest,
+} from "../src/editor/sync";
 import { feedToChangeSets } from "../src/editor/wire";
 
 class ModelCore implements DocumentTransport {
@@ -22,6 +31,14 @@ class ModelCore implements DocumentTransport {
   delayMs = 0;
   lie = false;
   requests = 0;
+  /** Transaction id -> revision after it ("abandoned" after a failed probe). */
+  txns = new Map<string, bigint | "abandoned">();
+  /** Replies to drop after the request was processed (lost acknowledgements). */
+  loseReplies = 0;
+  /** Requests to fail before they reach the core. */
+  failBefore = 0;
+  undos = 0;
+  saves = 0;
   constructor(text: string) {
     this.text = text;
   }
@@ -40,33 +57,64 @@ class ModelCore implements DocumentTransport {
   private async wait() {
     this.requests++;
     if (this.delayMs) await new Promise((r) => setTimeout(r, Math.random() * this.delayMs));
+    if (this.failBefore > 0) {
+      this.failBefore--;
+      throw new Error("transport failed (test)");
+    }
   }
-  async sync(_doc: string, base: string, updates: WireUpdate[]): Promise<SyncReply> {
+  private reply<T>(value: T): T {
+    if (this.loseReplies > 0) {
+      this.loseReplies--;
+      throw new Error("reply lost (test)");
+    }
+    return value;
+  }
+  async sync(_doc: string, base: string, updates: WireUpdate[], txn?: string): Promise<SyncReply> {
     await this.wait();
-    if (BigInt(base) !== this.revision) return { status: "behind", changes: this.since(base), state: this.state() };
+    const known = txn ? this.txns.get(txn) : undefined;
+    if (known === "abandoned") throw { kind: "invalid", detail: "abandoned" };
+    if (known !== undefined) {
+      return this.reply({ status: "duplicate", applied: known.toString(), changes: this.since(known.toString()), state: this.state() });
+    }
+    if (BigInt(base) !== this.revision) return this.reply({ status: "behind", changes: this.since(base), state: this.state() });
     for (const u of updates) {
       for (const c of [...u.changes].reverse()) {
         if (c.from === c.to && c.insert === "") continue;
         this.edit(c.from, c.to, c.insert);
       }
     }
-    return { status: "applied", state: this.state() };
+    if (txn) this.txns.set(txn, this.revision);
+    return this.reply({ status: "applied", state: this.state() });
   }
-  async undo(doc: string, base: string): Promise<SyncReply> {
+  async undo(_doc: string, base: string, txn?: string): Promise<SyncReply> {
     await this.wait();
-    if (BigInt(base) !== this.revision) return { status: "behind", changes: this.since(base), state: this.state() };
+    if (txn && this.txns.has(txn)) return this.reply({ status: "changes", changes: this.since(base), state: this.state() });
+    if (BigInt(base) !== this.revision) return this.reply({ status: "behind", changes: this.since(base), state: this.state() });
     const last = this.log[this.log.length - 1];
-    if (last) {
-      const removed = this.text.slice(last.from, last.from + last.insert.length);
-      void removed;
-      this.edit(last.from, last.from + last.insert.length, "");
-    }
-    void doc;
-    return { status: "changes", changes: this.since(base), state: this.state() };
+    if (last) this.edit(last.from, last.from + last.insert.length, "");
+    this.undos++;
+    if (txn) this.txns.set(txn, this.revision);
+    return this.reply({ status: "changes", changes: this.since(base), state: this.state() });
   }
   redo = this.undo;
-  async save(_doc: string, _base: string): Promise<SyncReply> {
-    return { status: "saving", state: this.state() };
+  async save(_doc: string, base: string, txn?: string): Promise<SyncReply> {
+    await this.wait();
+    if (txn && this.txns.has(txn)) return this.reply({ status: "saving", state: this.state() });
+    if (BigInt(base) !== this.revision) return this.reply({ status: "behind", changes: this.since(base), state: this.state() });
+    this.saves++;
+    if (txn) this.txns.set(txn, this.revision);
+    return this.reply({ status: "saving", state: this.state() });
+  }
+  async probe(_doc: string, txn: string): Promise<TxnProbe> {
+    const known = this.txns.get(txn);
+    if (known === undefined || known === "abandoned") {
+      this.txns.set(txn, "abandoned");
+      return { status: "notApplied" };
+    }
+    return { status: "applied", revision: known.toString() };
+  }
+  async digest(): Promise<Digest> {
+    return { revision: this.revision.toString(), digest: utf16Digest(this.text) };
   }
   async spans(): Promise<SpansReply> {
     return { revision: this.revision.toString(), spans: [] };
@@ -80,8 +128,21 @@ class ModelCore implements DocumentTransport {
 class Holder implements StateTarget {
   state: EditorState;
   sync: DocumentSync;
-  constructor(core: ModelCore, journal: JournalStore | null = null) {
-    this.sync = new DocumentSync("1", core, core.state(), {}, journal ? { store: journal, key: "k" } : null);
+  conflicts: (Conflict | null)[] = [];
+  journalOk: boolean[] = [];
+  refused: string[] = [];
+  constructor(core: ModelCore, journal: JournalStore | null = null, generation?: string) {
+    this.sync = new DocumentSync(
+      "1",
+      core,
+      core.state(),
+      {
+        conflict: (c) => this.conflicts.push(c),
+        journal: (ok) => this.journalOk.push(ok),
+        refused: (r) => this.refused.push(r),
+      },
+      journal ? { store: journal, key: "k", generation } : null,
+    );
     this.state = EditorState.create({ doc: core.text, extensions: this.sync.extensions() });
     this.sync.attach(this);
   }
@@ -212,5 +273,217 @@ describe("DocumentSync", () => {
       3,
     );
     expect(sets.map((s) => s.newLength)).toEqual([5, 4]);
+  });
+
+  it("a lost acknowledgement is not applied twice", async () => {
+    const core = new ModelCore("abc");
+    const h = new Holder(core);
+    core.loseReplies = 1;
+    h.type(3, "d");
+    await h.sync.settled();
+    expect(core.text).toBe("abcd");
+    expect(h.state.doc.toString()).toBe("abcd");
+  });
+
+  it("a lost acknowledgement followed by a backend edit converges", async () => {
+    const core = new ModelCore("abc");
+    const h = new Holder(core);
+    core.loseReplies = 1;
+    const inner = core.sync.bind(core);
+    let first = true;
+    core.sync = async (d, b, u, t) => {
+      const r = inner(d, b, u, t);
+      if (first) {
+        first = false;
+        await r.catch(() => undefined);
+        core.edit(0, 0, "R"); // lands between the lost reply and the retry
+      }
+      return r;
+    };
+    h.type(3, "d");
+    await h.sync.settled();
+    expect(core.text).toBe("Rabcd");
+    expect(h.state.doc.toString()).toBe("Rabcd");
+  });
+
+  it("a lost undo acknowledgement undoes once", async () => {
+    const core = new ModelCore("");
+    const h = new Holder(core);
+    h.type(0, "x");
+    h.type(1, "y");
+    await h.sync.settled();
+    core.loseReplies = 1;
+    h.sync.undo();
+    await h.sync.settled();
+    expect(core.undos).toBe(1);
+    expect(h.state.doc.toString()).toBe(core.text);
+  });
+
+  it("failed undo and save requests stay queued and run once", async () => {
+    const core = new ModelCore("");
+    const h = new Holder(core);
+    h.type(0, "x");
+    await h.sync.settled();
+    core.failBefore = 2;
+    h.sync.undo();
+    h.sync.save();
+    await h.sync.settled();
+    expect(core.undos).toBe(1);
+    expect(core.saves).toBe(1);
+    expect(core.text).toBe("");
+  });
+
+  it("a conflict stays until resolved and survives ordinary status changes", async () => {
+    const core = new ModelCore("abc");
+    const store = new Map<string, string>();
+    const journal: JournalStore = { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v), remove: (k) => void store.delete(k) };
+    const h = new Holder(core, journal);
+    // The core refuses the next request as invalid: resync with local edits.
+    const inner = core.sync.bind(core);
+    let refuse = true;
+    core.sync = async (d, b, u, t) => {
+      if (refuse && u.length > 0) {
+        refuse = false;
+        throw { kind: "invalid", detail: "test" };
+      }
+      return inner(d, b, u, t);
+    };
+    h.type(3, "LOCAL");
+    await h.sync.settled();
+    expect(h.state.doc.toString()).toBe("abc");
+    expect(h.sync.conflict?.localText).toBe("abcLOCAL");
+    // Later typing syncs normally; the conflict is still there.
+    h.type(0, ">");
+    await h.sync.settled();
+    expect(core.text).toBe(">abc");
+    expect(h.sync.conflict?.localText).toBe("abcLOCAL");
+    expect(store.get("k#conflict")).toContain("abcLOCAL");
+    // A reloaded page still has it.
+    const again = new Holder(core, journal);
+    expect(again.sync.conflict?.localText).toBe("abcLOCAL");
+    again.sync.resolveConflict();
+    expect(store.has("k#conflict")).toBe(false);
+    expect(again.conflicts.at(-1)).toBeNull();
+  });
+
+  it("reload while a request was in flight and applied: not applied twice", async () => {
+    const core = new ModelCore("hello");
+    const store = new Map<string, string>();
+    const journal: JournalStore = { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v), remove: (k) => void store.delete(k) };
+    // First page: the request reaches the core, the page reloads before the reply.
+    const inner = core.sync.bind(core);
+    const lost: DocumentTransport = Object.assign(Object.create(core) as ModelCore, {
+      sync: (d: string, b: string, u: WireUpdate[], t?: string) => {
+        void inner(d, b, u, t);
+        return new Promise<SyncReply>(() => {});
+      },
+    });
+    const first = new DocumentSync("1", lost, core.state(), {}, { store: journal, key: "k", generation: "g" });
+    let st = EditorState.create({ doc: core.text, extensions: first.extensions() });
+    first.attach({ get state() { return st; }, dispatch: (s) => { const tr = s instanceof Transaction ? s : st.update(s); st = tr.state; first.observe([tr]); } });
+    const tr = st.update({ changes: { from: 5, insert: " world" }, userEvent: "input.type" });
+    st = tr.state;
+    first.observe([tr]);
+    await tick();
+    await tick();
+    expect(core.text).toBe("hello world");
+    expect(JSON.parse(store.get("k")!).inflight).not.toBeNull();
+    // Reloaded page: opens the current text and replays the journal.
+    const h = new Holder(core, journal, "g");
+    await tick();
+    await h.sync.settled();
+    expect(core.text).toBe("hello world");
+    expect(h.state.doc.toString()).toBe("hello world");
+    expect(h.sync.conflict).toBeNull();
+    expect(store.get("k")).toBeUndefined();
+  });
+
+  it("reload while a request was in flight and not applied: applied once, late copy refused", async () => {
+    const core = new ModelCore("hello");
+    const store = new Map<string, string>();
+    const journal: JournalStore = { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v), remove: (k) => void store.delete(k) };
+    let late: (() => Promise<SyncReply>) | null = null;
+    const inner = core.sync.bind(core);
+    const held: DocumentTransport = Object.assign(Object.create(core) as ModelCore, {
+      sync: (d: string, b: string, u: WireUpdate[], t?: string) => {
+        late = () => inner(d, b, u, t);
+        return new Promise<SyncReply>(() => {});
+      },
+    });
+    const first = new DocumentSync("1", held, core.state(), {}, { store: journal, key: "k", generation: "g" });
+    let st = EditorState.create({ doc: core.text, extensions: first.extensions() });
+    first.attach({ get state() { return st; }, dispatch: (s) => { const tr = s instanceof Transaction ? s : st.update(s); st = tr.state; first.observe([tr]); } });
+    const tr = st.update({ changes: { from: 5, insert: "!" }, userEvent: "input.type" });
+    st = tr.state;
+    first.observe([tr]);
+    await tick();
+    await tick();
+    const h = new Holder(core, journal, "g");
+    await tick();
+    await h.sync.settled();
+    expect(core.text).toBe("hello!");
+    // The old page's request arrives after all: refused, not applied twice.
+    await expect(late!()).rejects.toMatchObject({ kind: "invalid" });
+    expect(core.text).toBe("hello!");
+  });
+
+  it("unreadable, stale and oversized journals are never replayed blindly", async () => {
+    const core = new ModelCore("abc");
+    const store = new Map<string, string>([["k", "{not json"]]);
+    const journal: JournalStore = { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v), remove: (k) => void store.delete(k) };
+    const h = new Holder(core, journal, "g");
+    expect(h.sync.conflict?.reason).toBe("unreadable");
+    expect(h.sync.conflict?.localText).toBe("{not json");
+    h.sync.resolveConflict();
+
+    store.set("k", JSON.stringify({ v: 2, generation: "old", base: "0", baseLength: 3, inflight: null, rest: [3, [0, "X"]] }));
+    const stale = new Holder(core, journal, "g");
+    await stale.sync.settled();
+    expect(core.text).toBe("abc");
+    expect(stale.sync.conflict).toMatchObject({ reason: "journal", localText: "X" });
+    stale.sync.resolveConflict();
+
+    // Oversized: the old (smaller) journal must not survive.
+    store.set("k", "old");
+    const big = new Holder(core, null);
+    void big;
+    const h2 = new Holder(core, { get: () => null, set: (k, v) => void store.set(k, v), remove: (k) => void store.delete(k) }, "g");
+    core.delayMs = 0;
+    const gate = core.sync.bind(core);
+    core.sync = () => new Promise<SyncReply>(() => {});
+    h2.dispatch({ changes: { from: 0, insert: "y".repeat((1 << 20) + 10) }, userEvent: "input.paste" });
+    await tick();
+    await tick();
+    expect(store.has("k")).toBe(false);
+    expect(h2.journalOk.at(-1)).toBe(false);
+    core.sync = gate;
+  });
+
+  it("unconfirmed edits are bounded by size and huge single edits are refused", async () => {
+    const core = new ModelCore("");
+    core.sync = () => new Promise<SyncReply>(() => {});
+    const h = new Holder(core);
+    h.dispatch({ changes: { from: 0, insert: "a".repeat(MAX_TRANSACTION_UNITS + 1) }, userEvent: "input.paste" });
+    await tick();
+    expect(h.state.doc.length).toBe(0);
+    expect(h.refused.length).toBe(1);
+    for (let i = 0; i < 3; i++) h.dispatch({ changes: { from: 0, insert: "b".repeat(3 << 20) }, userEvent: "input.paste" });
+    await tick();
+    expect(h.state.readOnly).toBe(true);
+  });
+
+  it("digest matches the core's function and catches same-length divergence", async () => {
+    expect(utf16Digest("a\u{1F600}")).toBe("74ceb516f0f76d59");
+    expect(utf16Digest("")).toBe("cbf29ce484222325");
+    const core = new ModelCore("abc");
+    const h = new Holder(core);
+    h.type(3, "d");
+    await h.sync.settled();
+    expect(await h.sync.verify()).toBe(true);
+    // Same length, different content in the core (a bug elsewhere).
+    core.text = "abcX";
+    expect(await h.sync.verify()).toBe(false);
+    await h.sync.settled();
+    expect(h.state.doc.toString()).toBe("abcX");
   });
 });

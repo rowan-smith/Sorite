@@ -2,6 +2,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   BridgeEvent,
+  Digest,
+  TxnProbe,
   DocumentTransport,
   Hello,
   OpenedDocument,
@@ -39,20 +41,28 @@ export class Host implements DocumentTransport {
     return invoke("close_document", { generation: this.generation, doc, force });
   }
 
-  sync(doc: string, base: string, updates: WireUpdate[]): Promise<SyncReply> {
-    return invoke<SyncReply>("sync_document", { generation: this.generation, doc, base, updates });
+  sync(doc: string, base: string, updates: WireUpdate[], txn?: string): Promise<SyncReply> {
+    return invoke<SyncReply>("sync_document", { generation: this.generation, doc, base, updates, txn: txn ?? null });
   }
 
-  undo(doc: string, base: string): Promise<SyncReply> {
-    return invoke<SyncReply>("undo", { generation: this.generation, doc, base });
+  undo(doc: string, base: string, txn?: string): Promise<SyncReply> {
+    return invoke<SyncReply>("undo", { generation: this.generation, doc, base, txn: txn ?? null });
   }
 
-  redo(doc: string, base: string): Promise<SyncReply> {
-    return invoke<SyncReply>("redo", { generation: this.generation, doc, base });
+  redo(doc: string, base: string, txn?: string): Promise<SyncReply> {
+    return invoke<SyncReply>("redo", { generation: this.generation, doc, base, txn: txn ?? null });
   }
 
-  save(doc: string, base: string): Promise<SyncReply> {
-    return invoke<SyncReply>("save_document", { generation: this.generation, doc, base });
+  save(doc: string, base: string, txn?: string): Promise<SyncReply> {
+    return invoke<SyncReply>("save_document", { generation: this.generation, doc, base, txn: txn ?? null });
+  }
+
+  probe(doc: string, txn: string): Promise<TxnProbe> {
+    return invoke<TxnProbe>("probe_transaction", { generation: this.generation, doc, txn });
+  }
+
+  digest(doc: string): Promise<Digest> {
+    return invoke<Digest>("document_digest", { generation: this.generation, doc });
   }
 
   snapshot(doc: string): Promise<{ text: string; state: WireState }> {

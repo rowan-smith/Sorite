@@ -16,7 +16,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 002 | Minimal Tauri 2 + React host on the real core | Done |
 | 003 | CodeMirror replica with revision-aware sync | Done |
 | 004 | Bridge correctness, measurements, recommendation | Done |
-| 004A | Bridge correctness fixes from the review | Planned |
+| 004A | Bridge correctness fixes from the review | Done |
 | 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Planned |
 | 004C | Servo integration investigation | Planned |
 | 004D | Minimal Servo candidate | Planned |
@@ -298,3 +298,36 @@ Everything here ran without a GPU. The renderer findings in particular may not h
 | `cargo clippy --locked -p axiom-desktop --all-targets -- -D warnings`, `cargo fmt --all -- --check` | clean |
 
 **Limitations.** One VM and one run of the comparison. Idle CPU and memory with the DMA-BUF renderer off were single runs. Only Linux was measured. IME and accessibility, which are the main reasons to consider a WebView, are not yet verified.
+
+## 004A — Bridge correctness fixes
+
+Baseline for the extended tasks: `763ecfa` (004), Tauri 2.13.0, wry 0.58, WebKitGTK 2.52.6, `@codemirror/*` 6.x as locked in `package-lock.json`.
+
+Each risk from the review, what was found, and what changed:
+
+| Risk | Reproduced? | Change | Regression test |
+|---|---|---|---|
+| Lost acknowledgement applies an edit twice | Yes (by reasoning and test): the retry used the same base, so the core answered `behind` with the client's own edits, which were then rebased as remote changes | Transaction ids; the in-flight request is repeated unchanged; core answers `duplicate` | `ide-core` `repeated_transaction_after_a_lost_reply_is_not_applied_twice`; Vitest *lost acknowledgement* (2); self-test *lost acknowledgements* |
+| Lost undo reply undoes twice | Yes, same mechanism | Undo/redo carry ids; core records them (`replica_history`) | `repeated_undo_transaction_undoes_once`; Vitest; self-test |
+| Reload during an in-flight request | Yes: the journal held the in-flight edits, which could already be applied | Journal v2 keeps the in-flight id; `probe_transaction` tells whether it was applied and abandons it if not | `probing_an_unknown_transaction_abandons_it`; Vitest *reload while … applied* and *… not applied* |
+| Conflict overwritten by sync status | Yes: `conflict` was a status kind and the next `synced` replaced it | Separate sticky conflict, stored with the journal, cleared only by the user | Vitest *a conflict stays until resolved* |
+| Oversized, stale or unreadable journals | Yes: an oversized journal was skipped and the older one stayed; unreadable ones were deleted | Oversize removes the old journal and is reported; unreadable or other-session journals become conflicts; storage errors are caught | Vitest *unreadable, stale and oversized journals* |
+| Queue bounded by count only | Yes | 8 Mi inserted code units also pause typing; single edits over 4 Mi refused | Vitest *bounded by size* |
+| Divergence detected by length only | Yes: same-length corruption went unnoticed | Idle content digest compared with the core | `digest_covers_content_not_only_length`; Vitest *digest*; self-test *content digest* |
+| Failed undo/redo/save dropped from the queue | Yes: the operation was removed before the request | Removed only after a reply | Vitest *failed undo and save requests stay queued* |
+| Synchronous open blocks the owner | Yes: `open_document` used `Ide::open_file` | Background open (`open_file_async`, new `Ide::is_opening`), answered later from the owner's poll | `background_open_reports_progress`; host `digest_and_background_open_over_the_bridge` |
+| Aggregate change-feed memory | Yes: 4 MiB × every open document | 16 MiB global budget, largest feeds trimmed first | `change_feeds_share_a_global_memory_budget` |
+
+**Commands and results** (same container as 004):
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --test replica` | 20 passed (12 before) |
+| `python3 tools/ci/selection.py test --tier fast --packages "ide-core axiom-desktop"` | all passed |
+| `cargo clippy -p ide-core -p ide-text -p axiom-desktop --all-targets -- -D warnings`, `cargo fmt --all -- --check` | clean |
+| `cargo test --release`, `cargo clippy --release --all-targets -- -D warnings` (in `src-tauri`) | 12 passed; clean |
+| `npm run check && npx vitest run` | clean; 19 passed (9 before) |
+| `python3 scripts/selftest.py` (release, Xvfb) | 17/17 |
+
+**Limitations.** The lost-reply tests drop replies in the transport wrapper after the core processed the request; a real IPC failure mode with partial delivery was not produced. Request order from one page is assumed to be preserved up to the owner queue (Tauri commands from one page are dispatched in order, but this was not proven for a page being torn down). The digest check is linear and skipped above 32 Mi code units. The conflict UI is a banner with copy and discard; merging is task 005.
+

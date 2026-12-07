@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::replica::{
-    FeedEntry, MAX_FEED_ENTRIES, ReplicaChange, ReplicaError, ReplicaLimits, ReplicaUpdate,
-    SyncOutcome,
+    FeedEntry, HistoryOutcome, MAX_FEED_ENTRIES, MAX_TOTAL_FEED_BYTES, ReplicaChange, ReplicaError,
+    ReplicaLimits, ReplicaUpdate, SyncOutcome, TxnStatus, utf16_digest,
 };
 use ide_core::text::{EditGroupHint, Revision};
 use ide_core::{Ide, IdeOptions};
@@ -67,7 +67,7 @@ fn typed(at: usize, ch: &str) -> ReplicaUpdate {
 }
 
 fn sync(ide: &mut Ide, id: DocumentId, base: Revision, updates: Vec<ReplicaUpdate>) -> SyncOutcome {
-    ide.sync_replica(id, base, updates, ReplicaLimits::default())
+    ide.sync_replica(id, base, None, updates, ReplicaLimits::default())
         .unwrap()
 }
 
@@ -169,7 +169,13 @@ fn future_base_is_refused() {
     let (mut ide, id) = open(&f, "a.txt");
     let base = Revision(revision(&ide, id).0 + 10);
     assert_eq!(
-        ide.sync_replica(id, base, vec![typed(0, "x")], ReplicaLimits::default()),
+        ide.sync_replica(
+            id,
+            base,
+            None,
+            vec![typed(0, "x")],
+            ReplicaLimits::default()
+        ),
         Err(ReplicaError::FutureRevision(base.0))
     );
 }
@@ -192,7 +198,7 @@ fn invalid_updates_change_nothing() {
         // A valid first update must not be applied either.
         let updates = vec![typed(0, "z"), update(changes, EditGroupHint::Standalone)];
         let err = ide
-            .sync_replica(id, base, updates, ReplicaLimits::default())
+            .sync_replica(id, base, None, updates, ReplicaLimits::default())
             .unwrap_err();
         assert!(
             matches!(err, ReplicaError::Invalid { update: 1, .. }),
@@ -204,8 +210,14 @@ fn invalid_updates_change_nothing() {
     let mut bad_selection = typed(0, "z");
     bad_selection.selection = Some((3, 3)); // inside the pair after "z"
     assert!(
-        ide.sync_replica(id, base, vec![bad_selection], ReplicaLimits::default())
-            .is_err()
+        ide.sync_replica(
+            id,
+            base,
+            None,
+            vec![bad_selection],
+            ReplicaLimits::default()
+        )
+        .is_err()
     );
     assert_eq!(revision(&ide, id), base);
 }
@@ -222,7 +234,7 @@ fn oversized_requests_are_refused_whole() {
     };
     let three = vec![typed(0, "a"), typed(1, "b"), typed(2, "c")];
     assert_eq!(
-        ide.sync_replica(id, base, three, limits),
+        ide.sync_replica(id, base, None, three, limits),
         Err(ReplicaError::TooLarge("updates"))
     );
     let big = vec![update(
@@ -230,7 +242,7 @@ fn oversized_requests_are_refused_whole() {
         EditGroupHint::Standalone,
     )];
     assert_eq!(
-        ide.sync_replica(id, base, big, limits),
+        ide.sync_replica(id, base, None, big, limits),
         Err(ReplicaError::TooLarge("inserted text"))
     );
     assert_eq!(text(&ide, id), "");
@@ -403,6 +415,7 @@ fn replica_converges_with_backend_undo_and_redo() {
                             replica = t;
                             confirmed = s.revision;
                         }
+                        SyncOutcome::Duplicate { .. } => unreachable!("no transaction ids here"),
                     }
                 }
             }
@@ -419,5 +432,284 @@ fn replica_converges_with_backend_undo_and_redo() {
                 ide.replica_state(id).unwrap().len_utf16
             );
         }
+    }
+}
+
+// ---- 004A: transaction identity, lost replies, journals, budgets ----
+
+fn sync_txn(
+    ide: &mut Ide,
+    id: DocumentId,
+    base: Revision,
+    txn: &str,
+    updates: Vec<ReplicaUpdate>,
+) -> Result<SyncOutcome, ReplicaError> {
+    ide.sync_replica(id, base, Some(txn), updates, ReplicaLimits::default())
+}
+
+#[test]
+fn repeated_transaction_after_a_lost_reply_is_not_applied_twice() {
+    let f = fixture(&[("a.txt", b"")]);
+    let (mut ide, id) = open(&f, "a.txt");
+    let base = revision(&ide, id);
+    let first = sync_txn(
+        &mut ide,
+        id,
+        base,
+        "c1:1",
+        vec![typed(0, "a"), typed(1, "b")],
+    )
+    .unwrap();
+    let SyncOutcome::Applied(state) = first else {
+        panic!("applied: {first:?}")
+    };
+    // The reply is lost; the client sends the same request again.
+    let again = sync_txn(
+        &mut ide,
+        id,
+        base,
+        "c1:1",
+        vec![typed(0, "a"), typed(1, "b")],
+    )
+    .unwrap();
+    assert_eq!(
+        again,
+        SyncOutcome::Duplicate {
+            applied: state.revision,
+            changes: Some(vec![]),
+            state: state.clone(),
+        }
+    );
+    assert_eq!(text(&ide, id), "ab", "applied once");
+
+    // A backend edit after the lost reply comes back as changes after it.
+    ide.undo(id);
+    let late = sync_txn(
+        &mut ide,
+        id,
+        base,
+        "c1:1",
+        vec![typed(0, "a"), typed(1, "b")],
+    )
+    .unwrap();
+    let SyncOutcome::Duplicate {
+        applied,
+        changes: Some(after),
+        state,
+    } = late
+    else {
+        panic!("duplicate with changes: {late:?}")
+    };
+    assert_eq!(applied, Revision(base.0 + 2));
+    let mut replica: Vec<u16> = "ab".encode_utf16().collect();
+    apply_feed(&mut replica, &after);
+    assert_eq!(String::from_utf16(&replica).unwrap(), text(&ide, id));
+    assert_eq!(state.revision, revision(&ide, id));
+}
+
+#[test]
+fn repeated_undo_transaction_undoes_once() {
+    let f = fixture(&[("a.txt", b"")]);
+    let (mut ide, id) = open(&f, "a.txt");
+    let base = revision(&ide, id);
+    sync(&mut ide, id, base, vec![typed(0, "one")]);
+    let mut seal = typed(3, " two");
+    seal.seal_before = true;
+    let mid = revision(&ide, id);
+    sync(&mut ide, id, mid, vec![seal]);
+    let at = revision(&ide, id);
+    let done = ide.replica_history(id, at, Some("c1:u1"), false).unwrap();
+    assert!(
+        matches!(
+            done,
+            HistoryOutcome::Done {
+                changes: Some(_),
+                ..
+            }
+        ),
+        "{done:?}"
+    );
+    assert_eq!(text(&ide, id), "one");
+    // Lost reply: the same undo again from the same base.
+    let again = ide.replica_history(id, at, Some("c1:u1"), false).unwrap();
+    let HistoryOutcome::Done {
+        changes: Some(changes),
+        ..
+    } = again
+    else {
+        panic!("done: {again:?}")
+    };
+    assert_eq!(text(&ide, id), "one", "not undone twice");
+    let mut replica: Vec<u16> = "one two".encode_utf16().collect();
+    apply_feed(&mut replica, &changes);
+    assert_eq!(String::from_utf16(&replica).unwrap(), "one");
+    // An undo from a stale base does nothing and returns the changes.
+    let stale = ide.replica_history(id, mid, Some("c1:u2"), false).unwrap();
+    assert!(matches!(stale, HistoryOutcome::Behind { .. }), "{stale:?}");
+    assert_eq!(text(&ide, id), "one");
+}
+
+#[test]
+fn probing_an_unknown_transaction_abandons_it() {
+    let f = fixture(&[("a.txt", b"")]);
+    let (mut ide, id) = open(&f, "a.txt");
+    let base = revision(&ide, id);
+    sync_txn(&mut ide, id, base, "c1:1", vec![typed(0, "a")]).unwrap();
+    assert_eq!(
+        ide.replica_txn_probe(id, "c1:1").unwrap(),
+        TxnStatus::Applied(Revision(base.0 + 1))
+    );
+    // Reload while c1:2 was in flight and had not reached the core.
+    assert_eq!(
+        ide.replica_txn_probe(id, "c1:2").unwrap(),
+        TxnStatus::Unknown
+    );
+    let now = revision(&ide, id);
+    assert_eq!(
+        sync_txn(&mut ide, id, now, "c1:2", vec![typed(1, "b")]),
+        Err(ReplicaError::Abandoned),
+        "a late copy is refused"
+    );
+    assert_eq!(text(&ide, id), "a");
+    assert_eq!(
+        ide.replica_txn_status(id, "c1:2").unwrap(),
+        TxnStatus::Abandoned
+    );
+}
+
+#[test]
+fn malformed_transaction_ids_are_refused() {
+    let f = fixture(&[("a.txt", b"")]);
+    let (mut ide, id) = open(&f, "a.txt");
+    let base = revision(&ide, id);
+    for bad in ["", "has space", "ü", &"x".repeat(65)] {
+        assert_eq!(
+            sync_txn(&mut ide, id, base, bad, vec![typed(0, "a")]),
+            Err(ReplicaError::InvalidTxn),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(text(&ide, id), "");
+}
+
+#[test]
+fn transaction_records_are_bounded() {
+    let f = fixture(&[("a.txt", b"")]);
+    let (mut ide, id) = open(&f, "a.txt");
+    for i in 0..200 {
+        let base = revision(&ide, id);
+        sync_txn(&mut ide, id, base, &format!("c:{i}"), vec![typed(i, "x")]).unwrap();
+    }
+    assert_eq!(
+        ide.replica_txn_status(id, "c:0").unwrap(),
+        TxnStatus::Unknown
+    );
+    assert!(matches!(
+        ide.replica_txn_status(id, "c:199").unwrap(),
+        TxnStatus::Applied(_)
+    ));
+}
+
+fn reference_digest(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for unit in text.encode_utf16() {
+        hash ^= u64::from(unit);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+#[test]
+fn digest_covers_content_not_only_length() {
+    let f = fixture(&[("a.txt", "ab\u{1F600}\r\n".as_bytes())]);
+    let (ide, id) = open(&f, "a.txt");
+    let (rev, digest) = ide.replica_digest(id).unwrap();
+    assert_eq!(rev, revision(&ide, id));
+    assert_eq!(digest, reference_digest(&text(&ide, id)));
+    // Same length, different content: different digest.
+    assert_ne!(
+        utf16_digest(&ide_core::text::Rope::from_str("ba")),
+        utf16_digest(&ide_core::text::Rope::from_str("ab"))
+    );
+    // Known value, also asserted by the client's test.
+    assert_eq!(reference_digest("a\u{1F600}"), 0x74ce_b516_f0f7_6d59);
+}
+
+#[test]
+fn change_feeds_share_a_global_memory_budget() {
+    let names: Vec<String> = (0..8).map(|i| format!("f{i}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+    let f = fixture(&files);
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    ide.open_workspace(&f.root).unwrap();
+    let chunk = "y".repeat(512 * 1024);
+    let mut opened = Vec::new();
+    for name in &names {
+        let id = ide.open_file(&f.root.join(name)).unwrap();
+        opened.push((id, revision(&ide, id)));
+        for _ in 0..6 {
+            let base = revision(&ide, id);
+            let len = text(&ide, id).len();
+            sync(
+                &mut ide,
+                id,
+                base,
+                vec![update(
+                    vec![change(len, len, &chunk)],
+                    EditGroupHint::Standalone,
+                )],
+            );
+        }
+    }
+    let total = ide.replica_feed_bytes();
+    assert!(
+        total <= MAX_TOTAL_FEED_BYTES,
+        "{total} > {MAX_TOTAL_FEED_BYTES}"
+    );
+    // A replica at the opening revision either gets every change since
+    // (and converges) or must resync; trimmed feeds never hand out a
+    // partial history.
+    let mut resyncs = 0;
+    for (id, base0) in opened {
+        match sync(&mut ide, id, base0, vec![]) {
+            SyncOutcome::Resync(_) => resyncs += 1,
+            SyncOutcome::Behind { changes, .. } => {
+                let mut replica: Vec<u16> = Vec::new();
+                apply_feed(&mut replica, &changes);
+                assert!(
+                    replica.len() == text(&ide, id).len(),
+                    "partial history for {id:?}"
+                );
+            }
+            other => panic!("unexpected {}", matches!(other, SyncOutcome::Applied(_))),
+        }
+    }
+    assert!(resyncs > 0, "the budget trimmed some feed");
+}
+
+#[test]
+fn background_open_reports_progress() {
+    let f = fixture(&[("a.txt", b"hello")]);
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    ide.open_workspace(&f.root).unwrap();
+    let path = f.root.join("a.txt");
+    ide.open_file_async(&path).unwrap();
+    assert!(ide.is_opening(&path));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while ide.is_opening(&path) {
+        assert!(std::time::Instant::now() < deadline, "open did not finish");
+        ide.poll(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(ide.documents().any(|d| d.text.text() == "hello"));
+    let missing = f.root.join("missing.txt");
+    ide.open_file_async(&missing).unwrap();
+    while ide.is_opening(&missing) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "failed open did not finish"
+        );
+        ide.poll(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

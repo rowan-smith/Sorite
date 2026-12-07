@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-digest"
+description = "Enables the document_digest command without any pre-configured scope."
+commands.allow = ["document_digest"]
+
+[[permission]]
+identifier = "deny-document-digest"
+description = "Denies the document_digest command without any pre-configured scope."
+commands.deny = ["document_digest"]

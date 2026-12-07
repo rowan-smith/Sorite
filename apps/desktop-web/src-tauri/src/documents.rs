@@ -4,13 +4,15 @@
 
 use ide_core::documents::DocumentId;
 use ide_core::replica::{
-    FeedEntry, ReplicaChange, ReplicaError, ReplicaLimits, ReplicaState, ReplicaUpdate, SyncOutcome,
+    FeedEntry, HistoryOutcome, ReplicaChange, ReplicaError, ReplicaLimits, ReplicaState,
+    ReplicaUpdate, SyncOutcome, TxnStatus,
 };
 use ide_core::text::{EditGroupHint, Revision};
 use serde::{Deserialize, Serialize};
 
-use crate::owner::Owner;
+use crate::owner::{MAX_PENDING_OPENS, Owner, PendingOpen, Responder};
 use crate::protocol::BridgeError;
+use ide_core::OpenRequest;
 
 /// Lines of syntax spans per request (a few screens).
 pub const MAX_SPAN_LINES: usize = 2000;
@@ -114,6 +116,14 @@ pub enum SyncReply {
     },
     /// Replace the replica with this text.
     Resync { text: String, state: WireState },
+    /// The request's transaction was applied earlier (its reply was lost)
+    /// and brought the document to `applied`. `changes` came after it; if
+    /// `None`, take a snapshot.
+    Duplicate {
+        applied: String,
+        changes: Option<Vec<WireFeedEntry>>,
+        state: WireState,
+    },
     /// A save started at `state.revision`; `saved` or `saveFailed` follows.
     Saving { state: WireState },
 }
@@ -149,22 +159,66 @@ impl Owner {
         }
     }
 
-    pub fn open_document(&mut self, relative: &str) -> Result<OpenedDocument, BridgeError> {
-        let path = self.resolve_relative(relative)?;
-        let id = self
-            .ide
-            .open_file(&path)
-            .map_err(|e| BridgeError::Refused(e.to_string()))?;
+    /// Open a document. The file is read in the background (the owner
+    /// keeps serving other requests); `reply` is called when it is open
+    /// or the read failed.
+    pub fn open_document(&mut self, relative: &str, reply: Responder<OpenedDocument>) {
+        let path = match self.resolve_relative(relative) {
+            Ok(path) => path,
+            Err(err) => return reply(Err(err)),
+        };
+        if self.pending_opens.len() >= MAX_PENDING_OPENS {
+            return reply(Err(BridgeError::Busy));
+        }
+        match self.ide.open_file_async(&path) {
+            Ok(OpenRequest::Existing(id)) => reply(Ok(self.opened(id, relative))),
+            Ok(OpenRequest::Started) => self.pending_opens.push(PendingOpen {
+                path,
+                relative: relative.to_owned(),
+                reply,
+            }),
+            Err(_) => reply(Err(BridgeError::Busy)),
+        }
+    }
+
+    /// Answer opens whose background read finished.
+    pub(crate) fn finish_opens(&mut self) {
+        let mut i = 0;
+        while i < self.pending_opens.len() {
+            if self.ide.is_opening(&self.pending_opens[i].path) {
+                i += 1;
+                continue;
+            }
+            let open = self.pending_opens.swap_remove(i);
+            let found = self
+                .ide
+                .documents()
+                .find(|d| d.path == open.path)
+                .map(|d| d.id);
+            match found {
+                Some(id) => {
+                    let opened = self.opened(id, &open.relative);
+                    (open.reply)(Ok(opened));
+                }
+                None => (open.reply)(Err(BridgeError::Refused(format!(
+                    "could not open {}",
+                    open.relative
+                )))),
+            }
+        }
+    }
+
+    fn opened(&mut self, id: DocumentId, relative: &str) -> OpenedDocument {
         self.remember(id);
-        let doc = self.ide.document(id).expect("just opened");
-        let (text, state) = self.ide.replica_snapshot(id).expect("just opened");
-        Ok(OpenedDocument {
+        let doc = self.ide.document(id).expect("open");
+        let (text, state) = self.ide.replica_snapshot(id).expect("open");
+        OpenedDocument {
             doc: id.as_u64().to_string(),
             path: relative.to_owned(),
             language: doc.language.to_string(),
             text,
             state: state.into(),
-        })
+        }
     }
 
     pub fn close_document(&mut self, doc: &str, force: bool) -> Result<(), BridgeError> {
@@ -203,6 +257,7 @@ impl Owner {
         &mut self,
         doc: &str,
         base: &str,
+        txn: Option<&str>,
         updates: Vec<WireUpdate>,
     ) -> Result<SyncReply, BridgeError> {
         let id = self.document_id(doc)?;
@@ -230,11 +285,8 @@ impl Owner {
             .collect();
         let outcome = self
             .ide
-            .sync_replica(id, base, updates, ReplicaLimits::default())
-            .map_err(|e| match e {
-                ReplicaError::UnknownDocument => BridgeError::NotFound("document".into()),
-                other => BridgeError::invalid(other.to_string()),
-            })?;
+            .sync_replica(id, base, txn, updates, ReplicaLimits::default())
+            .map_err(replica_error)?;
         let reply = match outcome {
             SyncOutcome::Applied(state) => SyncReply::Applied {
                 state: state.into(),
@@ -244,6 +296,15 @@ impl Owner {
                 state: state.into(),
             },
             SyncOutcome::Resync(_) => self.resync(id),
+            SyncOutcome::Duplicate {
+                applied,
+                changes,
+                state,
+            } => SyncReply::Duplicate {
+                applied: applied.0.to_string(),
+                changes: changes.map(|c| c.into_iter().map(Into::into).collect()),
+                state: state.into(),
+            },
         };
         self.remember(id);
         Ok(reply)
@@ -251,24 +312,35 @@ impl Owner {
 
     /// Undo or redo in the core's history. A client that is behind gets
     /// the changes first and must retry, so undo never acts on text the
-    /// user has not seen.
-    pub fn history(&mut self, doc: &str, base: &str, redo: bool) -> Result<SyncReply, BridgeError> {
+    /// user has not seen; a repeated transaction is not done twice.
+    pub fn history(
+        &mut self,
+        doc: &str,
+        base: &str,
+        txn: Option<&str>,
+        redo: bool,
+    ) -> Result<SyncReply, BridgeError> {
         let id = self.document_id(doc)?;
         let base = Revision(parse_u64(base, "base")?);
-        if let Some(reply) = self.catch_up(id, base) {
-            return Ok(reply);
-        }
-        if redo {
-            self.ide.redo(id);
-        } else {
-            self.ide.undo(id);
-        }
-        let reply = match self.ide.replica_changes_since(id, base) {
-            Some(changes) => SyncReply::Changes {
+        let outcome = self
+            .ide
+            .replica_history(id, base, txn, redo)
+            .map_err(replica_error)?;
+        let reply = match outcome {
+            HistoryOutcome::Done {
+                changes: Some(changes),
+                state,
+            } => SyncReply::Changes {
                 changes: changes.into_iter().map(Into::into).collect(),
-                state: self.state(id),
+                state: state.into(),
             },
-            None => self.resync(id),
+            HistoryOutcome::Behind { changes, state } => SyncReply::Behind {
+                changes: changes.into_iter().map(Into::into).collect(),
+                state: state.into(),
+            },
+            HistoryOutcome::Done { changes: None, .. } | HistoryOutcome::Resync(_) => {
+                self.resync(id)
+            }
         };
         self.remember(id);
         Ok(reply)
@@ -276,13 +348,34 @@ impl Owner {
 
     /// Save the text at `base`. The client flushes its edits first; if the
     /// document moved since, nothing is saved and the changes come back.
-    pub fn save_document(&mut self, doc: &str, base: &str) -> Result<SyncReply, BridgeError> {
+    /// A repeated transaction (lost reply) does not save again.
+    pub fn save_document(
+        &mut self,
+        doc: &str,
+        base: &str,
+        txn: Option<&str>,
+    ) -> Result<SyncReply, BridgeError> {
         let id = self.document_id(doc)?;
         let base = Revision(parse_u64(base, "base")?);
+        if let Some(txn) = txn
+            && let TxnStatus::Applied(_) = self
+                .ide
+                .replica_txn_status(id, txn)
+                .map_err(replica_error)?
+        {
+            return Ok(SyncReply::Saving {
+                state: self.state(id),
+            });
+        }
         if let Some(reply) = self.catch_up(id, base) {
             return Ok(reply);
         }
         self.ide.save_async(id).map_err(|_| BridgeError::Busy)?;
+        if let Some(txn) = txn {
+            self.ide
+                .replica_record_txn(id, txn)
+                .map_err(replica_error)?;
+        }
         Ok(SyncReply::Saving {
             state: self.state(id),
         })
@@ -296,6 +389,30 @@ impl Owner {
         Ok(Snapshot {
             text,
             state: state.into(),
+        })
+    }
+
+    /// After a WebView reload: was the journal's in-flight transaction
+    /// applied? An unknown one is abandoned, so a late copy is refused.
+    pub fn probe_transaction(&mut self, doc: &str, txn: &str) -> Result<TxnProbe, BridgeError> {
+        let id = self.document_id(doc)?;
+        Ok(
+            match self.ide.replica_txn_probe(id, txn).map_err(replica_error)? {
+                TxnStatus::Applied(revision) => TxnProbe::Applied {
+                    revision: revision.0.to_string(),
+                },
+                TxnStatus::Abandoned | TxnStatus::Unknown => TxnProbe::NotApplied,
+            },
+        )
+    }
+
+    /// Content digest of the current text (see `ide_core::replica`).
+    pub fn document_digest(&self, doc: &str) -> Result<Digest, BridgeError> {
+        let id = self.document_id(doc)?;
+        let (revision, digest) = self.ide.replica_digest(id).expect("exists");
+        Ok(Digest {
+            revision: revision.0.to_string(),
+            digest: format!("{digest:016x}"),
         })
     }
 
@@ -349,4 +466,30 @@ pub struct Snapshot {
 pub struct SpansReply {
     pub revision: String,
     pub spans: Vec<(usize, usize, &'static str)>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TxnProbe {
+    Applied { revision: String },
+    NotApplied,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Digest {
+    pub revision: String,
+    /// 64-bit FNV-1a as 16 hex digits.
+    pub digest: String,
+}
+
+fn replica_error(e: ReplicaError) -> BridgeError {
+    match e {
+        ReplicaError::UnknownDocument => BridgeError::NotFound("document".into()),
+        other => BridgeError::invalid(other.to_string()),
+    }
 }

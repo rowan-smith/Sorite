@@ -38,12 +38,24 @@ class GatedTransport implements DocumentTransport {
     this.gate = false;
     for (const r of this.held.splice(0)) r();
   }
-  sync = (d: string, b: string, u: WireUpdate[]) => this.pass(() => this.host.sync(d, b, u));
-  undo = (d: string, b: string) => this.pass(() => this.host.undo(d, b));
-  redo = (d: string, b: string) => this.pass(() => this.host.redo(d, b));
-  save = (d: string, b: string) => this.pass(() => this.host.save(d, b));
+  /** Drop the next N replies after the core has processed the request. */
+  loseReplies = 0;
+  private async lossy<T>(f: () => Promise<T>): Promise<T> {
+    const result = await f();
+    if (this.loseReplies > 0) {
+      this.loseReplies--;
+      throw new Error("reply lost (test)");
+    }
+    return result;
+  }
+  sync = (d: string, b: string, u: WireUpdate[], t?: string) => this.pass(() => this.lossy(() => this.host.sync(d, b, u, t)));
+  undo = (d: string, b: string, t?: string) => this.pass(() => this.lossy(() => this.host.undo(d, b, t)));
+  redo = (d: string, b: string, t?: string) => this.pass(() => this.lossy(() => this.host.redo(d, b, t)));
+  save = (d: string, b: string, t?: string) => this.pass(() => this.lossy(() => this.host.save(d, b, t)));
   spans = (d: string, f: number, t: number) => this.host.spans(d, f, t);
   snapshot = (d: string) => this.host.snapshot(d);
+  probe = (d: string, t: string) => this.host.probe(d, t);
+  digest = (d: string) => this.host.digest(d);
 }
 
 const memoryJournal = (): JournalStore => {
@@ -318,6 +330,46 @@ export async function runSelftest(host: Host): Promise<void> {
       if (!frozen) return "editor did not pause at the limit";
       if (m.view.state.readOnly) return "editor stayed read-only after draining";
       return core.length === MAX_UNCONFIRMED + 1 ? null : `lost edits: core has ${core.length}`;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("lost acknowledgements: edits and undo are not repeated", async () => {
+    const m = await mount(host, "lost.txt");
+    try {
+      m.transport.loseReplies = 1; // the core applies it, the reply is dropped
+      type(m.view, "once", 0);
+      await m.sync.settled();
+      let core = await coreText(host, m.opened.doc);
+      if (core !== "once" || m.view.state.doc.toString() !== core) return `after lost edit reply: ${JSON.stringify(core)}`;
+      type(m.view, " twice", 4);
+      await m.sync.settled();
+      m.transport.loseReplies = 1;
+      m.sync.undo();
+      await m.sync.settled();
+      core = await coreText(host, m.opened.doc);
+      if (core !== m.view.state.doc.toString()) return "diverged after lost undo reply";
+      if (core !== "once ") return `undo ran ${core === "once" ? "twice" : "wrongly"}: ${JSON.stringify(core)}`;
+      return null;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("content digest agrees with the core; a stale journal probe is refused later", async () => {
+    const m = await mount(host, "digest.txt");
+    try {
+      type(m.view, "\u{1F600}e\u0301", 0);
+      await m.sync.settled();
+      if (!(await m.sync.verify())) return "digest differs from the core after syncing";
+      const probe = await host.probe(m.opened.doc, "selftest:never-sent");
+      if (probe.status !== "notApplied") return `probe: ${JSON.stringify(probe)}`;
+      const state = await host.state(m.opened.doc);
+      return await expectError(
+        host.sync(m.opened.doc, state.revision, [{ changes: [{ from: 0, to: 0, insert: "late" }], hint: "standalone", seal: false, selection: null }], "selftest:never-sent"),
+        "invalid",
+      );
     } finally {
       m.destroy();
     }

@@ -16,6 +16,8 @@
     "allow-syntax-spans",
     "allow-document-state",
     "allow-document-snapshot",
+    "allow-document-digest",
+    "allow-probe-transaction",
     "allow-perf-mark",
     "allow-selftest-report",
     "allow-quit"

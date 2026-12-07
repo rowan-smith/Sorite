@@ -27,6 +27,8 @@ FILES = {
     "undo.txt": b"",
     "bounded.txt": b"",
     "reload.txt": b"tail\n",
+    "lost.txt": b"",
+    "digest.txt": b"same length\n",
     "main.rs": b"fn main() {\n    let x = 1;\n}\n",
 }
 EXPECT_ON_DISK = {"crlf.txt": b"\xef\xbb\xbfzero\r\none\r\ntwo\r\n"}

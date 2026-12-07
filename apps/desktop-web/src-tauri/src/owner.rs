@@ -26,6 +26,18 @@ pub const CHANNEL_CAPACITY: usize = 256;
 
 type Job = Box<dyn FnOnce(&mut Owner) + Send>;
 
+/// Answers a request later (after background work), from the owner thread.
+pub type Responder<T> = Box<dyn FnOnce(Result<T, BridgeError>) + Send>;
+
+/// Documents that may be opening in the background at once.
+pub const MAX_PENDING_OPENS: usize = 16;
+
+pub(crate) struct PendingOpen {
+    pub(crate) path: PathBuf,
+    pub(crate) relative: String,
+    pub(crate) reply: Responder<crate::documents::OpenedDocument>,
+}
+
 enum Message {
     Job(Job),
     /// Background work finished: run [`Ide::poll`].
@@ -92,6 +104,7 @@ impl OwnerHandle {
                     shut_down: false,
                     initial_file: None,
                     notices: Vec::new(),
+                    pending_opens: Vec::new(),
                 };
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
@@ -130,6 +143,59 @@ impl OwnerHandle {
         reply_rx.await.unwrap_or(Err(BridgeError::SessionEnded))
     }
 
+    /// Like [`OwnerHandle::call`], for work that finishes later: `f` gets
+    /// a responder to call (now or from a later poll) instead of returning.
+    pub async fn call_deferred<T: Send + 'static>(
+        &self,
+        generation: &str,
+        f: impl FnOnce(&mut Owner, Responder<T>) + Send + 'static,
+    ) -> Result<T, BridgeError> {
+        if generation != self.generation {
+            return Err(BridgeError::StaleSession);
+        }
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let job: Job = Box::new(move |owner| {
+            f(
+                owner,
+                Box::new(move |result| {
+                    let _ = reply_tx.send(result);
+                }),
+            );
+        });
+        match self.tx.try_send(Message::Job(job)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(BridgeError::Busy),
+            Err(TrySendError::Disconnected(_)) => return Err(BridgeError::SessionEnded),
+        }
+        reply_rx.await.unwrap_or(Err(BridgeError::SessionEnded))
+    }
+
+    /// Blocking variant of [`OwnerHandle::call_deferred`] for tests.
+    pub fn call_deferred_blocking<T: Send + 'static>(
+        &self,
+        generation: &str,
+        f: impl FnOnce(&mut Owner, Responder<T>) + Send + 'static,
+    ) -> Result<T, BridgeError> {
+        if generation != self.generation {
+            return Err(BridgeError::StaleSession);
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let job: Job = Box::new(move |owner| {
+            f(
+                owner,
+                Box::new(move |result| {
+                    let _ = reply_tx.send(result);
+                }),
+            );
+        });
+        match self.tx.try_send(Message::Job(job)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(BridgeError::Busy),
+            Err(TrySendError::Disconnected(_)) => return Err(BridgeError::SessionEnded),
+        }
+        reply_rx.recv().unwrap_or(Err(BridgeError::SessionEnded))
+    }
+
     /// Blocking variant for tests and shutdown paths outside an async
     /// runtime.
     pub fn call_blocking<T: Send + 'static>(
@@ -165,6 +231,8 @@ pub struct Owner {
     shut_down: bool,
     notices: Vec<String>,
     initial_file: Option<String>,
+    /// Opens running in the background, answered from [`Owner::pump`].
+    pub(crate) pending_opens: Vec<PendingOpen>,
 }
 
 impl std::fmt::Debug for Owner {
@@ -241,6 +309,7 @@ impl Owner {
         for notice in self.ide.take_notices() {
             self.emit_notice(&notice);
         }
+        self.finish_opens();
         self.report_backend_changes();
     }
 

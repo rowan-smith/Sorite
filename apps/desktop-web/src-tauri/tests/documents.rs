@@ -40,14 +40,16 @@ fn typed(at: usize, text: &str) -> WireUpdate {
 fn open_sync_undo_and_catch_up() {
     let (_dir, owner, g) = start();
     let opened = owner
-        .call_blocking(&g, |o| o.open_document("a.txt"))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
         .unwrap();
     assert_eq!(opened.text, "hello\n", "replica sees LF");
     let doc = opened.doc.clone();
     let base = opened.state.revision.clone();
     let (d, b) = (doc.clone(), base.clone());
     let reply = owner
-        .call_blocking(&g, move |o| o.sync_document(&d, &b, vec![typed(5, "!")]))
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(5, "!")])
+        })
         .unwrap();
     let SyncReply::Applied { state } = reply else {
         panic!("{reply:?}")
@@ -56,7 +58,9 @@ fn open_sync_undo_and_catch_up() {
     // A stale base gets the changes, and nothing is applied.
     let (d, b) = (doc.clone(), base.clone());
     let reply = owner
-        .call_blocking(&g, move |o| o.sync_document(&d, &b, vec![typed(0, "x")]))
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, "x")])
+        })
         .unwrap();
     let SyncReply::Behind { changes, .. } = reply else {
         panic!("{reply:?}")
@@ -66,12 +70,12 @@ fn open_sync_undo_and_catch_up() {
     // Undo from a stale base only catches up; from the current base it undoes.
     let (d, b) = (doc.clone(), base.clone());
     let reply = owner
-        .call_blocking(&g, move |o| o.history(&d, &b, false))
+        .call_blocking(&g, move |o| o.history(&d, &b, None, false))
         .unwrap();
     assert!(matches!(reply, SyncReply::Behind { .. }));
     let (d, b) = (doc.clone(), state.revision.clone());
     let reply = owner
-        .call_blocking(&g, move |o| o.history(&d, &b, false))
+        .call_blocking(&g, move |o| o.history(&d, &b, None, false))
         .unwrap();
     let SyncReply::Changes { changes, state } = reply else {
         panic!("{reply:?}")
@@ -87,18 +91,18 @@ fn open_sync_undo_and_catch_up() {
 fn malformed_ids_and_revisions_are_refused() {
     let (_dir, owner, g) = start();
     let opened = owner
-        .call_blocking(&g, |o| o.open_document("a.txt"))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
         .unwrap();
     for base in ["", "-1", "1.0", "0x1", "99999999999999999999999", " 1"] {
         let d = opened.doc.clone();
         let b = base.to_owned();
         let err = owner
-            .call_blocking(&g, move |o| o.sync_document(&d, &b, vec![]))
+            .call_blocking(&g, move |o| o.sync_document(&d, &b, None, vec![]))
             .unwrap_err();
         assert!(matches!(err, BridgeError::Invalid(_)), "{base:?}: {err:?}");
     }
     let err = owner
-        .call_blocking(&g, |o| o.sync_document("77", "0", vec![]))
+        .call_blocking(&g, |o| o.sync_document("77", "0", None, vec![]))
         .unwrap_err();
     assert!(matches!(err, BridgeError::NotFound(_)));
     let d = opened.doc.clone();
@@ -121,18 +125,20 @@ fn save_reports_through_the_event_channel() {
         })
         .unwrap();
     let opened = owner
-        .call_blocking(&g, |o| o.open_document("a.txt"))
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
         .unwrap();
     let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
     let reply = owner
-        .call_blocking(&g, move |o| o.sync_document(&d, &b, vec![typed(0, ">")]))
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, ">")])
+        })
         .unwrap();
     let SyncReply::Applied { state } = reply else {
         panic!()
     };
     let (d, b) = (opened.doc.clone(), state.revision.clone());
     let reply = owner
-        .call_blocking(&g, move |o| o.save_document(&d, &b))
+        .call_blocking(&g, move |o| o.save_document(&d, &b, None))
         .unwrap();
     assert!(matches!(reply, SyncReply::Saving { .. }));
     let saved = loop {
@@ -149,5 +155,132 @@ fn save_reports_through_the_event_channel() {
     assert_eq!(
         fs::read(dir.path().join("ws/a.txt")).unwrap(),
         b">hello\r\n"
+    );
+}
+
+#[test]
+fn lost_replies_are_answered_from_the_transaction_record() {
+    let (_dir, owner, g) = start();
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .unwrap();
+    let (d, b) = (opened.doc.clone(), opened.state.revision.clone());
+    let send = |d: String, b: String| {
+        owner
+            .call_blocking(&g, move |o| {
+                o.sync_document(&d, &b, Some("w1:1"), vec![typed(0, "x")])
+            })
+            .unwrap()
+    };
+    let first = send(d.clone(), b.clone());
+    let SyncReply::Applied { state } = first else {
+        panic!("{first:?}")
+    };
+    // Same request again (the first reply was lost).
+    let again = send(d.clone(), b.clone());
+    assert_eq!(
+        again,
+        SyncReply::Duplicate {
+            applied: state.revision.clone(),
+            changes: Some(vec![]),
+            state: state.clone(),
+        }
+    );
+    let snapshot = {
+        let d = d.clone();
+        owner
+            .call_blocking(&g, move |o| o.document_snapshot(&d))
+            .unwrap()
+    };
+    assert_eq!(
+        snapshot.text, "xhello\n",
+        "applied once (the core keeps LF; CRLF is restored on save)"
+    );
+
+    // Undo with a transaction id, repeated: undone once.
+    let undo = |d: String, b: String| {
+        owner
+            .call_blocking(&g, move |o| o.history(&d, &b, Some("w1:2"), false))
+            .unwrap()
+    };
+    let r1 = undo(d.clone(), state.revision.clone());
+    let r2 = undo(d.clone(), state.revision.clone());
+    assert!(matches!(r1, SyncReply::Changes { .. }), "{r1:?}");
+    assert_eq!(r1, r2, "the repeat returns the same changes");
+    let text = {
+        let d = d.clone();
+        owner
+            .call_blocking(&g, move |o| o.document_snapshot(&d))
+            .unwrap()
+            .text
+    };
+    assert_eq!(text, "hello\n");
+
+    // After a reload, the journal's in-flight transaction is probed.
+    let probe = {
+        let d = d.clone();
+        owner
+            .call_blocking(&g, move |o| o.probe_transaction(&d, "w1:1"))
+            .unwrap()
+    };
+    assert_eq!(
+        probe,
+        sorite_web::documents::TxnProbe::Applied {
+            revision: state.revision.clone()
+        }
+    );
+    let unknown = {
+        let d = d.clone();
+        owner
+            .call_blocking(&g, move |o| o.probe_transaction(&d, "w1:9"))
+            .unwrap()
+    };
+    assert_eq!(unknown, sorite_web::documents::TxnProbe::NotApplied);
+    let current = {
+        let d = d.clone();
+        owner
+            .call_blocking(&g, move |o| o.document_state(&d))
+            .unwrap()
+            .revision
+    };
+    let late = owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &current, Some("w1:9"), vec![typed(0, "late")])
+        })
+        .unwrap_err();
+    assert!(matches!(late, BridgeError::Invalid(_)), "{late:?}");
+}
+
+#[test]
+fn digest_and_background_open_over_the_bridge() {
+    let (_dir, owner, g) = start();
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .unwrap();
+    let d = opened.doc.clone();
+    let digest = owner
+        .call_blocking(&g, move |o| o.document_digest(&d))
+        .unwrap();
+    assert_eq!(digest.revision, opened.state.revision);
+    // FNV-1a over the UTF-16 units of the core text "hello\n" (the client computes
+    // the same value; see tests/sync.test.ts).
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for unit in "hello\n".encode_utf16() {
+        hash ^= u64::from(unit);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    assert_eq!(digest.digest, format!("{hash:016x}"));
+    // Opening the same file again answers at once with the same document.
+    let again = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", r))
+        .unwrap();
+    assert_eq!(again.doc, opened.doc);
+    // A missing file is refused through the background path.
+    let missing = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("missing.txt", r))
+        .unwrap_err();
+    assert!(
+        matches!(missing, BridgeError::NotFound(_) | BridgeError::Refused(_)),
+        "{missing:?}"
     );
 }

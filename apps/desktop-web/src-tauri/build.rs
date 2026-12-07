@@ -19,6 +19,8 @@ fn sorite_commands() -> &'static [&'static str] {
         "syntax_spans",
         "document_state",
         "document_snapshot",
+        "document_digest",
+        "probe_transaction",
         "perf_mark",
         "selftest_report",
         "quit",

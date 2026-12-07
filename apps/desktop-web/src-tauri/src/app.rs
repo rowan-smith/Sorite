@@ -13,7 +13,9 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, State, WindowEvent};
 
-use crate::documents::{OpenedDocument, Snapshot, SpansReply, SyncReply, WireState, WireUpdate};
+use crate::documents::{
+    Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState, WireUpdate,
+};
 use crate::owner::{Hello, OwnerHandle, OwnerOptions};
 use crate::protocol::{BridgeError, Event};
 
@@ -131,7 +133,7 @@ async fn open_document(
     path: String,
 ) -> Result<OpenedDocument, BridgeError> {
     host.owner
-        .call(&generation, move |o| o.open_document(&path))
+        .call_deferred(&generation, move |o, reply| o.open_document(&path, reply))
         .await
 }
 
@@ -153,10 +155,13 @@ async fn sync_document(
     generation: String,
     doc: String,
     base: String,
+    txn: Option<String>,
     updates: Vec<WireUpdate>,
 ) -> Result<SyncReply, BridgeError> {
     host.owner
-        .call(&generation, move |o| o.sync_document(&doc, &base, updates))
+        .call(&generation, move |o| {
+            o.sync_document(&doc, &base, txn.as_deref(), updates)
+        })
         .await
 }
 
@@ -166,9 +171,12 @@ async fn undo(
     generation: String,
     doc: String,
     base: String,
+    txn: Option<String>,
 ) -> Result<SyncReply, BridgeError> {
     host.owner
-        .call(&generation, move |o| o.history(&doc, &base, false))
+        .call(&generation, move |o| {
+            o.history(&doc, &base, txn.as_deref(), false)
+        })
         .await
 }
 
@@ -178,9 +186,12 @@ async fn redo(
     generation: String,
     doc: String,
     base: String,
+    txn: Option<String>,
 ) -> Result<SyncReply, BridgeError> {
     host.owner
-        .call(&generation, move |o| o.history(&doc, &base, true))
+        .call(&generation, move |o| {
+            o.history(&doc, &base, txn.as_deref(), true)
+        })
         .await
 }
 
@@ -190,9 +201,35 @@ async fn save_document(
     generation: String,
     doc: String,
     base: String,
+    txn: Option<String>,
 ) -> Result<SyncReply, BridgeError> {
     host.owner
-        .call(&generation, move |o| o.save_document(&doc, &base))
+        .call(&generation, move |o| {
+            o.save_document(&doc, &base, txn.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn probe_transaction(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+    txn: String,
+) -> Result<TxnProbe, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.probe_transaction(&doc, &txn))
+        .await
+}
+
+#[tauri::command]
+async fn document_digest(
+    host: State<'_, Host>,
+    generation: String,
+    doc: String,
+) -> Result<Digest, BridgeError> {
+    host.owner
+        .call(&generation, move |o| o.document_digest(&doc))
         .await
 }
 
@@ -365,6 +402,8 @@ pub fn run(args: Args, process_start: Instant) {
             redo,
             save_document,
             document_state,
+            document_digest,
+            probe_transaction,
             document_snapshot,
             syntax_spans,
             perf_mark,

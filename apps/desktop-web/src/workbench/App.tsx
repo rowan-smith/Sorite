@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Host } from "../bridge/host";
 import type { BridgeEvent, OpenedDocument, WireState } from "../bridge/protocol";
 import { Editor, type EditorHandle } from "../editor/Editor";
-import type { SyncObserver, SyncStatus } from "../editor/sync";
+import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { runPerfTyping } from "../perf/typing";
 import { runSelftest } from "../perf/selftest";
 
@@ -17,6 +17,8 @@ export function App() {
   const [opened, setOpened] = useState<OpenedDocument | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [status, setStatus] = useState<SyncStatus>({ kind: "synced" });
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [journalOk, setJournalOk] = useState(true);
   const [core, setCore] = useState<WireState | null>(null);
   const [caret, setCaret] = useState<[number, number]>([1, 1]);
   const [unsaved, setUnsaved] = useState<string[] | null>(null);
@@ -90,6 +92,9 @@ export function App() {
   const observer: SyncObserver = {
     status: setStatus,
     state: setCore,
+    conflict: setConflict,
+    journal: setJournalOk,
+    refused: (reason) => setNotice({ level: "error", text: `Edit refused: ${reason}` }),
   };
 
   const onReady = (handle: EditorHandle) => {
@@ -126,10 +131,17 @@ export function App() {
             {notice.text} <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
           </div>
         )}
-        {status.kind === "conflict" && (
+        {conflict && (
           <div className="banner error" role="alert">
-            The core's copy changed in a way your unsynchronised edits could not be merged into. Your
-            version is kept: <button type="button" onClick={() => void navigator.clipboard.writeText(status.localText)}>Copy my version</button>
+            Some of your edits could not be merged with the core's copy ({conflict.reason}). Your version
+            is kept until you discard it:{" "}
+            <button type="button" onClick={() => void navigator.clipboard.writeText(conflict.localText)}>Copy my version</button>{" "}
+            <button type="button" onClick={() => editor.current?.sync.resolveConflict()}>Discard it</button>
+          </div>
+        )}
+        {!journalOk && (
+          <div className="banner" role="status">
+            Unconfirmed edits are too large to keep across a reload; they are still in the editor.
           </div>
         )}
         {status.kind === "stalled" && <div className="banner">Waiting for the core: {status.reason}</div>}
@@ -148,7 +160,7 @@ export function App() {
             observer={observer}
             onCaret={(line, col) => setCaret([line, col])}
             onReady={onReady}
-            journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.` }}
+            journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
           />
         ) : (
           <div className="empty">Open a file</div>

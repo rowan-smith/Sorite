@@ -266,6 +266,8 @@ impl IdeOptions {
 enum PendingJob {
     Open {
         epoch: u64,
+        /// The path as requested (before canonicalisation).
+        path: PathBuf,
         /// Place the caret here once open (go to definition).
         reveal: Option<Utf16Position>,
     },
@@ -977,6 +979,14 @@ impl Ide {
     /// Open a file without blocking: canonicalising, reading and decoding
     /// happen on a background thread, and [`IdeEvent::Navigate`] (or an
     /// error notice) arrives through [`Ide::poll`].
+    /// Whether a background open of `path` (as passed to
+    /// [`Ide::open_file_async`]) is still running.
+    pub fn is_opening(&self, path: &Path) -> bool {
+        self.jobs
+            .values()
+            .any(|job| matches!(job, PendingJob::Open { path: p, .. } if p == path))
+    }
+
     pub fn open_file_async(&mut self, path: &Path) -> Result<OpenRequest, Busy> {
         if let Some(doc) = self.documents.values().find(|d| d.path == path) {
             return Ok(OpenRequest::Existing(doc.id));
@@ -994,6 +1004,7 @@ impl Ide {
             id,
             PendingJob::Open {
                 epoch: self.workspace_epoch,
+                path: path.to_path_buf(),
                 reveal,
             },
         );
@@ -1200,6 +1211,10 @@ impl Ide {
         };
         let revision = doc.revision().0;
         doc.feed.record(changes, doc.revision());
+        self.trim_replica_feeds();
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         if let Some(syntax) = &mut doc.syntax {
             // Never parses here: the worker gets a snapshot and the edits.
             let edits: Vec<SyntaxEdit> = changes.iter().map(SyntaxEdit::from).collect();
@@ -2271,7 +2286,7 @@ impl Ide {
                     self.attach_unattached();
                     events.push(IdeEvent::Changed);
                 }
-                (PendingJob::Open { epoch, reveal }, Outcome::Opened(result)) => {
+                (PendingJob::Open { epoch, reveal, .. }, Outcome::Opened(result)) => {
                     if epoch != self.workspace_epoch {
                         continue;
                     }

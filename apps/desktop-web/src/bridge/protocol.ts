@@ -77,7 +77,16 @@ export type SyncReply =
   | { status: "behind"; changes: WireFeedEntry[]; state: WireState }
   | { status: "changes"; changes: WireFeedEntry[]; state: WireState }
   | { status: "resync"; text: string; state: WireState }
-  | { status: "saving"; state: WireState };
+  | { status: "saving"; state: WireState }
+  | { status: "duplicate"; applied: string; changes: WireFeedEntry[] | null; state: WireState };
+
+export type TxnProbe = { status: "applied"; revision: string } | { status: "notApplied" };
+
+export interface Digest {
+  revision: string;
+  /** 64-bit FNV-1a over UTF-16 code units, 16 hex digits. */
+  digest: string;
+}
 
 export interface SpansReply {
   revision: string;
@@ -86,10 +95,14 @@ export interface SpansReply {
 
 /** The document operations the editor needs; Host implements it over IPC. */
 export interface DocumentTransport {
-  sync(doc: string, base: string, updates: WireUpdate[]): Promise<SyncReply>;
-  undo(doc: string, base: string): Promise<SyncReply>;
-  redo(doc: string, base: string): Promise<SyncReply>;
-  save(doc: string, base: string): Promise<SyncReply>;
+  /** `txn` identifies the request; a repeat answers "duplicate". */
+  sync(doc: string, base: string, updates: WireUpdate[], txn?: string): Promise<SyncReply>;
+  undo(doc: string, base: string, txn?: string): Promise<SyncReply>;
+  redo(doc: string, base: string, txn?: string): Promise<SyncReply>;
+  save(doc: string, base: string, txn?: string): Promise<SyncReply>;
   spans(doc: string, fromLine: number, toLine: number): Promise<SpansReply>;
   snapshot(doc: string): Promise<{ text: string; state: WireState }>;
+  /** After a reload: was this transaction applied? (Unknown ones are abandoned.) */
+  probe(doc: string, txn: string): Promise<TxnProbe>;
+  digest(doc: string): Promise<Digest>;
 }

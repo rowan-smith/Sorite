@@ -26,7 +26,7 @@ interface Props {
   onCaret?: (line: number, column: number) => void;
   onReady?: (handle: EditorHandle) => void;
   /** Keeps unconfirmed edits across a WebView reload. */
-  journal?: { store: JournalStore; prefix: string };
+  journal?: { store: JournalStore; prefix: string; generation?: string };
 }
 
 export function Editor({ opened, transport, observer, onCaret, onReady, journal }: Props) {
@@ -49,7 +49,7 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal 
           requestSpans();
         },
       },
-      journal ? { store: journal.store, key: `${journal.prefix}${opened.path}` } : null,
+      journal ? { store: journal.store, key: `${journal.prefix}${opened.path}`, generation: journal.generation } : null,
     );
     let spanTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
