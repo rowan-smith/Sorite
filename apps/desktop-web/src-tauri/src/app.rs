@@ -80,7 +80,11 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--diag" => {
                 let v = iter.next().ok_or("--diag needs a value")?;
-                out.diag = v.split(',').filter(|d| !d.is_empty()).map(str::to_owned).collect();
+                out.diag = v
+                    .split(',')
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 if out.diag.iter().any(|d| d.len() > 32) {
                     return Err("--diag switch too long".into());
                 }
