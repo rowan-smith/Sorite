@@ -22,6 +22,7 @@ import {
   type StateTarget,
   utf16Digest,
 } from "../src/editor/sync";
+import { diffBlock } from "../src/editor/reconcile";
 import { feedToChangeSets } from "../src/editor/wire";
 
 class ModelCore implements DocumentTransport {
@@ -532,4 +533,73 @@ describe("DocumentSync", () => {
     expect(ranges.sort((x, y) => x - y)).toEqual([1, 3, 5]);
     expect(h.state.selection.main.head).toBe(3);
   });
+
+  it("two views of one document converge under interleaved edits", async () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      let x = seed * 2654435761;
+      const rnd = (n: number) => ((x = (x * 1103515245 + 12345) % 2147483648), x % Math.max(1, n));
+      const core = new ModelCore("shared\n");
+      core.delayMs = 2;
+      const a = new Holder(core);
+      const b = new Holder(core);
+      // Each view hears about the other's edits as backend changes.
+      const notify = () => {
+        for (const h of [a, b]) h.sync.backendChanged(core.revision.toString());
+      };
+      for (let i = 0; i < 80; i++) {
+        const h = rnd(2) ? a : b;
+        const at = rnd(h.state.doc.length + 1);
+        h.type(at, String.fromCharCode(97 + rnd(26)));
+        if (rnd(3) === 0) await tick();
+        notify();
+      }
+      await Promise.all([a.sync.settled(), b.sync.settled()]);
+      notify();
+      await Promise.all([a.sync.settled(), b.sync.settled()]);
+      expect(a.state.doc.toString()).toBe(core.text);
+      expect(b.state.doc.toString()).toBe(core.text);
+      expect(core.text.length).toBe("shared\n".length + 80);
+    }
+  });
+
+  it("keeping my version after a resync replaces the text as one edit", async () => {
+    const core = new ModelCore("abc");
+    const h = new Holder(core);
+    const inner = core.sync.bind(core);
+    let refuse = true;
+    core.sync = async (d, b, u, t) => {
+      if (refuse && u.length > 0) {
+        refuse = false;
+        throw { kind: "invalid", detail: "test" };
+      }
+      return inner(d, b, u, t);
+    };
+    h.type(3, "MINE");
+    await h.sync.settled();
+    expect(h.sync.conflict?.reason).toBe("resync");
+    expect(diffBlock(h.state.doc.toString(), h.sync.conflict!.localText)).toEqual({
+      line: 1,
+      core: ["abc"],
+      mine: ["abcMINE"],
+      omitted: { core: 0, mine: 0 },
+    });
+    expect(h.sync.keepLocalVersion()).toBe(true);
+    await h.sync.settled();
+    expect(core.text).toBe("abcMINE");
+    expect(h.sync.conflict).toBeNull();
+    // Only a resync conflict holds a whole text.
+    expect(h.sync.keepLocalVersion()).toBe(false);
+  });
 });
+
+describe("diffBlock", () => {
+  it("trims common lines and bounds the shown block", () => {
+    expect(diffBlock("a\nb\nc", "a\nb\nc")).toBeNull();
+    expect(diffBlock("a\nx\nc", "a\ny\ny\nc")).toEqual({ line: 2, core: ["x"], mine: ["y", "y"], omitted: { core: 0, mine: 0 } });
+    const big = Array.from({ length: 500 }, (_, i) => `l${i}`).join("\n");
+    const block = diffBlock("", big, 100)!;
+    expect(block.mine.length).toBe(100);
+    expect(block.omitted.mine).toBe(400);
+  });
+});
+

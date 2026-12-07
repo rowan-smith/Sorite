@@ -262,6 +262,21 @@ export class DocumentSync {
     this.setConflict(null);
   }
 
+  /** Resolve a `resync` conflict by keeping the user's version: it replaces
+   * the text as one ordinary edit, so the core can undo it. Only a resync
+   * conflict holds a whole text; others hold fragments and return false. */
+  keepLocalVersion(): boolean {
+    const conflict = this.conflictState;
+    const target = this.target;
+    if (!conflict || conflict.reason !== "resync" || !target) return false;
+    target.dispatch({
+      changes: { from: 0, to: target.state.doc.length, insert: conflict.localText },
+      userEvent: "input.paste",
+    });
+    this.setConflict(null);
+    return true;
+  }
+
   private setConflict(conflict: Conflict | null): void {
     if (conflict && this.conflictState) {
       // Keep both versions rather than replacing the first.

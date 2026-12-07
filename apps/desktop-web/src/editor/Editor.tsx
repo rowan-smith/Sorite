@@ -12,6 +12,7 @@ import {
 import { useEffect, useRef } from "react";
 import type { DocumentTransport, OpenedDocument } from "../bridge/protocol";
 import { setSpans, spanDecorations, spansField } from "./highlight";
+import type { SyncRegistry } from "./registry";
 import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
 
 // Editor view lifecycle counters, read by the memory cycle benchmark to
@@ -36,11 +37,15 @@ interface Props {
   onReady?: (handle: EditorHandle) => void;
   /** Keeps unconfirmed edits across a WebView reload. */
   journal?: { store: JournalStore; prefix: string; generation?: string };
+  /** Routes host events to every view of a document. */
+  registry?: SyncRegistry;
+  /** Which view of this document (0 for the first); keeps journals apart. */
+  slot?: number;
   /** `--diag` switches (004K measurements only). */
   diag?: readonly string[];
 }
 
-export function Editor({ opened, transport, observer, onCaret, onReady, journal, diag = [] }: Props) {
+export function Editor({ opened, transport, observer, onCaret, onReady, journal, registry, slot = 0, diag = [] }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
   const callbacks = useRef({ onCaret, onReady });
@@ -60,8 +65,11 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
           requestSpans();
         },
       },
-      journal ? { store: journal.store, key: `${journal.prefix}${opened.path}`, generation: journal.generation } : null,
+      journal
+        ? { store: journal.store, key: `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}`, generation: journal.generation }
+        : null,
     );
+    const unregister = registry?.add(sync);
     let spanTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
     const requestSpans = () => {
@@ -125,6 +133,7 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
     return () => {
       disposed = true;
       if (spanTimer) clearTimeout(spanTimer);
+      unregister?.();
       sync.close();
       view.destroy();
       lifecycle.destroyed++;

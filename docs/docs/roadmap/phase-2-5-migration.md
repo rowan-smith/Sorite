@@ -130,3 +130,14 @@ Task 005 lands in slices, one commit each. The task file is deleted when the las
   - Rust: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -D warnings` pass. `cargo test -p ide-text -p ide-core --lib --tests` passes, as do the egui app's tests (`axiom-desktop`: 22 passed). `src-tauri` clippy and tests, `session-host` clippy and the Tauri 3 host `cargo check` also pass.
   - Frontend: `npm run check` passes, and `npm test` gives 29 passed.
   - In the app (debug build): self-test PASS with 18 checks, input checks 4/4, keyboard checks 5/5.
+
+### One document in several views; reconciliation UI
+
+- **Host.** The session host counts views per document. Opening an open document adds a view; closing removes one, and the core document closes with the last view. A cancelled open still closes its document when it finishes, unless a view holds it.
+- **Frontend.** `src/editor/registry.ts` (`SyncRegistry`) routes `documentChanged` to every view of a document. Each editor journals under its path plus a view slot, so two views never overwrite each other's journal.
+- **Reconciliation.** The conflict banner gains Compare (`src/editor/reconcile.ts`: the first differing block of lines, trimmed of common lines, at most 200 lines per side) and Keep my version for resync conflicts. Keep my version applies the kept text as one edit (`input.paste`), so it is undoable in the core.
+- **Tests.**
+  - `src-tauri/tests/documents.rs`: two views share one document until the last closes (the first close leaves the document editable, the second closes it).
+  - Vitest: two views converge under interleaved edits; keeping my version after a resync replaces the text as one edit; `diffBlock` trimming and limits.
+  - WebView self-test: two views of one document converge, and closing one keeps the other working.
+- **Checks run.** `src-tauri` and `session-host` fmt and clippy pass; `src-tauri` tests pass (documents: 8); `npm run check` passes, `npm test` gives 32 passed, `npm run build` passes; in the app (debug build) the self-test passes, including the new check.

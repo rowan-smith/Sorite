@@ -359,6 +359,35 @@ export async function runSelftest(host: Host): Promise<void> {
     }
   });
 
+  await check("two views of one document converge; closing one keeps the other working", async () => {
+    const a = await mount(host, "views.txt");
+    const b = await mount(host, "views.txt", memoryJournal());
+    try {
+      if (a.opened.doc !== b.opened.doc) return "two core documents for one file";
+      type(a.view, "one ", 0);
+      await a.sync.settled();
+      b.sync.backendChanged(a.sync.confirmedRevision);
+      type(b.view, "two ", 0);
+      await b.sync.settled();
+      a.sync.backendChanged(b.sync.confirmedRevision);
+      await Promise.all([a.sync.settled(), b.sync.settled()]);
+      const core = await coreText(host, a.opened.doc);
+      if (a.view.state.doc.toString() !== core || b.view.state.doc.toString() !== core) return "views diverged";
+      if (!core.includes("one ") || !core.includes("two ")) return `lost an edit: ${JSON.stringify(core)}`;
+      // Close view a on the host: b's document stays open and editable.
+      await host.close(a.opened.doc, false);
+      type(b.view, "!", b.view.state.doc.length);
+      await b.sync.settled();
+      if ((await coreText(host, b.opened.doc)) !== b.view.state.doc.toString()) return "b diverged after a closed";
+      await host.close(b.opened.doc, true);
+      const gone = await expectError(host.state(b.opened.doc), "notFound");
+      return gone ? `after the last view: ${gone}` : null;
+    } finally {
+      a.destroy();
+      b.destroy();
+    }
+  });
+
   await check("save waits for pending edits; CRLF and BOM kept", async () => {
     const m = await mount(host, "crlf.txt");
     try {

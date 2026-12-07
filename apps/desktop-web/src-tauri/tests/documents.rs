@@ -391,3 +391,55 @@ fn events_of_one_turn_are_coalesced_and_bounded() {
     };
     assert!(text.contains("further messages"), "{text}");
 }
+
+#[test]
+fn two_views_share_one_document_until_the_last_closes() {
+    let (_dir, owner, g) = start();
+    let open = |owner: &OwnerHandle| {
+        owner
+            .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+            .unwrap()
+    };
+    let first = open(&owner);
+    let second = open(&owner);
+    assert_eq!(first.doc, second.doc, "one core document");
+    // View 1 types; view 2 is now behind and gets view 1's change.
+    let (d, b) = (first.doc.clone(), first.state.revision.clone());
+    owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(5, "!")])
+        })
+        .unwrap();
+    let (d, b) = (second.doc.clone(), second.state.revision.clone());
+    let reply = owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(&d, &b, None, vec![typed(0, ">")])
+        })
+        .unwrap();
+    assert!(matches!(reply, SyncReply::Behind { .. }), "{reply:?}");
+    // Closing one view keeps the document for the other, even unsaved.
+    let d = first.doc.clone();
+    owner
+        .call_blocking(&g, move |o| o.close_document(&d, false))
+        .unwrap();
+    let d = second.doc.clone();
+    let state = owner
+        .call_blocking(&g, move |o| o.document_state(&d))
+        .unwrap();
+    assert!(state.dirty);
+    // The last view: unsaved changes refuse a plain close; force closes.
+    let d = second.doc.clone();
+    let err = owner
+        .call_blocking(&g, move |o| o.close_document(&d, false))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    let d = second.doc.clone();
+    owner
+        .call_blocking(&g, move |o| o.close_document(&d, true))
+        .unwrap();
+    let d = second.doc.clone();
+    let err = owner
+        .call_blocking(&g, move |o| o.document_state(&d))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::NotFound(_)), "{err:?}");
+}

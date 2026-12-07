@@ -30,6 +30,7 @@ FILES = {
     "lost.txt": b"",
     "digest.txt": b"same length\n",
     "multi.txt": b"a\nb\nc\n",
+    "views.txt": b"shared\n",
     "main.rs": b"fn main() {\n    let x = 1;\n}\n",
 }
 EXPECT_ON_DISK = {"crlf.txt": b"\xef\xbb\xbfzero\r\none\r\ntwo\r\n"}

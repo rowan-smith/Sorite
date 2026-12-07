@@ -232,7 +232,7 @@ impl Owner {
                     .any(|p| p.path == open.path && p.reply.is_some());
                 if let Some(id) = found
                     && !wanted
-                    && !self.known.contains_key(&id)
+                    && !self.views.contains_key(&id)
                 {
                     let _ = self.ide.close_document(id, false);
                 }
@@ -253,6 +253,9 @@ impl Owner {
 
     fn opened(&mut self, id: DocumentId, relative: &str) -> OpenedDocument {
         self.remember(id);
+        // Each open answered is one view; the core document stays open
+        // until the last view closes.
+        *self.views.entry(id).or_insert(0) += 1;
         let doc = self.ide.document(id).expect("open");
         let (text, state) = self.ide.replica_snapshot(id).expect("open");
         OpenedDocument {
@@ -264,12 +267,20 @@ impl Owner {
         }
     }
 
+    /// Close one view of a document. The core document closes with the
+    /// last view (refused while it has unsaved changes, unless `force`).
     pub fn close_document(&mut self, doc: &str, force: bool) -> Result<(), BridgeError> {
         let id = self.document_id(doc)?;
+        let views = self.views.get(&id).copied().unwrap_or(0);
+        if views > 1 {
+            self.views.insert(id, views - 1);
+            return Ok(());
+        }
         self.ide
             .close_document(id, force)
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
         self.known.remove(&id);
+        self.views.remove(&id);
         Ok(())
     }
 

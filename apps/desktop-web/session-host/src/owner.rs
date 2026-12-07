@@ -118,6 +118,7 @@ impl OwnerHandle {
                     notices: Vec::new(),
                     pending_opens: Vec::new(),
                     outbox: Vec::new(),
+                    views: HashMap::new(),
                 };
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
@@ -249,6 +250,8 @@ pub struct Owner {
     /// Events of the current turn, coalesced and sent by
     /// [`Owner::flush_events`].
     outbox: Vec<Event>,
+    /// Open views (answered opens not yet closed) per document.
+    pub(crate) views: HashMap<DocumentId, usize>,
 }
 
 impl std::fmt::Debug for Owner {

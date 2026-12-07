@@ -3,6 +3,8 @@ import { Host } from "../bridge/host";
 import { isBridgeError, type BridgeEvent, type OpenedDocument, type WireState } from "../bridge/protocol";
 import { EditorView } from "@codemirror/view";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import { diffBlock, type DiffBlock } from "../editor/reconcile";
+import { SyncRegistry } from "../editor/registry";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import type { Transport } from "../bridge/transport";
 
@@ -24,6 +26,8 @@ export function App({ transport }: { transport: Transport }) {
   const [caret, setCaret] = useState<[number, number]>([1, 1]);
   const [unsaved, setUnsaved] = useState<string[] | null>(null);
   const editor = useRef<EditorHandle | null>(null);
+  const registry = useRef(new SyncRegistry()).current;
+  const [compare, setCompare] = useState<DiffBlock | null>(null);
   const hostRef = useRef<Host | null>(null);
 
   const quit = useCallback(async (force: boolean) => {
@@ -47,7 +51,8 @@ export function App({ transport }: { transport: Transport }) {
           void quit(false);
           break;
         case "documentChanged":
-          if (current && current.sync.doc === event.doc) current.sync.backendChanged(event.revision);
+          // Every view of the document pulls (each is its own replica).
+          for (const sync of registry.forDoc(event.doc)) sync.backendChanged(event.revision);
           break;
         case "saved":
           if (current && current.sync.doc === event.doc && event.state) setCore(event.state);
@@ -199,9 +204,39 @@ export function App({ transport }: { transport: Transport }) {
         {conflict && (
           <div className="banner error" role="alert">
             Some of your edits could not be merged with the core's copy ({conflict.reason}). Your version
-            is kept until you discard it:{" "}
+            is kept until you decide:{" "}
+            {conflict.reason === "resync" && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={compare !== null}
+                  onClick={() =>
+                    setCompare(compare ? null : diffBlock(editor.current?.view.state.doc.toString() ?? "", conflict.localText))
+                  }
+                >
+                  Compare
+                </button>{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (editor.current?.sync.keepLocalVersion()) setCompare(null);
+                  }}
+                >
+                  Keep my version
+                </button>{" "}
+              </>
+            )}
             <button type="button" onClick={() => void navigator.clipboard.writeText(conflict.localText)}>Copy my version</button>{" "}
-            <button type="button" onClick={() => editor.current?.sync.resolveConflict()}>Discard it</button>
+            <button
+              type="button"
+              onClick={() => {
+                editor.current?.sync.resolveConflict();
+                setCompare(null);
+              }}
+            >
+              Discard it
+            </button>
+            {compare && <ConflictCompare block={compare} />}
           </div>
         )}
         {!journalOk && (
@@ -227,6 +262,7 @@ export function App({ transport }: { transport: Transport }) {
             onReady={onReady}
             diag={host.hello.diag}
             journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
+            registry={registry}
           />
         ) : (
           <div className="empty">Open a file</div>
@@ -246,6 +282,26 @@ export function App({ transport }: { transport: Transport }) {
           </>
         )}
       </footer>
+    </div>
+  );
+}
+
+/** The differing lines of the core's text and the user's version. */
+function ConflictCompare({ block }: { block: DiffBlock }) {
+  const side = (title: string, lines: string[], omitted: number) => (
+    <figure className="compare-side">
+      <figcaption>{title}</figcaption>
+      <pre>
+        {lines.join("\n")}
+        {omitted > 0 ? `\n… ${omitted} more lines` : ""}
+      </pre>
+    </figure>
+  );
+  return (
+    <div className="compare" aria-label={`Differences from line ${block.line}`}>
+      <p>From line {block.line}:</p>
+      {side("Now in the editor (the core's text)", block.core, block.omitted.core)}
+      {side("Your version", block.mine, block.omitted.mine)}
     </div>
   );
 }
