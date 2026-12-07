@@ -530,6 +530,15 @@ describe("DocumentSync", () => {
     expect(h.state.doc.toString()).toBe("abcX");
   });
 
+  it("settled() sends a moved selection instead of waiting for the next edit", async () => {
+    const core = new ModelCore("abcdef");
+    const h = new Holder(core);
+    h.dispatch({ selection: { anchor: 2, head: 4 } });
+    const done = await Promise.race([h.sync.settled().then(() => true), new Promise((r) => setTimeout(() => r(false), 200))]);
+    expect(done).toBe(true);
+    expect(core.selection).toEqual([2, 4]);
+  });
+
   it("multi-cursor edits send every selection range and undo restores them", async () => {
     const core = new ModelCore("a\nb\nc\n");
     const h = new MultiHolder(core);

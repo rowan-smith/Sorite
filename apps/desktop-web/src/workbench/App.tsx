@@ -15,7 +15,7 @@ import {
   type WireState,
   type WorkspaceInfo,
 } from "../bridge/protocol";
-import type { CommandInfo, RecentFolder, WireLayout } from "../bridge/generated/contract";
+import type { CommandInfo, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
@@ -23,6 +23,7 @@ import { SyncRegistry } from "../editor/registry";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { CommandPalette } from "./CommandPalette";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
+import { FindBar } from "./FindBar";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Splitter } from "./Splitter";
@@ -70,6 +71,13 @@ export function App({ transport }: { transport: Transport }) {
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [recoverable, setRecoverable] = useState<RecoverableBuffer[]>([]);
   const [recent, setRecent] = useState<RecentFolder[]>([]);
+  const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
+  // The user's [editor] settings; the editors read them on each key.
+  const editorSettings = useRef<WireEditorSettings | null>(null);
+  const typingSettings = useCallback(() => {
+    const e = editorSettings.current;
+    return { autoIndent: e?.autoIndent ?? true, autoClose: e?.autoClose ?? true };
+  }, []);
   const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
@@ -221,6 +229,7 @@ export function App({ transport }: { transport: Transport }) {
             (s) => {
               setLayout(s.layout);
               setRecent(s.recent);
+              editorSettings.current = s.editor;
             },
             () => undefined,
           );
@@ -425,6 +434,8 @@ export function App({ transport }: { transport: Transport }) {
     "edit.undo": active ? () => editor.current?.sync.undo() : undefined,
     "edit.redo": active ? () => editor.current?.sync.redo() : undefined,
     "edit.selectAll": active ? () => { const v = editor.current?.view; if (v) selectAll(v); } : undefined,
+    "edit.find": active ? () => openFind(false) : undefined,
+    "edit.replace": active ? () => openFind(true) : undefined,
     "view.commandPalette": () => setPalette(true),
     "view.toggleProblems": () => {
       setPanelTab("problems");
@@ -438,6 +449,15 @@ export function App({ transport }: { transport: Transport }) {
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
     "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
   };
+
+  function openFind(replace: boolean) {
+    const view = editor.current?.view;
+    const sel = view?.state.selection.main;
+    const picked = view && sel && !sel.empty && sel.to - sel.from <= 200 ? view.state.sliceDoc(sel.from, sel.to) : "";
+    const initial = picked.includes("\n") ? "" : picked;
+    // An open bar keeps what was typed unless the selection gives new text.
+    setFind((f) => (f && !initial ? { ...f, replace } : { replace, initial, key: (f?.key ?? 0) + 1 }));
+  }
 
   const runCommand = async (id: string) => {
     const own = workbenchCommands[id];
@@ -470,10 +490,13 @@ export function App({ transport }: { transport: Transport }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const command = availableRef.current.find((c) => c.chord && matches(c.chord, e));
-      if (!command || command.id.startsWith("edit.")) return;
+      // Find and replace open the find bar; other editing commands stay
+      // with the editor's own keymap.
+      if (!command || (command.id.startsWith("edit.") && command.id !== "edit.find" && command.id !== "edit.replace")) return;
       const target = e.target as HTMLElement | null;
       const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
-      if (typing && command.id !== "view.commandPalette") return;
+      const findKeys = (command.id === "edit.find" || command.id === "edit.replace") && !!target?.closest(".find-bar");
+      if (typing && command.id !== "view.commandPalette" && !findKeys) return;
       e.preventDefault();
       e.stopPropagation();
       void runRef.current(command.id);
@@ -761,6 +784,19 @@ export function App({ transport }: { transport: Transport }) {
           </div>
         )}
         {shown.status.kind === "stalled" && <div className="banner">Waiting for the core: {shown.status.reason}</div>}
+        {find && active && host && (
+          <FindBar
+            key={`${active}:${find.key}`}
+            host={host}
+            doc={active}
+            handle={editor.current}
+            revision={ui(active).core?.revision}
+            replace={find.replace}
+            initial={find.initial}
+            close={() => setFind(null)}
+            fail={fail}
+          />
+        )}
         <div className="editors">
           {host &&
             tabs.map((t) => (
@@ -774,6 +810,7 @@ export function App({ transport }: { transport: Transport }) {
                   diag={host.hello.diag}
                   journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
                   registry={registry}
+                  settings={typingSettings}
                 />
               </div>
             ))}

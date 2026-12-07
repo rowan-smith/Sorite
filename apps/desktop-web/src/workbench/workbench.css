@@ -110,3 +110,18 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .context-menu li { padding: 4px 14px; cursor: default; }
 .context-menu li.active { background: var(--accent); }
 .context-menu li[aria-disabled="true"] { color: var(--muted); }
+/* Find bar (task 007) and editor additions. */
+.find-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }
+.find-bar input { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 2px 6px; font: inherit; width: 200px; }
+.find-bar input:focus { outline: 1px solid var(--accent); }
+.find-bar button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--fg); font: inherit; padding: 1px 6px; cursor: pointer; }
+.find-bar button:hover { background: rgba(255, 255, 255, 0.08); }
+.find-toggle { font-family: var(--font-code) !important; font-size: 12px !important; }
+.find-toggle[aria-pressed="true"] { border-color: var(--accent) !important; }
+.find-count { color: var(--muted); min-width: 70px; font-size: 12px; }
+.find-count.error { color: #f17c7c; }
+.find-close { margin-left: auto; }
+.cm-find-match { background: rgba(224, 178, 82, 0.35); outline: 1px solid rgba(224, 178, 82, 0.6); }
+.cm-matchingBracket { background: rgba(53, 116, 240, 0.35); outline: 1px solid rgba(53, 116, 240, 0.7); }
+.cm-nonmatchingBracket { background: rgba(241, 124, 124, 0.35); }
+.cm-gutters .cm-foldGutter .cm-gutterElement { cursor: pointer; padding: 0 2px; color: var(--muted); }

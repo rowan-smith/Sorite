@@ -493,6 +493,9 @@ export class DocumentSync {
   /** Resolves when nothing is pending (edits, pulls and operations). */
   settled(): Promise<void> {
     if (this.idle()) return Promise.resolve();
+    // A moved selection is otherwise sent lazily (with the next edit or on
+    // blur); whoever waits here needs it in the core now.
+    this.flushSelection();
     return new Promise((resolve) => this.settledWaiters.push(resolve));
   }
 

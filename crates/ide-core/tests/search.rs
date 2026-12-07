@@ -106,6 +106,34 @@ fn find_and_replace_in_a_document() {
 }
 
 #[test]
+fn replace_match_replaces_only_a_current_match_and_keeps_the_selection() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let a = ide.open_file(&f.root.join("src/a.rs")).unwrap();
+    let q = SearchQuery {
+        pattern: r"(n)eedle".into(),
+        regex: true,
+        ..SearchQuery::default()
+    };
+    ide.set_selection(a, Selection::caret(1));
+    assert!(
+        !ide.replace_match(a, &q, 5..10, "x").unwrap(),
+        "not a match"
+    );
+    assert!(ide.replace_match(a, &q, 28..34, "${1}ail").unwrap());
+    assert_eq!(
+        ide.document(a).unwrap().text.text(),
+        "let needle = 1;\nlet other = nail;\n"
+    );
+    assert_eq!(ide.document(a).unwrap().selection, Selection::caret(1));
+    ide.undo(a);
+    assert_eq!(
+        ide.document(a).unwrap().text.text(),
+        "let needle = 1;\nlet other = needle;\n"
+    );
+}
+
+#[test]
 fn workspace_search_respects_exclusions_binaries_and_limits() {
     let f = fixture();
     let mut ide = ide(&f);

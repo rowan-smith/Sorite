@@ -4,6 +4,9 @@ import type {
   BridgeEvent,
   CommandInfo,
   CommandRun,
+  FindReply,
+  ReplaceReply,
+  WireQuery,
   Digest,
   DocumentTransport,
   Hello,
@@ -137,6 +140,18 @@ export class Host implements DocumentTransport {
   /** Reopen a recent folder by its index in the host's own list. */
   openRecent(index: number, force: boolean): Promise<WorkspaceSwitch> {
     return this.transport.call("open_recent", { generation: this.generation, index, force });
+  }
+
+  /** Matches in one document through the core's search (UTF-16, tagged
+   * with the revision they were found in). */
+  find(doc: string, query: WireQuery, signal?: AbortSignal): Promise<FindReply> {
+    return cancellable(this.transport.call("find_in_document", { generation: this.generation, doc, query }), signal);
+  }
+
+  /** Replace the match `at`, or every match, in the core; the editor gets
+   * the edit like any backend change. `stale` means search again. */
+  replace(doc: string, query: WireQuery, replacement: string, revision: string, at: [number, number] | null): Promise<ReplaceReply> {
+    return this.transport.call("replace_in_document", { generation: this.generation, doc, query, replacement, revision, at });
   }
 
   /** Unsaved changes kept from earlier sessions, newest first. */

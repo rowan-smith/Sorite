@@ -30,6 +30,7 @@ FILES = {
     "lost.txt": b"",
     "digest.txt": b"same length\n",
     "multi.txt": b"a\nb\nc\n",
+    "find.txt": b"cat Cat\n",
     "views.txt": b"shared\n",
     "life.txt": b"life\n",
     "sub/keep.txt": b"",

@@ -1,16 +1,22 @@
 // CodeMirror mounted imperatively: React never holds the document text and
 // does not re-render on editor transactions.
 import { defaultKeymap } from "@codemirror/commands";
+import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import { EditorState, Prec } from "@codemirror/state";
 import {
+  crosshairCursor,
   drawSelection,
   EditorView,
   highlightActiveLine,
   keymap,
   lineNumbers,
+  rectangularSelection,
 } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import type { DocumentTransport, OpenedDocument } from "../bridge/protocol";
+import { type ConvenienceOptions, conveniences } from "./conveniences";
+import { matchesField } from "./find";
+import { indentFolding } from "./folding";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
 import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
@@ -43,13 +49,19 @@ interface Props {
   slot?: number;
   /** `--diag` switches (004K measurements only). */
   diag?: readonly string[];
+  /** The user's typing settings (read on each key). */
+  settings?: () => ConvenienceOptions;
+  /** Presentation only (previews, diffs): the replica refuses typing. */
+  readOnly?: boolean;
 }
 
-export function Editor({ opened, transport, observer, onCaret, onReady, journal, registry, slot = 0, diag = [] }: Props) {
+const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
+
+export function Editor({ opened, transport, observer, onCaret, onReady, journal, registry, slot = 0, diag = [], settings, readOnly = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady });
-  callbacks.current = { onCaret, onReady };
+  const callbacks = useRef({ onCaret, onReady, settings });
+  callbacks.current = { onCaret, onReady, settings };
   const syncRef = useRef<DocumentSync | null>(null);
   const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
 
@@ -103,12 +115,23 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
         extensions: [
           sync.extensions(),
           coreKeys,
+          // Multi-cursor: the core keeps every range (selections of record)
+          // and one multi-range edit is one core undo step.
+          EditorState.allowMultipleSelections.of(true),
+          rectangularSelection(),
+          crosshairCursor(),
+          EditorState.readOnly.of(readOnly),
+          conveniences(() => callbacks.current.settings?.() ?? PLAIN),
           // No history(): the core owns undo.
-          keymap.of(defaultKeymap),
+          keymap.of([...defaultKeymap, ...foldKeymap]),
           diag.includes("no-gutter") ? [] : lineNumbers(),
+          diag.includes("no-gutter") ? [] : foldGutter(),
+          indentFolding,
+          bracketMatching(),
           drawSelection(diag.includes("no-blink") ? { cursorBlinkRate: 0 } : {}),
           diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
+          matchesField,
           EditorView.updateListener.of((update) => {
             sync.observe(update.transactions);
             if (update.selectionSet || update.docChanged) {

@@ -17,6 +17,9 @@ import type {
 export type {
   BridgeError,
   CommandInfo,
+  FindReply,
+  ReplaceReply,
+  WireQuery,
   CommandRun,
   Digest,
   EngineReport,

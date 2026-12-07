@@ -110,8 +110,9 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, GenerationArgs, LayoutArgs, OpenArgs, ProbeArgs,
-    RecentArgs, RecoveryArgs, ReloadArgs, RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, OpenArgs,
+    ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs, RevisionArgs, SaveAsArgs,
+    SpansArgs, SyncArgs,
 };
 
 commands! {
@@ -138,6 +139,8 @@ commands! {
     save_document: RevisionArgs => SyncReply;
     document_state: DocArgs => WireState;
     document_digest: DocArgs => Digest;
+    find_in_document: FindArgs => sorite_session_host::editing::FindReply;
+    replace_in_document: ReplaceArgs => sorite_session_host::editing::ReplaceReply;
     probe_transaction: ProbeArgs => TxnProbe;
     document_snapshot: DocArgs => Snapshot;
     syntax_spans: SpansArgs => SpansReply;
@@ -184,6 +187,10 @@ mod tests {
             sorite_session_host::workbench::WireLayout,
             sorite_session_host::workbench::RecentFolder,
             sorite_session_host::workbench::WorkbenchInfo,
+            sorite_session_host::workbench::WireEditorSettings,
+            sorite_session_host::editing::WireQuery,
+            sorite_session_host::editing::FindReply,
+            sorite_session_host::editing::ReplaceReply,
             HelloReply,
             crate::app::EngineReport,
             crate::sandbox::SandboxState,
@@ -222,6 +229,8 @@ mod tests {
             RevisionArgs,
             ProbeArgs,
             SpansArgs,
+            FindArgs,
+            ReplaceArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

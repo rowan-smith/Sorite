@@ -304,6 +304,7 @@ pub const CAPABILITIES: &[&str] = &[
     "permissions",
     "commands",
     "workbenchState",
+    "find",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

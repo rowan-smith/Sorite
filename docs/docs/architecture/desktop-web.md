@@ -106,6 +106,12 @@ Before closing, switching or quitting, the workbench waits up to 5 s for every v
 
 The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sidebar, editor area with tabs and a bottom panel, and the status bar. Each open document keeps its own CodeMirror view, mounted while its tab is hidden. Commands come from the core's registry (`list_commands`), so titles and shortcuts, including user overrides, match the egui app; the page runs the workbench's own commands and sends core ones to `execute_command`, which runs only extension actions and `language.restartServers`. Layout and recent folders are saved by the host in `workbench.toml` (`ide_core::config::WorkbenchState`), clamped and size-bounded; recent folders are reopened by index, never by a path from the page. Docking is our own split layout; dockview and Radix are not used until a measured need appears.
 
+## Editor
+
+- **Typing conveniences.** The core owns the rules and the user's settings; the editor applies them locally (`conveniences.ts`), so typing never waits for IPC. A table generated from the core (`tests/typing-vectors.json`, Rust test `typing_vectors`) is checked against the TypeScript rules in Vitest.
+- **Find and replace** run in the core (`find_in_document`, `replace_in_document`). Matches are tagged with the core revision and drawn only for the text the editor shows; replacements are core edits that reach the editor like any backend change.
+- **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
+
 ## Transports
 
 The frontend never imports Tauri outside one adapter. Components and the editor receive a typed `Host` client (`src/bridge/host.ts`). The client sends commands from a closed list (`Commands` in `src/bridge/transport.ts`) through a `Transport`. A Vitest test fails if any other module imports `@tauri-apps` or the Tauri adapter.

@@ -27,8 +27,9 @@ use crate::owner::{
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, GenerationArgs, LayoutArgs, OpenArgs, ProbeArgs,
-    RecentArgs, RecoveryArgs, ReloadArgs, RevisionArgs, SaveAsArgs, SpansArgs, SyncArgs,
+    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, OpenArgs,
+    ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs, RevisionArgs, SaveAsArgs,
+    SpansArgs, SyncArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -788,6 +789,41 @@ async fn document_digest(host: State<'_, Host>, args: DocArgs) -> Result<Digest,
 }
 
 #[tauri::command]
+async fn find_in_document(
+    host: State<'_, Host>,
+    args: FindArgs,
+) -> Result<sorite_session_host::editing::FindReply, BridgeError> {
+    let FindArgs {
+        generation,
+        doc,
+        query,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.find_in_document(&doc, &query))
+        .await
+}
+
+#[tauri::command]
+async fn replace_in_document(
+    host: State<'_, Host>,
+    args: ReplaceArgs,
+) -> Result<sorite_session_host::editing::ReplaceReply, BridgeError> {
+    let ReplaceArgs {
+        generation,
+        doc,
+        query,
+        replacement,
+        revision,
+        at,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.replace_in_document(&doc, &query, &replacement, &revision, at)
+        })
+        .await
+}
+
+#[tauri::command]
 async fn document_snapshot(host: State<'_, Host>, args: DocArgs) -> Result<Snapshot, BridgeError> {
     let DocArgs { generation, doc } = args;
     host.owner
@@ -1030,6 +1066,8 @@ pub fn run_with<R: Runtime>(
             save_document,
             document_state,
             document_digest,
+            find_in_document,
+            replace_in_document,
             probe_transaction,
             document_snapshot,
             syntax_spans,

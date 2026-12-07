@@ -338,6 +338,29 @@ export async function runSelftest(host: Host): Promise<void> {
     }
   });
 
+  await check("find and replace run in the core; the editor follows", async () => {
+    const m = await mount(host, "find.txt");
+    try {
+      const q = { pattern: "cat", regex: false, caseSensitive: false, wholeWord: false };
+      const found = await host.find(m.opened.doc, q);
+      if (JSON.stringify(found.matches) !== "[[0,3],[4,7]]") return `matches ${JSON.stringify(found.matches)}`;
+      const one = await host.replace(m.opened.doc, q, "dog", found.revision, [4, 7]);
+      if (one.status !== "replaced") return `replace one: ${one.status}`;
+      const stale = await host.replace(m.opened.doc, q, "dog", found.revision, null);
+      if (stale.status !== "stale") return "an old revision must be refused";
+      const now = await host.find(m.opened.doc, q);
+      m.sync.backendChanged(now.revision);
+      const all = await host.replace(m.opened.doc, q, "dog", now.revision, null);
+      if (all.status !== "replaced" || all.count !== 1) return `replace all: ${JSON.stringify(all)}`;
+      m.sync.backendChanged(String(BigInt(now.revision) + 1n));
+      await m.sync.settled();
+      const text = m.view.state.doc.toString();
+      return text === "dog dog\n" && text === (await coreText(host, m.opened.doc)) ? null : `editor shows ${JSON.stringify(text)}`;
+    } finally {
+      m.destroy();
+    }
+  });
+
   await check("multi-cursor typing is one core undo step; every caret restored", async () => {
     const m = await mount(host, "multi.txt", memoryJournal(), EditorState.allowMultipleSelections.of(true));
     try {

@@ -71,7 +71,27 @@ export type WorkbenchInfo = { layout: WireLayout,
 /**
  * Most recent first.
  */
-recent: Array<RecentFolder>, };
+recent: Array<RecentFolder>, 
+/**
+ * The user's `[editor]` settings.
+ */
+editor: WireEditorSettings, };
+
+export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, };
+
+export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, };
+
+export type FindReply = { revision: string, 
+/**
+ * UTF-16 `[from, to)` in document order.
+ */
+matches: [number, number][], 
+/**
+ * More matches exist than were returned.
+ */
+truncated: boolean, };
+
+export type ReplaceReply = { "status": "replaced", count: number, } | { "status": "stale" };
 
 export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
 /**
@@ -232,6 +252,10 @@ export type ProbeArgs = { generation: string, doc: string, txn: string, };
 
 export type SpansArgs = { generation: string, doc: string, fromLine: number, toLine: number, };
 
+export type FindArgs = { generation: string, doc: string, query: WireQuery, };
+
+export type ReplaceArgs = { generation: string, doc: string, query: WireQuery, replacement: string, revision: string, at: [number, number] | null, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -277,6 +301,8 @@ export interface Commands {
   save_document: { args: RevisionArgs; reply: SyncReply };
   document_state: { args: DocArgs; reply: WireState };
   document_digest: { args: DocArgs; reply: Digest };
+  find_in_document: { args: FindArgs; reply: FindReply };
+  replace_in_document: { args: ReplaceArgs; reply: ReplaceReply };
   probe_transaction: { args: ProbeArgs; reply: TxnProbe };
   document_snapshot: { args: DocArgs; reply: Snapshot };
   syntax_spans: { args: SpansArgs; reply: SpansReply };

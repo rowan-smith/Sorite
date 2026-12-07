@@ -66,6 +66,21 @@ pub struct WorkbenchInfo {
     pub layout: WireLayout,
     /// Most recent first.
     pub recent: Vec<RecentFolder>,
+    /// The user's `[editor]` settings.
+    pub editor: WireEditorSettings,
+}
+
+/// Typing and completion settings (`ide_core::config::EditorSettings`).
+/// The core owns the typing rules; the editor applies them locally.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireEditorSettings {
+    pub auto_indent: bool,
+    pub auto_close: bool,
+    pub auto_completion: bool,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub completion_delay_ms: u64,
 }
 
 impl Owner {
@@ -84,6 +99,15 @@ impl Owner {
                     path: p.display().to_string(),
                 })
                 .collect(),
+            editor: {
+                let e = self.ide.settings().editor;
+                WireEditorSettings {
+                    auto_indent: e.auto_indent,
+                    auto_close: e.auto_close_brackets,
+                    auto_completion: e.auto_completion,
+                    completion_delay_ms: e.completion_delay_ms.min(2000),
+                }
+            },
         }
     }
 

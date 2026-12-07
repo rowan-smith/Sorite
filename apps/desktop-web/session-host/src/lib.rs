@@ -10,6 +10,7 @@
 pub mod commands;
 pub mod contract;
 pub mod documents;
+pub mod editing;
 pub mod owner;
 pub mod protocol;
 pub mod workbench;

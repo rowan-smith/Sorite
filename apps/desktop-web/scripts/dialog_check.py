@@ -100,14 +100,24 @@ def main() -> int:
             if not chooser:
                 record("the chooser opens again", False, app.tail())
                 raise SystemExit
-            xdo("windowactivate", "--sync", chooser)
-            xdo("key", "ctrl+l")
-            time.sleep(0.3)
-            xdo("type", "--delay", "20", str(second))
+            # Pick "second" in the list with the pointer, then click Open.
+            # Typing a path (Ctrl+L) is avoided: under Xvfb GTK's location
+            # completion sometimes loops on a disposed model and never answers.
+            # The chooser starts in the parent folder, where the rows are
+            # config, first, second (sorted by name).
+            time.sleep(1)
+            cgeo = dict(line.strip().split(": ", 1) for line in xdo("getwindowgeometry", chooser).splitlines()[1:])
+            cx, cy = (int(v) for v in cgeo["Position"].split(" ")[0].split(","))
+            cw, ch = (int(v) for v in cgeo["Geometry"].split("x"))
+            xdo("mousemove", str(cx + 210), str(cy + 129))
+            time.sleep(0.2)
+            xdo("click", "1")
             time.sleep(0.5)
             if os.environ.get("DIALOG_SHOT"):
                 subprocess.run(["import", "-window", "root", os.environ["DIALOG_SHOT"]], check=False)
-            xdo("key", "Return")
+            xdo("mousemove", str(cx + cw - 45), str(cy + ch - 24))
+            time.sleep(0.2)
+            xdo("click", "1")
             switched = app.wait_for("workspace switched to second", 20)
             for retry in ("Return", "alt+o"):
                 if switched or not find_window("Open Folder", 1):

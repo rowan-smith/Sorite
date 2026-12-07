@@ -17,7 +17,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | Review | Sandbox on by default, renderer before creation, lazy loading, mounted memory cycles | Done |
 | 005 | Production bridge | Done |
 | 006 | Workbench | Done |
-| 007 | Editor features | Not started |
+| 007 | Editor features | In progress |
 | 008 | Appearance and decorations | Not started |
 | 009 | Workspace and languages | Not started |
 | 010 | Tasks, terminal and debugging | Not started |
@@ -229,3 +229,23 @@ The WebView app now has a full workbench shell instead of the single file list a
   - Vitest `tests/workbench.test.ts` (5): key names, exact modifier matching (Ctrl vs Command), chord labels, palette filtering. 41 tests in total.
 - **Checks run.** `npm run check`, `npm test` (41 passed) and `npm run build` pass. `cargo fmt --all --check`, `ide-core` clippy and tests, and `session-host` and `src-tauri` fmt, clippy and tests pass. In the app under Xvfb: self-test PASS, input check 4/4, keyboard and IME check 5/5, dialog check 9/9 (twice).
 - **Limitations.** The Explorer still lists only top-level files (the tree, file operations and quick open are task 009). Problems are not shown yet. Only one activity (Explorer) exists. No split editors or floating panels. The main bundle is 563 kB (179 kB gzip), measured with `npm run build`; no startup or memory numbers were taken for 006.
+
+## 007 — Editor features
+
+Task 007 lands in slices, one commit each.
+
+### Typing conveniences, multi-cursor, folding, brackets, find and replace
+
+- **Who owns typing conveniences.** The core owns the rules (`ide_text::EditOptions`: auto-close of `( [ { "`, step over a closer, Backspace in an empty pair, wrap a selection, indent after an opener) and the user's `[editor]` settings. The WebView applies the same rules locally in `src/editor/conveniences.ts`, so typing never waits for a round trip, and the results reach the core as ordinary changes. CodeMirror's `closeBrackets` and language indentation are not used: their rules differ from the core's. To keep the two in step, the Rust test `src-tauri/tests/typing_vectors.rs` runs 924 cases through the core and writes `tests/typing-vectors.json`, and Vitest runs every case through the TypeScript rules. The Rust test fails if the core's behaviour changes without regenerating the table, so the frontend test then shows what to change.
+- **Settings.** `workbench_state` now also returns the `[editor]` settings (auto indent, auto close, automatic completion and its delay). The editor reads them on each key.
+- **Multi-cursor.** Switched on: Ctrl+Alt+Up/Down, Alt+drag for a rectangular selection, and Ctrl+click (Cmd+click on macOS) to add a caret. Every range is a selection of record in the core, and a multi-range edit is one core undo step (task 005).
+- **Folding and brackets.** Folding by indentation with a fold gutter and CodeMirror's fold keys. It is presentation only: folded text stays in the replica and the core. Language-server folding ranges can replace it later. Bracket matching is CodeMirror's.
+- **Find and replace.** Ctrl+F and Ctrl+H open a find bar. Matching runs in the core's search (`find_in_document`), so literal, regex, case and whole-word matching are the same as in the egui editor. Matches come back in UTF-16 with the revision they were found in. The editor draws them only when they describe the text it shows, and searches again when the core's revision moves. Replace and Replace All are core edits (`replace_in_document`, against that revision; a stale revision or a range that is no longer a match is refused as `stale`). The editor receives them like any backend change. New core API `Ide::replace_match` replaces one match without moving the core's selection.
+- **Fix.** `DocumentSync.settled()` waited forever when only the selection had moved: a moved selection is sent lazily, and nothing sent it. `settled()` now sends it. This also affected core commands from the palette, which wait for `settled()`.
+- **Tests.**
+  - Rust: `typing_vectors` (924 cases); `src-tauri/tests/editing.rs` (find in UTF-16 after an astral character, replace one with a regex capture, stale revision, not a match, replace all, empty and invalid patterns, an offset inside a surrogate pair); `ide-core` `replace_match_replaces_only_a_current_match_and_keeps_the_selection`.
+  - Vitest: the 924 typing cases and a `settled()` regression test (it fails without the fix).
+  - WebView self-test: "find and replace run in the core; the editor follows".
+  - `scripts/dialog_check.py` now picks the folder in the chooser's list with the pointer and clicks Open. Typing the path (Ctrl+L) sometimes left GTK's location completion looping on a disposed model under Xvfb, so the chooser never answered. 9/9 on three runs in a row.
+  - Self-test PASS, input check 4/4, keyboard and IME check 5/5.
+  - By hand in the app under Xvfb: typing `if y {` and Enter indents and puts `}` on its own line; `f(` closes the parenthesis; Ctrl+F finds 4 matches; Replace and All change the text and the editor follows.

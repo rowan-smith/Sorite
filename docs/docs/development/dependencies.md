@@ -44,6 +44,8 @@ The Phase 2.5 candidate ([ADR 0027](../adr/0027-webview-frontend-candidate.md)) 
 
 `ts-rs` (MIT) is a dev-only dependency of `src-tauri`, and an optional feature of `sorite-session-host` that only those tests enable. It renders the wire types as TypeScript for the contract drift test and is never in a shipped build. It is widely used and small (the crate plus its derive macro), and it understands the serde attributes the wire types already use.
 
+`@codemirror/language` (MIT, pinned 6.13.1) is a direct npm dependency since task 007, for bracket matching and the fold gutter. It was already in the tree at that version through `@codemirror/commands`, so the lockfile gained no packages. Its parser framework (Lezer) is not used: highlighting still comes from the core's Tree-sitter.
+
 On Linux Tauri links the system WebKitGTK and GTK 3 libraries (LGPL-2.1+, dynamically linked, not bundled).
 
 **Vendored, patched Wry.** `apps/desktop-web/vendor/wry` is Wry 0.58.2 (Apache-2.0 OR MIT, licence files kept) with the Sorite engine-options patch (`patches/wry-0.58.2-sorite.patch`, about 45 lines). It sets WebKitGTK's sandbox and hardware-acceleration policy before the first web process, which upstream cannot do yet ([ADR 0028](../adr/0028-rendering-runtime-independence.md)). `Cargo.toml` pins `wry = "=0.58.2"` and redirects it with `[patch.crates-io]`. To update: copy the new release from the registry, apply the patch, review the diff, run the isolation and functional checks, and change the pin. Remove the copy once upstream has an option. `gtk`, `webkit2gtk` and `wry` are direct Linux dependencies of the candidate for the startup dialog and the engine options. All three were already in its tree at the same versions.

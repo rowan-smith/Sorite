@@ -8,6 +8,7 @@
 use serde::Deserialize;
 
 use crate::documents::WireUpdate;
+use crate::editing::WireQuery;
 
 /// Commands that only need the session generation.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -159,4 +160,30 @@ pub struct RecentArgs {
     pub index: usize,
     /// Discard unsaved changes (the user confirmed).
     pub force: bool,
+}
+
+/// Find in one document through the core's search.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindArgs {
+    pub generation: String,
+    pub doc: String,
+    pub query: WireQuery,
+}
+
+/// Replace one match (`at`, UTF-16) or every match, against the revision
+/// the matches came from.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplaceArgs {
+    pub generation: String,
+    pub doc: String,
+    pub query: WireQuery,
+    pub replacement: String,
+    pub revision: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "[number, number] | null"))]
+    pub at: Option<(usize, usize)>,
 }
