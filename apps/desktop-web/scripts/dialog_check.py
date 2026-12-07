@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from app_log import App
+from app_log import App, screenshot
 
 
 def xdo(*args: str) -> str:
@@ -44,6 +44,8 @@ def main() -> int:
     results = []
 
     def record(name: str, ok: bool, detail: str = "") -> None:
+        if not ok:
+            detail += screenshot(f"dialog_check-{len(results)}")
         results.append({"area": "dialogs", "name": name, "ok": ok, "detail": "" if ok else detail})
 
     with tempfile.TemporaryDirectory() as tmp:

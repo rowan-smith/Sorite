@@ -433,8 +433,11 @@ jobs:
         # The job runs as the non-root runner user, so these repeat the
         # functional checks without privileges and assert that WebKit web
         # processes really run in their own namespaces under seccomp.
+        env:
+          SORITE_SHOTS: ${{ runner.temp }}/window-checks
         run: |
           id
+          env | grep -E '^(DBUS|XDG|DISPLAY|AT_SPI|NO_AT)' || true
           BIN=src-tauri/target/debug/sorite-web
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/sandbox_check.py "$BIN" --assert --wait 60
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/input_check.py "$BIN"
@@ -444,6 +447,19 @@ jobs:
           # Resource safety, not a performance gate: every closed CodeMirror
           # view must be destroyed (memory numbers are reported only).
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/memory_cycles.py "$BIN" --cycles 20 --size-mb 1
+      - name: Diagnostics: input check without the accessibility bridge (only after a failure)
+        if: failure()
+        continue-on-error: true
+        env:
+          SORITE_SHOTS: ${{ runner.temp }}/window-checks/no-at-bridge
+        run: NO_AT_BRIDGE=1 xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/input_check.py src-tauri/target/debug/sorite-web
+      - name: Window check screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-checks
+          path: ${{ runner.temp }}/window-checks
+          if-no-files-found: ignore
 
   result:
     name: CI result

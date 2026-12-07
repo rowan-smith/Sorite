@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from app_log import App
+from app_log import App, screenshot
 
 
 def xdo(*args: str) -> str:
@@ -32,6 +32,8 @@ def main() -> int:
     results = []
 
     def record(name: str, ok: bool, detail: str = "") -> None:
+        if not ok:
+            detail += screenshot(f"input_check-{len(results)}")
         results.append({"area": "input", "name": name, "ok": ok, "detail": "" if ok else detail})
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -76,7 +78,8 @@ def main() -> int:
                 if app.wait_for("document opened", 15):
                     break
             else:
-                record("document opens", False, app.tail())
+                where = xdo("getmouselocation") + " window " + xdo("getwindowgeometry", win)
+                record("document opens", False, app.tail() + where)
                 raise SystemExit
             time.sleep(1)
             click(330, 30)  # first editor line

@@ -6,6 +6,7 @@ slow debug build or CI runner does not fail them.
 """
 import os
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -52,3 +53,16 @@ class App:
             self.proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+
+
+def screenshot(name: str) -> str:
+    """Save the X screen to $SORITE_SHOTS/<name>.png (CI uploads it) when
+    that is set and ImageMagick's `import` exists. Returns a note for the
+    failure detail."""
+    folder = os.environ.get("SORITE_SHOTS")
+    if not folder or not shutil.which("import"):
+        return ""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{name}.png")
+    done = subprocess.run(["import", "-window", "root", path], capture_output=True, text=True)
+    return f"\nscreenshot: {path}" if done.returncode == 0 else f"\nscreenshot failed: {done.stderr.strip()}"
