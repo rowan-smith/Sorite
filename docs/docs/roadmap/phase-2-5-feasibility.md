@@ -773,3 +773,43 @@ The two bubblewrap helpers add two processes and almost no memory. The faster st
 1. Upstream: add a way to enable the sandbox in Wry (for example a `WebContext` option or a builder flag on Linux) and expose it in Tauri's window or app configuration. Until that lands, carry the one-line patch through `[patch.crates-io]` on a reviewed fork, or vendor Wry. Either is a maintenance cost to weigh in the architectural review.
 2. When the product build turns it on, make startup fail loudly with a clear message when bubblewrap or user namespaces are missing, rather than showing an empty window. Keep WebKit's own `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` as the only escape hatch.
 3. Run `sandbox_check.py` in the Linux desktop CI job once the sandbox is on, so a dependency update cannot turn it off silently.
+
+### Idle CPU
+
+**Result: almost all idle CPU is software GL painting in the WebKit web process, and with the default renderer it is caused by one thing above all: a scrollable editor pane. A scrolling CodeMirror view with every optional feature off still costs 1.6 s of CPU per 10 s; the same view with its overflow hidden costs nothing. The caret adds about 1.1 s more (0.6 s for the blink, 0.5 s for focus alone). Our own timers, syntax requests and React cost nothing measurable at idle. With DMA-BUF off the whole app idles at 0.25 s per 10 s, of which 0.08 s is the caret blink.**
+
+**Method.** `scripts/idle_cpu.py BINARY` launches the app on a 160-line Rust file, waits 5 s, then reads user and system CPU ticks for every thread of every process in the tree over 10 s (`/proc/PID/task/TID/stat`). Thread names are grouped, with digits removed, so the eight `llvmpipe-N` threads add up. Variants use the new `--diag` switches, which exist only for measurement: `no-blink` (`cursorBlinkRate: 0`), `no-focus` (the editor never takes focus), `no-active-line`, `no-gutter`, `no-spans` (no syntax-span requests), `no-scrollbar`, `no-overflow` (`overflow: hidden` on the scroller), `no-editor` (workbench without CodeMirror) and `blank` (an empty page after connecting). Medians of 3 runs (2 for the follow-up variants).
+
+| Variant | CPU s / 10 s | Web process | Host | Main consumers |
+|---|---|---|---|---|
+| Default renderer, editor focused (as shipped) | 2.79 | 2.63 | 0.16 | `llvmpipe` 2.32, threaded compositor 0.15, web main 0.14, host main 0.11 |
+| … `no-blink` | 2.15 | 2.03 | 0.11 | `llvmpipe` 1.82 |
+| … `no-blink`, no active line, no gutter, no spans (focused) | 2.29 | | | `llvmpipe` 1.94 |
+| … `no-focus` | 1.67 | 1.61 | 0.06 | `llvmpipe` 1.45 |
+| … everything off (no focus, blink, active line, gutter, spans) | 1.63 | | | `llvmpipe` 1.40 |
+| … everything off and `no-scrollbar` | 1.56 | | | `llvmpipe` 1.34 |
+| … everything off and `no-overflow` | **0.00** | | | — |
+| … 12-line file that does not scroll, as shipped | 0.70 | | | `llvmpipe` 0.45 |
+| … 12-line file, everything off | **0.01** | | | — |
+| `no-editor` (workbench, file list, status bar) | 0.00 | | | — |
+| `blank` | 0.00 | | | — |
+| DMA-BUF off, as shipped | 0.25 | 0.16 | 0.08 | web main 0.13, host main 0.04 |
+| DMA-BUF off, `no-blink` | 0.17 | 0.11 | 0.06 | web main 0.09 |
+| DMA-BUF off, `blank` | 0.00 | | | — |
+
+**Attribution.**
+
+- **Rendering activity** is the cost. With the default renderer (DMA-BUF, threaded compositor), a scrollable overflow area keeps the web process redrawing through `llvmpipe` even when nothing changes on screen. Removing the scrollbar does not help; removing the scrolling does. This looks like WebKitGTK's compositor or scrolling code running every frame while a scrolling layer exists. It was not confirmed in WebKit's code, and it may cost far less on a real GPU, where the same work is cheap. Any IDE has scrollable panes, so in this configuration the cost cannot be designed away in the frontend.
+- **Caret blinking:** CodeMirror blinks its own caret with a CSS animation (`steps(1) cm-blink 1.2s`). That is about 0.6 s per 10 s with the default renderer and 0.08 s with DMA-BUF off. Focus without a blinking caret costs about 0.5 s more with the default renderer, which suggests WebKit still runs its native caret for the hidden contenteditable caret.
+- **Animation scheduling:** the app requests no animation frames at idle. The only `requestAnimationFrame` calls are the startup `ready` mark and the perf modes.
+- **Timers:** the app has three `setTimeout`s (span requests, sync retry, verification), all started only by edits or viewport changes. None fires at idle, and `no-spans` changes nothing.
+- **Syntax updates:** spans are requested on open, on viewport change and after edits, never on a timer, so they cost nothing at idle.
+- **Host process:** 0.04–0.16 s per 10 s, mostly its GTK main thread and the IPC receive queue serving the web process's frames; zero when the page is idle.
+
+**Proposed changes:**
+
+1. Treat renderer choice as the main lever (see [renderer configuration](#renderer-configuration)), because the scroll-layer cost is the engine's, not the app's.
+2. Let users turn off caret blinking (a normal editor setting), and stop blinking after some seconds of inactivity, as VS Code and others do; worth about 0.6 s per 10 s here with the default renderer.
+3. Keep the current rule that timers only run in response to input, and add an idle-CPU check to the perf suite (`idle_cpu.py` with `blank` and the shipped configuration) so that a regression shows up.
+
+**Not measured:** a real GPU (where the `llvmpipe` threads disappear and the per-frame cost is different), Wayland, and macOS and Windows, whose WebViews have their own compositors.

@@ -29,6 +29,8 @@ export interface Hello {
   perfBridge: boolean;
   /** `--perf-cycles N`: open/close cycles with memory checkpoints. */
   perfCycles: number | null;
+  /** `--diag a,b`: measurement switches (004K); empty in normal use. */
+  diag: string[];
 }
 
 export type BridgeEvent =

@@ -85,7 +85,10 @@ export function App({ transport }: { transport: Transport }) {
           void runPerfBridge(h);
           return;
         }
-        if (h.hello.initialFile) setOpened(await h.open(h.hello.initialFile));
+        // `--diag no-editor` / `blank` (004K): workbench without CodeMirror,
+        // or an empty page, for the startup and idle CPU breakdowns.
+        const noEditor = h.hello.diag.includes("no-editor") || h.hello.diag.includes("blank");
+        if (h.hello.initialFile && !noEditor) setOpened(await h.open(h.hello.initialFile));
         else markReady(h);
       },
       (err: unknown) => setNotice({ level: "error", text: `Could not connect to the core: ${JSON.stringify(err)}` }),
@@ -121,10 +124,16 @@ export function App({ transport }: { transport: Transport }) {
     else markReady(h);
   };
 
+  if (host?.hello.diag.includes("blank")) return <div />;
+  const diagCss = [
+    host?.hello.diag.includes("no-scrollbar") && ".cm-scroller{scrollbar-width:none}.cm-scroller::-webkit-scrollbar{display:none}",
+    host?.hello.diag.includes("no-overflow") && ".cm-scroller{overflow:hidden!important}",
+  ].filter(Boolean).join("");
   const workspace = host?.hello.workspace;
   const dirty = (core?.dirty ?? false) || status.kind === "pending";
   return (
     <div className="workbench">
+      {diagCss && <style>{diagCss}</style>}
       <nav className="sidebar" aria-label="Files">
         <h2>{workspace?.name ?? "No folder"}</h2>
         {files.map((f) => (
@@ -176,6 +185,7 @@ export function App({ transport }: { transport: Transport }) {
             observer={observer}
             onCaret={(line, col) => setCaret([line, col])}
             onReady={onReady}
+            diag={host.hello.diag}
             journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
           />
         ) : (

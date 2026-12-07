@@ -31,6 +31,9 @@ pub struct Args {
     pub compat: bool,
     pub perf_bridge: bool,
     pub perf_cycles: Option<usize>,
+    /// Diagnostic switches for measurements (`--diag a,b`), passed to the
+    /// frontend unchanged. Never needed in normal use.
+    pub diag: Vec<String>,
 }
 
 pub const USAGE: &str = "\
@@ -47,6 +50,8 @@ Options:
   --compat                  Run the in-page engine compatibility checks, print them, exit
   --perf-bridge             Measure open latency, edit+undo and open/close cycles in FOLDER, exit
   --perf-cycles <N>         Open and close the largest file in FOLDER N times, announcing memory checkpoints, exit
+  --diag <A,B,...>          Measurement switches: no-blink, no-focus, no-active-line, no-gutter, no-spans,
+                            no-scrollbar, no-overflow, no-editor, blank
   -h, --help                Show this help
 ";
 
@@ -72,6 +77,13 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = iter.next().ok_or("--perf-cycles needs a value")?;
                 out.perf_cycles = Some(v.parse().map_err(|_| "a positive number expected")?);
                 out.perf_bridge = true;
+            }
+            "--diag" => {
+                let v = iter.next().ok_or("--diag needs a value")?;
+                out.diag = v.split(',').filter(|d| !d.is_empty()).map(str::to_owned).collect();
+                if out.diag.iter().any(|d| d.len() > 32) {
+                    return Err("--diag switch too long".into());
+                }
             }
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
@@ -111,6 +123,7 @@ pub struct HelloReply {
     pub compat: bool,
     pub perf_bridge: bool,
     pub perf_cycles: Option<usize>,
+    pub diag: Vec<String>,
 }
 
 #[tauri::command]
@@ -125,6 +138,7 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
         compat: host.args.compat,
         perf_bridge: host.args.perf_bridge,
         perf_cycles: host.args.perf_cycles,
+        diag: host.args.diag.clone(),
     })
 }
 

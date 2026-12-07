@@ -27,9 +27,11 @@ interface Props {
   onReady?: (handle: EditorHandle) => void;
   /** Keeps unconfirmed edits across a WebView reload. */
   journal?: { store: JournalStore; prefix: string; generation?: string };
+  /** `--diag` switches (004K measurements only). */
+  diag?: readonly string[];
 }
 
-export function Editor({ opened, transport, observer, onCaret, onReady, journal }: Props) {
+export function Editor({ opened, transport, observer, onCaret, onReady, journal, diag = [] }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
   const callbacks = useRef({ onCaret, onReady });
@@ -54,7 +56,7 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal 
     let spanTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
     const requestSpans = () => {
-      if (spanTimer || disposed) return;
+      if (spanTimer || disposed || diag.includes("no-spans")) return;
       spanTimer = setTimeout(() => {
         spanTimer = null;
         const { from, to } = view.viewport;
@@ -85,9 +87,9 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal 
           coreKeys,
           // No history(): the core owns undo.
           keymap.of(defaultKeymap),
-          lineNumbers(),
-          drawSelection(),
-          highlightActiveLine(),
+          diag.includes("no-gutter") ? [] : lineNumbers(),
+          drawSelection(diag.includes("no-blink") ? { cursorBlinkRate: 0 } : {}),
+          diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
           EditorView.updateListener.of((update) => {
             sync.observe(update.transactions);
@@ -107,7 +109,7 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal 
     });
     sync.attach(view);
     requestSpans();
-    view.focus();
+    if (!diag.includes("no-focus")) view.focus();
     callbacks.current.onReady?.({ view, sync });
     return () => {
       disposed = true;
