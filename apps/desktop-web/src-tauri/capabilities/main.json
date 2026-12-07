@@ -30,6 +30,8 @@
     "allow-document-state",
     "allow-document-snapshot",
     "allow-document-digest",
+    "allow-document-diagnostics",
+    "allow-problems",
     "allow-find-in-document",
     "allow-replace-in-document",
     "allow-probe-transaction",

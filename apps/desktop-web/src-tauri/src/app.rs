@@ -789,6 +789,25 @@ async fn document_digest(host: State<'_, Host>, args: DocArgs) -> Result<Digest,
 }
 
 #[tauri::command]
+async fn document_diagnostics(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::diagnostics::DiagnosticsReply, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.document_diagnostics(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn problems(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::diagnostics::ProblemsReply, BridgeError> {
+    host.owner.call(&args.generation, |o| o.problems()).await
+}
+
+#[tauri::command]
 async fn find_in_document(
     host: State<'_, Host>,
     args: FindArgs,
@@ -1025,6 +1044,7 @@ pub fn run_with<R: Runtime>(
         config: args.config.clone(),
         workspace: args.path.clone(),
         capacity: None,
+        ..Default::default()
     });
     let idle_memory = args.perf_idle_memory;
     let host = Host {
@@ -1066,6 +1086,8 @@ pub fn run_with<R: Runtime>(
             save_document,
             document_state,
             document_digest,
+            document_diagnostics,
+            problems,
             find_in_document,
             replace_in_document,
             probe_transaction,

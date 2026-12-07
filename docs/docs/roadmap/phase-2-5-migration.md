@@ -249,3 +249,12 @@ Task 007 lands in slices, one commit each.
   - `scripts/dialog_check.py` now picks the folder in the chooser's list with the pointer and clicks Open. Typing the path (Ctrl+L) sometimes left GTK's location completion looping on a disposed model under Xvfb, so the chooser never answered. 9/9 on three runs in a row.
   - Self-test PASS, input check 4/4, keyboard and IME check 5/5.
   - By hand in the app under Xvfb: typing `if y {` and Enter indents and puts `}` on its own line; `f(` closes the parenthesis; Ctrl+F finds 4 matches; Replace and All change the text and the editor follows.
+
+### Diagnostics and the Problems panel
+
+- **Host.** `document_diagnostics` returns a document's diagnostics in UTF-16 with the core revision they belong to; `problems` returns the folder's problems grouped by file (workspace-relative paths, open documents marked), as `Ide::problems` orders them. Both are bounded (2,000 per document, 5,000 in all, messages cut at 4 KiB). The owner sends one `diagnosticsChanged` event when what the frontend can see changed: after a core poll that reported `Changed`, it compares a fingerprint of every diagnostic. Capability `diagnostics`.
+- **Editor.** Wavy underlines by severity and a hover tooltip with the messages. An answer is drawn only for the replica's confirmed revision and mapped through unconfirmed edits; an answer for another revision is asked again once the replica catches up. CodeMirror maps the marks through later typing.
+- **Problems panel.** Lists the problems; choosing one opens the file with the caret at the position. In a restricted folder it says that language servers run only in a trusted folder.
+- **Tests.**
+  - `src-tauri/tests/language.rs` runs the owner with the deterministic fake language server (`ide-fake-lsp --semantic`, built from the main workspace by the test; `OwnerOptions.server_overrides` is new for this). It checks the `diagnosticsChanged` event, an error's UTF-16 range after an astral character, the revision tag, and a closed file's problems (`PUBLISH_OTHER`).
+  - By hand in the app with Pyright 1.1.414, after trusting the folder through the native dialog: two type errors are underlined and listed; choosing one moves the caret to 4:12; hovering shows the message.

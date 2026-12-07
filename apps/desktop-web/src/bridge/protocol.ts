@@ -17,6 +17,10 @@ import type {
 export type {
   BridgeError,
   CommandInfo,
+  DiagnosticsReply,
+  ProblemsReply,
+  WireDiagnostic,
+  WireProblemFile,
   FindReply,
   ReplaceReply,
   WireQuery,

@@ -9,6 +9,7 @@
 
 pub mod commands;
 pub mod contract;
+pub mod diagnostics;
 pub mod documents;
 pub mod editing;
 pub mod owner;

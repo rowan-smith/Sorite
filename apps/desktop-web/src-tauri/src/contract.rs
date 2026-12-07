@@ -139,6 +139,8 @@ commands! {
     save_document: RevisionArgs => SyncReply;
     document_state: DocArgs => WireState;
     document_digest: DocArgs => Digest;
+    document_diagnostics: DocArgs => sorite_session_host::diagnostics::DiagnosticsReply;
+    problems: GenerationArgs => sorite_session_host::diagnostics::ProblemsReply;
     find_in_document: FindArgs => sorite_session_host::editing::FindReply;
     replace_in_document: ReplaceArgs => sorite_session_host::editing::ReplaceReply;
     probe_transaction: ProbeArgs => TxnProbe;
@@ -189,6 +191,12 @@ mod tests {
             sorite_session_host::workbench::WorkbenchInfo,
             sorite_session_host::workbench::WireEditorSettings,
             sorite_session_host::editing::WireQuery,
+            sorite_session_host::diagnostics::WireSeverity,
+            sorite_session_host::diagnostics::WireDiagnostic,
+            sorite_session_host::diagnostics::DiagnosticsReply,
+            sorite_session_host::diagnostics::WireProblem,
+            sorite_session_host::diagnostics::WireProblemFile,
+            sorite_session_host::diagnostics::ProblemsReply,
             sorite_session_host::editing::FindReply,
             sorite_session_host::editing::ReplaceReply,
             HelloReply,

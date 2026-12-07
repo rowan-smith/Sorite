@@ -18,6 +18,7 @@ fn start() -> (tempfile::TempDir, OwnerHandle, String) {
         config: Some(dir.path().join("config")),
         workspace: Some(ws),
         capacity: None,
+        ..Default::default()
     });
     let g = owner.generation().to_owned();
     (dir, owner, g)
@@ -647,6 +648,7 @@ fn unsaved_changes_are_offered_to_the_next_session_and_recovered_as_unsaved() {
             config: Some(dir.path().join("config")),
             workspace: Some(ws.clone()),
             capacity: None,
+            ..Default::default()
         });
         let g = owner.generation().to_owned();
         (owner, g)
@@ -731,6 +733,7 @@ fn a_discarded_snapshot_is_gone() {
             config: Some(dir.path().join("config")),
             workspace: Some(ws.clone()),
             capacity: None,
+            ..Default::default()
         });
         let g = owner.generation().to_owned();
         (owner, g)
@@ -832,6 +835,7 @@ fn permissions_change_only_for_the_folder_that_was_confirmed() {
         config: Some(dir.path().join("config")),
         workspace: Some(dir.path().join("ws")),
         capacity: None,
+        ..Default::default()
     });
     let g = owner.generation().to_owned();
     let info = owner

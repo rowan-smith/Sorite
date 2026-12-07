@@ -37,6 +37,8 @@ fn sorite_commands() -> &'static [&'static str] {
         "document_state",
         "document_snapshot",
         "document_digest",
+        "document_diagnostics",
+        "problems",
         "find_in_document",
         "replace_in_document",
         "probe_transaction",

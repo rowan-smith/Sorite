@@ -13,9 +13,10 @@ import {
   rectangularSelection,
 } from "@codemirror/view";
 import { useEffect, useRef } from "react";
-import type { DocumentTransport, OpenedDocument } from "../bridge/protocol";
+import type { DiagnosticsReply, DocumentTransport, OpenedDocument } from "../bridge/protocol";
 import { type ConvenienceOptions, conveniences } from "./conveniences";
-import { matchesField } from "./find";
+import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
+import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
@@ -53,21 +54,40 @@ interface Props {
   settings?: () => ConvenienceOptions;
   /** Presentation only (previews, diffs): the replica refuses typing. */
   readOnly?: boolean;
+  /** Where diagnostics come from; asked again whenever `diagnosticsTick` moves. */
+  diagnostics?: ((doc: string) => Promise<DiagnosticsReply>) | undefined;
+  diagnosticsTick?: number;
 }
 
 const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
 
-export function Editor({ opened, transport, observer, onCaret, onReady, journal, registry, slot = 0, diag = [], settings, readOnly = false }: Props) {
+export function Editor({
+  opened,
+  transport,
+  observer,
+  onCaret,
+  onReady,
+  journal,
+  registry,
+  slot = 0,
+  diag = [],
+  settings,
+  readOnly = false,
+  diagnostics,
+  diagnosticsTick = 0,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady, settings });
-  callbacks.current = { onCaret, onReady, settings };
+  const callbacks = useRef({ onCaret, onReady, settings, diagnostics });
+  callbacks.current = { onCaret, onReady, settings, diagnostics };
+  const requestDiagnosticsRef = useRef<() => void>(() => undefined);
   const syncRef = useRef<DocumentSync | null>(null);
   const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
 
   useEffect(() => {
     const parent = host.current;
     if (!parent) return;
+    let diagnosticsStale = false;
     const sync = new DocumentSync(
       opened.doc,
       transport,
@@ -77,6 +97,7 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
         state: (s) => {
           observer.state?.(s);
           requestSpans();
+          if (diagnosticsStale) requestDiagnostics();
         },
       },
       journal && journalKey ? { store: journal.store, key: journalKey, generation: journal.generation } : null,
@@ -99,6 +120,28 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
         }, () => undefined);
       }, 30);
     };
+    // Diagnostics: asked when told they changed; an answer for another
+    // revision is kept back and asked again once the replica catches up.
+    const requestDiagnostics = () => {
+      const fetch = callbacks.current.diagnostics;
+      if (!fetch || disposed) return;
+      diagnosticsStale = false;
+      void fetch(opened.doc).then((reply) => {
+        if (disposed) return;
+        if (reply.revision !== sync.confirmedRevision) {
+          diagnosticsStale = true;
+          return;
+        }
+        const map = confirmedMapper(view.state, sync.confirmedLen);
+        if (!map) {
+          diagnosticsStale = true;
+          return;
+        }
+        const items = reply.items.map((d) => ({ ...d, from: map(d.from, 1), to: Math.max(map(d.to, -1), map(d.from, 1)) }));
+        view.dispatch({ effects: setDiagnostics.of(items) });
+      }, () => undefined);
+    };
+    requestDiagnosticsRef.current = requestDiagnostics;
     const coreKeys = Prec.highest(
       keymap.of([
         { key: "Mod-z", run: () => (sync.undo(), true) },
@@ -132,6 +175,8 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
           diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
           matchesField,
+          diagnosticsField,
+          diagnosticsTooltip,
           EditorView.updateListener.of((update) => {
             sync.observe(update.transactions);
             if (update.selectionSet || update.docChanged) {
@@ -152,6 +197,7 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
     collector?.register(view, null);
     sync.attach(view);
     requestSpans();
+    requestDiagnostics();
     if (!diag.includes("no-focus")) view.focus();
     callbacks.current.onReady?.({ view, sync });
     return () => {
@@ -166,6 +212,10 @@ export function Editor({ opened, transport, observer, onCaret, onReady, journal,
     // One editor per opened document.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened.doc, transport]);
+
+  useEffect(() => {
+    if (diagnosticsTick > 0) requestDiagnosticsRef.current();
+  }, [diagnosticsTick]);
 
   // Save As moved the document: its journal follows (same view, same sync).
   useEffect(() => {

@@ -12,6 +12,7 @@ fn start(dir: &std::path::Path, ws: &str) -> (OwnerHandle, String) {
         config: Some(dir.join("config")),
         workspace: Some(dir.join(ws)),
         capacity: None,
+        ..Default::default()
     });
     let g = owner.generation().to_owned();
     (owner, g)

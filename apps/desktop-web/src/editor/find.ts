@@ -27,16 +27,25 @@ export function mapConfirmed(
   ranges: readonly (readonly [number, number])[],
   confirmedLength: number,
 ): [number, number][] | null {
-  let mapping: ChangeDesc | null = null;
-  for (const u of sendableUpdates(state)) mapping = mapping ? mapping.composeDesc(u.changes.desc) : u.changes.desc;
-  if ((mapping ? mapping.length : state.doc.length) !== confirmedLength) return null;
+  const map = confirmedMapper(state, confirmedLength);
+  if (!map) return null;
   const out: [number, number][] = [];
   for (const [from0, to0] of ranges) {
-    const from = mapping ? mapping.mapPos(from0, 1) : from0;
-    const to = mapping ? mapping.mapPos(to0, -1) : to0;
+    const from = map(from0, 1);
+    const to = map(to0, -1);
     if (from < to && to <= state.doc.length) out.push([from, to]);
   }
   return out;
+}
+
+/** Maps positions in the confirmed text to the editor's text (through its
+ * unconfirmed edits), or null when the lengths disagree. */
+export function confirmedMapper(state: EditorState, confirmedLength: number): ((pos: number, assoc: 1 | -1) => number) | null {
+  let mapping: ChangeDesc | null = null;
+  for (const u of sendableUpdates(state)) mapping = mapping ? mapping.composeDesc(u.changes.desc) : u.changes.desc;
+  if ((mapping ? mapping.length : state.doc.length) !== confirmedLength) return null;
+  const m = mapping;
+  return (pos, assoc) => Math.min(m ? m.mapPos(pos, assoc) : pos, state.doc.length);
 }
 
 export function matchDecorations(ranges: readonly [number, number][]): DecorationSet {

@@ -15,7 +15,7 @@ import {
   type WireState,
   type WorkspaceInfo,
 } from "../bridge/protocol";
-import type { CommandInfo, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
+import type { CommandInfo, ProblemsReply, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
 import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
@@ -24,6 +24,7 @@ import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { CommandPalette } from "./CommandPalette";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
 import { FindBar } from "./FindBar";
+import { ProblemsView } from "./Problems";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Splitter } from "./Splitter";
@@ -62,6 +63,8 @@ export function App({ transport }: { transport: Transport }) {
   const [host, setHost] = useState<Host | null>(null);
   const [files, setFiles] = useState<string[]>([]);
   const [tabs, setTabs] = useState<OpenedDocument[]>([]);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const [active, setActive] = useState<string | null>(null);
   const [docUi, setDocUi] = useState<Record<string, DocUi>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -71,6 +74,11 @@ export function App({ transport }: { transport: Transport }) {
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [recoverable, setRecoverable] = useState<RecoverableBuffer[]>([]);
   const [recent, setRecent] = useState<RecentFolder[]>([]);
+  // Diagnostics: a tick the editors watch, and the folder's problems.
+  const [diagnosticsTick, setDiagnosticsTick] = useState(0);
+  const [problems, setProblems] = useState<ProblemsReply | null>(null);
+  const diagnosticsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingReveal = useRef<{ path: string; line: number; character: number } | null>(null);
   const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
   // The user's [editor] settings; the editors read them on each key.
   const editorSettings = useRef<WireEditorSettings | null>(null);
@@ -172,6 +180,7 @@ export function App({ transport }: { transport: Transport }) {
     setActive(null);
     setDocUi({});
     setPrompt(null);
+    setProblems(null);
     setWorkspace(info);
     const h = hostRef.current;
     void h?.listFiles().then(setFiles, () => setFiles([]));
@@ -211,6 +220,16 @@ export function App({ transport }: { transport: Transport }) {
         case "workspaceChanged":
           // Every document of the old folder is closed on the host.
           resetForWorkspace(event.workspace);
+          break;
+        case "diagnosticsChanged":
+          // Coalesce bursts (a server publishes per file).
+          if (!diagnosticsTimer.current) {
+            diagnosticsTimer.current = setTimeout(() => {
+              diagnosticsTimer.current = null;
+              setDiagnosticsTick((t) => t + 1);
+              void hostRef.current?.problems().then(setProblems, () => undefined);
+            }, 100);
+          }
           break;
         case "changed":
           break;
@@ -306,6 +325,19 @@ export function App({ transport }: { transport: Transport }) {
     } finally {
       if (pendingOpen.current === controller) pendingOpen.current = null;
     }
+  };
+
+  /** Open `path` with the caret at a zero-based line and UTF-16 column. */
+  const reveal = async (path: string, line: number, character: number) => {
+    const existing = tabs.find((t) => t.path === path);
+    const handle = existing ? handles.get(existing.doc) : undefined;
+    if (handle) {
+      setActive(existing!.doc);
+      revealIn(handle, line, character);
+      return;
+    }
+    pendingReveal.current = { path, line, character };
+    await open(path);
   };
 
   /** Open a snapshot from an earlier session in a new tab. */
@@ -530,6 +562,11 @@ export function App({ transport }: { transport: Transport }) {
   const firstReady = useRef(true);
   const onReady = (handle: EditorHandle) => {
     handles.set(handle.sync.doc, handle);
+    const want = pendingReveal.current;
+    if (want && tabsRef.current.find((t) => t.doc === handle.sync.doc)?.path === want.path) {
+      pendingReveal.current = null;
+      revealIn(handle, want.line, want.character);
+    }
     const waiting = mounted.current;
     if (waiting && waiting.doc === handle.sync.doc) {
       mounted.current = null;
@@ -811,6 +848,8 @@ export function App({ transport }: { transport: Transport }) {
                   journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
                   registry={registry}
                   settings={typingSettings}
+                  diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
+                  diagnosticsTick={diagnosticsTick}
                 />
               </div>
             ))}
@@ -850,7 +889,7 @@ export function App({ transport }: { transport: Transport }) {
               </div>
               <div className="panel-body" role="tabpanel">
                 {panelTab === "problems" ? (
-                  <p className="muted">Problems are not shown in this workbench yet.</p>
+                  <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
                 ) : output.length === 0 ? (
                   <p className="muted">No messages.</p>
                 ) : (
@@ -904,6 +943,15 @@ export function App({ transport }: { transport: Transport }) {
       {menu && <ContextMenu menu={menu} close={() => setMenu(null)} />}
     </div>
   );
+}
+
+/** Put the caret at a zero-based line and UTF-16 column (clamped). */
+function revealIn(handle: EditorHandle, line: number, character: number): void {
+  const { doc } = handle.view.state;
+  const l = doc.line(Math.min(line + 1, doc.lines));
+  const pos = Math.min(l.from + character, l.to);
+  handle.view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+  handle.view.focus();
 }
 
 /** No folder open: open one, or one opened before. */

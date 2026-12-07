@@ -19,6 +19,7 @@ fn start(capacity: Option<usize>) -> (tempfile::TempDir, OwnerHandle) {
         config: Some(dir.path().join("config")),
         workspace: Some(ws),
         capacity,
+        ..Default::default()
     });
     (dir, owner)
 }

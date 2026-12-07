@@ -87,6 +87,9 @@ pub enum Event {
     },
     /// Window close requested: flush and call `quit`.
     CloseRequested,
+    /// Diagnostics changed somewhere: pull `document_diagnostics` for open
+    /// documents and `problems` for the panel.
+    DiagnosticsChanged,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

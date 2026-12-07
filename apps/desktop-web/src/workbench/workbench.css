@@ -125,3 +125,21 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .cm-matchingBracket { background: rgba(53, 116, 240, 0.35); outline: 1px solid rgba(53, 116, 240, 0.7); }
 .cm-nonmatchingBracket { background: rgba(241, 124, 124, 0.35); }
 .cm-gutters .cm-foldGutter .cm-gutterElement { cursor: pointer; padding: 0 2px; color: var(--muted); }
+.cm-diag { text-decoration: underline wavy; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+.cm-diag-error { text-decoration-color: #f17c7c; }
+.cm-diag-warning { text-decoration-color: #e0b252; }
+.cm-diag-info { text-decoration-color: #56a8f5; }
+.cm-diag-hint { text-decoration-color: var(--muted); text-decoration-style: dotted; }
+.cm-diag-tooltip { max-width: 600px; padding: 4px 8px; background: var(--panel); border: 1px solid var(--border); font: 12px var(--font-ui); }
+.cm-diag-row { white-space: pre-wrap; }
+.cm-diag-row.cm-diag-error { color: #f17c7c; }
+.cm-diag-row.cm-diag-warning { color: #e0b252; }
+.cm-tooltip { background: var(--panel); color: var(--fg); border: 1px solid var(--border); }
+.problems h3 { font-size: 12px; margin: 6px 0 2px; font-weight: 600; }
+.problems ul { list-style: none; margin: 0; padding: 0; }
+.problem { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); font: inherit; padding: 1px 8px; cursor: pointer; }
+.problem:hover { background: rgba(255, 255, 255, 0.06); }
+.problem .sev { display: inline-block; min-width: 56px; font-size: 11px; }
+.sev-error .sev { color: #f17c7c; }
+.sev-warning .sev { color: #e0b252; }
+.sev-information .sev, .sev-hint .sev { color: #56a8f5; }

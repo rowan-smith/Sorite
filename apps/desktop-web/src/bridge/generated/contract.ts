@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -80,6 +80,42 @@ editor: WireEditorSettings, };
 export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, };
 
 export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, };
+
+export type WireSeverity = "error" | "warning" | "information" | "hint";
+
+export type WireDiagnostic = { from: number, to: number, severity: WireSeverity, message: string, source: string | null, };
+
+export type DiagnosticsReply = { 
+/**
+ * The core revision the ranges belong to.
+ */
+revision: string, items: Array<WireDiagnostic>, truncated: boolean, };
+
+export type WireProblem = { severity: WireSeverity, message: string, source: string | null, 
+/**
+ * Zero-based line and UTF-16 column.
+ */
+line: number, character: number, };
+
+export type WireProblemFile = { 
+/**
+ * Workspace-relative path (files outside the folder are left out).
+ */
+path: string, 
+/**
+ * The open document, if any.
+ */
+doc: string | null, problems: Array<WireProblem>, };
+
+export type ProblemsReply = { 
+/**
+ * Most severe files first, problems by severity then position.
+ */
+files: Array<WireProblemFile>, truncated: boolean, 
+/**
+ * Files the core did not keep because its own limit was hit.
+ */
+droppedFiles: number, };
 
 export type FindReply = { revision: string, 
 /**
@@ -301,6 +337,8 @@ export interface Commands {
   save_document: { args: RevisionArgs; reply: SyncReply };
   document_state: { args: DocArgs; reply: WireState };
   document_digest: { args: DocArgs; reply: Digest };
+  document_diagnostics: { args: DocArgs; reply: DiagnosticsReply };
+  problems: { args: GenerationArgs; reply: ProblemsReply };
   find_in_document: { args: FindArgs; reply: FindReply };
   replace_in_document: { args: ReplaceArgs; reply: ReplaceReply };
   probe_transaction: { args: ProbeArgs; reply: TxnProbe };

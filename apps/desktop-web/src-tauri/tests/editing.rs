@@ -27,6 +27,7 @@ fn find_and_replace_in_utf16_against_a_revision() {
         config: Some(dir.path().join("config")),
         workspace: Some(ws.clone()),
         capacity: None,
+        ..Default::default()
     });
     let g = owner.generation().to_owned();
     let opened = owner

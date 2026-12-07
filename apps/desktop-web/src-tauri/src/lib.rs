@@ -8,4 +8,4 @@ pub mod app;
 pub mod contract;
 pub mod renderer;
 pub mod sandbox;
-pub use sorite_session_host::{documents, editing, owner, protocol};
+pub use sorite_session_host::{diagnostics, documents, editing, owner, protocol};

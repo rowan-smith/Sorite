@@ -4,6 +4,8 @@ import type {
   BridgeEvent,
   CommandInfo,
   CommandRun,
+  DiagnosticsReply,
+  ProblemsReply,
   FindReply,
   ReplaceReply,
   WireQuery,
@@ -152,6 +154,16 @@ export class Host implements DocumentTransport {
    * the edit like any backend change. `stale` means search again. */
   replace(doc: string, query: WireQuery, replacement: string, revision: string, at: [number, number] | null): Promise<ReplaceReply> {
     return this.transport.call("replace_in_document", { generation: this.generation, doc, query, replacement, revision, at });
+  }
+
+  /** A document's diagnostics, for the core revision named in the reply. */
+  diagnostics(doc: string): Promise<DiagnosticsReply> {
+    return this.transport.call("document_diagnostics", { generation: this.generation, doc });
+  }
+
+  /** Problems in the folder, grouped by file (bounded). */
+  problems(): Promise<ProblemsReply> {
+    return this.transport.call("problems", { generation: this.generation });
   }
 
   /** Unsaved changes kept from earlier sessions, newest first. */

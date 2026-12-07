@@ -82,6 +82,12 @@ pub struct OwnerOptions {
     pub config: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub capacity: Option<usize>,
+    /// Language server per language instead of the built-in choice (tests
+    /// use the deterministic fake server).
+    pub server_overrides: Vec<(
+        ide_core::languages::LanguageId,
+        Option<ide_core::languages::lsp::ServerConfig>,
+    )>,
 }
 
 impl OwnerHandle {
@@ -92,6 +98,7 @@ impl OwnerHandle {
         let (tx, rx) = mpsc::sync_channel::<Message>(capacity);
         let generation = new_generation();
         let waker_tx = tx.clone();
+        let server_overrides = options.server_overrides;
         let config = options
             .config
             .clone()
@@ -103,6 +110,7 @@ impl OwnerHandle {
             .spawn(move || {
                 let workbench = WorkbenchState::load(&config.workbench_state());
                 let mut ide_options = IdeOptions::new(config.clone());
+                ide_options.server_overrides = server_overrides;
                 // A full channel already guarantees a wake-up; dropping the
                 // signal then is harmless.
                 ide_options.waker = Box::new(move || {
@@ -114,6 +122,7 @@ impl OwnerHandle {
                     generation: generation_for_thread,
                     sink: None,
                     known: HashMap::new(),
+                    diagnostics_seen: 0,
                     quit: false,
                     shut_down: false,
                     initial_file: None,
@@ -259,6 +268,9 @@ pub struct Owner {
     pub(crate) config: ConfigPaths,
     /// Layout and recent folders (`workbench.toml`).
     pub(crate) workbench: WorkbenchState,
+    /// What the frontend was last told about diagnostics (see
+    /// [`Owner::diagnostics_fingerprint`]).
+    diagnostics_seen: u64,
 }
 
 impl std::fmt::Debug for Owner {
@@ -305,6 +317,7 @@ pub const CAPABILITIES: &[&str] = &[
     "commands",
     "workbenchState",
     "find",
+    "diagnostics",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -343,6 +356,14 @@ impl Owner {
     /// Poll the core and forward what the frontend needs.
     fn pump(&mut self) {
         let events = self.ide.poll(Instant::now());
+        // Diagnostics arrive with `Changed`; compare only then.
+        if events.contains(&IdeEvent::Changed) {
+            let fingerprint = self.diagnostics_fingerprint();
+            if fingerprint != self.diagnostics_seen {
+                self.diagnostics_seen = fingerprint;
+                self.emit(Event::DiagnosticsChanged);
+            }
+        }
         for event in events {
             match event {
                 IdeEvent::Notice(notice) => self.emit_notice(&notice),
@@ -414,6 +435,7 @@ impl Owner {
         match &event {
             // One `changed` per turn says everything.
             Event::Changed if self.outbox.contains(&Event::Changed) => {}
+            Event::DiagnosticsChanged if self.outbox.contains(&Event::DiagnosticsChanged) => {}
             // Only the latest revision of a document matters: the frontend
             // pulls every change since its own revision anyway.
             Event::DocumentChanged { doc, .. } => {
