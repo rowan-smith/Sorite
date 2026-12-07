@@ -26,7 +26,7 @@ const hello = (over: Partial<Hello> = {}): Hello => ({
   ...over,
 });
 
-const state = { revision: "1", lenUtf16: 1, dirty: true, selection: [1, 1] as [number, number] };
+const state = { revision: "1", lenUtf16: 1, dirty: true, selection: [1, 1] as [number, number], secondary: [] };
 
 describe("transport independence", () => {
   it("only the Tauri adapter imports @tauri-apps", () => {
@@ -66,10 +66,10 @@ describe("transport independence", () => {
     const reply: SyncReply = { status: "applied", state };
     const t = new MemoryTransport({ hello: () => hello(), sync_document: () => reply });
     const host = await Host.connect(() => undefined, t);
-    await expect(host.sync("d1", "0", [{ changes: [{ from: 0, to: 0, insert: "x" }], hint: "typing", seal: false, selection: null }], "c:1")).resolves.toEqual(reply);
+    await expect(host.sync("d1", "0", [{ changes: [{ from: 0, to: 0, insert: "x" }], hint: "typing", seal: false, selection: null, secondary: null }], "c:1")).resolves.toEqual(reply);
     expect(t.calls.at(-1)).toEqual({
       command: "sync_document",
-      args: { generation: "g1", doc: "d1", base: "0", updates: [{ changes: [{ from: 0, to: 0, insert: "x" }], hint: "typing", seal: false, selection: null }], txn: "c:1" },
+      args: { generation: "g1", doc: "d1", base: "0", updates: [{ changes: [{ from: 0, to: 0, insert: "x" }], hint: "typing", seal: false, selection: null, secondary: null }], txn: "c:1" },
     });
   });
 

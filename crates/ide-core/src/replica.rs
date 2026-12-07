@@ -20,7 +20,10 @@
 
 use std::collections::VecDeque;
 
-use ide_text::{AppliedChange, Edit, EditGroupHint, Revision, Rope, Selection};
+use ide_text::{
+    AppliedChange, Edit, EditGroupHint, MAX_SELECTION_RANGES, Revision, Rope, Selection,
+    SelectionSet,
+};
 
 use super::{DocumentId, Ide};
 
@@ -77,6 +80,9 @@ pub struct ReplicaUpdate {
     pub seal_before: bool,
     /// Selection after this update as `(anchor, head)` in UTF-16 offsets.
     pub selection: Option<(usize, usize)>,
+    /// Further selections (multi-cursor) after this update, same units.
+    /// Used only with `selection`; `None` there means a single selection.
+    pub secondary: Option<Vec<(usize, usize)>>,
 }
 
 /// One primitive change in the feed, in UTF-16 offsets of the text before
@@ -97,6 +103,8 @@ pub struct ReplicaState {
     pub dirty: bool,
     /// Selection of record as `(anchor, head)` UTF-16 offsets.
     pub selection: (usize, usize),
+    /// Further selections of record (multi-cursor), same units.
+    pub secondary: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,7 +292,7 @@ impl ChangeFeed {
 /// An update converted to char offsets, ready to apply.
 struct Planned {
     edits: Vec<Edit>,
-    selection: Option<Selection>,
+    selection: Option<SelectionSet>,
     hint: EditGroupHint,
     seal_before: bool,
 }
@@ -302,6 +310,16 @@ impl Ide {
                 text.char_to_utf16_offset(doc.selection.anchor),
                 text.char_to_utf16_offset(doc.selection.head),
             ),
+            secondary: doc
+                .secondary_selections
+                .iter()
+                .map(|s| {
+                    (
+                        text.char_to_utf16_offset(s.anchor),
+                        text.char_to_utf16_offset(s.head),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -381,17 +399,22 @@ impl Ide {
             if update.seal_before {
                 doc.text.break_undo_group();
             }
-            let before = doc.selection;
-            let after = update.selection.unwrap_or(before);
+            let before = SelectionSet::new(doc.selection, doc.secondary_selections.clone());
+            let after = update.selection.unwrap_or_else(|| before.clone());
             if update.edits.is_empty() {
-                doc.selection = after;
+                doc.selection = after.primary;
+                doc.secondary_selections = after.secondary;
                 continue;
             }
-            match doc.text.apply(update.edits, before, after, update.hint) {
+            match doc
+                .text
+                .apply_set(update.edits, before, after.clone(), update.hint)
+            {
                 Ok(applied) => {
-                    doc.selection = after.clamped(doc.text.len_chars());
+                    doc.selection = after.primary.clamped(doc.text.len_chars());
                     doc.preferred_column = None;
                     self.after_changes(id, &applied);
+                    self.set_secondary_selections(id, after.secondary);
                 }
                 // `plan` validated the same ranges on the same text.
                 Err(err) => unreachable!("validated replica edit rejected: {err}"),
@@ -591,14 +614,25 @@ fn plan(mut scratch: Rope, updates: &[ReplicaUpdate]) -> Result<Vec<Planned>, Re
                 scratch.insert(edit.range.start, &edit.text);
             }
         }
+        let range = |(anchor, head): (usize, usize)| -> Result<Selection, ReplicaError> {
+            let anchor = ide_text::checked_utf16_offset_to_char(&scratch, anchor)
+                .ok_or_else(|| invalid("selection outside the text"))?;
+            let head = ide_text::checked_utf16_offset_to_char(&scratch, head)
+                .ok_or_else(|| invalid("selection outside the text"))?;
+            Ok(Selection { anchor, head })
+        };
         let selection = match update.selection {
             None => None,
-            Some((anchor, head)) => {
-                let anchor = ide_text::checked_utf16_offset_to_char(&scratch, anchor)
-                    .ok_or_else(|| invalid("selection outside the text"))?;
-                let head = ide_text::checked_utf16_offset_to_char(&scratch, head)
-                    .ok_or_else(|| invalid("selection outside the text"))?;
-                Some(Selection { anchor, head })
+            Some(primary) => {
+                let secondary = update.secondary.as_deref().unwrap_or_default();
+                if secondary.len() >= MAX_SELECTION_RANGES {
+                    return Err(invalid("too many selection ranges"));
+                }
+                let secondary = secondary
+                    .iter()
+                    .map(|&r| range(r))
+                    .collect::<Result<_, _>>()?;
+                Some(SelectionSet::new(range(primary)?, secondary))
             }
         };
         planned.push(Planned {

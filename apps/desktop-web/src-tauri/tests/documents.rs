@@ -33,6 +33,7 @@ fn typed(at: usize, text: &str) -> WireUpdate {
         hint: WireHint::Typing,
         seal: false,
         selection: None,
+        secondary: None,
     }
 }
 

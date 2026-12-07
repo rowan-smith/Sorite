@@ -1030,6 +1030,7 @@ impl Ide {
             language: language.id.clone(),
             text,
             selection: Selection::default(),
+            secondary_selections: Vec::new(),
             preferred_column: None,
             syntax: None,
             diagnostics: Vec::new(),
@@ -1184,9 +1185,10 @@ impl Ide {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
-        if let Some((changes, selection)) = doc.text.undo() {
-            doc.selection = selection;
+        if let Some((changes, selection)) = doc.text.undo_set() {
+            doc.selection = selection.primary;
             self.after_changes(id, &changes);
+            self.set_secondary_selections(id, selection.secondary);
         }
     }
 
@@ -1194,9 +1196,19 @@ impl Ide {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
-        if let Some((changes, selection)) = doc.text.redo() {
-            doc.selection = selection;
+        if let Some((changes, selection)) = doc.text.redo_set() {
+            doc.selection = selection.primary;
             self.after_changes(id, &changes);
+            self.set_secondary_selections(id, selection.secondary);
+        }
+    }
+
+    /// Set the further selections of a multi-cursor replica (after the
+    /// edit that produced them, since every edit clears them).
+    pub(crate) fn set_secondary_selections(&mut self, id: DocumentId, secondary: Vec<Selection>) {
+        if let Some(doc) = self.documents.get_mut(&id) {
+            let len = doc.text.len_chars();
+            doc.secondary_selections = secondary.into_iter().map(|s| s.clamped(len)).collect();
         }
     }
 
@@ -1210,6 +1222,7 @@ impl Ide {
             return;
         };
         let revision = doc.revision().0;
+        doc.secondary_selections.clear();
         doc.feed.record(changes, doc.revision());
         self.trim_replica_feeds();
         let Some(doc) = self.documents.get_mut(&id) else {

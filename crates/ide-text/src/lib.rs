@@ -38,4 +38,4 @@ pub use history::EditGroupHint;
 pub use movement::Movement;
 pub use position::{ByteTextPosition, TextPosition, Utf16Position};
 pub use ropey::Rope;
-pub use selection::Selection;
+pub use selection::{MAX_SELECTION_RANGES, Selection, SelectionSet};

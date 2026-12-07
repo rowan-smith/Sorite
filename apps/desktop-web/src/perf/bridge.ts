@@ -29,7 +29,7 @@ export async function runPerfBridge(host: Host): Promise<void> {
     let base = doc.state.revision;
     for (let i = 0; i < 100; i++) {
       const t0 = performance.now();
-      const r = await host.sync(doc.doc, base, [{ changes: [{ from: 0, to: 0, insert: "x" }], hint: "standalone", seal: true, selection: null }]);
+      const r = await host.sync(doc.doc, base, [{ changes: [{ from: 0, to: 0, insert: "x" }], hint: "standalone", seal: true, selection: null, secondary: null }]);
       const u = await host.undo(doc.doc, r.state.revision);
       base = u.state.revision;
       editUndo.push(performance.now() - t0);

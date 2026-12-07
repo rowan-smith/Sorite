@@ -14,6 +14,7 @@ ide-core = ["agent_scans", "ai", "ai_privacy", "ai_tools", "debugger", "files", 
 ide-languages = ["lsp_semantic"]
 ide-process = ["supervisor"]
 ide-terminal = ["pty"]
+ide-text = ["multi_cursor"]
 
 [deep]
 # rust_real, dotnet_real, python_real, debug_real: opt-in (#[ignore])

@@ -140,6 +140,10 @@ pub struct OpenDocument {
     pub language: LanguageId,
     pub text: Document,
     pub selection: Selection,
+    /// Further selections of a multi-cursor replica (the WebView editor).
+    /// Any edit that does not set them (core commands, the egui editor)
+    /// clears them, since their ranges would no longer match the text.
+    pub secondary_selections: Vec<Selection>,
     pub preferred_column: Option<usize>,
     /// Syntax state mirrored from the background syntax worker.
     pub(crate) syntax: Option<SyntaxState>,

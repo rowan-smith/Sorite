@@ -56,6 +56,7 @@ fn update(changes: Vec<ReplicaChange>, hint: EditGroupHint) -> ReplicaUpdate {
         hint,
         seal_before: false,
         selection: None,
+        secondary: None,
     }
 }
 
@@ -712,4 +713,113 @@ fn background_open_reports_progress() {
         ide.poll(std::time::Instant::now());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+/// A keystroke at every caret (CodeMirror's order: ascending, pre-update
+/// coordinates), with the carets after it.
+fn typed_at(carets: &[usize], ch: &str) -> (ReplicaUpdate, Vec<usize>) {
+    let n = ch.encode_utf16().count();
+    let changes = carets.iter().map(|&c| change(c, c, ch)).collect();
+    let after: Vec<usize> = carets
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| c + n * (i + 1))
+        .collect();
+    let mut u = update(changes, EditGroupHint::Typing);
+    u.selection = Some((after[0], after[0]));
+    u.secondary = Some(after[1..].iter().map(|&c| (c, c)).collect());
+    (u, after)
+}
+
+#[test]
+fn multi_cursor_typing_is_one_undo_step_and_restores_every_caret() {
+    let f = fixture(&[("m.txt", "a😀\nb\nc\n".as_bytes())]);
+    let (mut ide, id) = open(&f, "m.txt");
+    // Carets after "a😀", "b" and "c" (UTF-16: the emoji is two units).
+    let mut carets = vec![3, 5, 7];
+    let first = carets.clone();
+    // Place the carets first (a selection-only update).
+    let mut place = update(vec![], EditGroupHint::Standalone);
+    place.selection = Some((3, 3));
+    place.secondary = Some(vec![(5, 5), (7, 7)]);
+    let base = revision(&ide, id);
+    sync(&mut ide, id, base, vec![place]);
+    for ch in ["x", "y", "é"] {
+        let (u, after) = typed_at(&carets, ch);
+        let base = revision(&ide, id);
+        let SyncOutcome::Applied(state) = sync(&mut ide, id, base, vec![u]) else {
+            panic!("applied")
+        };
+        assert_eq!(state.secondary.len(), 2);
+        carets = after;
+    }
+    assert_eq!(text(&ide, id), "a😀xyé\nbxyé\ncxyé\n");
+    let base = revision(&ide, id);
+    let HistoryOutcome::Done { state, .. } = ide.replica_history(id, base, None, false).unwrap()
+    else {
+        panic!("undo done")
+    };
+    assert_eq!(
+        text(&ide, id),
+        "a😀\nb\nc\n",
+        "one undo step for the word at every caret"
+    );
+    assert_eq!(state.selection, (first[0], first[0]));
+    assert_eq!(
+        state.secondary,
+        vec![(5, 5), (7, 7)],
+        "every caret restored"
+    );
+    let base = revision(&ide, id);
+    let HistoryOutcome::Done { state, .. } = ide.replica_history(id, base, None, true).unwrap()
+    else {
+        panic!("redo done")
+    };
+    assert_eq!(text(&ide, id), "a😀xyé\nbxyé\ncxyé\n");
+    assert_eq!(state.secondary, vec![(11, 11), (16, 16)]);
+}
+
+#[test]
+fn core_edits_clear_secondary_selections_and_bad_ranges_are_refused() {
+    let f = fixture(&[("m.txt", b"ab\ncd\n")]);
+    let (mut ide, id) = open(&f, "m.txt");
+    let mut place = update(vec![], EditGroupHint::Standalone);
+    place.selection = Some((2, 2));
+    place.secondary = Some(vec![(5, 5)]);
+    let (u, _) = typed_at(&[2, 5], "!");
+    let base = revision(&ide, id);
+    sync(&mut ide, id, base, vec![place]);
+    let base = revision(&ide, id);
+    sync(&mut ide, id, base, vec![u]);
+    assert_eq!(ide.replica_state(id).unwrap().secondary.len(), 1);
+    // An undo outside the replica path, then an ordinary core edit.
+    ide.undo(id);
+    assert_eq!(
+        ide.replica_state(id).unwrap().secondary,
+        vec![(5, 5)],
+        "undo restores them"
+    );
+    ide.redo(id);
+    let base = revision(&ide, id);
+    sync(&mut ide, id, base, vec![typed(0, "z")]);
+    assert!(
+        ide.replica_state(id).unwrap().secondary.is_empty(),
+        "a single-selection edit leaves one selection"
+    );
+    let mut bad = update(vec![], EditGroupHint::Standalone);
+    bad.selection = Some((0, 0));
+    bad.secondary = Some(vec![(99, 99)]);
+    let base = revision(&ide, id);
+    let err = ide
+        .sync_replica(id, base, None, vec![bad], ReplicaLimits::default())
+        .unwrap_err();
+    assert!(matches!(err, ReplicaError::Invalid { .. }), "{err:?}");
+    let mut many = update(vec![], EditGroupHint::Standalone);
+    many.selection = Some((0, 0));
+    many.secondary = Some(vec![(0, 0); ide_core::text::MAX_SELECTION_RANGES]);
+    let base = revision(&ide, id);
+    let err = ide
+        .sync_replica(id, base, None, vec![many], ReplicaLimits::default())
+        .unwrap_err();
+    assert!(matches!(err, ReplicaError::Invalid { .. }), "{err:?}");
 }

@@ -18,6 +18,7 @@
 import { collab, receiveUpdates, sendableUpdates } from "@codemirror/collab";
 import {
   ChangeSet,
+  EditorSelection,
   Compartment,
   EditorState,
   type Extension,
@@ -34,6 +35,26 @@ import type {
 import { changesToWire, compareRevision, feedToChangeSets, hintFor } from "./wire";
 
 /** What the sync drives: an EditorView, or a plain holder in tests. */
+/** Further selection ranges the core keeps (ide_text::MAX_SELECTION_RANGES - 1). */
+const MAX_SECONDARY = 999;
+
+/** The non-main ranges of `selection`, or null when there is one. */
+function secondaryOf(selection: EditorSelection): [number, number][] | null {
+  const { ranges, mainIndex } = selection;
+  if (ranges.length < 2) return null;
+  return ranges
+    .filter((_, i) => i !== mainIndex)
+    .slice(0, MAX_SECONDARY)
+    .map((r) => [r.anchor, r.head]);
+}
+
+/** The core's selections of record as a CodeMirror selection (the primary
+ * first and main). Ranges are clamped by the caller's document. */
+export function selectionOf(state: WireState): EditorSelection {
+  const ranges = [state.selection, ...state.secondary].map(([anchor, head]) => EditorSelection.range(anchor, head));
+  return EditorSelection.create(ranges, 0);
+}
+
 export interface StateTarget {
   readonly state: EditorState;
   dispatch(tr: Transaction | TransactionSpec): void;
@@ -501,13 +522,29 @@ export class DocumentSync {
             if (sent.length > 0 && (sent.length >= MAX_UPDATES_PER_REQUEST || bytes + size > MAX_BYTES_PER_REQUEST)) break;
             bytes += size;
             sent.push(u);
-            updates.push({ changes, hint: hintFor(u.origin), seal: this.sealed.has(u.origin), selection: null });
+            const sealed = this.sealed.has(u.origin);
+            if (sealed && u.origin) {
+              // The caret moved before this edit: tell the core where it was,
+              // so undo of this step restores those selections.
+              const before = u.origin.startState.selection;
+              updates.push({
+                changes: [],
+                hint: "standalone",
+                seal: true,
+                selection: [before.main.anchor, before.main.head],
+                secondary: secondaryOf(before),
+              });
+            }
+            updates.push({ changes, hint: hintFor(u.origin), seal: sealed, selection: null, secondary: null });
           }
           // The current selection belongs after the last pending update.
           const last = updates[updates.length - 1];
-          if (last && sent.length === pending.length) last.selection = this.selection(target);
+          if (last && sent.length === pending.length) {
+            last.selection = this.selection(target);
+            last.secondary = this.secondary(target);
+          }
           if (sent.length === 0 && this.sendSelection) {
-            updates.push({ changes: [], hint: "standalone", seal: true, selection: this.selection(target) });
+            updates.push({ changes: [], hint: "standalone", seal: true, selection: this.selection(target), secondary: this.secondary(target) });
           }
           this.pull = false;
           this.sendSelection = false;
@@ -608,9 +645,8 @@ export class DocumentSync {
         }
         this.confirm(target, reply.state);
         if (reply.status === "changes" && this.unconfirmed() === 0) {
-          // Undo and redo restore the core's selection.
-          const [anchor, head] = reply.state.selection;
-          target.dispatch({ selection: { anchor, head }, scrollIntoView: true });
+          // Undo and redo restore the core's selections (every cursor).
+          target.dispatch({ selection: selectionOf(reply.state), scrollIntoView: true });
         }
         break;
       }
@@ -667,6 +703,11 @@ export class DocumentSync {
   private selection(target: StateTarget): [number, number] {
     const main = target.state.selection.main;
     return [main.anchor, main.head];
+  }
+
+  /** The other selection ranges (multi-cursor), or null for one. */
+  private secondary(target: StateTarget): [number, number][] | null {
+    return secondaryOf(target.state.selection);
   }
 
   private setStalled(stalled: boolean, reason = ""): void {

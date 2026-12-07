@@ -4,7 +4,7 @@
 // files on disk afterwards. Each case records ok/detail; the report's "ok"
 // sets the exit status.
 import { defaultKeymap } from "@codemirror/commands";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { Host } from "../bridge/host";
 import type { DocumentTransport, OpenedDocument, WireUpdate } from "../bridge/protocol";
@@ -77,7 +77,7 @@ interface Mounted {
   destroy(): void;
 }
 
-async function mount(host: Host, path: string, journal: JournalStore = memoryJournal()): Promise<Mounted> {
+async function mount(host: Host, path: string, journal: JournalStore = memoryJournal(), extra: Extension = []): Promise<Mounted> {
   const opened = await host.open(path);
   const transport = new GatedTransport(host);
   const sync = new DocumentSync(opened.doc, transport, opened.state, {}, { store: journal, key: `st.${host.generation}.${path}` });
@@ -88,7 +88,7 @@ async function mount(host: Host, path: string, journal: JournalStore = memoryJou
     parent,
     state: EditorState.create({
       doc: opened.text,
-      extensions: [sync.extensions(), keymap.of(defaultKeymap), EditorView.updateListener.of((u) => sync.observe(u.transactions))],
+      extensions: [sync.extensions(), keymap.of(defaultKeymap), EditorView.updateListener.of((u) => sync.observe(u.transactions)), extra],
     }),
   });
   sync.attach(view);
@@ -178,11 +178,11 @@ export async function runSelftest(host: Host): Promise<void> {
       await expectError(host.sync(opened.doc, "18446744073709551615", []), "invalid"),
       await expectError(host.raw("sync_document", { generation: "0000000000000000", doc: opened.doc, base: "0", updates: [] }), "staleSession"),
       await expectError(
-        host.sync(opened.doc, opened.state.revision, [{ changes: [{ from: 0, to: 1_000_000, insert: "" }], hint: "standalone", seal: false, selection: null }]),
+        host.sync(opened.doc, opened.state.revision, [{ changes: [{ from: 0, to: 1_000_000, insert: "" }], hint: "standalone", seal: false, selection: null, secondary: null }]),
         "invalid",
       ),
       await expectError(
-        host.sync(opened.doc, opened.state.revision, Array.from({ length: 1025 }, () => ({ changes: [], hint: "standalone" as const, seal: false, selection: null }))),
+        host.sync(opened.doc, opened.state.revision, Array.from({ length: 1025 }, () => ({ changes: [], hint: "standalone" as const, seal: false, selection: null, secondary: null }))),
         "invalid",
       ),
       // Argument objects are closed (deny_unknown_fields): an extra or
@@ -227,7 +227,7 @@ export async function runSelftest(host: Host): Promise<void> {
       const core = await coreText(host, m.opened.doc);
       if (core !== m.view.state.doc.toString()) return `diverged: ${JSON.stringify(core)} vs ${JSON.stringify(m.view.state.doc.toString())}`;
       const split = await expectError(
-        host.sync(m.opened.doc, m.sync.confirmedRevision, [{ changes: [{ from: 1, to: 1, insert: "x" }], hint: "standalone", seal: false, selection: null }]),
+        host.sync(m.opened.doc, m.sync.confirmedRevision, [{ changes: [{ from: 1, to: 1, insert: "x" }], hint: "standalone", seal: false, selection: null, secondary: null }]),
         "invalid",
       );
       if (split) return `surrogate split: ${split}`;
@@ -291,7 +291,7 @@ export async function runSelftest(host: Host): Promise<void> {
       // Another writer (stands in for an AI edit, rename or second view)
       // changes the core at the confirmed revision.
       const other = await host.sync(m.opened.doc, m.opened.state.revision, [
-        { changes: [{ from: 0, to: 0, insert: "REMOTE " }], hint: "standalone", seal: false, selection: null },
+        { changes: [{ from: 0, to: 0, insert: "REMOTE " }], hint: "standalone", seal: false, selection: null, secondary: null },
       ]);
       if (other.status !== "applied") return `remote write not applied: ${other.status}`;
       m.transport.release();
@@ -332,6 +332,28 @@ export async function runSelftest(host: Host): Promise<void> {
       await m.sync.settled();
       const t2 = m.view.state.doc.toString();
       return t2 === "hello" && t2 === (await coreText(host, m.opened.doc)) ? null : `second undo: ${JSON.stringify(t2)}`;
+    } finally {
+      m.destroy();
+    }
+  });
+
+  await check("multi-cursor typing is one core undo step; every caret restored", async () => {
+    const m = await mount(host, "multi.txt", memoryJournal(), EditorState.allowMultipleSelections.of(true));
+    try {
+      const carets = [1, 3, 5].map((p) => EditorSelection.cursor(p));
+      m.view.dispatch({ selection: EditorSelection.create(carets, 0) });
+      for (const ch of "xyz") m.view.dispatch(m.view.state.update(m.view.state.replaceSelection(ch), { userEvent: "input.type" }));
+      await m.sync.settled();
+      const typed = await coreText(host, m.opened.doc);
+      if (typed !== "axyz\nbxyz\ncxyz\n") return `typed: ${JSON.stringify(typed)}`;
+      const state = await host.state(m.opened.doc);
+      if (state.secondary.length !== 2) return `core keeps ${state.secondary.length + 1} carets, expected 3`;
+      m.sync.undo();
+      await m.sync.settled();
+      const undone = m.view.state.doc.toString();
+      if (undone !== "a\nb\nc\n" || undone !== (await coreText(host, m.opened.doc))) return `one undo: ${JSON.stringify(undone)}`;
+      const heads = m.view.state.selection.ranges.map((r) => r.head).sort((x, y) => x - y);
+      return JSON.stringify(heads) === "[1,3,5]" ? null : `carets after undo: ${JSON.stringify(heads)}`;
     } finally {
       m.destroy();
     }
@@ -406,7 +428,7 @@ export async function runSelftest(host: Host): Promise<void> {
       if (probe.status !== "notApplied") return `probe: ${JSON.stringify(probe)}`;
       const state = await host.state(m.opened.doc);
       return await expectError(
-        host.sync(m.opened.doc, state.revision, [{ changes: [{ from: 0, to: 0, insert: "late" }], hint: "standalone", seal: false, selection: null }], "selftest:never-sent"),
+        host.sync(m.opened.doc, state.revision, [{ changes: [{ from: 0, to: 0, insert: "late" }], hint: "standalone", seal: false, selection: null, secondary: null }], "selftest:never-sent"),
         "invalid",
       );
     } finally {

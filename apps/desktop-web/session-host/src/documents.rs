@@ -25,6 +25,8 @@ pub struct WireState {
     pub len_utf16: usize,
     pub dirty: bool,
     pub selection: (usize, usize),
+    /// Further selections of record (multi-cursor), UTF-16 `(anchor, head)`.
+    pub secondary: Vec<(usize, usize)>,
 }
 
 impl From<ReplicaState> for WireState {
@@ -34,6 +36,7 @@ impl From<ReplicaState> for WireState {
             len_utf16: s.len_utf16,
             dirty: s.dirty,
             selection: s.selection,
+            secondary: s.secondary,
         }
     }
 }
@@ -76,6 +79,10 @@ pub struct WireUpdate {
     #[serde(default)]
     pub seal: bool,
     pub selection: Option<(usize, usize)>,
+    /// Further selections after the update (multi-cursor); only read with
+    /// `selection`. At most 999 (`ide_text::MAX_SELECTION_RANGES` - 1).
+    #[serde(default)]
+    pub secondary: Option<Vec<(usize, usize)>>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -317,6 +324,7 @@ impl Owner {
                 },
                 seal_before: u.seal,
                 selection: u.selection,
+                secondary: u.secondary,
             })
             .collect();
         let outcome = self

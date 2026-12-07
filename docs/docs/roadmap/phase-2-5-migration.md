@@ -115,3 +115,18 @@ Task 005 lands in slices, one commit each. The task file is deleted when the las
   - Frontend: `npm run check`, `npm test` and `npm run build` pass.
   - In the app (debug build): self-test PASS, input checks 4/4.
 - **Not done here.** Long-running commands (search, AI) do not exist yet. When they arrive they will use the same request ids and stream their results as events.
+
+### Multi-range transactions and selections
+
+- **Core (`ide-text`).** There is a new `SelectionSet` type: a primary selection plus up to 999 others. `Document::apply_set`, `undo_set` and `redo_set` keep the whole set in history. The existing `apply`, `undo` and `redo` wrap them, so the egui editor is unchanged. History merging now works for any number of changes. When each step's changes are in descending order (each in the coordinates before the step), typing or backspacing at the same cursors merges into one undo step, as with one cursor, and a space still ends the word at every cursor. Other shapes never merge.
+- **Core (`ide-core`).** `OpenDocument::secondary_selections` holds the extra ranges. Replica updates carry `secondary` next to `selection`, and replica state reports them. Undo and redo restore them. Any edit that does not set them clears them. Out-of-range or too many ranges refuse the whole request.
+- **Wire and editor.** `WireUpdate.secondary` and `WireState.secondary` are new, and the TypeScript contract was regenerated. The editor sends every range. It also sends a selection-only update before an edit that follows a caret move, so the core's "selection before" is right: without that, undo put the caret where the core last heard of it, which the new self-test caught. After undo or redo, the editor restores every range. Multi-cursor editing is not yet switched on in the workbench editor (`allowMultipleSelections` is off); task 007 turns it on now that the core supports it.
+- **Tests.**
+  - `ide-text/tests/multi_cursor.rs` covers a word at three cursors as one step, a space splitting the word, backspace at two cursors, no merge across a different cursor count or order, and 200 random multi-cursor sessions where undoing everything and redoing everything round-trip exactly. It is registered in the fast tier.
+  - `ide-core/tests/replica.rs` adds two tests: one undo step with every caret restored, across a 😀 surrogate pair; and core edits clearing the extra ranges, with bad ranges and too many ranges refused.
+  - Vitest adds a test that a multi-cursor edit sends every range and undo restores them.
+  - The WebView self-test adds a check that multi-cursor typing is one core undo step with every caret restored.
+- **Checks run.**
+  - Rust: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -D warnings` pass. `cargo test -p ide-text -p ide-core --lib --tests` passes, as do the egui app's tests (`axiom-desktop`: 22 passed). `src-tauri` clippy and tests, `session-host` clippy and the Tauri 3 host `cargo check` also pass.
+  - Frontend: `npm run check` passes, and `npm test` gives 29 passed.
+  - In the app (debug build): self-test PASS with 18 checks, input checks 4/4, keyboard checks 5/5.

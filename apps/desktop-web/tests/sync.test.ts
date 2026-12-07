@@ -2,7 +2,7 @@
 // of the core's rules (base revision check, one revision per change, change
 // feed). The same scenarios run against the real core in the WebView
 // self-test (src/perf/selftest.ts); these isolate the client's rebasing.
-import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
+import { EditorSelection, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import type {
   Digest,
@@ -39,11 +39,22 @@ class ModelCore implements DocumentTransport {
   failBefore = 0;
   undos = 0;
   saves = 0;
+  /** Selections of record, as the last update set them. */
+  selection: [number, number] = [0, 0];
+  secondary: [number, number][] = [];
+  /** What undo restores (the core's history keeps the selections before). */
+  undoSelection: { selection: [number, number]; secondary: [number, number][] } | null = null;
   constructor(text: string) {
     this.text = text;
   }
   state(): WireState {
-    return { revision: this.revision.toString(), lenUtf16: this.text.length + (this.lie ? 1 : 0), dirty: false, selection: [0, 0] };
+    return {
+      revision: this.revision.toString(),
+      lenUtf16: this.text.length + (this.lie ? 1 : 0),
+      dirty: false,
+      selection: this.selection,
+      secondary: this.secondary,
+    };
   }
   /** A backend-originated edit (undo, AI, reload stand-in). */
   edit(from: number, to: number, insert: string): void {
@@ -82,6 +93,10 @@ class ModelCore implements DocumentTransport {
         if (c.from === c.to && c.insert === "") continue;
         this.edit(c.from, c.to, c.insert);
       }
+      if (u.selection) {
+        this.selection = u.selection;
+        this.secondary = u.secondary ?? [];
+      }
     }
     if (txn) this.txns.set(txn, this.revision);
     return this.reply({ status: "applied", state: this.state() });
@@ -92,6 +107,7 @@ class ModelCore implements DocumentTransport {
     if (BigInt(base) !== this.revision) return this.reply({ status: "behind", changes: this.since(base), state: this.state() });
     const last = this.log[this.log.length - 1];
     if (last) this.edit(last.from, last.from + last.insert.length, "");
+    if (this.undoSelection) ({ selection: this.selection, secondary: this.secondary } = this.undoSelection);
     this.undos++;
     if (txn) this.txns.set(txn, this.revision);
     return this.reply({ status: "changes", changes: this.since(base), state: this.state() });
@@ -157,6 +173,16 @@ class Holder implements StateTarget {
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+class MultiHolder extends Holder {
+  constructor(core: ModelCore) {
+    super(core);
+    this.state = EditorState.create({
+      doc: core.text,
+      extensions: [this.sync.extensions(), EditorState.allowMultipleSelections.of(true)],
+    });
+  }
+}
 
 describe("DocumentSync", () => {
   it("sends incremental typing and confirms the core revision", async () => {
@@ -485,5 +511,25 @@ describe("DocumentSync", () => {
     expect(await h.sync.verify()).toBe(false);
     await h.sync.settled();
     expect(h.state.doc.toString()).toBe("abcX");
+  });
+
+  it("multi-cursor edits send every selection range and undo restores them", async () => {
+    const core = new ModelCore("a\nb\nc\n");
+    const h = new MultiHolder(core);
+    // Carets after a, b and c; the second is the main one.
+    h.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(3), EditorSelection.cursor(5)], 1) });
+    h.dispatch(h.state.update(h.state.replaceSelection("x"), { userEvent: "input.type" }));
+    await h.sync.settled();
+    expect(core.text).toBe("ax\nbx\ncx\n");
+    expect(core.selection).toEqual([5, 5]);
+    expect(core.secondary).toEqual([[2, 2], [8, 8]]);
+    // The core's undo restores the three carets; the editor shows all of them.
+    core.undoSelection = { selection: [3, 3], secondary: [[1, 1], [5, 5]] };
+    h.sync.undo();
+    await h.sync.settled();
+    expect(h.state.doc.toString()).toBe(core.text);
+    const ranges = h.state.selection.ranges.map((r) => r.head);
+    expect(ranges.sort((x, y) => x - y)).toEqual([1, 3, 5]);
+    expect(h.state.selection.main.head).toBe(3);
   });
 });

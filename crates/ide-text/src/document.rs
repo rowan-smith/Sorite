@@ -2,9 +2,9 @@ use std::ops::Range;
 
 use ropey::{Rope, RopeSlice};
 
-use crate::Selection;
 use crate::history::{ChangeRecord, EditGroupHint, History, StateId};
 use crate::position::{self, ByteTextPosition, TextPosition, Utf16Position};
+use crate::{Selection, SelectionSet};
 
 /// Files larger than this are refused rather than loaded into memory.
 ///
@@ -453,6 +453,21 @@ impl Document {
         selection_after: Selection,
         hint: EditGroupHint,
     ) -> Result<Vec<AppliedChange>, DocumentError> {
+        self.apply_set(edits, selection_before.into(), selection_after.into(), hint)
+    }
+
+    /// [`Document::apply`] for several selections (multi-cursor): the edits
+    /// are one undo step, and undo and redo restore every selection range.
+    /// Typing or deleting at the same cursors keeps merging into one step,
+    /// as with one cursor, when the edits come in descending offset order
+    /// (each in the coordinates before the call), as replicas send them.
+    pub fn apply_set(
+        &mut self,
+        edits: Vec<Edit>,
+        selection_before: SelectionSet,
+        selection_after: SelectionSet,
+        hint: EditGroupHint,
+    ) -> Result<Vec<AppliedChange>, DocumentError> {
         // Validate against a simulated length first so a bad edit never leaves
         // the document half-modified.
         let mut len = self.len_chars();
@@ -510,26 +525,36 @@ impl Document {
     /// Undo the last transaction. Returns the changes applied and the
     /// selection to restore, or `None` if there is nothing to undo.
     pub fn undo(&mut self) -> Option<(Vec<AppliedChange>, Selection)> {
+        self.undo_set().map(|(changes, set)| (changes, set.primary))
+    }
+
+    /// Redo the last undone transaction.
+    pub fn redo(&mut self) -> Option<(Vec<AppliedChange>, Selection)> {
+        self.redo_set().map(|(changes, set)| (changes, set.primary))
+    }
+
+    /// [`Document::undo`], restoring every selection range.
+    pub fn undo_set(&mut self) -> Option<(Vec<AppliedChange>, SelectionSet)> {
         let entry = self.history.pop_undo()?;
         let mut applied = Vec::with_capacity(entry.changes.len());
         for record in entry.changes.iter().rev() {
             let end = record.inserted_end();
             applied.push(self.apply_primitive(record.start, end, &record.removed));
         }
-        let selection = entry.selection_before.clamped(self.len_chars());
+        let selection = entry.selection_before.clone().clamped(self.len_chars());
         self.history.push_redo(entry);
         Some((applied, selection))
     }
 
-    /// Redo the last undone transaction.
-    pub fn redo(&mut self) -> Option<(Vec<AppliedChange>, Selection)> {
+    /// [`Document::redo`], restoring every selection range.
+    pub fn redo_set(&mut self) -> Option<(Vec<AppliedChange>, SelectionSet)> {
         let entry = self.history.pop_redo()?;
         let mut applied = Vec::with_capacity(entry.changes.len());
         for record in &entry.changes {
             let end = record.start + record.removed.chars().count();
             applied.push(self.apply_primitive(record.start, end, &record.inserted));
         }
-        let selection = entry.selection_after.clamped(self.len_chars());
+        let selection = entry.selection_after.clone().clamped(self.len_chars());
         self.history.push_undo_from_redo(entry);
         Some((applied, selection))
     }

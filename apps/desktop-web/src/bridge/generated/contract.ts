@@ -65,7 +65,11 @@ export type CancelReply = {
  */
 cancelled: boolean, };
 
-export type WireState = { revision: string, lenUtf16: number, dirty: boolean, selection: [number, number], };
+export type WireState = { revision: string, lenUtf16: number, dirty: boolean, selection: [number, number], 
+/**
+ * Further selections of record (multi-cursor), UTF-16 `(anchor, head)`.
+ */
+secondary: Array<[number, number]>, };
 
 export type OpenedDocument = { doc: string, path: string, language: string, text: string, state: WireState, };
 
@@ -73,7 +77,12 @@ export type WireChange = { from: number, to: number, insert: string, };
 
 export type WireHint = "typing" | "deleting" | "standalone";
 
-export type WireUpdate = { changes: Array<WireChange>, hint: WireHint, seal: boolean, selection: [number, number] | null, };
+export type WireUpdate = { changes: Array<WireChange>, hint: WireHint, seal: boolean, selection: [number, number] | null, 
+/**
+ * Further selections after the update (multi-cursor); only read with
+ * `selection`. At most 999 (`ide_text::MAX_SELECTION_RANGES` - 1).
+ */
+secondary: Array<[number, number]> | null, };
 
 export type WireFeedEntry = { revision: string, from: number, to: number, insert: string, };
 
