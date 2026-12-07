@@ -385,8 +385,12 @@ jobs:
         working-directory: apps/desktop-web
     steps:
       - uses: actions/checkout@v4
-      - name: WebKitGTK and Xvfb
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb
+      - name: WebKitGTK, sandbox helpers and Xvfb
+        # bubblewrap + xdg-dbus-proxy: the WebKitGTK sandbox is on by default.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb bubblewrap xdg-dbus-proxy xdotool x11-xkb-utils
+          sysctl kernel.unprivileged_userns_clone kernel.apparmor_restrict_unprivileged_userns || true
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -417,6 +421,16 @@ jobs:
         run: |
           (cd src-tauri && cargo build --locked)
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/selftest.py
+      - name: Renderer isolation and input as the unprivileged runner user (Xvfb)
+        # The job runs as the non-root runner user, so these repeat the
+        # functional checks without privileges and assert that WebKit web
+        # processes really run in their own namespaces under seccomp.
+        run: |
+          id
+          BIN=src-tauri/target/debug/sorite-web
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/sandbox_check.py "$BIN" --assert
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/input_check.py "$BIN"
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/keyboard_ime_check.py "$BIN"
 
   result:
     name: CI result

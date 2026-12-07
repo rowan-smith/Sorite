@@ -22,6 +22,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "document_digest",
         "probe_transaction",
         "perf_mark",
+        "renderer_report",
         "selftest_report",
         "quit",
     ]

@@ -36,8 +36,12 @@ thiserror = "2.0"
 env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Already in the tree through Wry; used to set the renderer policy (004K).
+# Already in the tree through Wry; used for the renderer probe fallback.
 webkit2gtk = { version = "3", default-features = false, features = ["v2_38"] }
+# Already in the tree through Tauri; the startup error dialog.
+gtk = "0.19"
+# Direct use only for `wry::set_engine_options` (sandbox, renderer policy).
+wry = { version = "=0.58.2", default-features = false, features = ["os-webview"] }
 
 [dev-dependencies]
 # examples/bare_wry.rs (004K): the same versions Tauri already pulls in.
@@ -61,3 +65,10 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Pinned, reviewed Wry with the Sorite engine-options patch (WebKitGTK
+# sandbox and hardware-acceleration policy before the first web process).
+# Upstream Wry has no option for either yet. Diff:
+# ../patches/wry-0.58.2-sorite.patch; see docs/docs/development/dependencies.md.
+[patch.crates-io]
+wry = { path = "../vendor/wry" }

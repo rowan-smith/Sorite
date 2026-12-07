@@ -31,6 +31,13 @@ export interface Hello {
   perfCycles: number | null;
   /** `--diag a,b`: measurement switches (004K); empty in normal use. */
   diag: string[];
+  /** Engine decisions the host made before the WebView existed. */
+  engine: EngineReport;
+}
+
+export interface EngineReport {
+  sandbox: "on" | "flatpak" | "offByUser" | "notApplicable";
+  renderer: { software: boolean; reason: string; probe: boolean };
 }
 
 export type BridgeEvent =

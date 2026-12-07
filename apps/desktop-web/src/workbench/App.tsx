@@ -3,11 +3,7 @@ import { Host } from "../bridge/host";
 import type { BridgeEvent, OpenedDocument, WireState } from "../bridge/protocol";
 import { Editor, type EditorHandle } from "../editor/Editor";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
-import { runPerfTyping } from "../perf/typing";
-import { runSelftest } from "../perf/selftest";
 import type { Transport } from "../bridge/transport";
-import { runCompat } from "../perf/compat";
-import { runPerfBridge, runPerfCycles } from "../perf/bridge";
 
 interface Notice {
   level: string;
@@ -69,22 +65,26 @@ export function App({ transport }: { transport: Transport }) {
         setHost(h);
         for (const n of h.hello.notices) setNotice({ level: "warning", text: n });
         if (h.hello.workspace) setFiles(await h.listFiles());
+        // Diagnostic, self-test and benchmark modes load their code only
+        // when asked for, so normal startup never parses it.
         if (h.hello.selftest) {
-          void runSelftest(h);
+          void import("../perf/selftest").then(({ runSelftest }) => runSelftest(h));
           return;
         }
         if (h.hello.compat) {
-          void runCompat().then((r) => h.report({ metric: "compat", ...r }));
+          void import("../perf/compat").then(async ({ runCompat }) => h.report({ metric: "compat", ...(await runCompat()) }));
           return;
         }
         if (h.hello.perfCycles) {
-          void runPerfCycles(h, h.hello.perfCycles);
+          const cycles = h.hello.perfCycles;
+          void import("../perf/bridge").then(({ runPerfCycles }) => runPerfCycles(h, cycles));
           return;
         }
         if (h.hello.perfBridge) {
-          void runPerfBridge(h);
+          void import("../perf/bridge").then(({ runPerfBridge }) => runPerfBridge(h));
           return;
         }
+
         // `--diag no-editor` / `blank` (004K): workbench without CodeMirror,
         // or an empty page, for the startup and idle CPU breakdowns.
         const noEditor = h.hello.diag.includes("no-editor") || h.hello.diag.includes("blank");
@@ -120,7 +120,8 @@ export function App({ transport }: { transport: Transport }) {
     editor.current = handle;
     const h = hostRef.current;
     if (!h) return;
-    if (h.hello.perfTyping) void runPerfTyping(h, handle, h.hello.perfTyping);
+    const typing = h.hello.perfTyping;
+    if (typing) void import("../perf/typing").then(({ runPerfTyping }) => runPerfTyping(h, handle, typing));
     else markReady(h);
   };
 
@@ -218,4 +219,14 @@ const sessionJournal = {
 
 function markReady(h: Host) {
   requestAnimationFrame(() => requestAnimationFrame(() => void h.perfMark("ready")));
+  if (h.hello.engine.renderer.probe) {
+    // Off the startup path: once the page is idle.
+    const probe = () =>
+      void import("../platform/rendererProbe").then(({ webglRenderer }) => {
+        const renderer = webglRenderer();
+        if (renderer !== null) void h.rendererReport(renderer).catch(() => undefined);
+      });
+    if ("requestIdleCallback" in window) window.requestIdleCallback(probe, { timeout: 5000 });
+    else setTimeout(probe, 2000);
+  }
 }

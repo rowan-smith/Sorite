@@ -14,7 +14,13 @@ process in the tree (bubblewrap's helpers included) reports, from /proc:
 Must run as the same user as the app (or root) to read /proc/PID/ns and
 /proc/PID/root. Linux only. Prints one JSON object.
 
-Usage: sandbox_check.py BINARY [--env K=V ...] [--wait 10]
+With --assert (the regression test), exits non-zero unless every WebKit web
+process has its own PID, network and mount namespaces (and a user namespace
+when not run as root), a seccomp filter with no_new_privs, only a loopback
+interface, and no view of the workspace, the app's configuration or the
+directory holding them.
+
+Usage: sandbox_check.py BINARY [--env K=V ...] [--wait 10] [--assert]
 """
 import argparse
 import json
@@ -79,11 +85,36 @@ def interfaces(pid: int) -> list[str]:
         return []
 
 
+def check(rows: list[dict]) -> int:
+    web = [r for r in rows if r["name"].startswith("WebKitWebProces")]
+    failures = []
+    if not web:
+        failures.append("no WebKit web process found")
+    need = {"pid", "net", "mnt"} | ({"user"} if os.geteuid() != 0 else set())
+    for r in web:
+        missing = need - set(r["own_namespaces"])
+        if missing:
+            failures.append(f"web process {r['pid']} shares namespaces {sorted(missing)} with the host")
+        if r.get("Seccomp") != "2" or r.get("NoNewPrivs") != "1":
+            failures.append(f"web process {r['pid']}: seccomp {r.get('Seccomp')}, no_new_privs {r.get('NoNewPrivs')}")
+        if r["interfaces"] != ["lo"]:
+            failures.append(f"web process {r['pid']} has network interfaces {r['interfaces']}")
+        for k in ("workspace", "config", "tmp_parent", "ssh"):
+            if r["sees"].get(k):
+                failures.append(f"web process {r['pid']} can see the {k}")
+    for f in failures:
+        print("FAIL " + f, file=sys.stderr)
+    if not failures:
+        print(f"ok   {len(web)} web process(es) isolated", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--wait", type=float, default=10)
+    ap.add_argument("--assert", dest="check", action="store_true", help="fail unless web processes are isolated")
     a = ap.parse_args()
     env = dict(os.environ)
     for kv in a.env:
@@ -124,6 +155,8 @@ def main() -> int:
                 except OSError:
                     pass
             print(json.dumps({"metric": "sandbox", "processes": rows}, indent=1))
+            if a.check:
+                return check(rows)
         finally:
             proc.terminate()
             try:

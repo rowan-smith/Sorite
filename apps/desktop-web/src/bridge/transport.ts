@@ -39,6 +39,7 @@ export interface Commands {
   document_state: { args: Doc; reply: WireState };
   syntax_spans: { args: Doc & { fromLine: number; toLine: number }; reply: SpansReply };
   perf_mark: { args: { name: string }; reply: void };
+  renderer_report: { args: { renderer: string }; reply: { software: boolean } };
   selftest_report: { args: { report: unknown }; reply: void };
   quit: { args: Gen & { force: boolean }; reply: QuitReply };
 }

@@ -44,6 +44,8 @@ The Phase 2.5 candidate ([ADR 0027](../adr/0027-webview-frontend-candidate.md)) 
 
 On Linux Tauri links the system WebKitGTK and GTK 3 libraries (LGPL-2.1+, dynamically linked, not bundled).
 
+**Vendored, patched Wry.** `apps/desktop-web/vendor/wry` is Wry 0.58.2 (Apache-2.0 OR MIT, licence files kept) with the Sorite engine-options patch (`patches/wry-0.58.2-sorite.patch`, about 45 lines). It sets WebKitGTK's sandbox and hardware-acceleration policy before the first web process, which upstream cannot do yet ([ADR 0028](../adr/0028-rendering-runtime-independence.md)). `Cargo.toml` pins `wry = "=0.58.2"` and redirects it with `[patch.crates-io]`. To update: copy the new release from the registry, apply the patch, review the diff, run the isolation and functional checks, and change the pin. Remove the copy once upstream has an option. `gtk`, `webkit2gtk` and `wry` are direct Linux dependencies of the candidate for the startup dialog and the engine options. All three were already in its tree at the same versions.
+
 The experimental hosts under `apps/desktop-web/hosts/` have their own lockfiles and are not part of the product. The Tauri 3 + Wry host passes the same policy. The Servo host does **not**: Servo, Stylo, WebRender and SpiderMonkey bring 76 MPL-2.0 crates that this policy does not allow, plus 3 open advisories. No exception has been added, because the Servo runtime is not selected. See [004I](../roadmap/phase-2-5-feasibility.md#004i--licensing-and-maintenance).
 
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).

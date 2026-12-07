@@ -5,7 +5,8 @@
 //! capability file grants exactly these and no plugin.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ide_core::metrics::process_tree_memory;
@@ -36,6 +37,30 @@ pub struct Args {
     pub diag: Vec<String>,
     /// WebKitGTK renderer choice (Tauri 2 host on Linux; see `renderer`).
     pub renderer: crate::renderer::Renderer,
+    /// What the host decided about the engine before the WebView existed
+    /// (sandbox state, renderer); filled in by the host's `main`.
+    pub engine: EngineReport,
+}
+
+/// Engine decisions reported to the frontend in `hello`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineReport {
+    pub sandbox: crate::sandbox::SandboxState,
+    pub renderer: crate::renderer::Decision,
+    /// The render node the decision was made for (probe cache key).
+    #[serde(skip)]
+    pub node: Option<crate::renderer::RenderNode>,
+}
+
+impl Default for EngineReport {
+    fn default() -> Self {
+        Self {
+            sandbox: crate::sandbox::SandboxState::NotApplicable,
+            renderer: crate::renderer::Decision::default(),
+            node: None,
+        }
+    }
 }
 
 pub const USAGE: &str = "\
@@ -104,12 +129,25 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 /// Managed state shared by the handlers.
-#[derive(Debug)]
 pub struct Host {
     pub owner: OwnerHandle,
     pub args: Args,
     pub process_start: Instant,
     marks: Mutex<Vec<(String, f64)>>,
+    /// Set once the frontend has called `hello` (the web process works).
+    pub connected: AtomicBool,
+    /// The host's way to switch the running view to software compositing
+    /// (set by the Tauri 2 host's setup hook).
+    pub switch_to_software: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    probe_reported: AtomicBool,
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host")
+            .field("args", &self.args)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Host {
@@ -134,12 +172,20 @@ pub struct HelloReply {
     pub perf_bridge: bool,
     pub perf_cycles: Option<usize>,
     pub diag: Vec<String>,
+    pub engine: EngineReport,
 }
 
 #[tauri::command]
 async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
     let generation = host.owner.generation().to_owned();
-    let hello = host.owner.call(&generation, |o| Ok(o.hello())).await?;
+    let mut hello = host.owner.call(&generation, |o| Ok(o.hello())).await?;
+    host.connected.store(true, Ordering::Relaxed);
+    if host.args.engine.sandbox == crate::sandbox::SandboxState::OffByUser {
+        hello.notices.push(format!(
+            "WebKit's sandbox is off ({}=1). Web content runs with your full user permissions.",
+            crate::sandbox::DISABLE_ENV
+        ));
+    }
     Ok(HelloReply {
         hello,
         perf_startup: host.args.perf_startup,
@@ -149,7 +195,62 @@ async fn hello(host: State<'_, Host>) -> Result<HelloReply, BridgeError> {
         perf_bridge: host.args.perf_bridge,
         perf_cycles: host.args.perf_cycles,
         diag: host.args.diag.clone(),
+        engine: host.args.engine.clone(),
     })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RendererReply {
+    pub software: bool,
+}
+
+/// The frontend's one-time WebGL probe (only when `hello` asked for it).
+/// A software rasteriser is cached for the next start and the running view
+/// is switched to software compositing.
+#[tauri::command]
+async fn renderer_report(
+    host: State<'_, Host>,
+    renderer: String,
+) -> Result<RendererReply, BridgeError> {
+    if !host.args.engine.renderer.probe {
+        return Err(BridgeError::invalid("no renderer probe was requested"));
+    }
+    if renderer.len() > 256 {
+        return Err(BridgeError::invalid("renderer string too long"));
+    }
+    if host.probe_reported.swap(true, Ordering::Relaxed) {
+        return Err(BridgeError::invalid("renderer already reported"));
+    }
+    // WebKit masks WebGL's renderer string, so it decides only when it
+    // names a software rasteriser; otherwise the web process's open
+    // descriptors decide (see `renderer`).
+    let gpu = crate::renderer::web_process_uses_render_node(
+        std::path::Path::new("/proc"),
+        std::process::id(),
+    );
+    let software = crate::renderer::is_software_renderer(&renderer) || gpu == Some(false);
+    log::info!("renderer probe: webgl {renderer:?}, render node open {gpu:?}, software {software}");
+    if let Some(node) = &host.args.engine.node {
+        let dir = host
+            .args
+            .config
+            .clone()
+            .unwrap_or_else(|| ide_core::config::ConfigPaths::discover().dir);
+        let cache = crate::renderer::ProbeCache {
+            node: node.name.clone(),
+            driver: node.driver.clone(),
+            renderer,
+            software,
+        };
+        if let Err(e) = cache.save(&dir) {
+            log::warn!("cannot save the renderer probe: {e}");
+        }
+    }
+    if software && let Some(switch) = host.switch_to_software.get() {
+        switch();
+    }
+    Ok(RendererReply { software })
 }
 
 #[tauri::command]
@@ -464,6 +565,9 @@ pub fn run_with<R: Runtime>(
         args,
         process_start,
         marks: Mutex::new(Vec::new()),
+        connected: AtomicBool::new(false),
+        switch_to_software: OnceLock::new(),
+        probe_reported: AtomicBool::new(false),
     };
     host.mark("owner_ready");
     let app = builder
@@ -484,6 +588,7 @@ pub fn run_with<R: Runtime>(
             document_snapshot,
             syntax_spans,
             perf_mark,
+            renderer_report,
             selftest_report,
             quit
         ])

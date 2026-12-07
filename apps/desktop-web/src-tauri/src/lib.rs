@@ -6,4 +6,5 @@
 
 pub mod app;
 pub mod renderer;
+pub mod sandbox;
 pub use sorite_session_host::{documents, owner, protocol};

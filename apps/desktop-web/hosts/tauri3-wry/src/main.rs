@@ -14,6 +14,10 @@ pub mod app;
 #[path = "../../../src-tauri/src/renderer.rs"]
 pub mod renderer;
 
+/// Sandbox state type used by the shell's arguments.
+#[path = "../../../src-tauri/src/sandbox.rs"]
+pub mod sandbox;
+
 fn main() {
     let process_start = Instant::now();
     env_logger::init();

@@ -15,6 +15,10 @@ pub mod app;
 #[path = "../../../src-tauri/src/renderer.rs"]
 pub mod renderer;
 
+/// Sandbox state type used by the shell's arguments.
+#[path = "../../../src-tauri/src/sandbox.rs"]
+pub mod sandbox;
+
 type ServoRuntime = tauri_runtime_servo::Servo<tauri::EventLoopMessage>;
 
 fn main() {

@@ -1,0 +1,86 @@
+diff --git a/wry/src/lib.rs b/wry/src/lib.rs
+index b6b94c6..df5106d 100644
+--- a/wry/src/lib.rs
++++ b/wry/src/lib.rs
+@@ -375,6 +375,9 @@ pub use raw_window_handle;
+ use raw_window_handle::HasWindowHandle;
+ #[cfg(gtk)]
+ use webkitgtk::*;
++/// Sorite patch: see [`EngineOptions`].
++#[cfg(gtk)]
++pub use webkitgtk::{engine_options, set_engine_options, EngineOptions};
+ 
+ #[cfg(any(target_os = "macos", target_os = "ios"))]
+ use objc2::rc::Retained;
+diff --git a/wry/src/webkitgtk/mod.rs b/wry/src/webkitgtk/mod.rs
+index 7e0774f..f0b2b15 100644
+--- a/wry/src/webkitgtk/mod.rs
++++ b/wry/src/webkitgtk/mod.rs
+@@ -53,6 +53,37 @@ use x11_dl::xlib::*;
+ 
+ pub use web_context::WebContextImpl;
+ 
++/// Sorite patch: process-wide WebKitGTK engine options.
++///
++/// Both must be known before WebKit starts its first web process, which
++/// happens while a WebView is constructed, so neither can be set from an
++/// application through `WebViewExtUnix::webview()` afterwards. Set them once,
++/// before the first WebView is built.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub struct EngineOptions {
++  /// Run web processes under WebKit's bubblewrap + seccomp sandbox
++  /// (`webkit_web_context_set_sandbox_enabled`), on every context wry creates.
++  pub sandbox: bool,
++  /// Create WebViews with accelerated compositing off
++  /// (`hardware-acceleration-policy` = `Never`), for software-only GL.
++  pub disable_hardware_acceleration: bool,
++}
++
++static ENGINE_OPTIONS: std::sync::OnceLock<EngineOptions> = std::sync::OnceLock::new();
++
++/// Set the engine options for this process. Returns `Err` with the options
++/// already in force if they were set before.
++pub fn set_engine_options(options: EngineOptions) -> std::result::Result<(), EngineOptions> {
++  ENGINE_OPTIONS
++    .set(options)
++    .map_err(|_| engine_options())
++}
++
++/// The engine options in force (all off unless set).
++pub fn engine_options() -> EngineOptions {
++  ENGINE_OPTIONS.get().copied().unwrap_or_default()
++}
++
+ use crate::{
+   Error, NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind,
+   PermissionResponse, RGBA, Rect, Result, WebViewAttributes, proxy::ProxyConfig,
+@@ -426,6 +457,14 @@ impl InnerWebView {
+       builder = builder.web_context(web_context.context());
+     }
+ 
++    // Sorite patch: the policy must be in the settings the view is built
++    // with, or WebKit sets up the accelerated path first.
++    if engine_options().disable_hardware_acceleration {
++      let settings = webkit2gtk::Settings::new();
++      settings.set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
++      builder = builder.settings(&settings);
++    }
++
+     builder.build()
+   }
+ 
+diff --git a/wry/src/webkitgtk/web_context.rs b/wry/src/webkitgtk/web_context.rs
+index de5da22..6a363ac 100644
+--- a/wry/src/webkitgtk/web_context.rs
++++ b/wry/src/webkitgtk/web_context.rs
+@@ -58,6 +58,10 @@ impl WebContextImpl {
+   }
+ 
+   pub fn create_context(context: WebContext) -> Self {
++    // Sorite patch: must precede the context's first web process.
++    if super::engine_options().sandbox {
++      context.set_sandbox_enabled(true);
++    }
+     let automation = false;
+     context.set_automation_allowed(automation);
+ 

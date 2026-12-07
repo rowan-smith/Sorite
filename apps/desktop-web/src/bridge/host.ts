@@ -97,6 +97,11 @@ export class Host implements DocumentTransport {
   }
 
   /** Perf and self-test modes only: print a JSON report and exit. */
+  /** The one-time WebGL renderer probe result (ADR 0028). */
+  rendererReport(renderer: string): Promise<{ software: boolean }> {
+    return this.transport.call("renderer_report", { renderer });
+  }
+
   report(report: unknown): Promise<void> {
     return this.transport.call("selftest_report", { report });
   }

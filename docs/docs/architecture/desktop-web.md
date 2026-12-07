@@ -120,5 +120,29 @@ CodeMirror counts UTF-16 code units and treats every line break as one character
 - Tauri capabilities list only the app's own commands; no plugins are enabled. The CSP allows only bundled scripts.
 - Paths from the WebView are workspace-relative and resolved by the core's workspace checks.
 - The WebView cannot change trust, sharing or AI approvals. Those decisions need confirmation outside the WebView (task 005).
-- On Linux the WebKitGTK content processes run without WebKit's own sandbox: Wry does not enable it (measured in 004H). 004K showed it works with a one-line Wry change (namespaces, seccomp, no access to the workspace or home); turning it on in the product build waits on that change upstream or a reviewed patch.
+- On Linux every WebKit web process runs in WebKit's sandbox (see [Linux engine setup](#linux-engine-setup)). The network process and the X11 connection are not isolated.
 - Payloads are bounded: request size, updates per request, inserted bytes, snapshot size (the core's document limit).
+
+## Linux engine setup
+
+Two WebKitGTK choices must be made before the first web process starts, and upstream Wry offers no option for either. The candidate therefore builds against a pinned copy of Wry 0.58.2 with a small reviewed patch (`apps/desktop-web/vendor/wry`, diff in `patches/wry-0.58.2-sorite.patch`) that adds `wry::set_engine_options`. The Tauri 2 host's `main` sets it once:
+
+```mermaid
+flowchart LR
+  A[main] --> B{sandbox preflight}
+  B -- tools or namespaces missing --> X[stop with instructions]
+  B -- ok --> C{renderer decision}
+  C --> D[wry::set_engine_options]
+  D --> E[Tauri creates the WebView]
+  E --> F[first paint]
+  F -- GPU path kept --> G[check web process holds the render node]
+  G -- no --> H[switch view to software, cache for next start]
+```
+
+- **Sandbox, on by default.** The preflight checks for bubblewrap and xdg-dbus-proxy and tries the namespaces WebKit needs (a few milliseconds). If anything is missing, the app stops with the cause and the fix, in a dialog and on stderr. It never runs unsandboxed on its own: only WebKit's `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` turns the sandbox off, and the window then says so. Inside Flatpak, WebKit uses the portal's sub-sandbox. If a web process dies before the frontend connects, the app explains and exits. Later crashes reload the view (at most 3 a minute).
+- **Renderer, `--renderer auto|gpu|software`.** `auto` turns accelerated compositing off for this view only when no usable GPU render node exists, the node's kernel driver is software-only (`vgem`, `vkms`), or an earlier run found the GPU path unused. Otherwise it keeps WebKit's default (DMA-BUF included) and checks once after the first paint whether the web process holds the render node open. If it does not, the view switches to software compositing and `renderer-probe.json` in the config directory applies the choice before creation from then on. WebGL's renderer string cannot decide: WebKit reports "Apple GPU" everywhere. DMA-BUF is never disabled globally.
+
+Tests: `scripts/sandbox_check.py --assert` fails unless every web process has its own PID, network and mount namespaces (and user namespace when not root), a seccomp filter, only loopback networking, and no view of the workspace or configuration. CI runs it, the self-test, `input_check.py` and `keyboard_ime_check.py` as the runner's unprivileged user.
+
+The patch is temporary: the plan is to propose an engine-options API to Wry and a configuration entry to Tauri, then drop the vendored copy.
+
