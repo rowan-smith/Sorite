@@ -3,6 +3,12 @@
 - Status: Accepted 2026-12-07 (runtime selection only; the frontend migration itself remains governed by [0027](./0027-webview-frontend-candidate.md))
 - Date: 2026-12-07
 
+## Hardening decisions (2026-12-07, after 004K)
+
+- **WebKitGTK sandbox:** carry the minimal reviewed Wry patch, pinned, until Wry or Tauri offers an option, and pursue that upstream. The sandbox is on by default on supported Linux systems. If it cannot start, the app fails with actionable diagnostics and never silently runs without it. Regression tests check real renderer isolation and repeat the functional tests as an unprivileged user. The network process and the X11 connection stay unisolated (documented limitation).
+- **Allocator:** keep the default allocator. Do not cap glibc arenas or add unsafe allocator configuration on the strength of the large-document benchmark alone. Evaluate mimalloc once representative workbench, indexing and language-service workloads exist. Add open/close cycle tests with CodeMirror mounted.
+- **Renderer:** keep automatic selection with explicit `gpu` and `software` overrides. Apply the policy before the WebView is created (with the same patch) so no unused renderer is initialised. Never disable DMA-BUF globally where it works. Improve GPU detection where a render node alone is not enough.
+
 ## Context
 
 [0027](./0027-webview-frontend-candidate.md) proposed a WebView frontend (React and CodeMirror 6) over the Rust core, hosted by Tauri 2 with its default Wry runtime (WebKitGTK, WKWebView, WebView2). The owner asked whether the frontend can stay independent of the rendering runtime, and whether Tauri 3 or the Servo engine would be a better host. The extended feasibility tasks 004A–004J built and measured each option. Evidence: [Phase 2.5 feasibility](../roadmap/phase-2-5-feasibility.md#004j--extended-assessment-and-recommendation).

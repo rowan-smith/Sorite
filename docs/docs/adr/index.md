@@ -43,7 +43,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0024](./0024-ai-adapters-and-context-engine.md) | Provider adapters, typed streams and a shared context engine | Proposed |
 | [0025](./0025-ai-editor-workflows.md) | Previewed AI requests, strict edit proposals and a scoped inline opt-in | Proposed |
 | [0026](./0026-ai-tools-and-agent.md) | Typed AI tools, a bounded agent and debugger assistance | Proposed |
-| [0027](./0027-webview-frontend-candidate.md) | Tauri 2, React and CodeMirror 6 as a candidate frontend (feasibility) | Proposed |
+| [0027](./0027-webview-frontend-candidate.md) | Tauri 2, React and CodeMirror 6 frontend over the Rust core (incremental migration; egui stays default until 014) | Accepted |
 | [0028](./0028-rendering-runtime-independence.md) | Rendering runtime independence; Wry as the WebView runtime, Servo deferred | Accepted |
 
 ## Template

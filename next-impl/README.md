@@ -4,7 +4,7 @@ Baseline: ce2494c (main, hardened Phase 2). Source: the Phase 2.5 specification 
 
 ## Approval gate
 
-001–004 are the feasibility effort, extended by 004A–004J at the owner's request. **Stop after 004J** and present the assessment for the runtime selection. 005–014 must not start until the owner approves ADR 0027 (or a revision of it) and a runtime. If feasibility is rejected, delete 005–014 and this README, keep the egui app, and keep the assessment as the record.
+001–004K are the feasibility effort (accepted 2026-12-07). 005–013 are approved; **stop after 013**. 014 requires separate approval. If feasibility is rejected, delete 005–014 and this README, keep the egui app, and keep the assessment as the record.
 
 ## Worker protocol
 1. Read AGENTS.md, .skills/README.md, this file, the lowest remaining numbered file ONLY, ADR 0027 and docs/docs/architecture/desktop-web.md. Inspect current code; names in task files are proposals unless marked existing.
@@ -25,7 +25,9 @@ Baseline: ce2494c (main, hardened Phase 2). Source: the Phase 2.5 specification 
 
 ## Extended feasibility (004A–004J)
 
-**Status (2026-12-07): 004A–004K complete. The owner accepted ADR 0028 (runtime only); 004K (final feasibility hardening) is done. STOP: architectural review before 005–014.**
+**Status (2026-12-07): 004A–004K complete and accepted. ADR 0027 accepted for incremental migration: work 005–013 (with the review follow-ups below first), then STOP for the final architectural and feature-parity review. 014 needs separate explicit approval.**
+
+**Review follow-ups (before 005):** sandbox on by default via the pinned Wry patch with diagnostics and isolation regression tests (also as an unprivileged user); renderer policy applied before WebView creation and better GPU detection; open/close memory cycles with CodeMirror mounted; lazy-load diagnostic/self-test/benchmark modules. Native-platform validation as early as hardware allows; never claimed without it.
 
 Requested by the owner after 004 (Tauri 3, Servo, runtime independence). Same protocol and invariants. Experimental hosts live in their own Cargo workspaces with pinned versions and are never part of mandatory CI; the egui app and the Tauri 2 candidate stay working. Stop a Servo line of work and record the reason if basic CodeMirror editing is incompatible, document correctness or security boundaries cannot be kept, it needs a substantial engine fork, dependencies cannot be resolved, the platform prevents evaluation, or performance cannot be measured reliably. No open-ended Servo repair. **Stop after 004J** for the owner's runtime selection.
 

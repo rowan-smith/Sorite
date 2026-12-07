@@ -1,7 +1,18 @@
 # 0027: Tauri 2, React and CodeMirror 6 as a candidate frontend over the Rust core
 
-- Status: Proposed (feasibility only; does not supersede [0002](./0002-ui-framework.md) unless approved)
-- Date: 2026-12-06
+- Status: Accepted 2026-12-07 for incremental migration (tasks 005–013). egui ([0002](./0002-ui-framework.md)) stays the default and the working fallback until task 014, which needs separate approval.
+- Date: 2026-12-06 (proposed), 2026-12-07 (accepted)
+
+## Owner decision (2026-12-07)
+
+The owner accepted the feasibility evidence, including the final hardening (004K), and approved the React + TypeScript + CodeMirror 6 frontend on Tauri 2 + Wry ([0028](./0028-rendering-runtime-independence.md)), with these conditions:
+
+- **Migrate incrementally** through tasks 005–013. Keep the transport-independent frontend, the shared `sorite-session-host` and the authoritative Rust core. Keep egui working throughout. Keep the Tauri 3 reference host; do not resume Servo.
+- **Performance:** lazy-load diagnostic, self-test, benchmark and rarely used modules. Stay event-driven: no polling, no needless timers, no duplicate parsers, no unnecessary React renders. Measure startup, document lifecycle memory, idle CPU and responsiveness throughout. Targets stay advisory, never CI gates.
+- **Native platforms early:** validate Windows WebView2, macOS WKWebView and GPU Linux (X11 and Wayland) during migration, not only in 013. Real CJK IME, screen readers, accessibility trees and hardware acceleration remain outstanding requirements. Never claim validation without the hardware.
+- **Stop after 013** for a final architectural and feature-parity review. Making the new frontend the default and retiring egui (014) needs separate approval.
+
+Remaining limitations at acceptance: the WebKitGTK network process and the X11 connection are not isolated; native-platform performance, CJK IME and screen readers are unmeasured; WebKit costs about 290 MiB and 0.8 s at startup on a software-GL VM.
 
 ## Context
 
@@ -9,7 +20,7 @@ The egui frontend ([0002](./0002-ui-framework.md)) is small and fast, but every 
 
 Phase 2.5 asks whether that second objection can be removed: a WebView frontend where the Rust core stays authoritative and the editor holds only a revision-tagged replica. The core is already independent of egui (`ide-core` has no UI dependency), so a second frontend replaces only the presentation layer.
 
-## Decision (proposed)
+## Decision
 
 Build a separate, reversible candidate in `apps/desktop-web` and decide on migration only after the [feasibility assessment](../roadmap/phase-2-5-feasibility.md):
 
