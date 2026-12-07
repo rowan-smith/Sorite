@@ -8,6 +8,7 @@ import type {
   ProblemsReply,
   FindReply,
   ReplaceReply,
+  CompareReply,
   SemanticReply,
   SemanticState,
   LocationsReply,
@@ -162,6 +163,11 @@ export class Host implements DocumentTransport {
    * the edit like any backend change. `stale` means search again. */
   replace(doc: string, query: WireQuery, replacement: string, revision: string, at: [number, number] | null): Promise<ReplaceReply> {
     return this.transport.call("replace_in_document", { generation: this.generation, doc, query, replacement, revision, at });
+  }
+
+  /** The file on disk and the buffer, for a read-only comparison. */
+  compareWithDisk(doc: string): Promise<CompareReply> {
+    return this.transport.call("compare_with_disk", { generation: this.generation, doc });
   }
 
   /** A document's diagnostics, for the core revision named in the reply. */

@@ -32,6 +32,7 @@ FILES = {
     "multi.txt": b"a\nb\nc\n",
     "find.txt": b"cat Cat\n",
     "views.txt": b"shared\n",
+    "split.txt": b"split\n",
     "life.txt": b"life\n",
     "sub/keep.txt": b"",
     "main.rs": b"fn main() {\n    let x = 1;\n}\n",

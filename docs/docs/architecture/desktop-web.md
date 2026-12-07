@@ -113,6 +113,7 @@ The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sideba
 - **Diagnostics** come from the core (`document_diagnostics`, `problems`) when the host announces `diagnosticsChanged`; like spans they are tagged with a core revision and drawn only for the text the editor shows.
 - **Completion, hover and signature help** are the core's: replica typing runs the same triggers as the egui editor, and the editor draws what `semantic_state` reports after `semanticChanged`, sending keys and clicks back with `semantic_action`. An accepted completion is a core edit.
 - **Definition, references and code actions** are core requests too. Navigation arrives as `navigate` (a document the core opened is shown through `attach_document`); location lists through `locations`; a code action's edit is reviewed in a dialog and applied with `Ide::apply_reviewed`, never directly.
+- **Split view** shares one replica: the second view mirrors the first, which alone syncs with the core. **Compare with Saved** shows the file and the buffer with `@codemirror/merge`, loaded on demand.
 - **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
 
 ## Transports

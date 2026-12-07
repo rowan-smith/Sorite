@@ -1,5 +1,6 @@
 //! Find and replace through the core, as the WebView's find bar uses them:
-//! UTF-16 offsets, revision tags, stale answers and size limits.
+//! UTF-16 offsets, revision tags, stale answers and size limits; and the
+//! comparison of a buffer with its file.
 
 use std::fs;
 
@@ -106,4 +107,60 @@ fn find_and_replace_in_utf16_against_a_revision() {
         matches!(err, BridgeError::Invalid(_)),
         "inside a surrogate pair: {err:?}"
     );
+}
+
+#[test]
+fn compare_with_disk_returns_the_file_and_the_buffer() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "one\r\ntwo\r\n").unwrap();
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(dir.path().join("config")),
+        workspace: Some(ws.clone()),
+        ..Default::default()
+    });
+    let g = owner.generation().to_owned();
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let doc = opened.doc.clone();
+    let (d, b) = (doc.clone(), opened.state.revision.clone());
+    owner
+        .call_blocking(&g, move |o| {
+            o.sync_document(
+                &d,
+                &b,
+                None,
+                vec![sorite_web::documents::WireUpdate {
+                    changes: vec![sorite_web::documents::WireChange {
+                        from: 0,
+                        to: 3,
+                        insert: "ONE".into(),
+                    }],
+                    hint: sorite_web::documents::WireHint::Standalone,
+                    seal: false,
+                    selection: None,
+                    secondary: None,
+                }],
+            )
+        })
+        .unwrap();
+    // Someone else changes the file too.
+    fs::write(ws.join("a.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+    let d = doc.clone();
+    let reply = owner
+        .call_blocking(&g, move |o| o.compare_with_disk(&d))
+        .unwrap();
+    // Both as the replica sees text (LF).
+    assert_eq!(reply.disk, "one\ntwo\nthree\n");
+    assert_eq!(reply.buffer, "ONE\ntwo\n");
+    assert_ne!(reply.revision, opened.state.revision);
+    // A file that is gone is refused with the reader's reason.
+    fs::remove_file(ws.join("a.txt")).unwrap();
+    let d = doc.clone();
+    let err = owner
+        .call_blocking(&g, move |o| o.compare_with_disk(&d))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
 }

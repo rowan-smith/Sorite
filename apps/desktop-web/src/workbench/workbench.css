@@ -173,3 +173,15 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .review-before { background: rgba(241, 124, 124, 0.12); }
 .review-after { background: rgba(86, 200, 120, 0.12); }
 .review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.editor-slot.split { display: grid; grid-template-columns: 1fr 1fr; }
+.editor-slot.split > * { min-width: 0; }
+.editor-slot.split > .split-pane { border-left: 1px solid var(--border); }
+.diff-view { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg, #1e1f22); }
+.diff-view header { display: flex; gap: 12px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--border); font: 12px var(--font-ui); }
+.diff-view header button { margin-left: auto; }
+.diff-body { flex: 1; overflow: auto; }
+.diff-body .cm-mergeView { height: 100%; }
+.diff-body .cm-changedLine { background: rgba(224, 178, 82, 0.1); }
+.diff-body .cm-deletedChunk, .diff-body .cm-merge-a .cm-changedText { background: rgba(241, 124, 124, 0.25); }
+.diff-body .cm-merge-b .cm-changedText { background: rgba(86, 200, 120, 0.25); }
+.diff-body .cm-editor .cm-collapsedLines { background: var(--panel); color: #8a93a3; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }

@@ -23,6 +23,7 @@ export type {
   WireProblemFile,
   FindReply,
   ReplaceReply,
+  CompareReply,
   WireQuery,
   SemanticReply,
   SemanticState,

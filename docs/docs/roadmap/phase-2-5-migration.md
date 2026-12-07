@@ -17,7 +17,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | Review | Sandbox on by default, renderer before creation, lazy loading, mounted memory cycles | Done |
 | 005 | Production bridge | Done |
 | 006 | Workbench | Done |
-| 007 | Editor features | In progress |
+| 007 | Editor features | Done |
 | 008 | Appearance and decorations | Not started |
 | 009 | Workspace and languages | Not started |
 | 010 | Tasks, terminal and debugging | Not started |
@@ -283,3 +283,19 @@ Task 007 lands in slices, one commit each.
   - `src-tauri/tests/documents.rs`: an open the frontend asked for sends no `navigate`.
   - Vitest: code-action selection (preferred first, kept across refreshes of the same menu).
   - By hand in the app with the fake server installed as `rust-analyzer` on `PATH` (trusted folder): F12 on `helper` switches to `lib.rs` at 2:4; Shift+F12 opens References with both files; Ctrl+. on `ERROR` shows the menu with the server-command and disabled entries greyed; Enter opens the review; Enter applies, and the editor shows `OK`.
+
+### Split view, read-only and diff presentation
+
+- **Split editor** (Split Editor in the palette). The second view shares the first view's replica (`src/editor/split.ts`): it has no DocumentSync of its own, every change on either side is passed to the other at once, and the follower's edits reach the core through the leader. So a split costs no extra core sync traffic, and both views can never diverge. Each view keeps its own selection and scroll position and asks for the syntax spans of the lines it shows; diagnostics and find matches are passed from the leader. Undo, redo and save in the follower act on the leader's replica. Separate tabs of one document still use separate replicas (task 005).
+- **Read-only.** `readOnly` on an editor or split pane refuses typing locally; the diff view is read-only on both sides.
+- **Diff.** Compare with Saved shows the file on disk and the buffer side by side with `@codemirror/merge` (evaluated and adopted, see [Dependencies](../development/dependencies.md)): changed lines and text highlighted, unchanged runs collapsed. The new host command `compare_with_disk` reads the file with the core's bounded reader (`Ide::disk_text`, the same limit as open) and returns it with the buffer at one revision. Capability `compare`. The package loads only when a comparison opens.
+- **Not in this slice.** Language popups (completion, hover, signature help, code actions) appear only in the leader of a split, whose caret is the core's selection of record. Split Editor and Compare with Saved are workbench commands; the core's registry does not list them because the egui app has neither.
+- **Tests.**
+  - `src-tauri/tests/editing.rs`: `compare_with_disk` returns the file changed by someone else and the edited buffer, both with LF line endings, and refuses a file that is gone.
+  - WebView self-test: "a split shares one replica: edits in either view reach the core once" (typing in both views, undo, and a backend replace reach both views and the core).
+  - By hand in the app: typing in the right pane of a split shows in the left at once, both highlighted; Compare with Saved shows the changed line on each side and collapses 36 unchanged lines.
+- **Bundle.** `npm run build`: main bundle 606 kB (192 kB gzip), up from 563 kB at task 006 with the editor features; the merge chunk is separate (23 kB). Advisory only, no startup or memory numbers taken for 007.
+
+### 007 done
+
+Task 007 is complete: typing conveniences, multi-cursor, folding and brackets, find and replace, diagnostics and problems, completion, hover and signature help, definition, references and code actions with review, splits, read-only and diff. Every language feature goes through the core's existing requests, so the egui and WebView editors behave alike.

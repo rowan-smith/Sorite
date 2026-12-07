@@ -17,7 +17,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import { Editor, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import { Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
 import { SyncRegistry } from "../editor/registry";
 import { SemanticEvents } from "../editor/semantics";
@@ -28,6 +28,7 @@ import { FindBar } from "./FindBar";
 import { LocationsView } from "./Locations";
 import { ProblemsView } from "./Problems";
 import { ReviewDialog } from "./Review";
+import { type DiffSource, DiffView } from "./DiffView";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Splitter } from "./Splitter";
@@ -50,6 +51,13 @@ const EMPTY_UI: DocUi = { status: { kind: "synced" }, conflict: null, journalOk:
 
 /** How long closing, switching and quitting wait for unconfirmed edits. */
 const FLUSH_TIMEOUT_MS = 5000;
+/** Commands of this workbench that the core's registry does not have
+ * (the egui app has no split editor or diff view yet). */
+const LOCAL_COMMANDS: CommandInfo[] = [
+  { id: "view.splitEditor", title: "Split Editor", chord: null, shortcut: null, extension: null, core: false },
+  { id: "file.compareWithSaved", title: "Compare with Saved", chord: null, shortcut: null, extension: null, core: false },
+];
+
 /** Notices kept in the Output panel. */
 const MAX_OUTPUT = 200;
 
@@ -96,6 +104,8 @@ export function App({ transport }: { transport: Transport }) {
   const [panelTab, setPanelTab] = useState<"problems" | "locations" | "output">("output");
   const [locations, setLocations] = useState<LocationsReply | null>(null);
   const [review, setReview] = useState<WireReview | null>(null);
+  const [splits, setSplits] = useState<ReadonlySet<string>>(new Set());
+  const [diff, setDiff] = useState<DiffSource | null>(null);
   const navigateRef = useRef<(doc: string, line: number, character: number) => void>(() => undefined);
   const layoutRef = useRef<(patch: Partial<WireLayout>) => void>(() => undefined);
   const [compare, setCompare] = useState<DiffBlock | null>(null);
@@ -146,6 +156,7 @@ export function App({ transport }: { transport: Transport }) {
 
   const dropTab = (doc: string) => {
     handles.delete(doc);
+    setSplits((s) => (s.has(doc) ? new Set([...s].filter((d) => d !== doc)) : s));
     setTabs((t) => {
       const i = t.findIndex((x) => x.doc === doc);
       const rest = t.filter((x) => x.doc !== doc);
@@ -271,7 +282,7 @@ export function App({ transport }: { transport: Transport }) {
         setHost(h);
         setWorkspace(h.hello.workspace);
         for (const n of h.hello.notices) say("warning", n);
-        if (h.has("commands")) void h.listCommands().then(setCommands, () => undefined);
+        if (h.has("commands")) void h.listCommands().then((c) => setCommands([...c, ...LOCAL_COMMANDS]), () => undefined);
         if (h.has("workbenchState")) {
           void h.workbenchState().then(
             (s) => {
@@ -529,6 +540,8 @@ export function App({ transport }: { transport: Transport }) {
     "edit.find": active ? () => openFind(false) : undefined,
     "edit.replace": active ? () => openFind(true) : undefined,
     "view.commandPalette": () => setPalette(true),
+    "view.splitEditor": active ? () => toggleSplit(active) : undefined,
+    "file.compareWithSaved": active && host?.has("compare") ? () => void compareWithSaved(active) : undefined,
     // Language features: the editor asks the core at a confirmed revision.
     "editor.triggerSuggest": semanticCommand("completion"),
     "editor.signatureHelp": semanticCommand("signatureHelp"),
@@ -547,6 +560,26 @@ export function App({ transport }: { transport: Transport }) {
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
     "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
   };
+
+  function toggleSplit(doc: string) {
+    setSplits((s) => {
+      const next = new Set(s);
+      if (!next.delete(doc)) next.add(doc);
+      return next;
+    });
+  }
+
+  async function compareWithSaved(doc: string) {
+    if (!host) return;
+    const tab = tabs.find((t) => t.doc === doc);
+    try {
+      await handles.get(doc)?.sync.settled();
+      const reply = await host.compareWithDisk(doc);
+      setDiff({ title: `${tab?.path ?? "Document"}: compare with saved`, disk: reply.disk, buffer: reply.buffer });
+    } catch (err) {
+      fail("Could not compare with the file", err);
+    }
+  }
 
   function semanticCommand(kind: "completion" | "signatureHelp" | "definition" | "references" | "codeActions") {
     // The view may mount after this list is built: look it up when run.
@@ -908,7 +941,7 @@ export function App({ transport }: { transport: Transport }) {
         <div className="editors">
           {host &&
             tabs.map((t) => (
-              <div key={t.doc} className="editor-slot" hidden={t.doc !== active}>
+              <div key={t.doc} className={splits.has(t.doc) ? "editor-slot split" : "editor-slot"} hidden={t.doc !== active}>
                 <Editor
                   opened={t}
                   transport={host}
@@ -923,8 +956,10 @@ export function App({ transport }: { transport: Transport }) {
                   diagnosticsTick={diagnosticsTick}
                   semantics={host.has("semantics") ? { source: host, events: semanticEvents, unavailable: (m) => say("info", m) } : undefined}
                 />
+                {splits.has(t.doc) && <SplitPane leader={() => handles.get(t.doc)} transport={host} settings={typingSettings} />}
               </div>
             ))}
+          {diff && <DiffView source={diff} close={() => { setDiff(null); editor.current?.view.focus(); }} />}
           {tabs.length === 0 && host && !workspace && (
             <Launcher recent={recent} openFolder={() => void switchWorkspace(false)} openRecent={(i) => void switchWorkspace(false, i)} />
           )}

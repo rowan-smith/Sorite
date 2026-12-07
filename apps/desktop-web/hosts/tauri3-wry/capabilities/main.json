@@ -34,6 +34,7 @@
     "allow-problems",
     "allow-find-in-document",
     "allow-replace-in-document",
+    "allow-compare-with-disk",
     "allow-semantic-request",
     "allow-semantic-action",
     "allow-semantic-state",

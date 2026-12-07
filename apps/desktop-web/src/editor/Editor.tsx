@@ -21,6 +21,7 @@ import { indentFolding } from "./folding";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
+import { createFollower, leaderMirror } from "./split";
 import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
 
 // Editor view lifecycle counters, read by the memory cycle benchmark to
@@ -168,6 +169,7 @@ export function Editor({
         selection: { anchor: opened.state.selection[0], head: opened.state.selection[1] },
         extensions: [
           sync.extensions(),
+          leaderMirror,
           semantic ? semantic.extensions : [],
           coreKeys,
           // Multi-cursor: the core keeps every range (selections of record)
@@ -238,4 +240,43 @@ export function Editor({
   }, [journalKey]);
 
   return <div className="editor-host" ref={host} />;
+}
+
+/** The second view of a split: shares the leader's replica (see split.ts). */
+export function SplitPane({
+  leader,
+  transport,
+  settings,
+  readOnly = false,
+}: {
+  leader: () => EditorHandle | undefined;
+  transport: DocumentTransport;
+  settings?: () => ConvenienceOptions;
+  readOnly?: boolean;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  useEffect(() => {
+    let follower: { destroy(): void } | null = null;
+    let frame = 0;
+    let tries = 0;
+    // The leader mounts in the same commit; wait for it if needed.
+    const attach = () => {
+      const lead = leader();
+      if (!lead || !host.current) {
+        if (tries++ < 120) frame = requestAnimationFrame(attach);
+        return;
+      }
+      follower = createFollower(host.current, lead, transport, () => settingsRef.current?.() ?? PLAIN, readOnly);
+    };
+    attach();
+    return () => {
+      cancelAnimationFrame(frame);
+      follower?.destroy();
+    };
+    // One follower per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return <div className="editor-host split-pane" ref={host} />;
 }

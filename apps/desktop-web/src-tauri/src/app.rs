@@ -925,6 +925,17 @@ async fn review_answer(
 }
 
 #[tauri::command]
+async fn compare_with_disk(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::editing::CompareReply, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.compare_with_disk(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn replace_in_document(
     host: State<'_, Host>,
     args: ReplaceArgs,
@@ -1192,6 +1203,7 @@ pub fn run_with<R: Runtime>(
             problems,
             find_in_document,
             replace_in_document,
+            compare_with_disk,
             semantic_request,
             semantic_action,
             semantic_state,

@@ -9,6 +9,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import type { Host } from "../bridge/host";
 import type { DocumentTransport, OpenedDocument, WireUpdate } from "../bridge/protocol";
 import { isBridgeError } from "../bridge/protocol";
+import { createFollower, leaderMirror } from "../editor/split";
 import { DocumentSync, MAX_UNCONFIRMED, type JournalStore } from "../editor/sync";
 import { nextFrame } from "./stats";
 
@@ -409,6 +410,40 @@ export async function runSelftest(host: Host): Promise<void> {
     } finally {
       a.destroy();
       b.destroy();
+    }
+  });
+
+  await check("a split shares one replica: edits in either view reach the core once", async () => {
+    const m = await mount(host, "split.txt", memoryJournal(), leaderMirror);
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const follower = createFollower(parent, m, m.transport, () => ({ autoIndent: false, autoClose: false }), false);
+    const views = () => [m.view.state.doc.toString(), follower.view.state.doc.toString()];
+    try {
+      type(follower.view, "A", 0);
+      type(m.view, "B", m.view.state.doc.length);
+      type(follower.view, "C", 1);
+      await m.sync.settled();
+      const core = await coreText(host, m.opened.doc);
+      if (core !== "ACsplit\nB") return `core has ${JSON.stringify(core)}`;
+      if (views().some((v) => v !== core)) return `views show ${JSON.stringify(views())}`;
+      // Undo from the follower runs in the core and both views follow.
+      m.sync.undo();
+      await m.sync.settled();
+      const undone = await coreText(host, m.opened.doc);
+      if (views().some((v) => v !== undone)) return `after undo: ${JSON.stringify(views())} vs ${JSON.stringify(undone)}`;
+      // A backend change reaches both views through the one replica.
+      const q = { pattern: "split", regex: false, caseSensitive: true, wholeWord: false };
+      const found = await host.find(m.opened.doc, q);
+      await host.replace(m.opened.doc, q, "SPLIT", found.revision, null);
+      m.sync.backendChanged(String(BigInt(found.revision) + 1n));
+      await m.sync.settled();
+      const after = await coreText(host, m.opened.doc);
+      return after.includes("SPLIT") && views().every((v) => v === after) ? null : `after replace: ${JSON.stringify(views())}`;
+    } finally {
+      follower.destroy();
+      parent.remove();
+      m.destroy();
     }
   });
 

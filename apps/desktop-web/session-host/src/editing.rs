@@ -4,6 +4,8 @@
 //! UTF-16 offsets and tagged with the revision they were found in, so the
 //! editor drops answers for text it no longer shows. Replacements are core
 //! edits; the editor receives them like any other backend change.
+//! [`Owner::compare_with_disk`] returns the file and the buffer for a
+//! read-only diff.
 
 use ide_core::search::{MAX_DOCUMENT_MATCHES, SearchQuery};
 use serde::{Deserialize, Serialize};
@@ -66,7 +68,38 @@ pub enum ReplaceReply {
     Stale,
 }
 
+/// The file on disk and the buffer, for a read-only comparison.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareReply {
+    /// The file's content (line endings as the buffer has them).
+    pub disk: String,
+    pub buffer: String,
+    /// The buffer's revision.
+    pub revision: String,
+}
+
 impl Owner {
+    /// Read the file behind `doc` with the core's bounded reader (the same
+    /// size limit as open; on the owner thread, as the egui Compare does).
+    pub fn compare_with_disk(&self, doc: &str) -> Result<CompareReply, BridgeError> {
+        let id = self.document_id(doc)?;
+        let document = self.ide.document(id).expect("exists");
+        if document.untitled {
+            return Err(BridgeError::Refused("the buffer has no file yet".into()));
+        }
+        let disk = self
+            .ide
+            .disk_text(id)
+            .map_err(|e| BridgeError::Refused(e.to_string()))?;
+        Ok(CompareReply {
+            disk,
+            buffer: document.text.text(),
+            revision: document.text.revision().0.to_string(),
+        })
+    }
+
     pub fn find_in_document(&self, doc: &str, query: &WireQuery) -> Result<FindReply, BridgeError> {
         let id = self.document_id(doc)?;
         let query = query.to_core()?;

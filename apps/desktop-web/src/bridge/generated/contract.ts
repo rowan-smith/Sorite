@@ -129,6 +129,16 @@ truncated: boolean, };
 
 export type ReplaceReply = { "status": "replaced", count: number, } | { "status": "stale" };
 
+export type CompareReply = { 
+/**
+ * The file's content (line endings as the buffer has them).
+ */
+disk: string, buffer: string, 
+/**
+ * The buffer's revision.
+ */
+revision: string, };
+
 export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" };
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
@@ -437,6 +447,7 @@ export interface Commands {
   problems: { args: GenerationArgs; reply: ProblemsReply };
   find_in_document: { args: FindArgs; reply: FindReply };
   replace_in_document: { args: ReplaceArgs; reply: ReplaceReply };
+  compare_with_disk: { args: DocArgs; reply: CompareReply };
   semantic_request: { args: SemanticArgs; reply: SemanticReply };
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };

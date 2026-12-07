@@ -329,6 +329,7 @@ pub const CAPABILITIES: &[&str] = &[
     "diagnostics",
     "semantics",
     "navigation",
+    "compare",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

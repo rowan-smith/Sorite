@@ -41,6 +41,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "problems",
         "find_in_document",
         "replace_in_document",
+        "compare_with_disk",
         "semantic_request",
         "semantic_action",
         "semantic_state",
