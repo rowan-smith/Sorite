@@ -15,7 +15,7 @@ fn main() {
     };
     #[cfg(target_os = "linux")]
     if let Err(message) = linux::prepare_engine(&mut args) {
-        linux::fatal(&message);
+        linux::fatal(&message, !args.unattended());
         std::process::exit(78);
     }
     sorite_web::app::run_with(tauri::Builder::default(), args, process_start, setup);
@@ -91,9 +91,9 @@ mod linux {
 
     /// Print `message` and show it in a dialog when a display is available,
     /// since a desktop launch has no visible stderr.
-    pub fn fatal(message: &str) {
+    pub fn fatal(message: &str, dialog: bool) {
         eprintln!("{message}");
-        if gtk::init().is_ok() {
+        if dialog && gtk::init().is_ok() {
             let dialog = gtk::MessageDialog::new(
                 None::<&gtk::Window>,
                 gtk::DialogFlags::MODAL,
@@ -133,6 +133,7 @@ mod linux {
                 let host = handle.state::<Host>();
                 let sandbox = host.args.engine.sandbox;
                 if !host.connected.load(std::sync::atomic::Ordering::Relaxed) {
+                    let dialog = !host.args.unattended();
                     fatal(&format!(
                         "Sorite's editor view stopped before it could start ({reason:?}).\n\n\
                          {}",
@@ -143,7 +144,7 @@ mod linux {
                         } else {
                             "Look for messages from WebKit in a terminal."
                         }
-                    ));
+                    ), dialog);
                     handle.exit(70);
                     return;
                 }
@@ -157,7 +158,7 @@ mod linux {
                     fatal(&format!(
                         "Sorite's editor view keeps stopping ({reason:?}), so Sorite will close. \
                          Look for messages from WebKit in a terminal."
-                    ));
+                    ), !host.args.unattended());
                     handle.exit(70);
                 } else {
                     log::warn!("web process terminated ({reason:?}); reloading");

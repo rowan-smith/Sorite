@@ -42,6 +42,20 @@ pub struct Args {
     pub engine: EngineReport,
 }
 
+impl Args {
+    /// Self-test, compatibility and benchmark runs: nobody is at the screen,
+    /// so errors go to stderr and the exit status, never to a modal dialog.
+    pub fn unattended(&self) -> bool {
+        self.selftest
+            || self.compat
+            || self.perf_bridge
+            || self.perf_startup
+            || self.perf_cycles.is_some()
+            || self.perf_typing.is_some()
+            || self.perf_idle_memory.is_some()
+    }
+}
+
 /// Engine decisions reported to the frontend in `hello`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

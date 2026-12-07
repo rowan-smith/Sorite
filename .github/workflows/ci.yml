@@ -420,6 +420,14 @@ jobs:
           SORITE_WEB: src-tauri/target/debug/sorite-web
         run: |
           (cd src-tauri && cargo build --locked)
+          # Ubuntu 24.04 confines unprivileged user namespaces with AppArmor.
+          # Give this build the same profile the app's diagnostics print
+          # (packages ship it), rather than turning the restriction off.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile sorite-web %s flags=(unconfined) {\n  userns,\n}\n' \
+              "$PWD/$SORITE_WEB" | sudo tee /etc/apparmor.d/sorite-web
+            sudo apparmor_parser -r /etc/apparmor.d/sorite-web
+          fi
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/selftest.py
       - name: Renderer isolation and input as the unprivileged runner user (Xvfb)
         # The job runs as the non-root runner user, so these repeat the
@@ -431,6 +439,9 @@ jobs:
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/sandbox_check.py "$BIN" --assert
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/input_check.py "$BIN"
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/keyboard_ime_check.py "$BIN"
+          # Resource safety, not a performance gate: every closed CodeMirror
+          # view must be destroyed (memory numbers are reported only).
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/memory_cycles.py "$BIN" --cycles 20 --size-mb 1
 
   result:
     name: CI result

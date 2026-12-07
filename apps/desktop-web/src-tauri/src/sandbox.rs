@@ -38,7 +38,12 @@ pub enum SandboxState {
 pub enum SandboxProblem {
     MissingBubblewrap,
     MissingDbusProxy,
-    NamespacesRefused(String),
+    NamespacesRefused {
+        detail: String,
+        /// Set when AppArmor restricts unprivileged user namespaces (Ubuntu
+        /// 23.10 and later): the executable that needs a profile.
+        apparmor_profile_for: Option<PathBuf>,
+    },
 }
 
 impl SandboxProblem {
@@ -54,13 +59,26 @@ impl SandboxProblem {
                  Install it, for example: sudo apt install xdg-dbus-proxy (Debian, Ubuntu), \
                  sudo dnf install xdg-dbus-proxy (Fedora), sudo pacman -S xdg-dbus-proxy (Arch)."
                 .to_owned(),
-            Self::NamespacesRefused(detail) => format!(
+            Self::NamespacesRefused {
+                detail,
+                apparmor_profile_for: Some(exe),
+            } => format!(
+                "bubblewrap could not create the sandbox's namespaces: {detail}\n\
+                 AppArmor restricts unprivileged user namespaces on this system \
+                 (kernel.apparmor_restrict_unprivileged_userns = 1), and Sorite has no AppArmor \
+                 profile that allows them. Installed packages ship one; for this build, create \
+                 /etc/apparmor.d/sorite-web containing:\n\n{}\n\
+                 then run: sudo apparmor_parser -r /etc/apparmor.d/sorite-web",
+                apparmor_profile(exe)
+            ),
+            Self::NamespacesRefused {
+                detail,
+                apparmor_profile_for: None,
+            } => format!(
                 "bubblewrap could not create the sandbox's namespaces: {detail}\n\
                  The kernel or a security module refuses unprivileged user namespaces. \
-                 Check: sysctl kernel.unprivileged_userns_clone (must be 1 where it exists), \
-                 user.max_user_namespaces (must be above 0), and on Ubuntu 24.04 or later \
-                 kernel.apparmor_restrict_unprivileged_userns with the bwrap AppArmor profile \
-                 (apparmor-profiles package)."
+                 Check: sysctl kernel.unprivileged_userns_clone (must be 1 where it exists) \
+                 and user.max_user_namespaces (must be above 0)."
             ),
         };
         format!(
@@ -93,8 +111,30 @@ pub fn preflight(
     if find_in_path(path, "xdg-dbus-proxy").is_none() {
         return Err(SandboxProblem::MissingDbusProxy);
     }
-    probe_namespaces(bwrap).map_err(SandboxProblem::NamespacesRefused)?;
+    probe_namespaces(bwrap).map_err(|detail| SandboxProblem::NamespacesRefused {
+        detail,
+        apparmor_profile_for: apparmor_restricts_userns(Path::new(APPARMOR_USERNS_SYSCTL))
+            .then(|| std::env::current_exe().ok())
+            .flatten(),
+    })?;
     Ok(SandboxState::On)
+}
+
+const APPARMOR_USERNS_SYSCTL: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+/// Whether AppArmor confines unprivileged user namespaces (the sysctl reads 1).
+pub fn apparmor_restricts_userns(sysctl: &Path) -> bool {
+    std::fs::read_to_string(sysctl).is_ok_and(|v| v.trim() == "1")
+}
+
+/// An AppArmor profile that lets `exe` (and the bubblewrap it starts for
+/// WebKit) create user namespaces, as Ubuntu's own browser profiles do. It
+/// confines nothing else: WebKit's sandbox is what isolates web content.
+pub fn apparmor_profile(exe: &Path) -> String {
+    format!(
+        "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile sorite-web {} flags=(unconfined) {{\n  userns,\n}}",
+        exe.display()
+    )
 }
 
 fn is_executable(p: &Path) -> bool {
@@ -209,7 +249,9 @@ mod tests {
             "echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1",
         );
         match preflight(&refused, Some(path), &none, false) {
-            Err(SandboxProblem::NamespacesRefused(d)) => assert!(d.contains("uid map"), "{d}"),
+            Err(SandboxProblem::NamespacesRefused { detail, .. }) => {
+                assert!(detail.contains("uid map"), "{detail}")
+            }
             other => panic!("{other:?}"),
         }
         std::fs::write(&flatpak, b"").unwrap();
@@ -220,11 +262,44 @@ mod tests {
     }
 
     #[test]
+    fn apparmor_restriction_is_read_from_the_sysctl() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("sysctl");
+        assert!(
+            !apparmor_restricts_userns(&f),
+            "missing sysctl means no restriction"
+        );
+        std::fs::write(&f, "1\n").unwrap();
+        assert!(apparmor_restricts_userns(&f));
+        std::fs::write(&f, "0\n").unwrap();
+        assert!(!apparmor_restricts_userns(&f));
+        let profile = apparmor_profile(Path::new("/opt/sorite/sorite-web"));
+        assert!(
+            profile.contains("profile sorite-web /opt/sorite/sorite-web flags=(unconfined)"),
+            "{profile}"
+        );
+        assert!(profile.contains("userns,"), "{profile}");
+        let d = SandboxProblem::NamespacesRefused {
+            detail: "x".into(),
+            apparmor_profile_for: Some("/opt/sorite/sorite-web".into()),
+        }
+        .diagnostics();
+        assert!(d.contains("apparmor_parser") && d.contains(&profile), "{d}");
+    }
+
+    #[test]
     fn diagnostics_are_actionable_and_never_suggest_silent_fallback() {
         for p in [
             SandboxProblem::MissingBubblewrap,
             SandboxProblem::MissingDbusProxy,
-            SandboxProblem::NamespacesRefused("x".into()),
+            SandboxProblem::NamespacesRefused {
+                detail: "x".into(),
+                apparmor_profile_for: None,
+            },
+            SandboxProblem::NamespacesRefused {
+                detail: "x".into(),
+                apparmor_profile_for: Some("/opt/sorite/sorite-web".into()),
+            },
         ] {
             let d = p.diagnostics();
             assert!(d.contains(DISABLE_ENV), "{d}");
