@@ -1,6 +1,8 @@
 //! Tauri host for the Phase 2.5 WebView candidate (ADR 0027).
+//!
+//! The session host (owner thread, document bridge, wire types) lives in
+//! `sorite-session-host` and is shared with the other experimental hosts;
+//! this crate adds only the Tauri shell (`app`).
 
 pub mod app;
-pub mod documents;
-pub mod owner;
-pub mod protocol;
+pub use sorite_session_host::{documents, owner, protocol};

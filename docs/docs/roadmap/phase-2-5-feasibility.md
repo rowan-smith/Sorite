@@ -17,7 +17,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 003 | CodeMirror replica with revision-aware sync | Done |
 | 004 | Bridge correctness, measurements, recommendation | Done |
 | 004A | Bridge correctness fixes from the review | Done |
-| 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Planned |
+| 004B | Tauri 3 investigation, Tauri 3 + Wry candidate | Done |
 | 004C | Servo integration investigation | Planned |
 | 004D | Minimal Servo candidate | Planned |
 | 004E | Browser compatibility matrix | Planned |
@@ -330,4 +330,39 @@ Each risk from the review, what was found, and what changed:
 | `python3 scripts/selftest.py` (release, Xvfb) | 17/17 |
 
 **Limitations.** The lost-reply tests drop replies in the transport wrapper after the core processed the request; a real IPC failure mode with partial delivery was not produced. Request order from one page is assumed to be preserved up to the owner queue (Tauri commands from one page are dispatched in order, but this was not proven for a page being torn down). The digest check is linear and skipped above 32 Mi code units. The conflict UI is a banner with copy and discard; merging is task 005.
+
+## 004B — Tauri 3 investigation and Tauri 3 + Wry candidate
+
+**Result: the candidate runs unchanged on Tauri 3.0.0-alpha.6 with Wry.** The same React/CodeMirror bundle, the same shell source (`src-tauri/src/app.rs`) and the same session host pass the full WebView self-test (17/17). Only the runtime selection in `main` differs.
+
+**What Tauri 3 is today** (crates.io and the official [migration guide](https://v3.tauri.app/start/migrate/from-tauri-2/), checked 2026-12-07):
+
+| Item | Finding |
+|---|---|
+| Version, status | `tauri` 3.0.0-alpha.6 (2026-11-06); `tauri-build`/`tauri-macros`/`tauri-utils` alpha.4, `tauri-runtime` alpha.5, `tauri-runtime-wry` alpha.6. Alpha: the guide says to keep production apps on 2.x. Latest stable is 2.13.0 (2026-11-28). |
+| Runtimes | Selected with `Builder::runtime(...)`; official runtimes are `tauri-runtime-wry` (system WebView) and `tauri-runtime-cef` (bundled Chromium). No official Servo runtime. Third-party runtimes implement `tauri_runtime::Runtime` (`RuntimeInitAttrs`, `custom_scheme_url` on the handle, GTK types as raw pointers). |
+| Commands, events, `ipc::Channel`, `State`, `Manager`, `RunEvent`, `WindowEvent` | Our usage compiled without changes once the shell was generic over `R: Runtime` |
+| JavaScript API | The existing `@tauri-apps/api` 2.x `invoke` and `Channel` worked against alpha.6 in every self-test case (the guide recommends `@next`; not needed for what we use) |
+| Capabilities | Capability files unchanged. Per-command permission files are no longer written into the crate (`OUT_DIR` instead); our `build.rs` is shared via `include!` |
+| Build | Rust 1.95+, edition 2024 (both already met). Separate workspace, release build from cold cache 265 s |
+| Wry stack | alpha.6 pins **older** wry 0.57.4 / tao 0.37.3 / webkit2gtk 2.0.2 than Tauri 2.13 (wry 0.58.2 / tao 0.38 / webkit2gtk 3.1). An upgrade to Tauri 3 today is not an upgrade of the WebView layer |
+| Platforms | Linux built and tested here; macOS, Windows and mobile not built |
+
+**What changed in the repository** (reversible; the Tauri 2 candidate stays the default):
+
+- `apps/desktop-web/session-host` (new crate `sorite-session-host`): the owner thread, document bridge and wire types moved out of `src-tauri`, unchanged. It has no Tauri dependency; every host and a future local or remote transport reuse it. Its own workspace and lockfile; CI runs `fmt` and Clippy on it.
+- `src-tauri/src/app.rs`: `run` takes the `tauri::Builder<R>` and the three commands that receive an `AppHandle` are generic over the runtime. `src-tauri` re-exports the session host, so its tests are unchanged.
+- `apps/desktop-web/hosts/tauri3-wry`: a 30-line `main.rs` that includes the same `app.rs` and selects `tauri_runtime_wry::Wry`; configuration copied from `src-tauri` with its own identifier. Not in CI.
+
+Build and run:
+
+```sh
+cd apps/desktop-web && npm ci && npm run build
+cd hosts/tauri3-wry && cargo build --release --locked
+SORITE_WEB=hosts/tauri3-wry/target/release/sorite-web-tauri3 xvfb-run python3 ../../scripts/selftest.py
+```
+
+**Footprint** (release, Linux x86-64): stripped binary 24.1 MiB (Tauri 3) vs 23.6 MiB (Tauri 2); 419 vs 372 unique normal dependencies (`cargo tree -e normal`); 501 vs 475 lockfile packages.
+
+**Not verified:** Tauri 3 on macOS or Windows, CEF, bundling (`bundle.active` is off in both), and performance (task 004G).
 

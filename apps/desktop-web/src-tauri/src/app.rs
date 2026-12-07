@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use ide_core::metrics::process_tree_memory;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{Manager, RunEvent, State, WindowEvent};
+use tauri::{Manager, RunEvent, Runtime, State, WindowEvent};
 
 use crate::documents::{
     Digest, OpenedDocument, Snapshot, SpansReply, SyncReply, TxnProbe, WireState, WireUpdate,
@@ -278,8 +278,8 @@ async fn list_files(host: State<'_, Host>, generation: String) -> Result<Vec<Str
 /// Record a named point in time (milliseconds since process start). With
 /// `--perf-startup`, the `ready` mark prints the startup report and exits.
 #[tauri::command]
-async fn perf_mark(
-    app: tauri::AppHandle,
+async fn perf_mark<R: Runtime>(
+    app: tauri::AppHandle<R>,
     host: State<'_, Host>,
     name: String,
 ) -> Result<(), BridgeError> {
@@ -320,8 +320,8 @@ async fn perf_mark(
 /// A JSON report from the frontend's perf or self-test mode: printed as
 /// one line on stdout, then the app exits (status 1 if it says `"ok":false`).
 #[tauri::command]
-async fn selftest_report(
-    app: tauri::AppHandle,
+async fn selftest_report<R: Runtime>(
+    app: tauri::AppHandle<R>,
     host: State<'_, Host>,
     report: serde_json::Value,
 ) -> Result<(), BridgeError> {
@@ -350,8 +350,8 @@ pub enum QuitReply {
 }
 
 #[tauri::command]
-async fn quit(
-    app: tauri::AppHandle,
+async fn quit<R: Runtime>(
+    app: tauri::AppHandle<R>,
     host: State<'_, Host>,
     generation: String,
     force: bool,
@@ -375,7 +375,9 @@ async fn quit(
     Ok(reply)
 }
 
-pub fn run(args: Args, process_start: Instant) {
+/// Run the app on `builder`, whose runtime (Wry, Servo, ...) the caller
+/// chose. The shell is the same for every runtime.
+pub fn run<R: Runtime>(builder: tauri::Builder<R>, args: Args, process_start: Instant) {
     let owner = OwnerHandle::start(OwnerOptions {
         config: args.config.clone(),
         workspace: args.path.clone(),
@@ -389,7 +391,7 @@ pub fn run(args: Args, process_start: Instant) {
         marks: Mutex::new(Vec::new()),
     };
     host.mark("owner_ready");
-    let app = tauri::Builder::default()
+    let app = builder
         .manage(host)
         .invoke_handler(tauri::generate_handler![
             hello,

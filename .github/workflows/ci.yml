@@ -400,6 +400,11 @@ jobs:
       - run: npm ci
       - name: Type check, unit tests, production build
         run: npm run check && npm test && npm run build
+      - name: Shared session host format and lint
+        working-directory: apps/desktop-web/session-host
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Rust format, lint and tests
         working-directory: apps/desktop-web/src-tauri
         run: |

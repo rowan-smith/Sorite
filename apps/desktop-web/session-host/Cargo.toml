@@ -1,0 +1,33 @@
+[package]
+name = "sorite-session-host"
+description = "Phase 2.5: the shared session host (owner thread, document bridge, wire types) used by every WebView host. No Tauri or WebView dependency."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/Sorite"
+publish = false
+
+# Own workspace, like every WebView host: never part of the root build.
+# Its tests run through the hosts (src-tauri/tests).
+[workspace]
+
+[lib]
+name = "sorite_session_host"
+path = "src/lib.rs"
+
+[dependencies]
+ide-core = { path = "../../../crates/ide-core" }
+serde = { version = "1.0", features = ["derive"] }
+tokio = { version = "1", default-features = false, features = ["sync"] }
+getrandom = "0.3"
+thiserror = "2.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

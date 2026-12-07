@@ -3241,9 +3241,21 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "sorite-session-host",
  "tauri",
  "tauri-build",
  "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "sorite-session-host"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "ide-core",
+ "serde",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -12,5 +12,5 @@ fn main() {
             std::process::exit(2);
         }
     };
-    sorite_web::app::run(args, process_start);
+    sorite_web::app::run(tauri::Builder::default(), args, process_start);
 }

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/3",
+  "productName": "Sorite",
+  "version": "0.1.0",
+  "identifier": "dev.sorite.webcandidate.tauri3",
+  "build": {
+    "frontendDist": "../../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Sorite (Tauri 3 + Wry candidate)",
+        "width": 1200,
+        "height": 800
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'",
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../src-tauri/icons/icon.png"]
+  }
+}
