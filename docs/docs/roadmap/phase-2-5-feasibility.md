@@ -6,7 +6,7 @@ title: Phase 2.5 feasibility
 
 :::info[Status]
 
-Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. The egui app is unchanged and remains the product frontend. Migration (tasks 005–014) waits for the owner's decision on [ADR 0027](../adr/0027-webview-frontend-candidate.md).
+Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. All are done. The egui app is unchanged and remains the product frontend. Migration (tasks 005–014) waits for the owner's decisions on [ADR 0027](../adr/0027-webview-frontend-candidate.md) (web frontend) and [ADR 0028](../adr/0028-rendering-runtime-independence.md) (runtime). The extended recommendation is in [004J](#004j--extended-assessment-and-recommendation).
 
 :::
 
@@ -25,7 +25,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004G | Comparative performance | Done |
 | 004H | Security and isolation | Done |
 | 004I | Licensing and maintenance | Done |
-| 004J | Extended assessment, runtime ADR | Planned |
+| 004J | Extended assessment, runtime ADR | Done: awaiting the owner's runtime selection |
 
 ## 001 — Architecture and baseline review
 
@@ -626,3 +626,55 @@ Nothing was weakened for an experimental runtime: the Servo host's committed con
 **Judgement:** with Wry, the engine is the operating system's responsibility. With `tauri-runtime-servo`, keeping the engine current and secure becomes Sorite's job: an engine 3 releases behind, three open advisories, and a runtime that a single small team maintains. The fixes the editor needs (opaque origin, CSP, input, IPC size) are in, or would extend, a patch series against Servo, Stylo and the CSP crate. Carrying that series is maintaining a browser fork, which the brief rules out. Servo itself is healthy (monthly releases); the problem is the integration layer and what it would cost us.
 
 The npm side is unchanged since 004: the shipped frontend dependencies are MIT (16) or Apache-2.0 OR MIT (1); `lightningcss` (MPL-2.0) is build-only and not shipped. `npm audit --omit=dev` reports 0 vulnerabilities.
+
+## 004J — Extended assessment and recommendation
+
+**Recommendation: Option A, retain Tauri 2 + Wry. Upgrade to Tauri 3 + Wry when 3.0 is stable (B), and defer Servo (E) with explicit re-entry criteria.** Proposed as [ADR 0028](../adr/0028-rendering-runtime-independence.md). This does not approve the frontend migration. The 004 conditions still apply: measure on desktop hardware and verify IME and screen readers before 006–014. **Work stops here for the owner's runtime selection.**
+
+### Measured results by dimension
+
+Everything below was measured in 004A–004I on one Linux VM without a GPU. "—" means not applicable.
+
+| Dimension | egui | Tauri 2 + Wry | Tauri 3 + Wry | Tauri 2 + Servo |
+|---|---|---|---|---|
+| Architecture reuse | — | Shared session host and shell | Same source, runtime switched in `main` | Same source; `invoke` via postMessage; no `env_logger` |
+| Editor correctness (bridge self-test) | Own test suite | 17/17 | 17/17 | 13/15 with CSP off (reload fails); blank with CSP |
+| Engine compatibility (in-page checks) | — | 36/36 | 36/36 | 27/36 with CSP off |
+| Real keyboard and pointer input | Existing tests | 4/4 | 4/4 | 0/4 |
+| Large documents | Yes | 10 MB opens in ~160 ms | Same | No reply for any document over ~8 KiB |
+| Startup, small file (warm / cold) | 132 / 231 ms | 918 / 1068 ms | 1015 / 1141 ms | 422 / 587 ms |
+| Idle memory (PSS) | 103 MiB | 358 MiB; 213 MiB with DMA-BUF off | 359 / 214 MiB | 309 MiB |
+| Idle CPU (10 s) | 0.00 s | 2.50 s; 0.28 s with DMA-BUF off | 2.31 / 0.26 s | 0.79 s |
+| Keystroke to next frame, p95 (rAF, not photon latency) | Frame CPU 2.2 ms | 53 ms; 20 ms with DMA-BUF off | 52 / 20 ms | Not measurable |
+| CSP and capability enforcement | — | Passed | Passed | ACL passed; CSP unusable |
+| Process isolation | Single process | Separate web and network processes; WebKit sandbox off on Linux | Same | Engine in the privileged process |
+| Advisories | None | None | None | 3, pinned by Servo |
+| Licence policy | Passes | Passes | Passes | 76 MPL-2.0 crates outside policy |
+| Footprint (stripped binary + engine) | 34.6 MiB | 23.6 MiB + system WebKitGTK | 24.1 MiB + system WebKitGTK | 137.8 MiB, engine included |
+| Build | Existing CI | ~1.5 min incremental | 4.4 min cold | ~21 min; 6 min relink |
+| Upstream maturity | — | Stable | Alpha | Community, experimental, behind Servo by 3 releases |
+| Maintenance for Sorite | — | Dependency updates | Alpha churn until 3.0 | Engine updates and fixes become ours |
+
+**Not measured:** GPU hardware, Wayland, macOS (WKWebView), Windows (WebView2), real input methods, screen readers, input-to-photon latency, Firefox, Tauri 3 + Servo (no runtime exists).
+
+### Options
+
+| Option | Assessment |
+|---|---|
+| **A. Retain Tauri 2 + Wry** | **Recommended.** It passes every correctness, compatibility, input and security check run here, and it is stable. Its weaknesses are performance and platform coverage, which are all open measurements rather than known blockers: the default renderer is costly without a GPU (DMA-BUF off fixes most of it on this VM), WebKitGTK's sandbox is off on Linux, about 200 MiB is retained after large-file cycles, and macOS, Windows, IME and screen readers are unverified. |
+| **B. Tauri 3 + Wry when stable** | Works today with no source changes, and measures the same as Tauri 2. Wait for 3.0, and check that its Wry/WebKit stack is not older than Tauri 2's (alpha.6 pins wry 0.57 against 2.13's 0.58). |
+| C. Servo for alpha builds | Rejected. Alpha users could not type, open files over 8 KiB, or run under CSP. |
+| D. Servo optional with Wry fallback | Rejected for now. Same blockers as C, plus a second engine in CI, a 21-minute build, and an in-process engine with 3 pinned advisories. |
+| **E. Defer Servo** | **Recommended for Servo.** Re-enter when all of these hold: an integration on the current Tauri and Servo; the app loads under CSP from a custom scheme on stock or upstreamed code; real input and IME reach CodeMirror; IPC is not size-limited; the process exits cleanly; no pinned advisories. Upstreaming the runtime's origin and CSP patches would be the most useful outside development to watch. |
+| F. Reconsider the web frontend | Still a valid outcome under ADR 0027. On this VM egui starts 6–7× faster and uses about half the memory of the best web configuration, with no idle CPU. The web frontend's case rests on IME, accessibility and editor features that egui would have to build by hand, and on real-hardware numbers that are not yet measured. |
+
+### Expectations, not measurements
+
+- WebKitGTK on a real GPU, WKWebView and WebView2 may behave very differently from llvmpipe. The DMA-BUF result suggests that renderer choice matters more than the Tauri version.
+- Servo's single-process design and fast startup could become attractive if the integration matures. Nothing measured here shows that it would yet.
+
+### What stays in the repository
+
+- Shared and kept: the `sorite-session-host` crate, the generic shell, the transport layer, the test harnesses (`compat.py`, `input_check.py`, `compat-browser.mjs`, `compare.py`) and the Tauri 3 host.
+- Kept as a record, never in CI: the Servo host, until it stops building.
+- Nothing in the egui app (`apps/desktop`) changed during 004A–004J. `ide-core` gained the 004A replica fixes (transaction ids, digest, feed budget, background open), which are covered by its tests.
