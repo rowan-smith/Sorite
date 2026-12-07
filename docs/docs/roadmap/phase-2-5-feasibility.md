@@ -6,7 +6,7 @@ title: Phase 2.5 feasibility
 
 :::info[Status]
 
-Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. All are done. The egui app is unchanged and remains the product frontend. Migration (tasks 005–014) waits for the owner's decisions on [ADR 0027](../adr/0027-webview-frontend-candidate.md) (web frontend) and [ADR 0028](../adr/0028-rendering-runtime-independence.md) (runtime). The extended recommendation is in [004J](#004j--extended-assessment-and-recommendation).
+Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. All are done. The egui app is unchanged and remains the product frontend. The owner accepted [ADR 0028](../adr/0028-rendering-runtime-independence.md) (Tauri 2 + Wry; Servo deferred) on 2026-12-07. That selects the runtime only: migration (tasks 005–014) waits for task 004K and an architectural review, under [ADR 0027](../adr/0027-webview-frontend-candidate.md). The extended recommendation is in [004J](#004j--extended-assessment-and-recommendation).
 
 :::
 
@@ -25,7 +25,8 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004G | Comparative performance | Done |
 | 004H | Security and isolation | Done |
 | 004I | Licensing and maintenance | Done |
-| 004J | Extended assessment, runtime ADR | Done: awaiting the owner's runtime selection |
+| 004J | Extended assessment, runtime ADR | Done; ADR 0028 accepted 2026-12-07 |
+| 004K | Final feasibility hardening (memory, sandbox, idle CPU, startup, renderer, IME and accessibility, native benchmark instructions) | In progress |
 
 ## 001 — Architecture and baseline review
 

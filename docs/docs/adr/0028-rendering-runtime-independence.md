@@ -1,6 +1,6 @@
 # 0028: Rendering runtime independence; Wry as the WebView runtime, Servo deferred
 
-- Status: Proposed (needs the owner's runtime selection; depends on [0027](./0027-webview-frontend-candidate.md))
+- Status: Accepted 2026-12-07 (runtime selection only; the frontend migration itself remains governed by [0027](./0027-webview-frontend-candidate.md))
 - Date: 2026-12-07
 
 ## Context
@@ -21,18 +21,18 @@ Measured facts that drive this decision:
   - The fixes exist only as a patch series on forks of Servo, Stylo and the CSP crate.
 - No Servo runtime exists for Tauri 3.
 
-## Decision (proposed)
+## Decision
 
 1. **The frontend is runtime-independent by construction.** Components use a typed `Host` client over a `Transport` interface. Only `src/bridge/tauri.ts` may import Tauri, and a test enforces this. The Rust session owner, document bridge and wire protocol live in `sorite-session-host`, which has no Tauri dependency. The shell (`app.rs`) is generic over `tauri::Runtime`. A future runtime or transport adds an adapter, not a fork of the frontend or the core.
-2. **Wry (the system WebView) is the runtime** for the WebView frontend, on **Tauri 2** until Tauri 3 is stable. Moving to Tauri 3 is a dependency upgrade, already shown to work (004B), to be done once 3.0 is released and its Wry stack is not older than Tauri 2's.
-3. **Servo is deferred.** No Servo host is shipped, built in CI or used for alpha builds. The experimental host stays in `apps/desktop-web/hosts/tauri2-servo` as a record and is deleted if it stops building. Re-evaluate when all of these hold, using the same 004D/004E/004H checks:
+2. **Wry (the system WebView) is the preferred runtime** for the WebView frontend, on **Tauri 2** until Tauri 3 is stable. Moving to Tauri 3 is a dependency upgrade, already shown to work (004B), to be done once 3.0 is stable and its underlying dependencies (Wry, Tao, the WebKit bindings) are at least as current as Tauri 2's. The Tauri 3 host stays in the repository as the migration reference.
+3. **Servo is deferred and not a supported runtime.** No Servo host is shipped, built in CI, maintained or used for alpha builds. The experimental host stays in `apps/desktop-web/hosts/tauri2-servo` only as a record and is deleted if it stops building. Re-evaluate when all of these hold, using the same 004D/004E/004H checks:
    - an integration supports the current Tauri and a current Servo release;
    - the app loads under its CSP from a custom scheme, with storage, using stock or upstreamed engine code;
    - real keyboard, pointer and IME input reach CodeMirror;
    - IPC replies are not size-limited;
    - the process exits cleanly;
    - no open advisories are pinned by the engine.
-4. **This ADR does not approve migration.** Whether to replace egui at all is still governed by 0027 and the 004 recommendation: measure on desktop hardware, and verify IME and screen readers.
+4. **This ADR does not approve migration.** Whether to replace egui at all is still governed by 0027. The owner asked for a final feasibility hardening task (004K) before 005–014, then an architectural review before the workbench migration. egui stays until the final frontend decision.
 
 ## Alternatives considered
 
