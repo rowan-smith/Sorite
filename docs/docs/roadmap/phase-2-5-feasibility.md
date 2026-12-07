@@ -858,3 +858,33 @@ Run-to-run spread is about ±40 ms, so differences under 50 ms between neighbour
 ### Native-platform benchmark instructions
 
 **Result: instructions only; no Windows, macOS or GPU Linux numbers exist.** [Native-platform benchmarks](../development/native-benchmarks.md) lists the workloads, build steps, per-OS memory and CPU commands, and what to report. `scripts/native_bench.py` (standard library only) runs every measurement the app reports by itself on any OS: startup by stage, typing and the bridge workloads. It was run here only to check that it works. Memory and idle CPU need OS tools on Windows and macOS, because the app's process-tree memory reader exists only for Linux, and because macOS WebKit processes are not children of the app. The commands for those were written from platform documentation and have not been run.
+
+### IME, accessibility, screen readers and keyboard
+
+**Result: real keyboard navigation and input-method composition through GTK work end to end, in the stock and the sandboxed build: word motion and selection, dead keys, and pre-edit text that is shown inline and then committed. A real CJK input method, the accessibility tree and screen readers could not be tested in this environment. They remain open, and they are the most important gaps left for the migration decision.**
+
+**Method.** `scripts/keyboard_ime_check.py BINARY` drives the running app through XTEST (xdotool), as `input_check.py` does: it saves with Ctrl+S and checks the bytes on disk after each step. The input method is GTK's built-in one (`gtk-im-context-simple`), which WebKitGTK uses when no IBus or Fcitx is configured.
+
+| Check | Stock | Sandboxed |
+|---|---|---|
+| Ctrl+Right / Ctrl+Left word motion, Ctrl+Shift+Right selection, typing over the selection | Pass | Pass |
+| Home, Shift+End, Delete | Pass | Pass |
+| Dead key: xkb layout `us` variant `intl`, `dead_acute` then `e` gives `é` | Pass | Pass |
+| GTK Unicode entry: Ctrl+Shift+U, `3b1`, space. Pre-edit `u3b1` is shown underlined at the caret inside CodeMirror (screenshot checked), and the file is unchanged until the commit; space then commits `α` | Pass | Pass |
+| Tab leaves the editor and inserts nothing (no keyboard trap, as WCAG 2.1.2 requires) | Pass | Pass |
+
+The earlier `input_check.py` (click, type, Enter, Backspace, arrows, Ctrl+Z, clipboard) also passes on both builds, and `compat.py` checks that composition events can be constructed and that the editor exposes a focusable multi-line textbox.
+
+**Not tested here, and why:**
+
+- **A CJK IME** (IBus or Fcitx with Pinyin, Anthy or Hangul): candidate windows, multi-segment pre-edit, reconversion. None is installed, and installing packages was not permitted in this session. Dead keys and Unicode entry use the same GTK pre-edit and commit path into WebKit, but a real IME also positions its candidate window from the caret rectangle and may change pre-edit segments while composing. Both need a real test.
+- **Accessibility tree and screen readers:** the container has no AT-SPI bus (`at-spi2-core` is not installed), so WebKit logs "Can't connect to a11y bus" and exposes nothing, and Orca cannot run. Not tested: what Orca reads for the editor, file list, tabs and banners; caret and selection announcements; NVDA or Narrator with WebView2; VoiceOver with WKWebView.
+- **Sandbox and accessibility:** with the sandbox on, WebKit reaches the accessibility bus through `xdg-dbus-proxy`. That needs checking on a real desktop before the sandbox ships.
+
+**What the markup gives screen readers today** (code review, not a screen-reader test): the file list is a labelled `nav` of buttons with `aria-current`; notices use `role="status"` and `role="alert"`; the unsaved-changes prompt is a labelled `alertdialog`; CodeMirror's content is a `contenteditable` textbox with `aria-multiline`. The tab strip has `role="tab"` without a `tabpanel` or keyboard handling, and the status bar is not a live region. Both are task 005 work.
+
+**Proposed changes:**
+
+1. Before the migration decision, run a manual pass on a real desktop: IBus with a Chinese or Japanese engine and Fcitx 5 on GNOME (Wayland and X11), Orca reading the editor, Windows with Microsoft Pinyin and NVDA, and macOS with the Japanese IME and VoiceOver. Record the results as these checks are recorded.
+2. Add `keyboard_ime_check.py` to the Linux desktop CI job beside `input_check.py`; both are functional tests, not performance gates.
+3. In task 005, give the workbench a complete ARIA pattern for tabs, a live region for status, and an accessibility test that reads the AT-SPI tree in CI (it needs `at-spi2-core` on the runner).
