@@ -6,7 +6,7 @@ title: Phase 2.5 feasibility
 
 :::info[Status]
 
-Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. All are done. The egui app is unchanged and remains the product frontend. The owner accepted [ADR 0028](../adr/0028-rendering-runtime-independence.md) (Tauri 2 + Wry; Servo deferred) on 2026-12-07. That selects the runtime only: migration (tasks 005–014) waits for task 004K and an architectural review, under [ADR 0027](../adr/0027-webview-frontend-candidate.md). The extended recommendation is in [004J](#004j--extended-assessment-and-recommendation).
+Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tauri 3, Servo, runtime independence) at the owner's request after 004. All are done. The egui app is unchanged and remains the product frontend. The owner accepted [ADR 0028](../adr/0028-rendering-runtime-independence.md) (Tauri 2 + Wry; Servo deferred) on 2026-12-07. That selects the runtime only. Task 004K, the final hardening, is done, and migration (tasks 005–014) now waits for an architectural review under [ADR 0027](../adr/0027-webview-frontend-candidate.md). The extended recommendation is in [004J](#004j--extended-assessment-and-recommendation); the hardening results and the questions for the review are in [004K](#004k--final-feasibility-hardening).
 
 :::
 
@@ -26,7 +26,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004H | Security and isolation | Done |
 | 004I | Licensing and maintenance | Done |
 | 004J | Extended assessment, runtime ADR | Done; ADR 0028 accepted 2026-12-07 |
-| 004K | Final feasibility hardening (memory, sandbox, idle CPU, startup, renderer, IME and accessibility, native benchmark instructions) | In progress |
+| 004K | Final feasibility hardening (memory, sandbox, idle CPU, startup, renderer, IME and accessibility, native benchmark instructions) | Done; awaiting architectural review |
 
 ## 001 — Architecture and baseline review
 
@@ -677,12 +677,33 @@ Everything below was measured in 004A–004I on one Linux VM without a GPU. "—
 ### What stays in the repository
 
 - Shared and kept: the `sorite-session-host` crate, the generic shell, the transport layer, the test harnesses (`compat.py`, `input_check.py`, `compat-browser.mjs`, `compare.py`) and the Tauri 3 host.
-- Kept as a record, never in CI: the Servo host, until it stops building.
+- Kept as a record, never in CI and not maintained (owner's decision with ADR 0028): the Servo host. It is not a supported runtime; it may be deleted once it stops building.
 - Nothing in the egui app (`apps/desktop`) changed during 004A–004J. `ide-core` gained the 004A replica fixes (transaction ids, digest, feed budget, background open), which are covered by its tests.
 
 ## 004K — Final feasibility hardening
 
 Requested by the owner on 2026-12-07 when accepting ADR 0028, before any of tasks 005–014. Same VM and builds as 004G (4 vCPU, llvmpipe, Xvfb, WebKitGTK 2.52.6), Tauri 2 + Wry release build unless stated. Performance targets remain advisory.
+
+:::info Summary for the architectural review
+
+- **Memory:** no leak. Memory plateaus after about 20 large-file cycles. The ~200 MiB is glibc arena retention in the host plus JS garbage in the web process, which WebKit frees within 30 s. Bounding malloc arenas would bring the host back to about 110 MiB.
+- **Sandbox:** WebKitGTK's sandbox works with the app and all tests pass, but it needs a one-line Wry change. Tauri 2 offers no hook early enough. Deciding between an upstream change and carrying a patch is a review item.
+- **Idle CPU:** on software GL, the cost is WebKit repainting a scrollable pane, plus the caret. The app's own timers cost nothing.
+- **Startup:** a bare Wry window takes 784 of the candidate's 984 ms. CodeMirror's mount is the largest part the app controls (100–130 ms). A WebKit launch stall of about 400 ms vanishes with the sandbox; its cause is unknown.
+- **Renderer:** the new `--renderer auto` keeps the GPU path where a render node exists and fixes most of the software-GL cost without a global switch.
+- **Input:** keyboard navigation and GTK input-method composition pass. A CJK IME, the accessibility tree and screen readers are **untested** and remain the largest open risk.
+- **Native platforms:** instructions and a cross-platform driver exist. **No Windows, macOS or GPU Linux numbers exist.**
+- **Kept:** the transport-independent frontend, `sorite-session-host` (unchanged in 004K), the Tauri 3 host (still builds; reference only) and the egui app (unchanged). Servo is not maintained.
+
+:::
+
+**Changes in 004K, all in the WebView candidate.** Measurement modes: `--perf-cycles`, the `--diag` switches and `examples/bare_wry.rs`. Product behaviour: `--renderer` (default `auto`) and the `run_with` setup hook. Scripts: `memory_cycles.py`, `sandbox_check.py`, `idle_cpu.py`, `startup_breakdown.py`, `keyboard_ime_check.py` and `native_bench.py`. A diagnostic Wry patch for the sandbox. Nothing in `apps/desktop`, `crates/` or `sorite-session-host` changed. `webkit2gtk`, `wry` and `tao` became direct dependencies of the candidate (Linux only, or dev-only for the example). All three were already in its dependency tree at the same versions; the lockfile gained no new packages.
+
+**Open questions for the review:**
+
+1. Sandbox: carry a Wry patch or fork until upstream accepts an option, or ship without the sandbox until then?
+2. Allocator: bound glibc arenas (`mallopt`, which needs a small audited `unsafe` crate) or adopt mimalloc? Either needs measurement on the full workbench first.
+3. Is the WebView frontend still preferred, given that WebKit alone costs about 290 MiB and 0.8 s at startup on this VM? Answering that needs the native-platform runs and the CJK IME and screen-reader checks, none of which this environment can do.
 
 ### Memory after repeated open and close
 
@@ -854,6 +875,10 @@ Run-to-run spread is about ±40 ms, so differences under 50 ms between neighbour
 4. No change can bring this stack near the egui app's 120–130 ms: the bare engine alone takes 3–6 times as long on this VM. Real-hardware numbers are needed before drawing conclusions (instructions below).
 
 **Not measured:** cold starts by stage, real GPUs, macOS and Windows.
+
+### Architecture kept
+
+The transport-independent frontend and `sorite-session-host` are unchanged in behaviour. Only `src/bridge/tauri.ts` imports Tauri, and `tests/transport.test.ts` still enforces that. The new `--diag` and `--renderer` options live in the shell's arguments and the hello reply, not in the session host's protocol. The Tauri 3 host still compiles against the shared shell (`cargo check --release` in `hosts/tauri3-wry`). It accepts `--renderer` without applying it, and it remains a migration reference only. The Servo host received only the include needed for the shared argument type; it was not built or run, and it is not maintained. The egui app is unchanged.
 
 ### Native-platform benchmark instructions
 

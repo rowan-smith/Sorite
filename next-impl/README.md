@@ -25,7 +25,7 @@ Baseline: ce2494c (main, hardened Phase 2). Source: the Phase 2.5 specification 
 
 ## Extended feasibility (004A–004J)
 
-**Status (2026-12-07): 004A–004J complete. The owner accepted ADR 0028 (runtime only) and added 004K, a final feasibility hardening task. STOP after 004K for architectural review; 005–014 stay blocked.**
+**Status (2026-12-07): 004A–004K complete. The owner accepted ADR 0028 (runtime only); 004K (final feasibility hardening) is done. STOP: architectural review before 005–014.**
 
 Requested by the owner after 004 (Tauri 3, Servo, runtime independence). Same protocol and invariants. Experimental hosts live in their own Cargo workspaces with pinned versions and are never part of mandatory CI; the egui app and the Tauri 2 candidate stay working. Stop a Servo line of work and record the reason if basic CodeMirror editing is incompatible, document correctness or security boundaries cannot be kept, it needs a substantial engine fork, dependencies cannot be resolved, the platform prevents evaluation, or performance cannot be measured reliably. No open-ended Servo repair. **Stop after 004J** for the owner's runtime selection.
 
