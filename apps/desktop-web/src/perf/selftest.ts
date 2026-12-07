@@ -191,6 +191,29 @@ export async function runSelftest(host: Host): Promise<void> {
     return bad.length ? bad.join("; ") : null;
   });
 
+  await check("commands outside the capability are refused", async () => {
+    // No plugin and no core permission is granted: each of these must fail
+    // in the IPC layer, before any handler runs.
+    const outside: [string, Record<string, unknown>][] = [
+      ["plugin:fs|read_text_file", { path: "/etc/passwd" }],
+      ["plugin:shell|execute", { program: "sh", args: ["-c", "true"] }],
+      ["plugin:app|version", {}],
+      ["plugin:window|close", { label: "main" }],
+      ["plugin:event|emit", { event: "x", payload: null }],
+      ["not_a_command", {}],
+    ];
+    const allowed: string[] = [];
+    for (const [command, args] of outside) {
+      try {
+        await host.raw(command, args);
+        allowed.push(command);
+      } catch {
+        // refused, as required
+      }
+    }
+    return allowed.length ? `allowed: ${allowed.join(", ")}` : null;
+  });
+
   await check("unicode: astral, combining, RTL and surrogate-split refusal", async () => {
     const m = await mount(host, "unicode.txt");
     try {

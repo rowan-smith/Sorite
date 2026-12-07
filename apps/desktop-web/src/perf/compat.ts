@@ -110,7 +110,12 @@ function mountEditor(doc: string, extra: ReturnType<typeof lineNumbers>[] = []) 
   };
 }
 
-export async function runCompat(): Promise<{ ok: boolean; ua: string; dpr: number; results: CompatResult[] }> {
+/** `security`: also check that the product CSP is enforced. Only meaningful
+ * in a host that serves the CSP (the Tauri hosts), not in the browser test
+ * host. */
+export async function runCompat(
+  { security }: { security: boolean } = { security: true },
+): Promise<{ ok: boolean; ua: string; dpr: number; results: CompatResult[] }> {
   const results: CompatResult[] = [];
   const check = async (area: string, name: string, f: Check) => {
     try {
@@ -417,6 +422,74 @@ export async function runCompat(): Promise<{ ok: boolean; ua: string; dpr: numbe
     e.destroy();
     return role === "textbox" && multi === "true" && focused ? null : `role ${role}, multiline ${multi}, focus ${focused}`;
   });
+
+  if (security) {
+    // ---- Security: the product CSP must actually be enforced ------------------
+    // A blocked network request could also fail for lack of network, so the
+    // network checks require the engine's CSP violation event as well.
+    const violations: string[] = [];
+    const onViolation = (e: SecurityPolicyViolationEvent) => violations.push(`${e.effectiveDirective} ${e.blockedURI}`);
+    document.addEventListener("securitypolicyviolation", onViolation);
+    const violated = async (directive: string) => {
+      await sleep(100);
+      return violations.some((v) => v.startsWith(directive));
+    };
+    await check("security", "CSP blocks inline script", async () => {
+      const w = window as unknown as { __cxInline?: boolean };
+      const el = document.createElement("script");
+      el.textContent = "window.__cxInline = true";
+      document.head.appendChild(el);
+      await sleep(50);
+      el.remove();
+      return w.__cxInline ? "inline script ran" : null;
+    });
+    await check("security", "CSP blocks eval", () => {
+      try {
+        // eslint-disable-next-line no-eval
+        (0, eval)("1 + 1");
+        return "eval ran";
+      } catch {
+        return null;
+      }
+    });
+    await check("security", "CSP blocks network fetch to another origin", async () => {
+      try {
+        await fetch("https://example.com/", { mode: "no-cors" });
+        return "fetch to example.com was allowed";
+      } catch {
+        return (await violated("connect-src")) ? null : "fetch failed without a CSP violation (network?)";
+      }
+    });
+    await check("security", "CSP blocks a remote script element", async () => {
+      const el = document.createElement("script");
+      el.src = "https://example.com/x.js";
+      const outcome = await new Promise<string>((resolve) => {
+        el.onload = () => resolve("loaded");
+        el.onerror = () => resolve("blocked");
+        setTimeout(() => resolve("blocked (no load event)"), 3000);
+        document.head.appendChild(el);
+      });
+      el.remove();
+      if (!outcome.startsWith("blocked")) return outcome;
+      return (await violated("script-src")) ? null : "script failed without a CSP violation (network?)";
+    });
+    await check("security", "CSP blocks frames", async () => {
+      const f = document.createElement("iframe");
+      f.src = "https://example.com/";
+      document.body.appendChild(f);
+      await sleep(500);
+      let reachable = false;
+      try {
+        reachable = f.contentWindow?.location.href === "https://example.com/";
+      } catch {
+        reachable = false;
+      }
+      f.remove();
+      if (reachable) return "frame loaded";
+      return (await violated("frame-src")) ? null : "no CSP violation for the frame";
+    });
+    document.removeEventListener("securitypolicyviolation", onViolation);
+  }
 
   return { ok: results.every((r) => r.ok), ua: navigator.userAgent, dpr: devicePixelRatio, results };
 }

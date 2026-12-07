@@ -12,7 +12,7 @@ if (!("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).h
   // compatibility checks run; the result is left for the test driver.
   void import("./perf/compat").then(async ({ runCompat, mountInputProbe }) => {
     const w = window as unknown as { __compat: unknown; __probe: unknown };
-    w.__compat = await runCompat();
+    w.__compat = await runCompat({ security: false });
     const view = mountInputProbe();
     w.__probe = () => ({ doc: view.state.doc.toString(), focus: view.hasFocus });
   });

@@ -120,4 +120,5 @@ CodeMirror counts UTF-16 code units and treats every line break as one character
 - Tauri capabilities list only the app's own commands; no plugins are enabled. The CSP allows only bundled scripts.
 - Paths from the WebView are workspace-relative and resolved by the core's workspace checks.
 - The WebView cannot change trust, sharing or AI approvals. Those decisions need confirmation outside the WebView (task 005).
+- On Linux the WebKitGTK content processes run without WebKit's own sandbox: Wry does not enable it (measured in 004H). Enabling it is an open follow-up.
 - Payloads are bounded: request size, updates per request, inserted bytes, snapshot size (the core's document limit).

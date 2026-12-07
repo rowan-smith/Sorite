@@ -23,7 +23,7 @@ Feasibility tasks 001–004 of the Phase 2.5 queue, extended by 004A–004J (Tau
 | 004E | Browser compatibility matrix | Done |
 | 004F | Transport independence | Done |
 | 004G | Comparative performance | Done |
-| 004H | Security and isolation | Planned |
+| 004H | Security and isolation | Done |
 | 004I | Licensing and maintenance | Planned |
 | 004J | Extended assessment, runtime ADR | Planned |
 
@@ -570,3 +570,33 @@ WebKit's timers have 1 ms resolution, so sub-millisecond Wry values read 0 or 1.
 - **Idle CPU:** egui is near zero. Measured as a share of one core over 10 s and over 60 s: WebKit with DMA-BUF off uses 2–3%, the default renderer 13–25%, and Servo 7–8%.
 
 **Not measured:** Tauri 3 + Servo (no runtime exists), a Chromium or Firefox reference (the browser test host has no core), GPU hardware, Wayland, macOS and Windows, input-to-photon latency, and egui's bridge-equivalent workloads (it has no bridge).
+
+## 004H — Security and isolation
+
+**Result: the Wry candidates keep every security control we tested, on both Tauri versions. Servo cannot: with the product CSP the app does not load, and without it nothing is blocked. Its engine also runs inside the privileged process.** One gap applies to every Linux candidate: WebKitGTK's own sandbox is off.
+
+**Enforcement tests** (all run in the real app on 2026-12-07; checks live in `src/perf/compat.ts` *security* and `src/perf/selftest.ts`):
+
+| Control | Tauri 2 + Wry | Tauri 3 + Wry | Tauri 2 + Servo | How it was checked |
+|---|---|---|---|---|
+| CSP blocks inline script and `eval` | Passed | Passed | **Failed**: product CSP blocks the app itself; with CSP off both ran | In-page: inject `<script>` and call `eval` |
+| CSP blocks `fetch`, remote `<script>` and `<iframe>` to another origin | Passed, with a `securitypolicyviolation` event for each | Passed, same | **Failed**: `fetch` to example.com succeeded with CSP off | The checks require the CSP violation event, so a missing network cannot make them pass |
+| Commands outside the capability are refused | Passed | Passed | Passed (through the postMessage bridge) | Self-test calls `plugin:fs\|read_text_file`, `plugin:shell\|execute`, `plugin:app\|version`, `plugin:window\|close`, `plugin:event\|emit` and an unknown command; all are refused |
+| Removing a permission removes the command | Passed | Not run (same ACL code and capability file) | Not run | Tauri 2 build whose capability lacks `allow-document-digest`: that one self-test case fails with `Command document_digest not allowed by ACL`; all others pass |
+| Backend validation of every privileged operation | Passed | Passed | Passed (CSP off) | Self-test: stale session, malformed revisions, oversized edits, path escapes, file outside the workspace untouched |
+
+**Isolation:**
+
+| | Tauri 2/3 + Wry (WebKitGTK) | Tauri 2 + Servo (`tauri-runtime-servo`) |
+|---|---|---|
+| Engine vs privileged core | Separate processes: `WebKitWebProcess` renders and runs JavaScript, `WebKitNetworkProcess` does networking. The core and session owner are in the host process | **Same process**: Servo's script, layout, WebRender, SpiderMonkey and network stack run in the host process, next to `ide-core` and the session owner |
+| OS sandbox | **None on Linux.** Wry uses the WebKitGTK 4.1 API, where `webkit_web_context_set_sandbox_enabled` defaults to off, and neither Wry nor Tauri turns it on. Checked on a running app: the web and network processes share the host's mount and network namespaces and have no seccomp filter, although `bwrap` is installed. macOS and Windows WebViews sandbox their content processes by default (not checked here) | None. A memory-safety bug in SpiderMonkey or WebRender runs with the editor's full privileges |
+| What page script can reach | Only the 17 granted commands, each validated in Rust. No `fs`, `shell`, `http` or other plugin | Same commands through postMessage. The in-process network stack reached example.com when CSP was off |
+| Origin | `tauri://localhost`, a tuple origin; storage and the secure context work | Opaque origin (`null`): no working CSP `'self'`, no storage, not a secure context |
+| Navigation and remote content | CSP `frame-src 'none'`, `connect-src` limited to IPC. No `remote` capability, so a remote page cannot call any command (by configuration; navigation away from the app was not tested) | Same configuration, but CSP cannot be used |
+| Dependency advisories (`cargo deny check advisories`) | None (Tauri 2 and Tauri 3 workspaces); `npm audit`: 0 | **3 open**: RUSTSEC-2023-0071 (`rsa` Marvin timing attack, via `servo-script`), RUSTSEC-2026-0459 (bundled SQLite CVE-2026-119375, via `servo-storage`), RUSTSEC-2026-0594 (`cookie` nonce reuse, via `webdriver`). All are pinned by Servo 0.5 and cannot be updated in our lockfile |
+| Engine security updates | From the OS: WebKitGTK security releases ship through distribution updates, independent of Sorite releases. On macOS and Windows the system WebView updates with the OS | Ours to ship. A Servo fix needs a new Servo release, then a new `tauri-runtime-servo` release (the runtime is still on Servo 0.5 while Servo is at 0.8), then a Sorite release |
+
+**Follow-ups, not done here:** enable WebKitGTK's sandbox from the Tauri shell (it must be set before the first web process starts) and re-run these checks. Test navigation to a remote URL and confirm the IPC refuses it. Render AI-generated HTML or Markdown only as sanitised text or in a separate origin with no IPC; nothing renders untrusted HTML yet. Open external links through a confirmed host command, never by in-page navigation (task 005).
+
+Nothing was weakened for an experimental runtime: the Servo host's committed configuration keeps the product CSP, and the CSP-off build exists only as a documented diagnostic.
