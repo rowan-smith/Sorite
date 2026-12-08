@@ -485,7 +485,7 @@ jobs:
         shell: bash
         working-directory: apps/desktop-web
     env:
-      SORITE_WEB: src-tauri/target/debug/sorite-web${{ runner.os == 'Windows' && '.exe' || '' }}
+      SORITE_WEB: src-tauri/target/debug/sorite-web${{ matrix.os == 'windows-latest' && '.exe' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
