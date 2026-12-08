@@ -16,7 +16,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 |---|---|---|
 | H01 | Reproducible baseline and harness extensions | Done |
 | H02 | Diagnostics and event scheduling | Done |
-| H03 | Editor lifecycle and memory | Not started |
+| H03 | Editor lifecycle and memory | Done |
 | H04 | Long lines and large files | Not started |
 | H05 | React and DOM rendering | Not started |
 | H06 | IPC and shared-core costs | Not started |
@@ -168,3 +168,68 @@ The remaining presentation time is mostly the two animation frames the measureme
 | `app.rs` `--perf-idle-memory` | sleeps N seconds | Diagnostic mode only |
 
 Benchmark-only timers under `src/perf/` are excluded.
+
+## H03 — Editor lifecycle and memory
+
+### What a tab switch and an open editor cost
+
+Every open document kept a mounted CodeMirror view in a `display: none` slot: about 3.3 MiB more per document than egui (100 documents peaked at 604 MiB). A tab switch took 64 ms median. Breaking it down with new calibration steps in the `tabs` workload:
+
+| Part | Time |
+|---|---|
+| React commit (the old slot hidden) | 9 ms |
+| Measurement floor (two frames with nothing to do) | 18 ms |
+| Repainting the editor area with no script or layout work | 32 ms (14 ms over the floor) |
+| Total switch | 64 ms |
+
+On this VM, painting is software rendering (llvmpipe), so a large share of a switch is paint that real GPU compositing should make much cheaper. That cannot be confirmed without native hardware (H10).
+
+### Strategies compared
+
+The strategy is a measurement switch (`--diag views-all` / `views-N`), so all four ran from one build (two runs each):
+
+| Live views | open100 per open | open100 PSS end / peak | tabs switch | tabs switch p95 |
+|---|---|---|---|---|
+| All (013 behaviour) | 141 ms | 561 / 584 MiB | 64 ms | 87 ms |
+| 1 | 114 ms | 405 / 428 MiB | 80 ms | 107 ms |
+| **4 (default)** | 101 ms | 437 / 448 MiB | 79 ms | 102 ms |
+| 8 | 105 ms | 450 / 450 MiB | 76 ms | 99 ms |
+
+`tabs` and `tabsrandom` cycle through 50 documents, so with a bounded number of live views nearly every switch rebuilds a view: that is the worst case, about 15 ms more than a switch to a live view. A switch to one of the four most recent documents costs the same as before. Two other changes were tried:
+
+- `content-visibility: hidden` instead of `display: none` for hidden live slots: no faster (68 ms), more memory. Dropped.
+- **Memoised editor slots (kept).** A switch no longer re-renders every editor's React element (commit 9 to 7 ms). It is small here, but it grows with the number of tabs.
+
+### Change
+
+```mermaid
+stateDiagram-v2
+  [*] --> Live: open
+  Live --> Parked: hidden, and beyond the 4 most recent
+  Parked --> Live: shown, or anything asks for its view
+  Live --> [*]: close
+  Parked --> [*]: close
+```
+
+- `src/editor/lifecycle.ts`: a small LRU of live views (`ViewLru`, default 4, never a shown view, never the leader of a split), with unit tests.
+- `Editor.tsx`: a parked editor destroys its view but keeps its `DocumentSync` and its full `EditorState`, with text, selections, folds, diagnostics, breakpoints, debugger marks and decorations, plus a scroll snapshot taken while it was last visible. A hidden view reads as scrolled to the top, which the first version got wrong. The replica drives either the view or the parked state, so backend changes, confirmations, undo and marks keep arriving while parked. The `EditorHandle` is stable; reading `handle.view` rebuilds a parked view, so callers such as reveal, find and navigation need no changes.
+- One source of truth stays: the core owns text and undo, and the parked state is the same replica state the view had. Nothing is copied, re-fetched or journalled twice. Unconfirmed edits stay in the sync and its journal.
+- New `lifecycle` workload (WebView only). It sets a selection, a fold, a scroll position, a breakpoint and an edit; parks the editor by opening eight more; and checks that everything is restored on return. It then parks it again, undoes in the core while it is parked, and checks the undo and a redo on return. It passes, and the view is rebuilt in 84–119 ms including the scroll.
+
+### Results (default, two runs, compared with H01)
+
+| Workload | H01 | H03 |
+|---|---|---|
+| open50: per open, PSS peak | 117 ms, 480 MiB | 88 ms, 375 MiB |
+| open100: per open, PSS peak | 144 ms, 604 MiB | 92 ms, 410 MiB |
+| Growth per open document (open100) | 3.7 MiB | 1.7 MiB (egui 0.37 MiB) |
+| tabs, cycling 50 documents: switch median / p95 | 65 / 83 ms | 81 / 108 ms (live-view switch 64 ms) |
+| cycles: PSS start / end | 246 / 376 MiB | 245 / 371 MiB (unchanged; H08) |
+
+Split, multi-selection, language, AI, terminal and two-window workloads pass with unchanged results within run-to-run noise. AI was re-run three times (request to answer shown 182–252 ms against 243 ms). The selftest, the 41 compatibility checks and the keyboard, clipboard and IME window checks pass. Raw data: [phase-2-5h-h03.json](data/phase-2-5h-h03.json).
+
+:::note[Trade-off]
+
+Bounding live views trades about 15 ms on a switch to a document not among the four most recent for about 1.9 MiB less per open document. The limit is one constant (`DEFAULT_LIVE_VIEWS`) and can be revisited once native-hardware numbers exist. The remaining 1.7 MiB per document over egui's 0.37 MiB is the page's replica state and the WebKit heap, examined in H06 and H08.
+
+:::

@@ -354,3 +354,6 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .ai-preview-text { flex: 1; overflow: auto; margin: 6px 0; padding: 6px; background: var(--bg); white-space: pre-wrap; font: 12px var(--font-mono, monospace); }
 .extension-list { list-style: none; margin: 6px 0; padding: 0; overflow-y: auto; }
 .extension-list li { padding: 3px 0; }
+
+/* Benchmark only (src/perf/workloads.ts): a paint-only change. */
+body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }

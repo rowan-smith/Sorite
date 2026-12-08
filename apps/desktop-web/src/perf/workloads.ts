@@ -12,6 +12,8 @@ import { EditorView } from "@codemirror/view";
 import type { Host } from "../bridge/host";
 import type { EditorHandle } from "../editor/Editor";
 import { diagnosticsField } from "../editor/diagnostics";
+import { breakpointsField } from "../editor/decorations";
+import { foldedRanges, foldEffect } from "@codemirror/language";
 import { arrivalAfter, meter, resetMeter } from "../bridge/metering";
 import { nextFrame, stats, type Stats } from "./stats";
 
@@ -150,17 +152,28 @@ const WORKLOADS: Record<string, Workload> = {
   },
 
   // Tab switching across 50 open documents.
-  async tabs(d, steps) {
+  async tabs(d, steps, extra) {
     for (const path of MANY) await d.open(path);
     await painted();
     await mark(d, "start");
     for (let i = 0; i < 100; i++) {
       const before = d.active()?.sync.doc;
+      const t0 = performance.now();
+      const committed = shownSlotHidden();
       await steps.time("switch", async () => {
         await d.command("app.nextTab");
         await until("next tab", () => d.active()?.sync.doc !== before);
       });
+      steps.add("switch_commit", (await committed) - t0);
+      // The measurement's own floor: two frames with nothing to do; and
+      // the cost of repainting the shown editor with no script or layout
+      // work (a background change), to separate painting from the rest.
+      await steps.time("frame_floor", async () => undefined);
+      await steps.time("repaint_editor", async () => {
+        document.body.classList.toggle("perf-repaint");
+      });
     }
+    extra.live_views = document.querySelectorAll(".editor-slot .cm-editor").length;
     await mark(d, "end");
   },
 
@@ -198,9 +211,10 @@ const WORKLOADS: Record<string, Workload> = {
   },
 
   // 100 documents opened one after another.
-  async open100(d, steps) {
+  async open100(d, steps, extra) {
     await mark(d, "start");
     for (const path of MANY_ALL) await steps.time("open", async () => void (await d.open(path)));
+    extra.live_views = document.querySelectorAll(".editor-slot .cm-editor").length;
     await mark(d, "end");
   },
 
@@ -215,11 +229,65 @@ const WORKLOADS: Record<string, Workload> = {
       const before = d.active()?.sync.doc;
       let doc = docs[Math.floor(next() * docs.length)]!;
       if (doc === before) doc = docs[(docs.indexOf(doc) + 1) % docs.length]!;
+      const t0 = performance.now();
+      const committed = shownSlotHidden();
       await steps.time("switch", async () => {
         d.activate(doc);
         await until("tab", () => d.active()?.sync.doc === doc);
       });
+      steps.add("switch_commit", (await committed) - t0);
     }
+    await mark(d, "end");
+  },
+
+  // Editor lifecycle (H03): a document whose view was parked keeps its
+  // text, selection, folds, scroll position and breakpoints, and backend
+  // changes (a core undo) reach it while parked.
+  async lifecycle(d, steps, extra) {
+    const h0 = await d.open(MANY[0]!);
+    const doc0 = h0.sync.doc;
+    await mark(d, "start");
+    let view = h0.view;
+    caretTo(view, view.state.doc.line(60).to);
+    type(view, " // kept");
+    await until("core acknowledgement", () => h0.sync.unconfirmed() === 0, 30_000);
+    view.dispatch({ effects: foldEffect.of({ from: view.state.doc.line(10).to, to: view.state.doc.line(20).to }) });
+    const sel = EditorSelection.create([EditorSelection.range(view.state.doc.line(70).from + 4, view.state.doc.line(71).from + 9)]);
+    view.dispatch({ selection: sel, effects: EditorView.scrollIntoView(view.state.doc.line(110).from, { y: "start" }) });
+    await d.host.toggleBreakpoint(doc0, 30);
+    await until("breakpoint shown", () => h0.view.state.field(breakpointsField, false)?.has(30) ?? false, 10_000);
+    await painted();
+    const before = snapshot(h0.view);
+    const parkAll = async () => {
+      for (const path of MANY.slice(1, 9)) {
+        const h = await d.open(path);
+        d.activate(h.sync.doc);
+        await painted();
+      }
+      if (slotLive(doc0)) throw new Error("the first editor was not parked");
+    };
+    await parkAll();
+    extra.live_views = document.querySelectorAll(".editor-slot .cm-editor").length;
+    extra.open_documents = document.querySelectorAll(".editor-slot").length;
+    await steps.time("unpark", async () => {
+      d.activate(doc0);
+      await until("first tab", () => d.active()?.sync.doc === doc0 && slotLive(doc0));
+    });
+    const after = snapshot(h0.view);
+    for (const key of Object.keys(before) as (keyof typeof before)[]) {
+      const ok = key === "scrollTop" ? Math.abs(before[key] - after[key]) <= 2 : before[key] === after[key];
+      if (!ok) throw new Error(`parking lost ${key}: ${String(before[key])} -> ${String(after[key])}`);
+    }
+    // A backend change while parked: undo in the core, then redo.
+    await parkAll();
+    h0.sync.undo();
+    await new Promise((r) => setTimeout(r, 300));
+    if (slotLive(doc0)) throw new Error("the undo rebuilt the parked view");
+    d.activate(doc0);
+    await until("undo shown", () => !h0.view.state.doc.toString().includes("// kept"), 10_000);
+    h0.sync.redo();
+    await until("redo shown", () => h0.view.state.doc.toString().includes("// kept"), 10_000);
+    extra.preserved = Object.keys(before);
     await mark(d, "end");
   },
 
@@ -392,6 +460,40 @@ const WORKLOADS: Record<string, Workload> = {
 async function mark(d: WorkloadDriver, name: string): Promise<void> {
   await d.host.perfMark(name);
   await new Promise((r) => setTimeout(r, 500));
+}
+
+/** When the editor slot shown now gets hidden, i.e. React committed a
+ * tab switch (what follows until the frame is style, layout and paint). */
+function shownSlotHidden(): Promise<number> {
+  const slot = document.querySelector<HTMLElement>(".editor-slot:not([hidden])");
+  if (!slot) return Promise.resolve(performance.now());
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (!slot.hidden) return;
+      observer.disconnect();
+      resolve(performance.now());
+    });
+    observer.observe(slot, { attributes: true, attributeFilter: ["hidden"] });
+  });
+}
+
+/** Whether the document's slot holds a live CodeMirror view. */
+function slotLive(doc: string): boolean {
+  return document.querySelector(`.editor-slot[data-doc="${CSS.escape(doc)}"] .cm-editor`) !== null;
+}
+
+/** What parking must keep (H03). */
+function snapshot(view: EditorView) {
+  const { state } = view;
+  let folds = "";
+  foldedRanges(state).between(0, state.doc.length, (from, to) => void (folds += `${from}-${to};`));
+  return {
+    text: state.doc.toString(),
+    selection: JSON.stringify(state.selection.toJSON()),
+    folds,
+    breakpoints: [...(state.field(breakpointsField, false) ?? [])].sort((a, b) => a - b).join(","),
+    scrollTop: view.scrollDOM.scrollTop,
+  };
 }
 
 function count(view: EditorView): number {

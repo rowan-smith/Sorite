@@ -2,7 +2,7 @@
 // does not re-render on editor transactions.
 import { defaultKeymap } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
-import { EditorState, Prec } from "@codemirror/state";
+import { EditorState, Prec, type StateEffect, Transaction, type TransactionSpec } from "@codemirror/state";
 import {
   crosshairCursor,
   drawSelection,
@@ -12,7 +12,7 @@ import {
   lineNumbers,
   rectangularSelection,
 } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { DecorationsReply, DiagnosticsReply, DocumentTransport, OpenedDocument } from "../bridge/protocol";
 import { type ConvenienceOptions, conveniences } from "./conveniences";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
@@ -25,8 +25,9 @@ import { indentGuides, rainbow } from "./guides";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
-import { createFollower, leaderMirror } from "./split";
-import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
+import { createFollower, hasFollower, leaderMirror } from "./split";
+import { DocumentSync, type JournalStore, type StateTarget, type SyncObserver } from "./sync";
+import { type ParkableEditor, type ViewLru, viewLru } from "./lifecycle";
 import { refresher } from "../bridge/refresh";
 
 // Editor view lifecycle counters, read by the memory cycle benchmark to
@@ -87,6 +88,8 @@ interface Props {
   inline?: { source: InlineSource; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Drawing settings, read when the editor is created. */
   display?: () => DisplayOptions;
+  /** Which editors keep live views (H03); the page's list by default. */
+  views?: ViewLru;
 }
 
 export interface DisplayOptions {
@@ -117,6 +120,7 @@ export function Editor({
   debug,
   inline,
   display,
+  views,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
@@ -126,6 +130,8 @@ export function Editor({
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const diagnosticsBehind = useRef(false);
+  const ensureViewRef = useRef<(() => EditorView) | null>(null);
+  const lru = views ?? viewLru;
   const syncRef = useRef<DocumentSync | null>(null);
   const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
 
@@ -134,7 +140,12 @@ export function Editor({
     if (!parent) return;
     let diagnosticsStale = false;
     let semantic: SemanticBinding | null = null;
-    let currentView: EditorView | null = null;
+    // The live view, or null while parked (H03, src/editor/lifecycle.ts):
+    // then `parked` holds the whole state and where it was scrolled.
+    let view: EditorView | null = null;
+    let parked: { state: EditorState; scroll: StateEffect<unknown> } | null = null;
+    let spansBehind = false;
+    let lastScroll: StateEffect<unknown> | null = null;
     const sync = new DocumentSync(
       opened.doc,
       transport,
@@ -156,21 +167,31 @@ export function Editor({
     let disposed = false;
     const requestSpans = () => {
       if (spanTimer || disposed || diag.includes("no-spans")) return;
+      if (!view) {
+        // Asked again when the view is rebuilt.
+        spansBehind = true;
+        return;
+      }
       spanTimer = setTimeout(() => {
         spanTimer = null;
+        const view = viewOrNull();
+        if (!view) {
+          spansBehind = true;
+          return;
+        }
         const { from, to } = view.viewport;
         const fromLine = view.state.doc.lineAt(from).number - 1;
         const toLine = Math.min(view.state.doc.lineAt(to).number + 1, fromLine + 1000);
         void transport.spans(opened.doc, fromLine, toLine).then((reply) => {
           if (disposed || reply.revision !== sync.confirmedRevision) return;
-          const set = spanDecorations(view.state, reply.spans, sync.confirmedLen);
-          if (set) view.dispatch({ effects: setSpans.of(set) });
+          const set = spanDecorations(target.state, reply.spans, sync.confirmedLen);
+          if (set) target.dispatch({ effects: setSpans.of(set) });
         }, () => undefined);
         const fetchDecorations = callbacks.current.decorations;
         void fetchDecorations?.(opened.doc, fromLine, toLine).then((reply) => {
           if (disposed || reply.revision !== sync.confirmedRevision) return;
-          const set = providerDecorations(view.state, reply.items, sync.confirmedLen);
-          if (set) view.dispatch({ effects: setProviderDecorations.of(set) });
+          const set = providerDecorations(target.state, reply.items, sync.confirmedLen);
+          if (set) target.dispatch({ effects: setProviderDecorations.of(set) });
         }, () => undefined);
       }, 30);
     };
@@ -188,13 +209,13 @@ export function Editor({
           diagnosticsStale = true;
           return;
         }
-        const map = confirmedMapper(view.state, sync.confirmedLen);
+        const map = confirmedMapper(target.state, sync.confirmedLen);
         if (!map) {
           diagnosticsStale = true;
           return;
         }
         const items = reply.items.map((d) => ({ ...d, from: map(d.from, 1), to: Math.max(map(d.to, -1), map(d.from, 1)) }));
-        view.dispatch({ effects: setDiagnostics.of(items) });
+        target.dispatch({ effects: setDiagnostics.of(items) });
       });
     });
     const requestDiagnostics = () => diagnosticsRefresh.request();
@@ -203,7 +224,7 @@ export function Editor({
     const bp = readOnly ? undefined : callbacks.current.breakpoints;
     const loadBreakpoints = () => {
       void bp?.list(opened.doc).then((lines) => {
-        if (!disposed) view.dispatch({ effects: setBreakpoints.of(lines) });
+        if (!disposed) target.dispatch({ effects: setBreakpoints.of(lines) });
       }, () => undefined);
     };
     const toggleBreakpoint = (line: number) => {
@@ -213,13 +234,13 @@ export function Editor({
     const unsubscribeBreakpoints = bp?.events.on(opened.doc, loadBreakpoints);
     const dbg = readOnly ? undefined : callbacks.current.debug;
     const loadDebug = () => {
-      if (!disposed && dbg) view.dispatch({ effects: setDebugMarks.of(dbg.marks(opened.doc)) });
+      if (!disposed && dbg) target.dispatch({ effects: setDebugMarks.of(dbg.marks(opened.doc)) });
     };
     const unsubscribeDebug = dbg?.events.on(opened.doc, loadDebug);
-    const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, () => currentView) : null;
+    const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, viewOrNull) : null;
     const unsubscribeInline = ghost && inline ? inline.events.on(opened.doc, ghost.refresh) : null;
     const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
-    semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView, semantics.unavailable) : null;
+    semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, viewOrNull, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
     const coreKeys = Prec.highest(
       keymap.of([
@@ -229,9 +250,7 @@ export function Editor({
         { key: "Mod-s", run: () => (sync.save(), true), preventDefault: true },
       ]),
     );
-    const view = new EditorView({
-      parent,
-      state: EditorState.create({
+    const initial = EditorState.create({
         doc: opened.text,
         selection: { anchor: opened.state.selection[0], head: opened.state.selection[1] },
         extensions: [
@@ -279,18 +298,89 @@ export function Editor({
           // ending is restored on save).
           EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n/g, "\n")),
         ],
-      }),
-    });
-    currentView = view;
-    lifecycle.created++;
-    collector?.register(view, null);
-    sync.attach(view);
+      });
+    const mount = (state: EditorState, scrollTo?: StateEffect<unknown>): EditorView => {
+      const created = new EditorView({ parent, state, ...(scrollTo ? { scrollTo } : {}) });
+      view = created;
+      lastScroll = scrollTo ?? null;
+      // A hidden (display: none) view reads as scrolled to the top, so
+      // remember where it was while it could still be measured.
+      created.scrollDOM.addEventListener(
+        "scroll",
+        () => {
+          if (created.dom.offsetParent !== null) lastScroll = created.scrollSnapshot();
+        },
+        { passive: true },
+      );
+      parked = null;
+      lifecycle.created++;
+      collector?.register(created, null);
+      return created;
+    };
+    // Rebuild a parked view (shown again, or something asked for it).
+    const ensureView = (): EditorView => {
+      if (view) return view;
+      if (!parked || disposed) throw new Error("the editor is closed");
+      const created = mount(parked.state, parked.scroll);
+      if (spansBehind) {
+        spansBehind = false;
+        requestSpans();
+      }
+      lru.touch(parkable);
+      return created;
+    };
+    const parkable: ParkableEditor = {
+      visible: () => visibleRef.current,
+      live: () => view !== null,
+      park: () => {
+        if (!view || disposed || hasFollower(view)) return false;
+        const state = view.state;
+        const scroll = view.dom.offsetParent !== null || !lastScroll ? view.scrollSnapshot() : lastScroll;
+        view.destroy();
+        view = null;
+        parked = { state, scroll };
+        lifecycle.destroyed++;
+        return true;
+      },
+    };
+    // What the replica drives: the view, or the parked state (backend
+    // changes, confirmations and marks keep arriving while parked).
+    const target: StateTarget = {
+      get state() {
+        return view ? view.state : parked!.state;
+      },
+      dispatch(spec: Transaction | TransactionSpec) {
+        if (view) {
+          view.dispatch(spec as TransactionSpec);
+          return;
+        }
+        if (!parked) return;
+        const tr = spec instanceof Transaction ? spec : parked.state.update(spec);
+        parked = { state: tr.state, scroll: parked.scroll };
+        sync.observe([tr]);
+      },
+    };
+    function viewOrNull(): EditorView | null {
+      return view;
+    }
+    mount(initial);
+    sync.attach(target);
+    const removeFromLru = lru.add(parkable);
     requestSpans();
     requestDiagnostics();
     loadBreakpoints();
     loadDebug();
-    if (!diag.includes("no-focus")) view.focus();
-    callbacks.current.onReady?.({ view, sync, semantic });
+    if (!diag.includes("no-focus")) view!.focus();
+    // One handle for the editor's life: `view` rebuilds a parked view.
+    const handle: EditorHandle = {
+      get view() {
+        return ensureView();
+      },
+      sync,
+      semantic,
+    };
+    ensureViewRef.current = ensureView;
+    callbacks.current.onReady?.(handle);
     return () => {
       disposed = true;
       diagnosticsRefresh.dispose();
@@ -304,8 +394,14 @@ export function Editor({
       semantic?.dispose();
       sync.close();
       syncRef.current = null;
-      view.destroy();
-      lifecycle.destroyed++;
+      removeFromLru();
+      ensureViewRef.current = null;
+      if (view) {
+        view.destroy();
+        lifecycle.destroyed++;
+      }
+      view = null;
+      parked = null;
     };
     // One editor per opened document.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -316,6 +412,12 @@ export function Editor({
     if (visibleRef.current) requestDiagnosticsRef.current();
     else diagnosticsBehind.current = true;
   }, [diagnosticsTick]);
+  // Shown again: rebuild a parked view before the frame is drawn, and
+  // count it as the most recent; hidden: maybe park the oldest views.
+  useLayoutEffect(() => {
+    if (visible) ensureViewRef.current?.();
+    else lru.enforce();
+  }, [visible, lru]);
   useEffect(() => {
     if (visible && diagnosticsBehind.current) {
       diagnosticsBehind.current = false;

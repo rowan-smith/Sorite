@@ -38,10 +38,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll", "large", "longline",
-       "split", "multiselect", "terminal", "ai", "language", "windows"]
+       "split", "multiselect", "lifecycle", "terminal", "ai", "language", "windows"]
 # Workloads only the WebView app can run (egui has one view per document
-# and one caret).
-WEB_ONLY = {"split", "multiselect"}
+# and one caret, and no view lifecycle to check).
+WEB_ONLY = {"split", "multiselect", "lifecycle"}
 TRUSTED = {"terminal", "language"}
 TICK = os.sysconf("SC_CLK_TCK")
 
@@ -216,7 +216,7 @@ def approve(frontend: str, pid: int, provider: Provider, before: int, click: lis
 # ---- runs --------------------------------------------------------------------
 
 def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: Provider,
-            fake_lsp: str | None, tmp: Path) -> dict:
+            fake_lsp: str | None, tmp: Path, web_diag: str | None = None) -> dict:
     cfg = tmp / f"cfg-{frontend}-{workload}-{time.monotonic_ns()}"
     make_config(cfg, folder, provider, workload in TRUSTED)
     env = dict(os.environ)
@@ -234,6 +234,8 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         argv = [binary, "--perf-workload", workload, str(folder)]
     else:
         argv = [binary, "--config", str(cfg), "--perf-workload", workload, str(folder)]
+        if web_diag:
+            argv[1:1] = ["--diag", web_diag]
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
     lines: queue.Queue = queue.Queue()
 
@@ -345,6 +347,7 @@ def main() -> int:
     ap.add_argument("--fake-lsp", default=None, help="ide-fake-lsp binary (for the language workload)")
     ap.add_argument("--chunks", type=int, default=2000)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--web-diag", default=None, help="--diag switches for the WebView app (e.g. views-all)")
     a = ap.parse_args()
     apps = [tuple(x.split("=", 1)) for x in a.app]
     tmp = Path(tempfile.mkdtemp(prefix="workloads-"))
@@ -361,7 +364,7 @@ def main() -> int:
                     if workload == "windows":
                         r = run_windows(frontend, binary, folder, provider, tmp)
                     else:
-                        r = run_one(frontend, binary, workload, folder, provider, a.fake_lsp, tmp)
+                        r = run_one(frontend, binary, workload, folder, provider, a.fake_lsp, tmp, a.web_diag)
                     r["run"] = run
                     results.append(r)
                     brief = {k: v for k, v in r.items() if k not in ("marks",)}

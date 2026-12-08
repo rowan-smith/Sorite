@@ -434,7 +434,7 @@ impl Workload {
             None => (
                 VecDeque::new(),
                 Some(format!(
-                    "unknown workload {name} (egui has no split or multiselect)"
+                    "unknown workload {name} (egui has no split, multiselect or lifecycle)"
                 )),
             ),
         };
@@ -802,6 +802,7 @@ mod tests {
             "longline",
             "split",
             "multiselect",
+            "lifecycle",
             "terminal",
             "ai",
             "language",
@@ -810,7 +811,7 @@ mod tests {
                 web.contains(&format!("async {name}(")),
                 "{name} missing in workloads.ts"
             );
-            if name != "split" && name != "multiselect" {
+            if !matches!(name, "split" | "multiselect" | "lifecycle") {
                 assert!(script(name).is_some(), "{name} missing here");
             }
         }

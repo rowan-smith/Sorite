@@ -118,7 +118,8 @@ Options:
   --perf-workload <NAME>    Run one benchmark workload in FOLDER (scripts/workloads.py), print its report, exit
   --renderer <R>            Linux: auto (default; software compositing without a GPU), gpu, software
   --diag <A,B,...>          Measurement switches: no-blink, no-focus, no-active-line, no-gutter, no-spans,
-                            no-scrollbar, no-overflow, no-editor, blank
+                            no-scrollbar, no-overflow, no-editor, blank,
+                            views-all | views-N (live editor views kept, default 4)
   -h, --help                Show this help
 ";
 

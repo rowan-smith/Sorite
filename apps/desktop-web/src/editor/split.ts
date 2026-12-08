@@ -24,6 +24,11 @@ const mirrored = Annotation.define<boolean>();
 
 const followers = new WeakMap<EditorView, EditorView>();
 
+/** Whether a split follower mirrors this view (it then stays live). */
+export function hasFollower(view: EditorView): boolean {
+  return followers.has(view);
+}
+
 /** Leader side: pass changes, diagnostics and matches to the follower. */
 export const leaderMirror: Extension = EditorView.updateListener.of((update) => {
   const follower = followers.get(update.view);

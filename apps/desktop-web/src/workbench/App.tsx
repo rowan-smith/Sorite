@@ -3,7 +3,7 @@
 // and shortcuts come from the core's registry; the layout and recent folders
 // are kept by the host (`workbench.toml`). React holds presentation state
 // only: document text lives in the core and in each editor's replica.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { selectAll } from "@codemirror/commands";
 import { Host } from "../bridge/host";
@@ -24,7 +24,9 @@ import {
 import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
 import type { AiStart, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
-import { Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import type { ConvenienceOptions } from "../editor/conveniences";
+import type { DebugMarks } from "../editor/debugView";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
 import { SyncRegistry } from "../editor/registry";
 import { SemanticEvents } from "../editor/semantics";
@@ -54,6 +56,7 @@ import { ExtensionsDialog } from "./Extensions";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 import { refresher } from "../bridge/refresh";
+import { liveViewLimit, viewLru } from "../editor/lifecycle";
 
 interface Notice {
   level: string;
@@ -412,6 +415,7 @@ export function App({ transport }: { transport: Transport }) {
       async (h) => {
         if (cancelled) return;
         hostRef.current = h;
+        viewLru.limit = liveViewLimit(h.hello.diag);
         setHost(h);
         setWorkspace(h.hello.workspace);
         for (const n of h.hello.notices) say("warning", n);
@@ -1189,6 +1193,25 @@ export function App({ transport }: { transport: Transport }) {
     return o;
   };
 
+  // What every editor slot needs besides its own props (H03): read on the
+  // slot's render, so a slot re-renders only when its own props change.
+  const slotEnv = useRef<SlotEnv>(null!);
+  slotEnv.current = {
+    observerFor,
+    onCaret: (doc, line, col) => activeRef.current === doc && setCaret([line, col]),
+    onReady,
+    registry,
+    typingSettings,
+    displaySettings,
+    say,
+    semanticEvents,
+    breakpointEvents,
+    debugEvents,
+    inlineEvents,
+    debugMarks: (d) => debugMarks(debugStateRef.current, d),
+    leader: (doc) => handles.get(doc),
+  };
+
   // ---- render -------------------------------------------------------------
 
   // The active document's language server state, for the status bar.
@@ -1586,44 +1609,15 @@ export function App({ transport }: { transport: Transport }) {
         <div className="editors">
           {host &&
             tabs.map((t) => (
-              <div key={t.doc} className={splits.has(t.doc) ? "editor-slot split" : "editor-slot"} hidden={t.doc !== active}>
-                <Editor
-                  opened={t}
-                  transport={host}
-                  observer={observerFor(t.doc)}
-                  onCaret={(line, col) => activeRef.current === t.doc && setCaret([line, col])}
-                  onReady={onReady}
-                  diag={host.hello.diag}
-                  journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
-                  registry={registry}
-                  settings={typingSettings}
-                  diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
-                  diagnosticsTick={diagnosticsTick}
-                  visible={t.doc === active}
-                  semantics={host.has("semantics") ? { source: host, events: semanticEvents, unavailable: (m) => say("info", m) } : undefined}
-                  decorations={host.has("decorations") ? (d, from, to) => host.decorations(d, from, to) : undefined}
-                  breakpoints={
-                    host.has("breakpoints")
-                      ? { list: (d) => host.breakpoints(d), toggle: (d, line) => host.toggleBreakpoint(d, line), events: breakpointEvents }
-                      : undefined
-                  }
-                  debug={host.has("debugger") ? { marks: (d) => debugMarks(debugStateRef.current, d), events: debugEvents } : undefined}
-                  inline={
-                    host.has("ai")
-                      ? {
-                          source: {
-                            ghost: (d) => host.aiGhost(d),
-                            accept: (d) => host.aiAcceptGhost(d),
-                            dismiss: () => void host.aiDismissGhost().catch(() => undefined),
-                          },
-                          events: inlineEvents,
-                        }
-                      : undefined
-                  }
-                  display={displaySettings}
-                />
-                {splits.has(t.doc) && <SplitPane leader={() => handles.get(t.doc)} transport={host} settings={typingSettings} />}
-              </div>
+              <EditorSlot
+                key={t.doc}
+                tab={t}
+                host={host}
+                visible={t.doc === active}
+                split={splits.has(t.doc)}
+                diagnosticsTick={diagnosticsTick}
+                env={slotEnv}
+              />
             ))}
           {diff && <DiffView source={diff} close={() => { setDiff(null); editor.current?.view.focus(); }} />}
           {tabs.length === 0 && host && !workspace && (
@@ -1836,6 +1830,83 @@ function paletteHint(commands: CommandInfo[]): string {
   const palette = commands.find((c) => c.id === "view.commandPalette");
   return palette?.shortcut ? `All commands: ${palette.shortcut}` : "";
 }
+
+interface SlotEnv {
+  observerFor(doc: string): SyncObserver;
+  onCaret(doc: string, line: number, column: number): unknown;
+  onReady(handle: EditorHandle): void;
+  registry: SyncRegistry;
+  typingSettings: () => ConvenienceOptions;
+  displaySettings: () => DisplayOptions;
+  say(kind: "info" | "warning" | "error", message: string): void;
+  semanticEvents: SemanticEvents;
+  breakpointEvents: SemanticEvents;
+  debugEvents: SemanticEvents;
+  inlineEvents: SemanticEvents;
+  debugMarks(doc: string): DebugMarks | null;
+  leader(doc: string): EditorHandle | undefined;
+}
+
+/** One open document's editor (and split). Memoised: switching tabs or
+ * any other workbench state change re-renders only the slots whose own
+ * props changed (H03); everything else comes from `env`, read here. */
+const EditorSlot = memo(function EditorSlot({
+  tab: t,
+  host,
+  visible,
+  split,
+  diagnosticsTick,
+  env,
+}: {
+  tab: OpenedDocument;
+  host: Host;
+  visible: boolean;
+  split: boolean;
+  diagnosticsTick: number;
+  env: { readonly current: SlotEnv };
+}) {
+  const e = env.current;
+  return (
+    <div data-doc={t.doc} className={split ? "editor-slot split" : "editor-slot"} hidden={!visible}>
+      <Editor
+        opened={t}
+        transport={host}
+        observer={e.observerFor(t.doc)}
+        onCaret={(line, col) => void env.current.onCaret(t.doc, line, col)}
+        onReady={(h) => env.current.onReady(h)}
+        diag={host.hello.diag}
+        journal={{ store: sessionJournal, prefix: `sorite.journal.${host.generation}.`, generation: host.generation }}
+        registry={e.registry}
+        settings={e.typingSettings}
+        diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
+        diagnosticsTick={diagnosticsTick}
+        visible={visible}
+        semantics={host.has("semantics") ? { source: host, events: e.semanticEvents, unavailable: (m) => env.current.say("info", m) } : undefined}
+        decorations={host.has("decorations") ? (d, from, to) => host.decorations(d, from, to) : undefined}
+        breakpoints={
+          host.has("breakpoints")
+            ? { list: (d) => host.breakpoints(d), toggle: (d, line) => host.toggleBreakpoint(d, line), events: e.breakpointEvents }
+            : undefined
+        }
+        debug={host.has("debugger") ? { marks: (d) => env.current.debugMarks(d), events: e.debugEvents } : undefined}
+        inline={
+          host.has("ai")
+            ? {
+                source: {
+                  ghost: (d) => host.aiGhost(d),
+                  accept: (d) => host.aiAcceptGhost(d),
+                  dismiss: () => void host.aiDismissGhost().catch(() => undefined),
+                },
+                events: e.inlineEvents,
+              }
+            : undefined
+        }
+        display={e.displaySettings}
+      />
+      {split && <SplitPane leader={() => env.current.leader(t.doc)} transport={host} settings={e.typingSettings} />}
+    </div>
+  );
+});
 
 const sessionJournal = {
   get: (k: string) => sessionStorage.getItem(k),
