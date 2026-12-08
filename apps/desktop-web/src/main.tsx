@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./workbench/App";
 import "./workbench/workbench.css";
 import { tauriTransport } from "./bridge/tauri";
+import { metered } from "./bridge/metering";
 
 void tauriTransport.call("perf_mark", { name: "script" }).catch(() => undefined);
 
@@ -19,7 +20,7 @@ if (!("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).h
 } else if (root) {
   createRoot(root).render(
     <StrictMode>
-      <App transport={tauriTransport} />
+      <App transport={metered(tauriTransport)} />
     </StrictMode>,
   );
 }

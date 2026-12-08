@@ -7,10 +7,12 @@
 // A step's time runs from the action to the second animation frame after
 // its result is in the view (the result's frame has been produced): the
 // same rule as the `ready` mark. It is not input-to-photon latency.
+import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { Host } from "../bridge/host";
 import type { EditorHandle } from "../editor/Editor";
 import { diagnosticsField } from "../editor/diagnostics";
+import { meter, resetMeter } from "../bridge/metering";
 import { nextFrame, stats, type Stats } from "./stats";
 
 /** What the workbench exposes to the workloads. */
@@ -25,6 +27,11 @@ export interface WorkloadDriver {
   /** The follower view of a split document, once mounted. */
   splitView(doc: string): EditorView | null;
   closeActive(): Promise<void>;
+  /** Make an open document the active tab. */
+  activate(doc: string): void;
+  /** Open the n-th recent folder (as File > Open Recent does). */
+  openRecent(index: number): Promise<void>;
+  workspaceName(): string | null;
 }
 
 const TIMEOUT_MS = 120_000;
@@ -60,6 +67,9 @@ class Steps {
       out = await step();
     });
     return out as T;
+  }
+  add(label: string, ms: number): void {
+    (this.samples[label] ??= []).push(ms);
   }
   report(): Record<string, Stats | null> {
     return Object.fromEntries(Object.entries(this.samples).map(([k, v]) => [k, stats(v)]));
@@ -107,7 +117,29 @@ function chars(n: number): string[] {
 
 type Workload = (d: WorkloadDriver, steps: Steps, extra: Record<string, unknown>) => Promise<void>;
 
-const MANY = Array.from({ length: 50 }, (_, i) => `many/f${String(i).padStart(2, "0")}.rs`);
+const MANY_ALL = Array.from({ length: 100 }, (_, i) => `many/f${String(i).padStart(2, "0")}.rs`);
+const MANY = MANY_ALL.slice(0, 50);
+
+/** Type `text` and time both the frame and the core's acknowledgement. */
+async function typeAndAck(steps: Steps, handle: EditorHandle, text: string, frameLabel: string): Promise<void> {
+  const t0 = performance.now();
+  await steps.time(frameLabel, async () => type(handle.view, text));
+  await until("core acknowledgement", () => handle.sync.unconfirmed() === 0, 30_000);
+  steps.add("core_ack", performance.now() - t0);
+}
+
+/** Deterministic pseudo-random sequence (xorshift32). */
+function random(seed: number): () => number {
+  let x = seed >>> 0 || 1;
+  return () => {
+    x ^= x << 13;
+    x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    x >>>= 0;
+    return x / 0x1_0000_0000;
+  };
+}
 
 const WORKLOADS: Record<string, Workload> = {
   // 50 documents opened one after another.
@@ -148,18 +180,90 @@ const WORKLOADS: Record<string, Workload> = {
   // A 10 MB file: open, go to the end, type there.
   async large(d, steps) {
     await mark(d, "start");
-    const { view } = await steps.timeAndGet("open", () => d.open("huge.txt"));
+    const handle = await steps.timeAndGet("open", () => d.open("huge.txt"));
+    const { view } = handle;
     await steps.time("to_end", async () => caretTo(view, view.state.doc.length));
-    for (const c of chars(50)) await steps.time("type", async () => type(view, c));
+    for (const c of chars(50)) await typeAndAck(steps, handle, c, "type");
     await mark(d, "end");
   },
 
   // One 1 MB line: open, caret to its end, type there.
   async longline(d, steps) {
     await mark(d, "start");
-    const { view } = await steps.timeAndGet("open", () => d.open("line.txt"));
+    const handle = await steps.timeAndGet("open", () => d.open("line.txt"));
+    const { view } = handle;
     await steps.time("to_end", async () => caretTo(view, view.state.doc.length));
-    for (const c of chars(50)) await steps.time("type", async () => type(view, c));
+    for (const c of chars(50)) await typeAndAck(steps, handle, c, "type");
+    await mark(d, "end");
+  },
+
+  // 100 documents opened one after another.
+  async open100(d, steps) {
+    await mark(d, "start");
+    for (const path of MANY_ALL) await steps.time("open", async () => void (await d.open(path)));
+    await mark(d, "end");
+  },
+
+  // Tab switching in a fixed pseudo-random order across 50 documents.
+  async tabsrandom(d, steps) {
+    const docs: string[] = [];
+    for (const path of MANY) docs.push((await d.open(path)).sync.doc);
+    await painted();
+    const next = random(2026);
+    await mark(d, "start");
+    for (let i = 0; i < 100; i++) {
+      const before = d.active()?.sync.doc;
+      let doc = docs[Math.floor(next() * docs.length)]!;
+      if (doc === before) doc = docs[(docs.indexOf(doc) + 1) % docs.length]!;
+      await steps.time("switch", async () => {
+        d.activate(doc);
+        await until("tab", () => d.active()?.sync.doc === doc);
+      });
+    }
+    await mark(d, "end");
+  },
+
+  // Opening and closing the 900 KB file 30 times (resource reclamation).
+  async cycles(d, steps) {
+    await d.open("main.rs");
+    await mark(d, "start");
+    for (let i = 0; i < 30; i++) {
+      const doc = (await steps.timeAndGet("open", () => d.open("big.rs"))).sync.doc;
+      await steps.time("close", async () => {
+        await d.closeActive();
+        await until("closed", () => d.active()?.sync.doc !== doc);
+      });
+      if (i === 9) await mark(d, "after_10");
+    }
+    await mark(d, "end");
+  },
+
+  // Ten carets in the 900 KB file, typing 50 characters at each.
+  async multiselect(d, steps, extra) {
+    const handle = await d.open("big.rs");
+    const { view } = handle;
+    const ranges = Array.from({ length: 10 }, (_, i) => EditorSelection.cursor(view.state.doc.line(1 + i * 100).to));
+    view.dispatch({ selection: EditorSelection.create(ranges), scrollIntoView: true });
+    await painted();
+    await mark(d, "start");
+    for (const c of chars(50)) await typeAndAck(steps, handle, c, "type");
+    extra.carets = view.state.selection.ranges.length;
+    await mark(d, "end");
+  },
+
+  // Switching between two folders ten times, opening a file in each.
+  async workspace(d, steps) {
+    await d.open("main.rs");
+    await mark(d, "start");
+    for (let i = 0; i < 10; i++) {
+      const before = d.workspaceName();
+      await steps.time("switch", async () => {
+        await d.openRecent(1);
+        await until("other folder", () => d.workspaceName() !== before && d.workspaceName() !== null);
+      });
+      await steps.time("open_after_switch", async () => void (await d.open(i % 2 === 0 ? "f00.rs" : "main.rs")));
+      if (i === 1) await mark(d, "after_2");
+    }
     await mark(d, "end");
   },
 
@@ -292,6 +396,7 @@ export async function runWorkload(driver: WorkloadDriver, name: string): Promise
   const run = WORKLOADS[name];
   let error: string | null = null;
   const t0 = performance.now();
+  resetMeter(true);
   if (!run) error = `unknown workload ${name}; known: ${WORKLOAD_NAMES.join(", ")}`;
   else {
     try {
@@ -308,6 +413,15 @@ export async function runWorkload(driver: WorkloadDriver, name: string): Promise
     error,
     total_ms: Math.round(performance.now() - t0),
     steps: steps.report(),
+    ipc: {
+      calls: meter.calls,
+      events: meter.events,
+      arg_kib: Math.round(meter.argBytes / 1024),
+      reply_kib: Math.round(meter.replyBytes / 1024),
+      event_kib: Math.round(meter.eventBytes / 1024),
+      by_command: meter.byCommand,
+      by_event: meter.byEvent,
+    },
     ...extra,
   });
 }

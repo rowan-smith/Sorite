@@ -38,6 +38,10 @@ enum Until {
     /// when the step started.
     MoreDiagnostics(usize),
     Elapsed(Duration),
+    /// The tab for this path is no longer active (it was closed).
+    NotActive(&'static str),
+    /// The open folder has this name.
+    Folder(&'static str),
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +61,10 @@ enum Action {
     /// Select line 2 and ask for an explanation (opens the preview).
     ExplainLine2,
     CloseActive,
+    /// Activate the n-th open tab.
+    ActivateTab(usize),
+    /// Open the folder with this name next to the current one.
+    SwitchFolder(&'static str),
     /// Record frame intervals from now on (`true`) or stop.
     Frames(bool),
 }
@@ -94,7 +102,7 @@ fn typing(ops: &mut VecDeque<Op>, count: usize, label: &'static str) {
     }
 }
 
-const MANY: [&str; 50] = [
+const MANY_100: [&str; 100] = [
     "many/f00.rs",
     "many/f01.rs",
     "many/f02.rs",
@@ -145,7 +153,74 @@ const MANY: [&str; 50] = [
     "many/f47.rs",
     "many/f48.rs",
     "many/f49.rs",
+    "many/f50.rs",
+    "many/f51.rs",
+    "many/f52.rs",
+    "many/f53.rs",
+    "many/f54.rs",
+    "many/f55.rs",
+    "many/f56.rs",
+    "many/f57.rs",
+    "many/f58.rs",
+    "many/f59.rs",
+    "many/f60.rs",
+    "many/f61.rs",
+    "many/f62.rs",
+    "many/f63.rs",
+    "many/f64.rs",
+    "many/f65.rs",
+    "many/f66.rs",
+    "many/f67.rs",
+    "many/f68.rs",
+    "many/f69.rs",
+    "many/f70.rs",
+    "many/f71.rs",
+    "many/f72.rs",
+    "many/f73.rs",
+    "many/f74.rs",
+    "many/f75.rs",
+    "many/f76.rs",
+    "many/f77.rs",
+    "many/f78.rs",
+    "many/f79.rs",
+    "many/f80.rs",
+    "many/f81.rs",
+    "many/f82.rs",
+    "many/f83.rs",
+    "many/f84.rs",
+    "many/f85.rs",
+    "many/f86.rs",
+    "many/f87.rs",
+    "many/f88.rs",
+    "many/f89.rs",
+    "many/f90.rs",
+    "many/f91.rs",
+    "many/f92.rs",
+    "many/f93.rs",
+    "many/f94.rs",
+    "many/f95.rs",
+    "many/f96.rs",
+    "many/f97.rs",
+    "many/f98.rs",
+    "many/f99.rs",
 ];
+
+/// The same deterministic sequence as the WebView's `random(2026)`
+/// (xorshift32), so both apps visit tabs in the same order.
+struct XorShift(u32);
+
+impl XorShift {
+    fn next(&mut self) -> f64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.0 = x;
+        f64::from(x) / 4_294_967_296.0
+    }
+}
+
+const MANY: &[&str] = MANY_100.split_at(50).0;
 
 /// The script of a workload, or `None` if the name is unknown. `split`
 /// has no egui counterpart (the egui app shows one view per document).
@@ -156,6 +231,79 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             ops.push_back(mark("start"));
             for path in MANY {
                 ops.push_back(op(Action::Open(path), Until::Active(path), Some("open")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "open100" => {
+            ops.push_back(mark("start"));
+            for path in MANY_100 {
+                ops.push_back(op(Action::Open(path), Until::Active(path), Some("open")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "tabsrandom" => {
+            for path in MANY {
+                ops.push_back(op(Action::Open(path), Until::Active(path), None));
+            }
+            ops.push_back(mark("start"));
+            let mut rng = XorShift(2026);
+            let mut current = MANY.len() - 1;
+            for _ in 0..100 {
+                let mut i = (rng.next() * MANY.len() as f64) as usize;
+                if i == current {
+                    i = (i + 1) % MANY.len();
+                }
+                current = i;
+                ops.push_back(op(
+                    Action::ActivateTab(i),
+                    Until::Active(MANY[i]),
+                    Some("switch"),
+                ));
+            }
+            ops.push_back(mark("end"));
+        }
+        "cycles" => {
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(mark("start"));
+            for i in 0..30 {
+                ops.push_back(op(
+                    Action::Open("big.rs"),
+                    Until::Active("big.rs"),
+                    Some("open"),
+                ));
+                ops.push_back(op(
+                    Action::CloseActive,
+                    Until::NotActive("big.rs"),
+                    Some("close"),
+                ));
+                if i == 9 {
+                    ops.push_back(mark("after_10"));
+                }
+            }
+            ops.push_back(mark("end"));
+        }
+        "workspace" => {
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(mark("start"));
+            for i in 0..10 {
+                let (folder, file) = if i % 2 == 0 {
+                    ("ws2", "f00.rs")
+                } else {
+                    ("ws", "main.rs")
+                };
+                ops.push_back(op(
+                    Action::SwitchFolder(folder),
+                    Until::Folder(folder),
+                    Some("switch"),
+                ));
+                ops.push_back(op(
+                    Action::Open(file),
+                    Until::Active(file),
+                    Some("open_after_switch"),
+                ));
+                if i == 1 {
+                    ops.push_back(mark("after_2"));
+                }
             }
             ops.push_back(mark("end"));
         }
@@ -286,7 +434,7 @@ impl Workload {
             None => (
                 VecDeque::new(),
                 Some(format!(
-                    "unknown workload {name} (egui has open50, tabs, scroll, large, longline, terminal, ai, language)"
+                    "unknown workload {name} (egui has no split or multiselect)"
                 )),
             ),
         };
@@ -431,6 +579,20 @@ impl AxiomApp {
                 }
                 self.ai_command(AiCommand::ExplainSelection);
             }
+            Action::ActivateTab(i) => match self.tabs.get(*i) {
+                Some(id) => self.show_document(*id),
+                None => error = Some(format!("no tab {i}")),
+            },
+            Action::SwitchFolder(name) => {
+                match self
+                    .ide
+                    .workspace()
+                    .and_then(|w| w.root().parent().map(|p| p.join(name)))
+                {
+                    Some(folder) => self.open_path(&folder),
+                    None => error = Some("no workspace".to_owned()),
+                }
+            }
             Action::CloseActive => {
                 if let Some(id) = self.active {
                     self.close_document(id, true);
@@ -466,6 +628,18 @@ impl AxiomApp {
                     .is_some_and(|d| Some(&d.path) == want.as_ref())
             }
             Until::OtherTab => self.active != running.active_before,
+            Until::NotActive(path) => {
+                let gone = self.relative(path);
+                !self
+                    .active
+                    .and_then(|d| self.ide.document(d))
+                    .is_some_and(|d| Some(&d.path) == gone.as_ref())
+            }
+            Until::Folder(name) => self
+                .ide
+                .workspace()
+                .and_then(|w| w.root().file_name().map(|n| n == *name))
+                .unwrap_or(false),
             Until::TerminalShows(text) => self
                 .terminal
                 .active
@@ -550,8 +724,13 @@ fn stats(values: &[f64]) -> String {
     let mut v = values.to_vec();
     v.sort_by(f64::total_cmp);
     let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
+    let p99 = if v.len() >= 100 {
+        format!("{:.3}", q(0.99))
+    } else {
+        "null".to_owned()
+    };
     format!(
-        "{{\"median_ms\":{:.3},\"p95_ms\":{:.3},\"max_ms\":{:.3},\"samples\":{}}}",
+        "{{\"median_ms\":{:.3},\"p95_ms\":{:.3},\"p99_ms\":{p99},\"max_ms\":{:.3},\"samples\":{}}}",
         q(0.5),
         q(0.95),
         v[v.len() - 1],
@@ -581,7 +760,18 @@ mod tests {
     #[test]
     fn every_workload_has_a_script_and_unknown_names_are_refused() {
         for name in [
-            "open50", "tabs", "scroll", "large", "longline", "terminal", "ai", "language",
+            "open50",
+            "open100",
+            "tabs",
+            "tabsrandom",
+            "cycles",
+            "workspace",
+            "scroll",
+            "large",
+            "longline",
+            "terminal",
+            "ai",
+            "language",
         ] {
             let ops = script(name).unwrap_or_else(|| panic!("{name}"));
             assert!(
@@ -590,6 +780,10 @@ mod tests {
             );
         }
         assert!(script("split").is_none(), "egui has no split view");
+        assert!(
+            script("multiselect").is_none(),
+            "egui has no multi-cursor editing"
+        );
         assert!(Workload::new("nope").error.is_some());
     }
 
@@ -597,13 +791,26 @@ mod tests {
     fn the_webview_app_runs_the_same_workloads() {
         let web = include_str!("../../desktop-web/src/perf/workloads.ts");
         for name in [
-            "open50", "tabs", "scroll", "large", "longline", "split", "terminal", "ai", "language",
+            "open50",
+            "open100",
+            "tabs",
+            "tabsrandom",
+            "cycles",
+            "workspace",
+            "scroll",
+            "large",
+            "longline",
+            "split",
+            "multiselect",
+            "terminal",
+            "ai",
+            "language",
         ] {
             assert!(
                 web.contains(&format!("async {name}(")),
                 "{name} missing in workloads.ts"
             );
-            if name != "split" {
+            if name != "split" && name != "multiselect" {
                 assert!(script(name).is_some(), "{name} missing here");
             }
         }
@@ -615,7 +822,7 @@ mod tests {
         assert_eq!(stats(&[]), "null");
         assert_eq!(
             stats(&[3.0, 1.0, 2.0]),
-            "{\"median_ms\":2.000,\"p95_ms\":3.000,\"max_ms\":3.000,\"samples\":3}"
+            "{\"median_ms\":2.000,\"p95_ms\":3.000,\"p99_ms\":null,\"max_ms\":3.000,\"samples\":3}"
         );
     }
 }

@@ -1072,6 +1072,10 @@ export function App({ transport }: { transport: Transport }) {
   showDocRef.current = showDoc;
   const closeTabRef = useRef(closeTab);
   closeTabRef.current = closeTab;
+  const switchWorkspaceRef = useRef(switchWorkspace);
+  switchWorkspaceRef.current = switchWorkspace;
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
   const workloadDriver = (h: Host) => ({
     host: h,
     open: async (path: string) => {
@@ -1106,6 +1110,9 @@ export function App({ transport }: { transport: Transport }) {
       const doc = activeRef.current;
       if (doc) await closeTabRef.current(doc, true);
     },
+    activate: (doc: string) => setActive(doc),
+    openRecent: (index: number) => switchWorkspaceRef.current(true, index),
+    workspaceName: () => workspaceRef.current?.name ?? null,
   });
 
   const firstReady = useRef(true);

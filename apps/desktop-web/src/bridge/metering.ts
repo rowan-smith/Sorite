@@ -1,0 +1,63 @@
+// Bridge traffic counters for benchmark runs (Phase 2.5H). Counting is two
+// integer increments per message; sizes (JSON length in UTF-16 units of
+// the arguments, replies and events) are computed only while `meter.sizes`
+// is on, which only the benchmark workloads do.
+import type { BridgeEvent } from "./protocol";
+import type { Command, Commands, Transport } from "./transport";
+
+export interface Meter {
+  sizes: boolean;
+  calls: number;
+  events: number;
+  argBytes: number;
+  replyBytes: number;
+  eventBytes: number;
+  byCommand: Record<string, number>;
+  byEvent: Record<string, number>;
+}
+
+export const meter: Meter = {
+  sizes: false,
+  calls: 0,
+  events: 0,
+  argBytes: 0,
+  replyBytes: 0,
+  eventBytes: 0,
+  byCommand: {},
+  byEvent: {},
+};
+
+export function resetMeter(sizes: boolean): void {
+  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, byEvent: {} });
+}
+
+function size(v: unknown): number {
+  try {
+    return JSON.stringify(v ?? null).length;
+  } catch {
+    return 0;
+  }
+}
+
+export function metered(inner: Transport): Transport {
+  return {
+    async call<C extends Command>(command: C, args: Commands[C]["args"]): Promise<Commands[C]["reply"]> {
+      meter.calls++;
+      meter.byCommand[command] = (meter.byCommand[command] ?? 0) + 1;
+      if (meter.sizes) meter.argBytes += size(args);
+      const reply = await inner.call(command, args);
+      if (meter.sizes) meter.replyBytes += size(reply);
+      return reply;
+    },
+    subscribe(generation: string, onEvent: (event: BridgeEvent) => void): Promise<void> {
+      return inner.subscribe(generation, (event) => {
+        meter.events++;
+        const kind = event.type;
+        meter.byEvent[kind] = (meter.byEvent[kind] ?? 0) + 1;
+        if (meter.sizes) meter.eventBytes += size(event);
+        onEvent(event);
+      });
+    },
+    ...(inner.unchecked ? { unchecked: inner.unchecked.bind(inner) } : {}),
+  };
+}

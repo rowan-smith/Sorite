@@ -36,7 +36,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ALL = ["open50", "tabs", "scroll", "large", "longline", "split", "terminal", "ai", "language", "windows"]
+ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll", "large", "longline",
+       "split", "multiselect", "terminal", "ai", "language", "windows"]
+# Workloads only the WebView app can run (egui has one view per document
+# and one caret).
+WEB_ONLY = {"split", "multiselect"}
 TRUSTED = {"terminal", "language"}
 TICK = os.sysconf("SC_CLK_TCK")
 
@@ -67,7 +71,7 @@ def rust_file(index: int, lines: int) -> str:
 
 def make_folder(root: Path) -> None:
     (root / "many").mkdir(parents=True)
-    for i in range(50):
+    for i in range(100):
         (root / "many" / f"f{i:02}.rs").write_text(rust_file(i, 150))
     (root / "big.rs").write_text(rust_file(999, 900 * 1024 // 52))
     line = "0123456789 abcdefghij ABCDEFGHIJ (){}[] " * 64
@@ -77,6 +81,11 @@ def make_folder(root: Path) -> None:
     (root / "line.txt").write_text(("word " * (1024 * 1024 // 5))[: 1024 * 1024])
     (root / "main.rs").write_text("fn main() {\n    greet();\n}\n\nfn greet() {\n    println!(\"hi\");\n}\n")
     (root / "lang.rs").write_text("fn main() {\n    // ERROR here\n}\n")
+    # A second folder next to it, for workspace switching and windows.
+    second = root.parent / "ws2"
+    second.mkdir()
+    for i in range(10):
+        (second / f"f{i:02}.rs").write_text(rust_file(1000 + i, 150))
 
 
 # ---- fake AI provider ---------------------------------------------------------
@@ -129,6 +138,8 @@ def make_config(cfg: Path, folder: Path, provider: Provider, trusted: bool) -> N
         'theme = "builtin.dark"\n\n[languages]\nservers = ["*"]\n\n'
         "[resources]\nidle_grace_seconds = 5\nmax_running_services = 4\nmax_restarts = 3\n"
     )
+    # The second folder is a recent folder (File > Open Recent).
+    (cfg / "workbench.toml").write_text(f"recent = [{json.dumps(str((folder.parent / 'ws2').resolve()))}]\n")
     if trusted:
         (cfg / "trust.toml").write_text(f"trusted = [{json.dumps(str(folder.resolve()))}]\n")
 
@@ -230,6 +241,14 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         lines.put(None)
 
     threading.Thread(target=read, daemon=True).start()
+    peak = {"pss_mib": 0.0}
+
+    def sample_peak() -> None:
+        while proc.poll() is None:
+            peak["pss_mib"] = max(peak["pss_mib"], sample(proc.pid)["pss_mib"])
+            time.sleep(0.25)
+
+    threading.Thread(target=sample_peak, daemon=True).start()
     marks: dict[str, dict] = {}
     report = None
     deadline = time.time() + 400
@@ -265,6 +284,7 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         report = {"metric": "workload", "frontend": frontend, "name": workload, "ok": False,
                   "error": f"no report (exit {proc.returncode})"}
     report["marks"] = marks
+    report["pss_mib_peak"] = peak["pss_mib"]
     servers = lambda m: sum(1 for n in marks.get(m, {}).get("processes", []) if "fake-lsp" in n or "rust-analyzer" in n)  # noqa: E731
     if workload == "ai" and provider.received and "end" in marks:
         # From the provider receiving the request to the app reporting the
@@ -285,9 +305,7 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
 
 def run_windows(frontend: str, binary: str, folder: Path, provider: Provider, tmp: Path) -> dict:
     """Two instances on two folders: startup of the second, memory of both."""
-    second = tmp / "second"
-    if not second.exists():
-        shutil.copytree(folder / "many", second)
+    second = folder.parent / "ws2"
     procs, results = [], []
     for i, ws in enumerate([folder, second]):
         cfg = tmp / f"cfg-{frontend}-win{i}-{time.monotonic_ns()}"
@@ -334,8 +352,8 @@ def main() -> int:
     try:
         for workload in a.workloads.split(","):
             for frontend, binary in apps:
-                if workload == "split" and frontend == "egui":
-                    continue  # one view per document in egui
+                if workload in WEB_ONLY and frontend == "egui":
+                    continue
                 for run in range(a.runs):
                     if workload == "windows":
                         r = run_windows(frontend, binary, folder, provider, tmp)
