@@ -180,8 +180,10 @@ fn a_terminal_runs_the_shell_and_draws_the_cores_screen() {
     let i2 = i.clone();
     assert!(s.call(move |o| o.terminal_resize(&i2, 10, 0)).is_err());
     // Scrolling back moves the view; typing returns it to the live screen.
-    s.type_text(&id, "seq 1 50\r");
-    s.until_shown(&id, "50");
+    // Wait for a marker the command line's echo cannot contain, so the
+    // output is complete (the echo "seq 1 50" already shows "50").
+    s.type_text(&id, "seq 1 50; printf 'seq-%s\\n' end\r");
+    s.until_shown(&id, "seq-end");
     let i2 = i.clone();
     s.call(move |o| o.terminal_scroll(&i2, 20)).unwrap();
     let back = s.screen(&id);
