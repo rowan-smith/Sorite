@@ -6,7 +6,7 @@ title: Phase 2.5H performance hardening
 
 :::info[Status]
 
-On 2026-12-08 the owner accepted the functional migration (tasks 005–013) but not its measured performance, and authorised this hardening stage instead of Task 014. The egui app stays the default. **H01–H10 are complete.** The [report](#h10--report-and-recommendation) is at the end of this page. On 2026-12-09 the owner decided the frontends' roles ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)): the WebView is the primary development frontend and the default experimental build, egui stays as the fallback and production default, and the production default waits for native hardware benchmarks.
+On 2026-12-08 the owner accepted the functional migration (tasks 005–013) but not its measured performance, and authorised this hardening stage instead of Task 014. The egui app stays the default. **H01–H10 are complete.** The [report](#h10--report-and-recommendation) is at the end of this page. On 2026-12-09 the owner decided the frontends' roles ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)): the WebView is the primary development frontend and the default frontend, including in production, and egui stays as a lightweight fallback. Native hardware validation is still outstanding.
 
 :::
 

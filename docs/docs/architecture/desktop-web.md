@@ -1,16 +1,16 @@
 ---
-title: WebView frontend bridge (candidate)
+title: WebView frontend bridge
 ---
 
-# WebView frontend bridge (candidate)
+# WebView frontend bridge
 
-:::info[Feasibility candidate]
+:::info[Default frontend]
 
-This page describes `apps/desktop-web`, the Phase 2.5 candidate frontend ([ADR 0027](../adr/0027-webview-frontend-candidate.md)). The egui app in `apps/desktop` remains the product frontend until the owner approves a migration.
+This page describes `apps/desktop-web`, Sorite's default desktop frontend since 2026-12-09 ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md); introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). The egui app in `apps/desktop` stays as a lightweight fallback over the same core.
 
 :::
 
-The candidate is a Tauri window whose WebView runs React and CodeMirror 6. The WebView never touches files, processes or the network. It sends typed commands to the Tauri host, which forwards them to one thread that owns the `Ide` session. The owner thread, document bridge and wire types are the `sorite-session-host` crate (`apps/desktop-web/session-host`), which has no Tauri dependency; the Tauri 2, Tauri 3 and Servo hosts all reuse it.
+The app is a Tauri window whose WebView runs React and CodeMirror 6. The WebView never touches files, processes or the network. It sends typed commands to the Tauri host, which forwards them to one thread that owns the `Ide` session. The owner thread, document bridge and wire types are the `sorite-session-host` crate (`apps/desktop-web/session-host`), which has no Tauri dependency; the Tauri 2, Tauri 3 and Servo hosts all reuse it.
 
 ```mermaid
 flowchart LR

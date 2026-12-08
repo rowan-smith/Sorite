@@ -45,7 +45,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0026](./0026-ai-tools-and-agent.md) | Typed AI tools, a bounded agent and debugger assistance | Proposed |
 | [0027](./0027-webview-frontend-candidate.md) | Tauri 2, React and CodeMirror 6 frontend over the Rust core (incremental migration; egui stays default until 014) | Accepted |
 | [0028](./0028-rendering-runtime-independence.md) | Rendering runtime independence; Wry as the WebView runtime, Servo deferred | Accepted |
-| [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView primary for development, egui as fallback | Accepted |
+| [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView is the default frontend, egui a lightweight fallback | Accepted |
 
 ## Template
 

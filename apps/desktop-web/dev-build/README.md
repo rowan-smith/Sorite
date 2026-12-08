@@ -2,7 +2,8 @@
 
 **This is not a release.** It is an unsigned, experimental build of the
 WebView (Tauri 2 + Wry) workbench, made by CI for testing on real hardware
-during Phase 2.5H. The supported Sorite desktop app is still the egui app.
+during Phase 2.5H. The WebView workbench is Sorite's default frontend, but
+there are no published releases yet.
 Do not use this build for work you cannot afford to lose, and please do
 not publish it as a Sorite release.
 

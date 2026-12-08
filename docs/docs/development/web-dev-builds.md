@@ -4,7 +4,7 @@ title: WebView development builds
 
 # WebView development builds
 
-Experimental builds of the WebView workbench (Tauri 2 + Wry) for testing on real hardware during [Phase 2.5H](../roadmap/phase-2-5h.md). They are **not releases**: unsigned, not notarised, no installer or updates, and the egui app stays the supported product.
+Experimental builds of the WebView workbench (Tauri 2 + Wry) for testing on real hardware during [Phase 2.5H](../roadmap/phase-2-5h.md). They are **not releases**: unsigned, not notarised, with no installer or updates. The WebView workbench is the default frontend ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)), but there are no published builds yet.
 
 :::warning[Unsigned and experimental]
 
