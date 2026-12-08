@@ -5,10 +5,12 @@ title: Running the MVP
 # Running the MVP
 
 ```sh
-target/release/axiom path/to/folder        # open a folder
-target/release/axiom path/to/file.rs       # open a file and its project folder
-target/release/axiom --profile rust .      # use the Rust profile
+apps/desktop-web/src-tauri/target/release/sorite-web path/to/folder    # open a folder
+apps/desktop-web/src-tauri/target/release/sorite-web path/to/file.rs   # open a file and its project folder
+sorite-web --config /tmp/sorite-cfg .                                  # separate settings and session
 ```
+
+The egui fallback takes the same paths: `target/release/axiom path/to/folder`, plus `--profile rust` to pick a profile.
 
 Opening a file opens the nearest ancestor containing `.git`, `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml` or `go.mod` (searching up to eight levels), else the file's directory.
 
@@ -99,6 +101,8 @@ auto_indent = true          # indent after an opener on Enter
 auto_close_brackets = true  # pair (), [], {} and ""
 auto_completion = true      # suggestions while typing (Ctrl+Space always works)
 completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
+indent_guides = true        # indentation guides (WebView editor only for now)
+rainbow_brackets = false    # brackets coloured by depth (WebView editor only)
 
 [prediction]
 enabled = true              # predict the next steps while paused

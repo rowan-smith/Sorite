@@ -76,6 +76,101 @@ impl ConfigPaths {
     pub fn recovery(&self) -> PathBuf {
         self.dir.join("recovery")
     }
+
+    /// Workbench state between sessions: layout and recent folders.
+    pub fn workbench_state(&self) -> PathBuf {
+        self.dir.join("workbench.toml")
+    }
+}
+
+/// Folders remembered for the launcher.
+pub const MAX_RECENT_FOLDERS: usize = 10;
+/// `workbench.toml` is never read past this.
+const MAX_WORKBENCH_STATE_BYTES: usize = 64 * 1024;
+
+/// Workbench state kept between sessions (`workbench.toml`): the layout of
+/// the panels and the folders opened recently. It is state, not settings:
+/// the app rewrites it, and a damaged or missing file means defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkbenchState {
+    pub layout: WorkbenchLayout,
+    /// Most recent first, at most [`MAX_RECENT_FOLDERS`].
+    pub recent: Vec<PathBuf>,
+}
+
+/// Sizes are in CSS pixels; [`WorkbenchLayout::clamped`] keeps them usable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkbenchLayout {
+    pub sidebar_visible: bool,
+    pub sidebar_width: u32,
+    pub panel_visible: bool,
+    pub panel_height: u32,
+    /// The sidebar view shown (`explorer`, ...).
+    pub activity: String,
+}
+
+impl Default for WorkbenchLayout {
+    fn default() -> Self {
+        Self {
+            sidebar_visible: true,
+            sidebar_width: 240,
+            panel_visible: false,
+            panel_height: 200,
+            activity: "explorer".into(),
+        }
+    }
+}
+
+impl WorkbenchLayout {
+    /// Sizes within bounds; an unusable activity name becomes the default.
+    pub fn clamped(mut self) -> Self {
+        self.sidebar_width = self.sidebar_width.clamp(120, 800);
+        self.panel_height = self.panel_height.clamp(60, 1200);
+        let valid = !self.activity.is_empty()
+            && self.activity.len() <= 32
+            && self
+                .activity
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !valid {
+            self.activity = Self::default().activity;
+        }
+        self
+    }
+}
+
+impl WorkbenchState {
+    /// Load the state; anything missing, unreadable or damaged gives
+    /// defaults (it is only convenience state).
+    pub fn load(path: &Path) -> Self {
+        let Ok((bytes, _)) = crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) else {
+            return Self::default();
+        };
+        let mut state: Self = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| toml::from_str(text).ok())
+            .unwrap_or_default();
+        state.layout = state.layout.clamped();
+        state.recent.truncate(MAX_RECENT_FOLDERS);
+        state
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let text = toml::to_string_pretty(self).map_err(|err| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: err.to_string(),
+        })?;
+        write_config_file(path, &text)
+    }
+
+    /// Put `folder` first in the recent list.
+    pub fn remember_folder(&mut self, folder: &Path) {
+        self.recent.retain(|p| p != folder);
+        self.recent.insert(0, folder.to_path_buf());
+        self.recent.truncate(MAX_RECENT_FOLDERS);
+    }
 }
 
 /// `[ai]` section of the global settings. Workspaces cannot set it. API
@@ -370,6 +465,11 @@ pub struct EditorSettings {
     pub auto_completion: bool,
     /// Typing pause before automatic completion, 0–2000 ms.
     pub completion_delay_ms: u64,
+    /// Vertical guides at each indentation level (drawn by the WebView
+    /// editor; the egui editor does not draw them yet).
+    pub indent_guides: bool,
+    /// Brackets coloured by nesting depth (WebView editor only, as above).
+    pub rainbow_brackets: bool,
 }
 
 impl Default for EditorSettings {
@@ -379,6 +479,8 @@ impl Default for EditorSettings {
             auto_close_brackets: true,
             auto_completion: true,
             completion_delay_ms: 150,
+            indent_guides: true,
+            rainbow_brackets: false,
         }
     }
 }
@@ -476,6 +578,38 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workbench_state_round_trips_is_bounded_and_survives_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ConfigPaths::at(dir.path().join("cfg"));
+        let path = paths.workbench_state();
+        assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+        let mut state = WorkbenchState::default();
+        for i in 0..12 {
+            state.remember_folder(Path::new(&format!("/p{i}")));
+        }
+        state.remember_folder(Path::new("/p5"));
+        assert_eq!(state.recent.len(), MAX_RECENT_FOLDERS);
+        assert_eq!(state.recent[0], Path::new("/p5"));
+        assert_eq!(
+            state
+                .recent
+                .iter()
+                .filter(|p| *p == Path::new("/p5"))
+                .count(),
+            1
+        );
+        state.layout.sidebar_width = 5;
+        state.layout.activity = "../x".into();
+        state.save(&path).unwrap();
+        let loaded = WorkbenchState::load(&path);
+        assert_eq!(loaded.layout.sidebar_width, 120, "clamped on load");
+        assert_eq!(loaded.layout.activity, "explorer");
+        assert_eq!(loaded.recent, state.recent);
+        fs::write(&path, "not [toml").unwrap();
+        assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
 
     #[test]
     fn missing_file_gives_defaults_and_round_trips() {

@@ -1,0 +1,7800 @@
+{
+ "task": "H01",
+ "baseline_commit": "c0774e3",
+ "build": "release (cargo build --release, npm run build); harness from the H01 commit",
+ "machine": "cloud VM, 4 vCPU Xeon 2.10 GHz, 16 GB, Linux 6.18, Xvfb :99 with Mesa llvmpipe (software GL), WebKitGTK 2.52.6",
+ "commands": [
+  "python3 scripts/workloads.py --app web=src-tauri/target/release/sorite-web --app egui=../../target/release/axiom --fake-lsp ../../target/debug/ide-fake-lsp --runs 1 --out N.json  (run three times)",
+  "python3 scripts/compare.py --app egui=../../target/release/axiom --app web=src-tauri/target/release/sorite-web --cold 3 --sustained 60"
+ ],
+ "note": "Input-to-frame only (second rAF / next egui frame), not input-to-photon. Not native hardware.",
+ "workload_runs": [
+  [
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "open50",
+    "ok": true,
+    "error": null,
+    "total_ms": 2261,
+    "steps": {
+     "open": {
+      "median_ms": 22.719,
+      "p95_ms": 27.916,
+      "p99_ms": null,
+      "max_ms": 34.742,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.4,
+      "cpu_s": 0.16,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13563.027614924
+     },
+     "end": {
+      "pss_mib": 122.2,
+      "cpu_s": 3.16,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13564.685194933
+     }
+    },
+    "pss_mib_peak": 122.2,
+    "cpu_s": 3.0,
+    "pss_mib_end": 122.2,
+    "pss_mib_start": 101.4,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "open50",
+    "ok": true,
+    "error": null,
+    "total_ms": 2438,
+    "steps": {
+     "open": {
+      "median_ms": 25.272,
+      "p95_ms": 32.372,
+      "p99_ms": null,
+      "max_ms": 35.901,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.4,
+      "cpu_s": 0.17,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13565.517368537
+     },
+     "end": {
+      "pss_mib": 122.2,
+      "cpu_s": 3.39,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13567.310388883
+     }
+    },
+    "pss_mib_peak": 122.2,
+    "cpu_s": 3.22,
+    "pss_mib_end": 122.2,
+    "pss_mib_start": 101.4,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "open50",
+    "ok": true,
+    "error": null,
+    "total_ms": 2324,
+    "steps": {
+     "open": {
+      "median_ms": 23.855,
+      "p95_ms": 30.673,
+      "p99_ms": null,
+      "max_ms": 32.244,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.5,
+      "cpu_s": 0.15,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13568.063020198
+     },
+     "end": {
+      "pss_mib": 122.1,
+      "cpu_s": 3.36,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13569.804562123
+     }
+    },
+    "pss_mib_peak": 122.1,
+    "cpu_s": 3.21,
+    "pss_mib_end": 122.1,
+    "pss_mib_start": 101.5,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 58,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 989,
+      "language_status": 54,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 34,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1284,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 987
+    },
+    "metric": "workload",
+    "name": "open50",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 194,
+      "median_ms": 128,
+      "p95_ms": 186,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 7705,
+    "marks": {
+     "script": {
+      "pss_mib": 225.7,
+      "cpu_s": 0.38,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13570.707531591
+     },
+     "start": {
+      "pss_mib": 234.5,
+      "cpu_s": 0.44,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13570.758141467
+     },
+     "ready": {
+      "pss_mib": 257.3,
+      "cpu_s": 0.75,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13571.411032084
+     },
+     "end": {
+      "pss_mib": 477.5,
+      "cpu_s": 10.7,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13577.9620601
+     }
+    },
+    "pss_mib_peak": 480.3,
+    "cpu_s": 10.26,
+    "pss_mib_end": 477.5,
+    "pss_mib_start": 234.5,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 55,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 917,
+      "language_status": 53,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 31,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1208,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 983
+    },
+    "metric": "workload",
+    "name": "open50",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 216,
+      "median_ms": 111,
+      "p95_ms": 161,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 6879,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13578.978202833
+     },
+     "start": {
+      "pss_mib": 234.3,
+      "cpu_s": 0.51,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13579.045137782
+     },
+     "ready": {
+      "pss_mib": 256.7,
+      "cpu_s": 0.78,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13579.672086634
+     },
+     "end": {
+      "pss_mib": 438.1,
+      "cpu_s": 9.54,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13585.38010583
+     }
+    },
+    "pss_mib_peak": 484.4,
+    "cpu_s": 9.03,
+    "pss_mib_end": 438.1,
+    "pss_mib_start": 234.3,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 55,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 925,
+      "language_status": 55,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 33,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1220,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 984
+    },
+    "metric": "workload",
+    "name": "open50",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 196,
+      "median_ms": 117,
+      "p95_ms": 164,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 6936,
+    "marks": {
+     "script": {
+      "pss_mib": 221.5,
+      "cpu_s": 0.35,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13586.374059363
+     },
+     "start": {
+      "pss_mib": 231.2,
+      "cpu_s": 0.45,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13586.448665171
+     },
+     "ready": {
+      "pss_mib": 255.2,
+      "cpu_s": 0.7,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13587.067588417
+     },
+     "end": {
+      "pss_mib": 441.2,
+      "cpu_s": 9.46,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13592.860121889
+     }
+    },
+    "pss_mib_peak": 440.9,
+    "cpu_s": 9.01,
+    "pss_mib_end": 441.2,
+    "pss_mib_start": 231.2,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "open100",
+    "ok": true,
+    "error": null,
+    "total_ms": 3661,
+    "steps": {
+     "open": {
+      "median_ms": 24.981,
+      "p95_ms": 31.717,
+      "p99_ms": 38.084,
+      "max_ms": 43.289,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.2,
+      "cpu_s": 0.17,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13593.641166416
+     },
+     "end": {
+      "pss_mib": 138.4,
+      "cpu_s": 6.38,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13596.704930702
+     }
+    },
+    "pss_mib_peak": 138.4,
+    "cpu_s": 6.21,
+    "pss_mib_end": 138.4,
+    "pss_mib_start": 101.2,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "open100",
+    "ok": true,
+    "error": null,
+    "total_ms": 3632,
+    "steps": {
+     "open": {
+      "median_ms": 24.871,
+      "p95_ms": 29.589,
+      "p99_ms": 34.778,
+      "max_ms": 36.246,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.0,
+      "cpu_s": 0.19,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13597.470308176
+     },
+     "end": {
+      "pss_mib": 138.4,
+      "cpu_s": 6.72,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13600.506395625
+     }
+    },
+    "pss_mib_peak": 138.4,
+    "cpu_s": 6.53,
+    "pss_mib_end": 138.4,
+    "pss_mib_start": 101.0,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "open100",
+    "ok": true,
+    "error": null,
+    "total_ms": 3777,
+    "steps": {
+     "open": {
+      "median_ms": 26.467,
+      "p95_ms": 31.371,
+      "p99_ms": 36.908,
+      "max_ms": 37.65,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.4,
+      "cpu_s": 0.18,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13601.264352477
+     },
+     "end": {
+      "pss_mib": 138.7,
+      "cpu_s": 6.61,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13604.44878717
+     }
+    },
+    "pss_mib_peak": 138.7,
+    "cpu_s": 6.43,
+    "pss_mib_end": 138.7,
+    "pss_mib_start": 101.4,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 234,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 100,
+      "debug_state": 1,
+      "document_decorations": 100,
+      "document_diagnostics": 4717,
+      "language_status": 104,
+      "list_folder": 1,
+      "open_document": 100,
+      "perf_mark": 3,
+      "problems": 83,
+      "selftest_report": 1,
+      "syntax_spans": 100
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 100,
+      "diagnosticsChanged": 100,
+      "languageChanged": 99
+     },
+     "calls": 5311,
+     "event_kib": 8,
+     "events": 300,
+     "reply_kib": 2093
+    },
+    "metric": "workload",
+    "name": "open100",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 263,
+      "median_ms": 144,
+      "p95_ms": 196,
+      "p99_ms": 241,
+      "samples": 100
+     }
+    },
+    "total_ms": 15566,
+    "marks": {
+     "script": {
+      "pss_mib": 223.4,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13605.451349935
+     },
+     "start": {
+      "pss_mib": 233.3,
+      "cpu_s": 0.51,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13605.532687968
+     },
+     "ready": {
+      "pss_mib": 259.4,
+      "cpu_s": 0.8,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13606.167921474
+     },
+     "end": {
+      "pss_mib": 580.3,
+      "cpu_s": 22.33,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13620.574747365
+     }
+    },
+    "pss_mib_peak": 591.5,
+    "cpu_s": 21.82,
+    "pss_mib_end": 580.3,
+    "pss_mib_start": 233.3,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 229,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 100,
+      "debug_state": 1,
+      "document_decorations": 100,
+      "document_diagnostics": 4594,
+      "language_status": 112,
+      "list_folder": 1,
+      "open_document": 100,
+      "perf_mark": 3,
+      "problems": 79,
+      "selftest_report": 1,
+      "syntax_spans": 100
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 100,
+      "diagnosticsChanged": 100,
+      "languageChanged": 100
+     },
+     "calls": 5192,
+     "event_kib": 8,
+     "events": 301,
+     "reply_kib": 2088
+    },
+    "metric": "workload",
+    "name": "open100",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 238,
+      "median_ms": 136,
+      "p95_ms": 201,
+      "p99_ms": 213,
+      "samples": 100
+     }
+    },
+    "total_ms": 15187,
+    "marks": {
+     "script": {
+      "pss_mib": 222.6,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13621.626949483
+     },
+     "start": {
+      "pss_mib": 233.8,
+      "cpu_s": 0.53,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13621.711241309
+     },
+     "ready": {
+      "pss_mib": 256.1,
+      "cpu_s": 0.83,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13622.35859607
+     },
+     "end": {
+      "pss_mib": 579.4,
+      "cpu_s": 21.68,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13636.38066129
+     }
+    },
+    "pss_mib_peak": 603.5,
+    "cpu_s": 21.15,
+    "pss_mib_end": 579.4,
+    "pss_mib_start": 233.8,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 241,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 100,
+      "debug_state": 1,
+      "document_decorations": 100,
+      "document_diagnostics": 4889,
+      "language_status": 106,
+      "list_folder": 1,
+      "open_document": 100,
+      "perf_mark": 3,
+      "problems": 85,
+      "selftest_report": 1,
+      "syntax_spans": 100
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 100,
+      "diagnosticsChanged": 100,
+      "languageChanged": 100
+     },
+     "calls": 5487,
+     "event_kib": 8,
+     "events": 301,
+     "reply_kib": 2101
+    },
+    "metric": "workload",
+    "name": "open100",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 231,
+      "median_ms": 151,
+      "p95_ms": 211,
+      "p99_ms": 228,
+      "samples": 100
+     }
+    },
+    "total_ms": 16337,
+    "marks": {
+     "script": {
+      "pss_mib": 222.5,
+      "cpu_s": 0.39,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13637.425769873
+     },
+     "start": {
+      "pss_mib": 233.8,
+      "cpu_s": 0.45,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13637.480827999
+     },
+     "ready": {
+      "pss_mib": 256.1,
+      "cpu_s": 0.76,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13638.147136414
+     },
+     "end": {
+      "pss_mib": 584.0,
+      "cpu_s": 23.12,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13653.29364356
+     }
+    },
+    "pss_mib_peak": 605.2,
+    "cpu_s": 22.67,
+    "pss_mib_end": 584.0,
+    "pss_mib_start": 233.8,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "tabs",
+    "ok": true,
+    "error": null,
+    "total_ms": 3521,
+    "steps": {
+     "switch": {
+      "median_ms": 10.959,
+      "p95_ms": 14.263,
+      "p99_ms": 15.087,
+      "max_ms": 15.46,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 121.7,
+      "cpu_s": 3.36,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13655.367481184
+     },
+     "end": {
+      "pss_mib": 121.8,
+      "cpu_s": 6.68,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13657.015807537
+     }
+    },
+    "pss_mib_peak": 121.8,
+    "cpu_s": 3.32,
+    "pss_mib_end": 121.8,
+    "pss_mib_start": 121.7,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "tabs",
+    "ok": true,
+    "error": null,
+    "total_ms": 3457,
+    "steps": {
+     "switch": {
+      "median_ms": 10.951,
+      "p95_ms": 14.744,
+      "p99_ms": 16.39,
+      "max_ms": 17.198,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 121.9,
+      "cpu_s": 3.3,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13658.968346668
+     },
+     "end": {
+      "pss_mib": 121.9,
+      "cpu_s": 6.7,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13660.617112536
+     }
+    },
+    "pss_mib_peak": 121.9,
+    "cpu_s": 3.4,
+    "pss_mib_end": 121.9,
+    "pss_mib_start": 121.9,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "tabs",
+    "ok": true,
+    "error": null,
+    "total_ms": 3598,
+    "steps": {
+     "switch": {
+      "median_ms": 11.623,
+      "p95_ms": 15.351,
+      "p99_ms": 19.2,
+      "max_ms": 20.916,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 121.8,
+      "cpu_s": 3.36,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13662.646391777
+     },
+     "end": {
+      "pss_mib": 121.8,
+      "cpu_s": 6.84,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13664.351183853
+     }
+    },
+    "pss_mib_peak": 121.8,
+    "cpu_s": 3.48,
+    "pss_mib_end": 121.8,
+    "pss_mib_start": 121.8,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 68,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 1107,
+      "language_status": 160,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 37,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1511,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 1004
+    },
+    "metric": "workload",
+    "name": "tabs",
+    "ok": true,
+    "steps": {
+     "switch": {
+      "max_ms": 96,
+      "median_ms": 65,
+      "p95_ms": 83,
+      "p99_ms": 87,
+      "samples": 100
+     }
+    },
+    "total_ms": 13901,
+    "marks": {
+     "script": {
+      "pss_mib": 222.7,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13665.324255693
+     },
+     "ready": {
+      "pss_mib": 255.8,
+      "cpu_s": 0.79,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13665.561067314
+     },
+     "start": {
+      "pss_mib": 436.4,
+      "cpu_s": 9.99,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13671.657548472
+     },
+     "end": {
+      "pss_mib": 452.6,
+      "cpu_s": 18.2,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13678.792723527
+     }
+    },
+    "pss_mib_peak": 494.5,
+    "cpu_s": 8.21,
+    "pss_mib_end": 452.6,
+    "pss_mib_start": 436.4,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 70,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 1167,
+      "language_status": 158,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 39,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1571,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 1006
+    },
+    "metric": "workload",
+    "name": "tabs",
+    "ok": true,
+    "steps": {
+     "switch": {
+      "max_ms": 107,
+      "median_ms": 58,
+      "p95_ms": 78,
+      "p99_ms": 89,
+      "samples": 100
+     }
+    },
+    "total_ms": 12997,
+    "marks": {
+     "script": {
+      "pss_mib": 223.2,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13679.773740098
+     },
+     "ready": {
+      "pss_mib": 255.4,
+      "cpu_s": 0.75,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13679.983378534
+     },
+     "start": {
+      "pss_mib": 444.8,
+      "cpu_s": 9.85,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13685.911045445
+     },
+     "end": {
+      "pss_mib": 467.4,
+      "cpu_s": 17.19,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13692.355268894
+     }
+    },
+    "pss_mib_peak": 500.1,
+    "cpu_s": 7.34,
+    "pss_mib_end": 467.4,
+    "pss_mib_start": 444.8,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 74,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 1259,
+      "language_status": 163,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 43,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 49
+     },
+     "calls": 1672,
+     "event_kib": 4,
+     "events": 150,
+     "reply_kib": 1011
+    },
+    "metric": "workload",
+    "name": "tabs",
+    "ok": true,
+    "steps": {
+     "switch": {
+      "max_ms": 106,
+      "median_ms": 65,
+      "p95_ms": 88,
+      "p99_ms": 103,
+      "samples": 100
+     }
+    },
+    "total_ms": 14695,
+    "marks": {
+     "script": {
+      "pss_mib": 223.2,
+      "cpu_s": 0.39,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13693.350955815
+     },
+     "ready": {
+      "pss_mib": 265.6,
+      "cpu_s": 0.82,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13693.589901012
+     },
+     "start": {
+      "pss_mib": 470.9,
+      "cpu_s": 11.03,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13700.341923957
+     },
+     "end": {
+      "pss_mib": 461.5,
+      "cpu_s": 19.14,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13707.607865146
+     }
+    },
+    "pss_mib_peak": 493.7,
+    "cpu_s": 8.11,
+    "pss_mib_end": 461.5,
+    "pss_mib_start": 470.9,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "tabsrandom",
+    "ok": true,
+    "error": null,
+    "total_ms": 3664,
+    "steps": {
+     "switch": {
+      "median_ms": 11.536,
+      "p95_ms": 15.023,
+      "p99_ms": 17.43,
+      "max_ms": 17.954,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 121.8,
+      "cpu_s": 3.69,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13709.768854589
+     },
+     "end": {
+      "pss_mib": 121.8,
+      "cpu_s": 7.0,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13711.447408397
+     }
+    },
+    "pss_mib_peak": 121.8,
+    "cpu_s": 3.31,
+    "pss_mib_end": 121.8,
+    "pss_mib_start": 121.8,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "tabsrandom",
+    "ok": true,
+    "error": null,
+    "total_ms": 3699,
+    "steps": {
+     "switch": {
+      "median_ms": 11.946,
+      "p95_ms": 15.59,
+      "p99_ms": 16.83,
+      "max_ms": 20.001,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 121.8,
+      "cpu_s": 3.54,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13713.565477044
+     },
+     "end": {
+      "pss_mib": 121.9,
+      "cpu_s": 7.03,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13715.308527384
+     }
+    },
+    "pss_mib_peak": 121.9,
+    "cpu_s": 3.49,
+    "pss_mib_end": 121.9,
+    "pss_mib_start": 121.8,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "tabsrandom",
+    "ok": true,
+    "error": null,
+    "total_ms": 3597,
+    "steps": {
+     "switch": {
+      "median_ms": 11.616,
+      "p95_ms": 14.55,
+      "p99_ms": 16.532,
+      "max_ms": 17.307,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 121.8,
+      "cpu_s": 3.25,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13717.360539207
+     },
+     "end": {
+      "pss_mib": 121.8,
+      "cpu_s": 6.62,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13719.041354191
+     }
+    },
+    "pss_mib_peak": 121.8,
+    "cpu_s": 3.37,
+    "pss_mib_end": 121.8,
+    "pss_mib_start": 121.8,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 64,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 1015,
+      "language_status": 156,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 35,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1413,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 999
+    },
+    "metric": "workload",
+    "name": "tabsrandom",
+    "ok": true,
+    "steps": {
+     "switch": {
+      "max_ms": 119,
+      "median_ms": 66,
+      "p95_ms": 94,
+      "p99_ms": 102,
+      "samples": 100
+     }
+    },
+    "total_ms": 13839,
+    "marks": {
+     "script": {
+      "pss_mib": 222.0,
+      "cpu_s": 0.39,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13719.970610195
+     },
+     "ready": {
+      "pss_mib": 254.1,
+      "cpu_s": 0.89,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13720.335494036
+     },
+     "start": {
+      "pss_mib": 435.2,
+      "cpu_s": 9.54,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13726.015794006
+     },
+     "end": {
+      "pss_mib": 466.6,
+      "cpu_s": 18.27,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13733.527814611
+     }
+    },
+    "pss_mib_peak": 487.8,
+    "cpu_s": 8.73,
+    "pss_mib_end": 466.6,
+    "pss_mib_start": 435.2,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 61,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 955,
+      "language_status": 160,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 34,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 49
+     },
+     "calls": 1356,
+     "event_kib": 4,
+     "events": 150,
+     "reply_kib": 997
+    },
+    "metric": "workload",
+    "name": "tabsrandom",
+    "ok": true,
+    "steps": {
+     "switch": {
+      "max_ms": 109,
+      "median_ms": 60,
+      "p95_ms": 80,
+      "p99_ms": 97,
+      "samples": 100
+     }
+    },
+    "total_ms": 12855,
+    "marks": {
+     "script": {
+      "pss_mib": 223.0,
+      "cpu_s": 0.53,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13734.601083756
+     },
+     "ready": {
+      "pss_mib": 254.4,
+      "cpu_s": 0.92,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13734.863421447
+     },
+     "start": {
+      "pss_mib": 443.7,
+      "cpu_s": 9.55,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13740.48414093
+     },
+     "end": {
+      "pss_mib": 455.7,
+      "cpu_s": 17.27,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13747.061030947
+     }
+    },
+    "pss_mib_peak": 487.6,
+    "cpu_s": 7.72,
+    "pss_mib_end": 455.7,
+    "pss_mib_start": 443.7,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 68,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 50,
+      "debug_state": 1,
+      "document_decorations": 50,
+      "document_diagnostics": 1106,
+      "language_status": 158,
+      "list_folder": 1,
+      "open_document": 50,
+      "perf_mark": 3,
+      "problems": 38,
+      "selftest_report": 1,
+      "syntax_spans": 50
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 50,
+      "diagnosticsChanged": 50,
+      "languageChanged": 50
+     },
+     "calls": 1509,
+     "event_kib": 4,
+     "events": 151,
+     "reply_kib": 1004
+    },
+    "metric": "workload",
+    "name": "tabsrandom",
+    "ok": true,
+    "steps": {
+     "switch": {
+      "max_ms": 118,
+      "median_ms": 60,
+      "p95_ms": 86,
+      "p99_ms": 112,
+      "samples": 100
+     }
+    },
+    "total_ms": 13066,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.39,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13748.052316639
+     },
+     "ready": {
+      "pss_mib": 256.8,
+      "cpu_s": 0.76,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13748.276234146
+     },
+     "start": {
+      "pss_mib": 442.9,
+      "cpu_s": 9.81,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13754.195163704
+     },
+     "end": {
+      "pss_mib": 485.7,
+      "cpu_s": 17.29,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13760.713443571
+     }
+    },
+    "pss_mib_peak": 492.9,
+    "cpu_s": 7.48,
+    "pss_mib_end": 485.7,
+    "pss_mib_start": 442.9,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "cycles",
+    "ok": true,
+    "error": null,
+    "total_ms": 2682,
+    "steps": {
+     "close": {
+      "median_ms": 10.269,
+      "p95_ms": 13.926,
+      "p99_ms": null,
+      "max_ms": 15.761,
+      "samples": 30
+     },
+     "open": {
+      "median_ms": 23.898,
+      "p95_ms": 28.638,
+      "p99_ms": null,
+      "max_ms": 33.561,
+      "samples": 30
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 105.5,
+      "cpu_s": 0.23,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13761.49159578
+     },
+     "after_10": {
+      "pss_mib": 113.1,
+      "cpu_s": 1.76,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13762.34074321
+     },
+     "end": {
+      "pss_mib": 113.1,
+      "cpu_s": 4.25,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13763.547777667
+     }
+    },
+    "pss_mib_peak": 113.1,
+    "cpu_s": 4.02,
+    "pss_mib_end": 113.1,
+    "pss_mib_start": 105.5,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "cycles",
+    "ok": true,
+    "error": null,
+    "total_ms": 2639,
+    "steps": {
+     "close": {
+      "median_ms": 9.974,
+      "p95_ms": 12.4,
+      "p99_ms": null,
+      "max_ms": 12.803,
+      "samples": 30
+     },
+     "open": {
+      "median_ms": 22.191,
+      "p95_ms": 27.612,
+      "p99_ms": null,
+      "max_ms": 28.057,
+      "samples": 30
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 105.1,
+      "cpu_s": 0.28,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13764.364647061
+     },
+     "after_10": {
+      "pss_mib": 112.2,
+      "cpu_s": 1.73,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13765.196554115
+     },
+     "end": {
+      "pss_mib": 112.2,
+      "cpu_s": 4.15,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13766.367008018
+     }
+    },
+    "pss_mib_peak": 112.2,
+    "cpu_s": 3.87,
+    "pss_mib_end": 112.2,
+    "pss_mib_start": 105.1,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "cycles",
+    "ok": true,
+    "error": null,
+    "total_ms": 2673,
+    "steps": {
+     "close": {
+      "median_ms": 9.86,
+      "p95_ms": 12.422,
+      "p99_ms": null,
+      "max_ms": 14.863,
+      "samples": 30
+     },
+     "open": {
+      "median_ms": 23.055,
+      "p95_ms": 26.748,
+      "p99_ms": null,
+      "max_ms": 28.301,
+      "samples": 30
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 105.5,
+      "cpu_s": 0.28,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13767.175189913
+     },
+     "after_10": {
+      "pss_mib": 112.3,
+      "cpu_s": 1.73,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13768.025731852
+     },
+     "end": {
+      "pss_mib": 112.3,
+      "cpu_s": 4.05,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13769.19383242
+     }
+    },
+    "pss_mib_peak": 112.3,
+    "cpu_s": 3.77,
+    "pss_mib_end": 112.3,
+    "pss_mib_start": 105.5,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 15,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 31,
+      "close_document": 30,
+      "debug_state": 1,
+      "document_decorations": 31,
+      "document_diagnostics": 62,
+      "language_status": 62,
+      "list_folder": 1,
+      "open_document": 31,
+      "perf_mark": 4,
+      "problems": 1,
+      "selftest_report": 1,
+      "syntax_spans": 31
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 1,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 287,
+     "event_kib": 0,
+     "events": 4,
+     "reply_kib": 18549
+    },
+    "metric": "workload",
+    "name": "cycles",
+    "ok": true,
+    "steps": {
+     "close": {
+      "max_ms": 35,
+      "median_ms": 18,
+      "p95_ms": 29,
+      "p99_ms": null,
+      "samples": 30
+     },
+     "open": {
+      "max_ms": 194,
+      "median_ms": 78,
+      "p95_ms": 114,
+      "p99_ms": null,
+      "samples": 30
+     }
+    },
+    "total_ms": 4704,
+    "marks": {
+     "script": {
+      "pss_mib": 223.9,
+      "cpu_s": 0.39,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13770.125647827
+     },
+     "start": {
+      "pss_mib": 247.1,
+      "cpu_s": 0.65,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13770.299552206
+     },
+     "ready": {
+      "pss_mib": 249.8,
+      "cpu_s": 0.66,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13770.30861326
+     },
+     "after_10": {
+      "pss_mib": 340.3,
+      "cpu_s": 3.1,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13771.777792236
+     },
+     "end": {
+      "pss_mib": 381.2,
+      "cpu_s": 8.1,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13774.40880784
+     }
+    },
+    "pss_mib_peak": 382.2,
+    "cpu_s": 7.45,
+    "pss_mib_end": 381.2,
+    "pss_mib_start": 247.1,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 15,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 31,
+      "close_document": 30,
+      "debug_state": 1,
+      "document_decorations": 31,
+      "document_diagnostics": 62,
+      "language_status": 62,
+      "list_folder": 1,
+      "open_document": 31,
+      "perf_mark": 4,
+      "problems": 1,
+      "selftest_report": 1,
+      "syntax_spans": 31
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 1,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 287,
+     "event_kib": 0,
+     "events": 4,
+     "reply_kib": 18549
+    },
+    "metric": "workload",
+    "name": "cycles",
+    "ok": true,
+    "steps": {
+     "close": {
+      "max_ms": 35,
+      "median_ms": 18,
+      "p95_ms": 35,
+      "p99_ms": null,
+      "samples": 30
+     },
+     "open": {
+      "max_ms": 202,
+      "median_ms": 80,
+      "p95_ms": 178,
+      "p99_ms": null,
+      "samples": 30
+     }
+    },
+    "total_ms": 4785,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13775.359170077
+     },
+     "start": {
+      "pss_mib": 246.4,
+      "cpu_s": 0.65,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13775.526627338
+     },
+     "ready": {
+      "pss_mib": 248.3,
+      "cpu_s": 0.67,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13775.537827418
+     },
+     "after_10": {
+      "pss_mib": 349.9,
+      "cpu_s": 3.64,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13777.225554713
+     },
+     "end": {
+      "pss_mib": 376.5,
+      "cpu_s": 8.42,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13779.71697857
+     }
+    },
+    "pss_mib_peak": 377.2,
+    "cpu_s": 7.77,
+    "pss_mib_end": 376.5,
+    "pss_mib_start": 246.4,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 15,
+     "by_command": {
+      "ai_ghost": 1,
+      "ai_state": 2,
+      "breakpoints": 31,
+      "close_document": 30,
+      "debug_state": 1,
+      "document_decorations": 31,
+      "document_diagnostics": 62,
+      "language_status": 62,
+      "list_folder": 1,
+      "open_document": 31,
+      "perf_mark": 4,
+      "problems": 1,
+      "selftest_report": 1,
+      "syntax_spans": 31
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 1,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 288,
+     "event_kib": 0,
+     "events": 4,
+     "reply_kib": 18549
+    },
+    "metric": "workload",
+    "name": "cycles",
+    "ok": true,
+    "steps": {
+     "close": {
+      "max_ms": 31,
+      "median_ms": 20,
+      "p95_ms": 30,
+      "p99_ms": null,
+      "samples": 30
+     },
+     "open": {
+      "max_ms": 143,
+      "median_ms": 83,
+      "p95_ms": 116,
+      "p99_ms": null,
+      "samples": 30
+     }
+    },
+    "total_ms": 4819,
+    "marks": {
+     "script": {
+      "pss_mib": 222.2,
+      "cpu_s": 0.45,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13780.687026023
+     },
+     "start": {
+      "pss_mib": 245.5,
+      "cpu_s": 0.71,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13780.856956339
+     },
+     "ready": {
+      "pss_mib": 246.7,
+      "cpu_s": 0.73,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13780.865112861
+     },
+     "after_10": {
+      "pss_mib": 348.8,
+      "cpu_s": 3.69,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13782.524604421
+     },
+     "end": {
+      "pss_mib": 366.3,
+      "cpu_s": 8.49,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13785.071308469
+     }
+    },
+    "pss_mib_peak": 366.3,
+    "cpu_s": 7.78,
+    "pss_mib_end": 366.3,
+    "pss_mib_start": 245.5,
+    "run": 2
+   }
+  ],
+  [
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "workspace",
+    "ok": true,
+    "error": null,
+    "total_ms": 1980,
+    "steps": {
+     "open_after_switch": {
+      "median_ms": 19.75,
+      "p95_ms": 40.201,
+      "p99_ms": null,
+      "max_ms": 40.201,
+      "samples": 10
+     },
+     "switch": {
+      "median_ms": 7.784,
+      "p95_ms": 12.85,
+      "p99_ms": null,
+      "max_ms": 12.85,
+      "samples": 10
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 105.4,
+      "cpu_s": 0.24,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13788.952147113
+     },
+     "after_2": {
+      "pss_mib": 106.7,
+      "cpu_s": 0.93,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13789.518091847
+     },
+     "end": {
+      "pss_mib": 106.7,
+      "cpu_s": 2.0,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13790.283573187
+     }
+    },
+    "pss_mib_peak": 106.7,
+    "cpu_s": 1.76,
+    "pss_mib_end": 106.7,
+    "pss_mib_start": 105.4,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "workspace",
+    "ok": true,
+    "error": null,
+    "total_ms": 1887,
+    "steps": {
+     "open_after_switch": {
+      "median_ms": 16.613,
+      "p95_ms": 20.437,
+      "p99_ms": null,
+      "max_ms": 20.437,
+      "samples": 10
+     },
+     "switch": {
+      "median_ms": 6.278,
+      "p95_ms": 7.587,
+      "p99_ms": null,
+      "max_ms": 7.587,
+      "samples": 10
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 105.4,
+      "cpu_s": 0.26,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13791.077901329
+     },
+     "after_2": {
+      "pss_mib": 106.7,
+      "cpu_s": 0.82,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13791.630072806
+     },
+     "end": {
+      "pss_mib": 106.7,
+      "cpu_s": 1.72,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13792.318593472
+     }
+    },
+    "pss_mib_peak": 106.7,
+    "cpu_s": 1.46,
+    "pss_mib_end": 106.7,
+    "pss_mib_start": 105.4,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "workspace",
+    "ok": true,
+    "error": null,
+    "total_ms": 1899,
+    "steps": {
+     "open_after_switch": {
+      "median_ms": 17.391,
+      "p95_ms": 22.214,
+      "p99_ms": null,
+      "max_ms": 22.214,
+      "samples": 10
+     },
+     "switch": {
+      "median_ms": 6.605,
+      "p95_ms": 12.17,
+      "p99_ms": null,
+      "max_ms": 12.17,
+      "samples": 10
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 105.2,
+      "cpu_s": 0.25,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13793.086648242
+     },
+     "after_2": {
+      "pss_mib": 106.7,
+      "cpu_s": 0.95,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13793.65485111
+     },
+     "end": {
+      "pss_mib": 106.7,
+      "cpu_s": 1.94,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13794.3501324
+     }
+    },
+    "pss_mib_peak": 106.7,
+    "cpu_s": 1.69,
+    "pss_mib_end": 106.7,
+    "pss_mib_start": 105.2,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 7,
+     "by_command": {
+      "ai_ghost": 1,
+      "ai_state": 12,
+      "breakpoints": 11,
+      "debug_state": 11,
+      "document_decorations": 11,
+      "document_diagnostics": 27,
+      "language_status": 15,
+      "list_folder": 11,
+      "list_recoverable": 10,
+      "open_document": 11,
+      "open_recent": 10,
+      "perf_mark": 4,
+      "problems": 8,
+      "selftest_report": 1,
+      "syntax_spans": 11,
+      "workbench_state": 10
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 11,
+      "diagnosticsChanged": 11,
+      "languageChanged": 11,
+      "workspaceChanged": 10
+     },
+     "calls": 163,
+     "event_kib": 2,
+     "events": 44,
+     "reply_kib": 114
+    },
+    "metric": "workload",
+    "name": "workspace",
+    "ok": true,
+    "steps": {
+     "open_after_switch": {
+      "max_ms": 101,
+      "median_ms": 57,
+      "p95_ms": 101,
+      "p99_ms": null,
+      "samples": 10
+     },
+     "switch": {
+      "max_ms": 79,
+      "median_ms": 41,
+      "p95_ms": 79,
+      "p99_ms": null,
+      "samples": 10
+     }
+    },
+    "total_ms": 2609,
+    "marks": {
+     "script": {
+      "pss_mib": 222.0,
+      "cpu_s": 0.49,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13795.37109777
+     },
+     "start": {
+      "pss_mib": 246.0,
+      "cpu_s": 0.71,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13795.525866732
+     },
+     "ready": {
+      "pss_mib": 248.0,
+      "cpu_s": 0.73,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13795.535062177
+     },
+     "after_2": {
+      "pss_mib": 269.8,
+      "cpu_s": 1.16,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13796.222118526
+     },
+     "end": {
+      "pss_mib": 289.8,
+      "cpu_s": 2.41,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13797.546471903
+     }
+    },
+    "pss_mib_peak": 289.7,
+    "cpu_s": 1.7,
+    "pss_mib_end": 289.8,
+    "pss_mib_start": 246.0,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 7,
+     "by_command": {
+      "ai_state": 12,
+      "breakpoints": 11,
+      "debug_state": 11,
+      "document_decorations": 11,
+      "document_diagnostics": 27,
+      "language_status": 17,
+      "list_folder": 11,
+      "list_recoverable": 10,
+      "open_document": 11,
+      "open_recent": 10,
+      "perf_mark": 4,
+      "problems": 8,
+      "selftest_report": 1,
+      "syntax_spans": 11,
+      "workbench_state": 10
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 11,
+      "diagnosticsChanged": 11,
+      "languageChanged": 11,
+      "workspaceChanged": 10
+     },
+     "calls": 164,
+     "event_kib": 2,
+     "events": 44,
+     "reply_kib": 115
+    },
+    "metric": "workload",
+    "name": "workspace",
+    "ok": true,
+    "steps": {
+     "open_after_switch": {
+      "max_ms": 111,
+      "median_ms": 58,
+      "p95_ms": 111,
+      "p99_ms": null,
+      "samples": 10
+     },
+     "switch": {
+      "max_ms": 61,
+      "median_ms": 37,
+      "p95_ms": 61,
+      "p99_ms": null,
+      "samples": 10
+     }
+    },
+    "total_ms": 2585,
+    "marks": {
+     "script": {
+      "pss_mib": 222.9,
+      "cpu_s": 0.5,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13798.568553583
+     },
+     "start": {
+      "pss_mib": 246.3,
+      "cpu_s": 0.74,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13798.734039762
+     },
+     "ready": {
+      "pss_mib": 247.0,
+      "cpu_s": 0.75,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13798.744226776
+     },
+     "after_2": {
+      "pss_mib": 274.2,
+      "cpu_s": 1.25,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13799.477846053
+     },
+     "end": {
+      "pss_mib": 287.9,
+      "cpu_s": 2.44,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13800.732493623
+     }
+    },
+    "pss_mib_peak": 287.9,
+    "cpu_s": 1.7,
+    "pss_mib_end": 287.9,
+    "pss_mib_start": 246.3,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 7,
+     "by_command": {
+      "ai_state": 12,
+      "breakpoints": 11,
+      "debug_state": 11,
+      "document_decorations": 9,
+      "document_diagnostics": 27,
+      "language_status": 16,
+      "list_folder": 11,
+      "list_recoverable": 10,
+      "open_document": 11,
+      "open_recent": 10,
+      "perf_mark": 4,
+      "problems": 8,
+      "selftest_report": 1,
+      "syntax_spans": 9,
+      "workbench_state": 10
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 11,
+      "diagnosticsChanged": 11,
+      "languageChanged": 11,
+      "workspaceChanged": 10
+     },
+     "calls": 159,
+     "event_kib": 2,
+     "events": 44,
+     "reply_kib": 114
+    },
+    "metric": "workload",
+    "name": "workspace",
+    "ok": true,
+    "steps": {
+     "open_after_switch": {
+      "max_ms": 96,
+      "median_ms": 64,
+      "p95_ms": 96,
+      "p99_ms": null,
+      "samples": 10
+     },
+     "switch": {
+      "max_ms": 62,
+      "median_ms": 39,
+      "p95_ms": 62,
+      "p99_ms": null,
+      "samples": 10
+     }
+    },
+    "total_ms": 2569,
+    "marks": {
+     "script": {
+      "pss_mib": 222.6,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13801.644194687
+     },
+     "start": {
+      "pss_mib": 246.1,
+      "cpu_s": 0.66,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13801.824324269
+     },
+     "ready": {
+      "pss_mib": 247.9,
+      "cpu_s": 0.7,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13801.845583246
+     },
+     "after_2": {
+      "pss_mib": 267.7,
+      "cpu_s": 1.12,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13802.525853402
+     },
+     "end": {
+      "pss_mib": 285.3,
+      "cpu_s": 2.34,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13803.784222706
+     }
+    },
+    "pss_mib_peak": 285.0,
+    "cpu_s": 1.68,
+    "pss_mib_end": 285.3,
+    "pss_mib_start": 246.1,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "scroll",
+    "ok": true,
+    "error": null,
+    "total_ms": 2316,
+    "steps": {
+     "open": {
+      "median_ms": 48.772,
+      "p95_ms": 48.772,
+      "p99_ms": null,
+      "max_ms": 48.772,
+      "samples": 1
+     },
+     "page": {
+      "median_ms": 11.503,
+      "p95_ms": 14.411,
+      "p99_ms": 16.256,
+      "max_ms": 18.255,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 108.3,
+      "cpu_s": 0.28,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13804.533056096
+     },
+     "end": {
+      "pss_mib": 142.0,
+      "cpu_s": 4.09,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13806.202304708
+     }
+    },
+    "pss_mib_peak": 142.0,
+    "cpu_s": 3.81,
+    "pss_mib_end": 142.0,
+    "pss_mib_start": 108.3,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "scroll",
+    "ok": true,
+    "error": null,
+    "total_ms": 2314,
+    "steps": {
+     "open": {
+      "median_ms": 46.236,
+      "p95_ms": 46.236,
+      "p99_ms": null,
+      "max_ms": 46.236,
+      "samples": 1
+     },
+     "page": {
+      "median_ms": 11.405,
+      "p95_ms": 15.293,
+      "p99_ms": 17.383,
+      "max_ms": 17.979,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 108.1,
+      "cpu_s": 0.25,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13807.003148402
+     },
+     "end": {
+      "pss_mib": 142.2,
+      "cpu_s": 4.01,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13808.679208145
+     }
+    },
+    "pss_mib_peak": 142.2,
+    "cpu_s": 3.76,
+    "pss_mib_end": 142.2,
+    "pss_mib_start": 108.1,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "scroll",
+    "ok": true,
+    "error": null,
+    "total_ms": 2225,
+    "steps": {
+     "open": {
+      "median_ms": 40.175,
+      "p95_ms": 40.175,
+      "p99_ms": null,
+      "max_ms": 40.175,
+      "samples": 1
+     },
+     "page": {
+      "median_ms": 10.681,
+      "p95_ms": 13.595,
+      "p99_ms": 15.232,
+      "max_ms": 21.897,
+      "samples": 100
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 108.3,
+      "cpu_s": 0.23,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13809.493917034
+     },
+     "end": {
+      "pss_mib": 142.3,
+      "cpu_s": 3.81,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13811.083103419
+     }
+    },
+    "pss_mib_peak": 142.3,
+    "cpu_s": 3.58,
+    "pss_mib_end": 142.3,
+    "pss_mib_start": 108.3,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 9,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 62,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "syntax_spans": 62
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 30,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 138,
+     "event_kib": 1,
+     "events": 33,
+     "reply_kib": 1650
+    },
+    "metric": "workload",
+    "name": "scroll",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 166,
+      "median_ms": 166,
+      "p95_ms": 166,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "page": {
+      "max_ms": 111,
+      "median_ms": 52,
+      "p95_ms": 84,
+      "p99_ms": 101,
+      "samples": 100
+     }
+    },
+    "total_ms": 6741,
+    "marks": {
+     "script": {
+      "pss_mib": 222.1,
+      "cpu_s": 0.35,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13812.025649653
+     },
+     "ready": {
+      "pss_mib": 286.5,
+      "cpu_s": 0.83,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13812.266661761
+     },
+     "start": {
+      "pss_mib": 286.0,
+      "cpu_s": 0.86,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13812.277488986
+     },
+     "end": {
+      "pss_mib": 390.1,
+      "cpu_s": 8.51,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13818.33362749
+     }
+    },
+    "pss_mib_peak": 396.5,
+    "cpu_s": 7.65,
+    "pss_mib_end": 390.1,
+    "pss_mib_start": 286.0,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 10,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 69,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "syntax_spans": 69
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 31,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 152,
+     "event_kib": 1,
+     "events": 34,
+     "reply_kib": 1826
+    },
+    "metric": "workload",
+    "name": "scroll",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 173,
+      "median_ms": 173,
+      "p95_ms": 173,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "page": {
+      "max_ms": 108,
+      "median_ms": 51,
+      "p95_ms": 80,
+      "p99_ms": 103,
+      "samples": 100
+     }
+    },
+    "total_ms": 6663,
+    "marks": {
+     "script": {
+      "pss_mib": 223.0,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13819.33223066
+     },
+     "ready": {
+      "pss_mib": 296.0,
+      "cpu_s": 0.91,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13819.562276019
+     },
+     "start": {
+      "pss_mib": 296.3,
+      "cpu_s": 0.91,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13819.573233296
+     },
+     "end": {
+      "pss_mib": 390.1,
+      "cpu_s": 8.49,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13825.559304019
+     }
+    },
+    "pss_mib_peak": 393.0,
+    "cpu_s": 7.58,
+    "pss_mib_end": 390.1,
+    "pss_mib_start": 296.3,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 10,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 68,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "syntax_spans": 68
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 16,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 150,
+     "event_kib": 0,
+     "events": 19,
+     "reply_kib": 1916
+    },
+    "metric": "workload",
+    "name": "scroll",
+    "ok": true,
+    "steps": {
+     "open": {
+      "max_ms": 280,
+      "median_ms": 280,
+      "p95_ms": 280,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "page": {
+      "max_ms": 101,
+      "median_ms": 59,
+      "p95_ms": 93,
+      "p99_ms": 100,
+      "samples": 100
+     }
+    },
+    "total_ms": 7382,
+    "marks": {
+     "script": {
+      "pss_mib": 222.5,
+      "cpu_s": 0.44,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13826.564824083
+     },
+     "ready": {
+      "pss_mib": 297.9,
+      "cpu_s": 1.13,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13826.871201219
+     },
+     "start": {
+      "pss_mib": 307.6,
+      "cpu_s": 1.23,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13826.926924733
+     },
+     "end": {
+      "pss_mib": 384.3,
+      "cpu_s": 9.58,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13833.521902608
+     }
+    },
+    "pss_mib_peak": 395.1,
+    "cpu_s": 8.35,
+    "pss_mib_end": 384.3,
+    "pss_mib_start": 307.6,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "large",
+    "ok": true,
+    "error": null,
+    "total_ms": 1851,
+    "steps": {
+     "open": {
+      "median_ms": 66.546,
+      "p95_ms": 66.546,
+      "p99_ms": null,
+      "max_ms": 66.546,
+      "samples": 1
+     },
+     "to_end": {
+      "median_ms": 17.221,
+      "p95_ms": 17.221,
+      "p99_ms": null,
+      "max_ms": 17.221,
+      "samples": 1
+     },
+     "type": {
+      "median_ms": 12.184,
+      "p95_ms": 18.324,
+      "p99_ms": null,
+      "max_ms": 29.156,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.1,
+      "cpu_s": 0.19,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13834.306026717
+     },
+     "end": {
+      "pss_mib": 126.6,
+      "cpu_s": 2.09,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13835.540351321
+     }
+    },
+    "pss_mib_peak": 126.6,
+    "cpu_s": 1.9,
+    "pss_mib_end": 126.6,
+    "pss_mib_start": 101.1,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "large",
+    "ok": true,
+    "error": null,
+    "total_ms": 1884,
+    "steps": {
+     "open": {
+      "median_ms": 65.359,
+      "p95_ms": 65.359,
+      "p99_ms": null,
+      "max_ms": 65.359,
+      "samples": 1
+     },
+     "to_end": {
+      "median_ms": 12.029,
+      "p95_ms": 12.029,
+      "p99_ms": null,
+      "max_ms": 12.029,
+      "samples": 1
+     },
+     "type": {
+      "median_ms": 13.394,
+      "p95_ms": 17.833,
+      "p99_ms": null,
+      "max_ms": 32.749,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.1,
+      "cpu_s": 0.16,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13836.288965577
+     },
+     "end": {
+      "pss_mib": 126.6,
+      "cpu_s": 2.16,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13837.578498275
+     }
+    },
+    "pss_mib_peak": 126.6,
+    "cpu_s": 2.0,
+    "pss_mib_end": 126.6,
+    "pss_mib_start": 101.1,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "large",
+    "ok": true,
+    "error": null,
+    "total_ms": 1898,
+    "steps": {
+     "open": {
+      "median_ms": 75.796,
+      "p95_ms": 75.796,
+      "p99_ms": null,
+      "max_ms": 75.796,
+      "samples": 1
+     },
+     "to_end": {
+      "median_ms": 16.581,
+      "p95_ms": 16.581,
+      "p99_ms": null,
+      "max_ms": 16.581,
+      "samples": 1
+     },
+     "type": {
+      "median_ms": 14.077,
+      "p95_ms": 17.27,
+      "p99_ms": null,
+      "max_ms": 18.917,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.3,
+      "cpu_s": 0.16,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13838.321024295
+     },
+     "end": {
+      "pss_mib": 126.6,
+      "cpu_s": 2.28,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13839.625686148
+     }
+    },
+    "pss_mib_peak": 126.6,
+    "cpu_s": 2.12,
+    "pss_mib_end": 126.6,
+    "pss_mib_start": 101.3,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 16,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 28,
+      "document_diagnostics": 1,
+      "language_status": 1,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 28
+     },
+     "by_event": {
+      "aiChanged": 1
+     },
+     "calls": 117,
+     "event_kib": 0,
+     "events": 1,
+     "reply_kib": 10351
+    },
+    "metric": "workload",
+    "name": "large",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 45,
+      "median_ms": 32,
+      "p95_ms": 34,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "open": {
+      "max_ms": 351,
+      "median_ms": 351,
+      "p95_ms": 351,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "to_end": {
+      "max_ms": 45,
+      "median_ms": 45,
+      "p95_ms": 45,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type": {
+      "max_ms": 44,
+      "median_ms": 32,
+      "p95_ms": 34,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 3035,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.35,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13840.554758276
+     },
+     "start": {
+      "pss_mib": 234.0,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13840.622207605
+     },
+     "ready": {
+      "pss_mib": 362.8,
+      "cpu_s": 1.06,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13841.500331644
+     },
+     "end": {
+      "pss_mib": 353.5,
+      "cpu_s": 2.58,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13843.148824158
+     }
+    },
+    "pss_mib_peak": 372.3,
+    "cpu_s": 2.15,
+    "pss_mib_end": 353.5,
+    "pss_mib_start": 234.0,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 16,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 27,
+      "document_diagnostics": 1,
+      "language_status": 1,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 27
+     },
+     "by_event": {
+      "aiChanged": 1
+     },
+     "calls": 115,
+     "event_kib": 0,
+     "events": 1,
+     "reply_kib": 10351
+    },
+    "metric": "workload",
+    "name": "large",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 36,
+      "median_ms": 32,
+      "p95_ms": 33,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "open": {
+      "max_ms": 355,
+      "median_ms": 355,
+      "p95_ms": 355,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "to_end": {
+      "max_ms": 32,
+      "median_ms": 32,
+      "p95_ms": 32,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type": {
+      "max_ms": 36,
+      "median_ms": 32,
+      "p95_ms": 33,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 3025,
+    "marks": {
+     "script": {
+      "pss_mib": 222.6,
+      "cpu_s": 0.4,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13844.126750162
+     },
+     "start": {
+      "pss_mib": 233.2,
+      "cpu_s": 0.5,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13844.199135112
+     },
+     "ready": {
+      "pss_mib": 354.8,
+      "cpu_s": 1.08,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13845.065546669
+     },
+     "end": {
+      "pss_mib": 353.4,
+      "cpu_s": 2.59,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13846.713611823
+     }
+    },
+    "pss_mib_peak": 372.0,
+    "cpu_s": 2.09,
+    "pss_mib_end": 353.4,
+    "pss_mib_start": 233.2,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 17,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 33,
+      "document_diagnostics": 1,
+      "language_status": 1,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 33
+     },
+     "by_event": {
+      "aiChanged": 1
+     },
+     "calls": 127,
+     "event_kib": 0,
+     "events": 1,
+     "reply_kib": 10351
+    },
+    "metric": "workload",
+    "name": "large",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 46,
+      "median_ms": 32,
+      "p95_ms": 35,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "open": {
+      "max_ms": 368,
+      "median_ms": 368,
+      "p95_ms": 368,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "to_end": {
+      "max_ms": 32,
+      "median_ms": 32,
+      "p95_ms": 32,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type": {
+      "max_ms": 46,
+      "median_ms": 32,
+      "p95_ms": 35,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 3053,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.39,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13847.665479146
+     },
+     "start": {
+      "pss_mib": 234.4,
+      "cpu_s": 0.48,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13847.736866872
+     },
+     "ready": {
+      "pss_mib": 364.8,
+      "cpu_s": 1.1,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13848.615107958
+     },
+     "end": {
+      "pss_mib": 356.3,
+      "cpu_s": 2.68,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13850.285507378
+     }
+    },
+    "pss_mib_peak": 374.2,
+    "cpu_s": 2.2,
+    "pss_mib_end": 356.3,
+    "pss_mib_start": 234.4,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "longline",
+    "ok": true,
+    "error": null,
+    "total_ms": 1663,
+    "steps": {
+     "open": {
+      "median_ms": 26.028,
+      "p95_ms": 26.028,
+      "p99_ms": null,
+      "max_ms": 26.028,
+      "samples": 1
+     },
+     "to_end": {
+      "median_ms": 7.702,
+      "p95_ms": 7.702,
+      "p99_ms": null,
+      "max_ms": 7.702,
+      "samples": 1
+     },
+     "type": {
+      "median_ms": 10.637,
+      "p95_ms": 12.995,
+      "p99_ms": null,
+      "max_ms": 14.868,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.1,
+      "cpu_s": 0.17,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13850.993008194
+     },
+     "end": {
+      "pss_mib": 111.0,
+      "cpu_s": 1.56,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13852.059987532
+     }
+    },
+    "pss_mib_peak": 111.0,
+    "cpu_s": 1.39,
+    "pss_mib_end": 111.0,
+    "pss_mib_start": 101.1,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "longline",
+    "ok": true,
+    "error": null,
+    "total_ms": 1625,
+    "steps": {
+     "open": {
+      "median_ms": 19.771,
+      "p95_ms": 19.771,
+      "p99_ms": null,
+      "max_ms": 19.771,
+      "samples": 1
+     },
+     "to_end": {
+      "median_ms": 11.458,
+      "p95_ms": 11.458,
+      "p99_ms": null,
+      "max_ms": 11.458,
+      "samples": 1
+     },
+     "type": {
+      "median_ms": 9.522,
+      "p95_ms": 14.022,
+      "p99_ms": null,
+      "max_ms": 14.947,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.0,
+      "cpu_s": 0.17,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13852.791910645
+     },
+     "end": {
+      "pss_mib": 110.4,
+      "cpu_s": 1.55,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13853.826222543
+     }
+    },
+    "pss_mib_peak": 110.4,
+    "cpu_s": 1.38,
+    "pss_mib_end": 110.4,
+    "pss_mib_start": 101.0,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "longline",
+    "ok": true,
+    "error": null,
+    "total_ms": 1569,
+    "steps": {
+     "open": {
+      "median_ms": 21.71,
+      "p95_ms": 21.71,
+      "p99_ms": null,
+      "max_ms": 21.71,
+      "samples": 1
+     },
+     "to_end": {
+      "median_ms": 8.316,
+      "p95_ms": 8.316,
+      "p99_ms": null,
+      "max_ms": 8.316,
+      "samples": 1
+     },
+     "type": {
+      "median_ms": 8.98,
+      "p95_ms": 10.584,
+      "p99_ms": null,
+      "max_ms": 11.708,
+      "samples": 50
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.2,
+      "cpu_s": 0.14,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13854.522051516
+     },
+     "end": {
+      "pss_mib": 111.1,
+      "cpu_s": 1.43,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13855.512355366
+     }
+    },
+    "pss_mib_peak": 111.1,
+    "cpu_s": 1.29,
+    "pss_mib_end": 111.1,
+    "pss_mib_start": 101.2,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 17,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 38,
+      "document_diagnostics": 1,
+      "language_status": 1,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 38
+     },
+     "by_event": {
+      "aiChanged": 1
+     },
+     "calls": 137,
+     "event_kib": 0,
+     "events": 1,
+     "reply_kib": 1034
+    },
+    "metric": "workload",
+    "name": "longline",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 283,
+      "median_ms": 121,
+      "p95_ms": 250,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "open": {
+      "max_ms": 320,
+      "median_ms": 320,
+      "p95_ms": 320,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "to_end": {
+      "max_ms": 111,
+      "median_ms": 111,
+      "p95_ms": 111,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type": {
+      "max_ms": 283,
+      "median_ms": 121,
+      "p95_ms": 250,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 8030,
+    "marks": {
+     "script": {
+      "pss_mib": 222.6,
+      "cpu_s": 0.46,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13856.494277387
+     },
+     "start": {
+      "pss_mib": 236.4,
+      "cpu_s": 0.58,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13856.59323484
+     },
+     "ready": {
+      "pss_mib": 254.2,
+      "cpu_s": 0.99,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13857.413808611
+     },
+     "end": {
+      "pss_mib": 287.5,
+      "cpu_s": 8.09,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13864.111734533
+     }
+    },
+    "pss_mib_peak": 287.4,
+    "cpu_s": 7.51,
+    "pss_mib_end": 287.5,
+    "pss_mib_start": 236.4,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 16,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 37,
+      "document_diagnostics": 1,
+      "language_status": 1,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 37
+     },
+     "by_event": {
+      "aiChanged": 1
+     },
+     "calls": 135,
+     "event_kib": 0,
+     "events": 1,
+     "reply_kib": 1034
+    },
+    "metric": "workload",
+    "name": "longline",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 259,
+      "median_ms": 127,
+      "p95_ms": 207,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "open": {
+      "max_ms": 284,
+      "median_ms": 284,
+      "p95_ms": 284,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "to_end": {
+      "max_ms": 91,
+      "median_ms": 91,
+      "p95_ms": 91,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type": {
+      "max_ms": 259,
+      "median_ms": 127,
+      "p95_ms": 207,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 7824,
+    "marks": {
+     "script": {
+      "pss_mib": 222.5,
+      "cpu_s": 0.37,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13865.011097225
+     },
+     "start": {
+      "pss_mib": 235.4,
+      "cpu_s": 0.49,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13865.087336333
+     },
+     "ready": {
+      "pss_mib": 257.1,
+      "cpu_s": 0.77,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13865.811839104
+     },
+     "end": {
+      "pss_mib": 292.9,
+      "cpu_s": 7.74,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13872.407968283
+     }
+    },
+    "pss_mib_peak": 292.9,
+    "cpu_s": 7.25,
+    "pss_mib_end": 292.9,
+    "pss_mib_start": 235.4,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 16,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 35,
+      "document_diagnostics": 1,
+      "language_status": 1,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 35
+     },
+     "by_event": {
+      "aiChanged": 1
+     },
+     "calls": 131,
+     "event_kib": 0,
+     "events": 1,
+     "reply_kib": 1033
+    },
+    "metric": "workload",
+    "name": "longline",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 262,
+      "median_ms": 120,
+      "p95_ms": 194,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "open": {
+      "max_ms": 240,
+      "median_ms": 240,
+      "p95_ms": 240,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "to_end": {
+      "max_ms": 139,
+      "median_ms": 139,
+      "p95_ms": 139,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type": {
+      "max_ms": 262,
+      "median_ms": 120,
+      "p95_ms": 194,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 7737,
+    "marks": {
+     "script": {
+      "pss_mib": 221.8,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13873.374403058
+     },
+     "start": {
+      "pss_mib": 233.5,
+      "cpu_s": 0.5,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13873.449736249
+     },
+     "ready": {
+      "pss_mib": 256.0,
+      "cpu_s": 0.86,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13874.212276606
+     },
+     "end": {
+      "pss_mib": 285.9,
+      "cpu_s": 7.75,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13880.677495236
+     }
+    },
+    "pss_mib_peak": 288.9,
+    "cpu_s": 7.25,
+    "pss_mib_end": 285.9,
+    "pss_mib_start": 233.5,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 42,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 99,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "sync_document": 100,
+      "syntax_spans": 192
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 198,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 405,
+     "event_kib": 4,
+     "events": 201,
+     "reply_kib": 2288
+    },
+    "metric": "workload",
+    "name": "split",
+    "ok": true,
+    "steps": {
+     "split": {
+      "max_ms": 54,
+      "median_ms": 54,
+      "p95_ms": 54,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type_both": {
+      "max_ms": 146,
+      "median_ms": 81,
+      "p95_ms": 112,
+      "p99_ms": 134,
+      "samples": 100
+     }
+    },
+    "total_ms": 9634,
+    "marks": {
+     "script": {
+      "pss_mib": 223.4,
+      "cpu_s": 0.45,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13881.63326584
+     },
+     "start": {
+      "pss_mib": 282.6,
+      "cpu_s": 0.91,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13881.856950814
+     },
+     "ready": {
+      "pss_mib": 285.6,
+      "cpu_s": 0.94,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13881.87241485
+     },
+     "end": {
+      "pss_mib": 359.9,
+      "cpu_s": 13.41,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13890.773070806
+     }
+    },
+    "pss_mib_peak": 373.6,
+    "cpu_s": 12.5,
+    "pss_mib_end": 359.9,
+    "pss_mib_start": 282.6,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 41,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 95,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "sync_document": 100,
+      "syntax_spans": 181
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 204,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 390,
+     "event_kib": 4,
+     "events": 207,
+     "reply_kib": 1992
+    },
+    "metric": "workload",
+    "name": "split",
+    "ok": true,
+    "steps": {
+     "split": {
+      "max_ms": 55,
+      "median_ms": 55,
+      "p95_ms": 55,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type_both": {
+      "max_ms": 150,
+      "median_ms": 84,
+      "p95_ms": 115,
+      "p99_ms": 133,
+      "samples": 100
+     }
+    },
+    "total_ms": 9446,
+    "marks": {
+     "script": {
+      "pss_mib": 223.2,
+      "cpu_s": 0.38,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13891.745369197
+     },
+     "start": {
+      "pss_mib": 293.4,
+      "cpu_s": 0.93,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13892.001809153
+     },
+     "ready": {
+      "pss_mib": 298.5,
+      "cpu_s": 0.94,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13892.011194765
+     },
+     "end": {
+      "pss_mib": 365.5,
+      "cpu_s": 13.24,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13900.758159277
+     }
+    },
+    "pss_mib_peak": 369.9,
+    "cpu_s": 12.31,
+    "pss_mib_end": 365.5,
+    "pss_mib_start": 293.4,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 42,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 97,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "sync_document": 100,
+      "syntax_spans": 186
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 199,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 397,
+     "event_kib": 4,
+     "events": 202,
+     "reply_kib": 2152
+    },
+    "metric": "workload",
+    "name": "split",
+    "ok": true,
+    "steps": {
+     "split": {
+      "max_ms": 58,
+      "median_ms": 58,
+      "p95_ms": 58,
+      "p99_ms": null,
+      "samples": 1
+     },
+     "type_both": {
+      "max_ms": 200,
+      "median_ms": 74,
+      "p95_ms": 126,
+      "p99_ms": 135,
+      "samples": 100
+     }
+    },
+    "total_ms": 9215,
+    "marks": {
+     "script": {
+      "pss_mib": 222.9,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13901.72222692
+     },
+     "start": {
+      "pss_mib": 276.5,
+      "cpu_s": 0.91,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13901.953567409
+     },
+     "ready": {
+      "pss_mib": 278.7,
+      "cpu_s": 0.94,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13901.965649365
+     },
+     "end": {
+      "pss_mib": 374.6,
+      "cpu_s": 13.05,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13910.494027493
+     }
+    },
+    "pss_mib_peak": 375.4,
+    "cpu_s": 12.14,
+    "pss_mib_end": 374.6,
+    "pss_mib_start": 276.5,
+    "run": 2
+   },
+   {
+    "carets": 1,
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 15,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 34,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 34
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 59,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 132,
+     "event_kib": 1,
+     "events": 62,
+     "reply_kib": 1067
+    },
+    "metric": "workload",
+    "name": "multiselect",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 75,
+      "median_ms": 27,
+      "p95_ms": 38,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "type": {
+      "max_ms": 74,
+      "median_ms": 27,
+      "p95_ms": 37,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 2568,
+    "marks": {
+     "script": {
+      "pss_mib": 222.5,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13911.48017952
+     },
+     "ready": {
+      "pss_mib": 275.4,
+      "cpu_s": 0.91,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13911.719235931
+     },
+     "start": {
+      "pss_mib": 276.7,
+      "cpu_s": 0.92,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13911.735910524
+     },
+     "end": {
+      "pss_mib": 337.0,
+      "cpu_s": 3.67,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13913.625844435
+     }
+    },
+    "pss_mib_peak": 334.8,
+    "cpu_s": 2.75,
+    "pss_mib_end": 337.0,
+    "pss_mib_start": 276.7,
+    "run": 0
+   },
+   {
+    "carets": 1,
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 15,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 33,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 33
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 58,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 130,
+     "event_kib": 1,
+     "events": 61,
+     "reply_kib": 1053
+    },
+    "metric": "workload",
+    "name": "multiselect",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 73,
+      "median_ms": 27,
+      "p95_ms": 43,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "type": {
+      "max_ms": 73,
+      "median_ms": 27,
+      "p95_ms": 43,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 2641,
+    "marks": {
+     "script": {
+      "pss_mib": 223.3,
+      "cpu_s": 0.42,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13914.565021466
+     },
+     "ready": {
+      "pss_mib": 297.7,
+      "cpu_s": 0.97,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13914.837774401
+     },
+     "start": {
+      "pss_mib": 300.1,
+      "cpu_s": 1.01,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13914.857169309
+     },
+     "end": {
+      "pss_mib": 340.1,
+      "cpu_s": 3.66,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13916.777813849
+     }
+    },
+    "pss_mib_peak": 339.9,
+    "cpu_s": 2.65,
+    "pss_mib_end": 340.1,
+    "pss_mib_start": 300.1,
+    "run": 1
+   },
+   {
+    "carets": 1,
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 15,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 30,
+      "document_diagnostics": 2,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 3,
+      "problems": 1,
+      "selftest_report": 1,
+      "sync_document": 50,
+      "syntax_spans": 30
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 60,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 124,
+     "event_kib": 1,
+     "events": 63,
+     "reply_kib": 1013
+    },
+    "metric": "workload",
+    "name": "multiselect",
+    "ok": true,
+    "steps": {
+     "core_ack": {
+      "max_ms": 72,
+      "median_ms": 27,
+      "p95_ms": 40,
+      "p99_ms": null,
+      "samples": 50
+     },
+     "type": {
+      "max_ms": 72,
+      "median_ms": 27,
+      "p95_ms": 40,
+      "p99_ms": null,
+      "samples": 50
+     }
+    },
+    "total_ms": 2611,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.64,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13917.855225156
+     },
+     "ready": {
+      "pss_mib": 280.2,
+      "cpu_s": 1.17,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13918.131834978
+     },
+     "start": {
+      "pss_mib": 281.6,
+      "cpu_s": 1.19,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13918.142531337
+     },
+     "end": {
+      "pss_mib": 339.0,
+      "cpu_s": 3.88,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13920.073113625
+     }
+    },
+    "pss_mib_peak": 337.9,
+    "cpu_s": 2.69,
+    "pss_mib_end": 339.0,
+    "pss_mib_start": 281.6,
+    "run": 2
+   }
+  ],
+  [
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "terminal",
+    "ok": true,
+    "error": null,
+    "total_ms": 1696,
+    "steps": {
+     "flood": {
+      "median_ms": 523.686,
+      "p95_ms": 523.686,
+      "p99_ms": null,
+      "max_ms": 523.686,
+      "samples": 1
+     }
+    },
+    "frame_interval": {
+     "median_ms": 29.395,
+     "p95_ms": 90.569,
+     "p99_ms": null,
+     "max_ms": 124.645,
+     "samples": 13
+    },
+    "marks": {
+     "start": {
+      "pss_mib": 103.4,
+      "cpu_s": 0.21,
+      "processes": [
+       "axiom",
+       "bash"
+      ],
+      "at": 13926.288111714
+     },
+     "end": {
+      "pss_mib": 128.0,
+      "cpu_s": 1.17,
+      "processes": [
+       "axiom",
+       "bash"
+      ],
+      "at": 13927.333278392
+     }
+    },
+    "pss_mib_peak": 128.3,
+    "cpu_s": 0.96,
+    "pss_mib_end": 128.0,
+    "pss_mib_start": 103.4,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "terminal",
+    "ok": true,
+    "error": null,
+    "total_ms": 1654,
+    "steps": {
+     "flood": {
+      "median_ms": 484.463,
+      "p95_ms": 484.463,
+      "p99_ms": null,
+      "max_ms": 484.463,
+      "samples": 1
+     }
+    },
+    "frame_interval": {
+     "median_ms": 33.871,
+     "p95_ms": 51.241,
+     "p99_ms": null,
+     "max_ms": 51.699,
+     "samples": 16
+    },
+    "marks": {
+     "start": {
+      "pss_mib": 103.3,
+      "cpu_s": 0.23,
+      "processes": [
+       "axiom",
+       "bash"
+      ],
+      "at": 13928.126221885
+     },
+     "end": {
+      "pss_mib": 128.0,
+      "cpu_s": 1.23,
+      "processes": [
+       "axiom",
+       "bash"
+      ],
+      "at": 13929.13996702
+     }
+    },
+    "pss_mib_peak": 128.2,
+    "cpu_s": 1.0,
+    "pss_mib_end": 128.0,
+    "pss_mib_start": 103.3,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "terminal",
+    "ok": true,
+    "error": null,
+    "total_ms": 1651,
+    "steps": {
+     "flood": {
+      "median_ms": 490.547,
+      "p95_ms": 490.547,
+      "p99_ms": null,
+      "max_ms": 490.547,
+      "samples": 1
+     }
+    },
+    "frame_interval": {
+     "median_ms": 24.475,
+     "p95_ms": 47.762,
+     "p99_ms": null,
+     "max_ms": 60.27,
+     "samples": 19
+    },
+    "marks": {
+     "start": {
+      "pss_mib": 103.3,
+      "cpu_s": 0.22,
+      "processes": [
+       "axiom",
+       "bash"
+      ],
+      "at": 13929.916143907
+     },
+     "end": {
+      "pss_mib": 128.0,
+      "cpu_s": 1.32,
+      "processes": [
+       "axiom",
+       "bash"
+      ],
+      "at": 13930.939939849
+     }
+    },
+    "pss_mib_peak": 128.2,
+    "cpu_s": 1.1,
+    "pss_mib_end": 128.0,
+    "pss_mib_start": 103.3,
+    "run": 2
+   },
+   {
+    "error": null,
+    "frame_interval": {
+     "max_ms": 17,
+     "median_ms": 7,
+     "p95_ms": 15,
+     "p99_ms": null,
+     "samples": 52
+    },
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 3,
+     "by_command": {
+      "ai_state": 2,
+      "debug_state": 1,
+      "list_folder": 1,
+      "open_terminal": 1,
+      "perf_mark": 2,
+      "save_layout": 1,
+      "selftest_report": 1,
+      "terminal_input": 2,
+      "terminal_list": 3,
+      "terminal_resize": 3,
+      "terminal_screen": 42
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "terminalChanged": 55,
+      "terminalsChanged": 1
+     },
+     "calls": 58,
+     "event_kib": 2,
+     "events": 57,
+     "reply_kib": 10
+    },
+    "metric": "workload",
+    "name": "terminal",
+    "ok": true,
+    "steps": {
+     "flood": {
+      "max_ms": 439,
+      "median_ms": 439,
+      "p95_ms": 439,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 1538,
+    "marks": {
+     "script": {
+      "pss_mib": 222.2,
+      "cpu_s": 0.41,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13931.873155491
+     },
+     "start": {
+      "pss_mib": 243.6,
+      "cpu_s": 0.63,
+      "processes": [
+       "sorite-web",
+       "bash",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13932.051848099
+     },
+     "end": {
+      "pss_mib": 271.5,
+      "cpu_s": 1.47,
+      "processes": [
+       "sorite-web",
+       "bash",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13932.989588163
+     }
+    },
+    "pss_mib_peak": 272.5,
+    "cpu_s": 0.84,
+    "pss_mib_end": 271.5,
+    "pss_mib_start": 243.6,
+    "run": 0
+   },
+   {
+    "error": null,
+    "frame_interval": {
+     "max_ms": 20,
+     "median_ms": 8,
+     "p95_ms": 16,
+     "p99_ms": null,
+     "samples": 45
+    },
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 2,
+     "by_command": {
+      "ai_state": 2,
+      "debug_state": 1,
+      "list_folder": 1,
+      "open_terminal": 1,
+      "perf_mark": 2,
+      "save_layout": 1,
+      "selftest_report": 1,
+      "terminal_input": 2,
+      "terminal_list": 4,
+      "terminal_resize": 2,
+      "terminal_screen": 39
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "terminalChanged": 57,
+      "terminalsChanged": 1
+     },
+     "calls": 55,
+     "event_kib": 2,
+     "events": 59,
+     "reply_kib": 9
+    },
+    "metric": "workload",
+    "name": "terminal",
+    "ok": true,
+    "steps": {
+     "flood": {
+      "max_ms": 424,
+      "median_ms": 424,
+      "p95_ms": 424,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 1533,
+    "marks": {
+     "script": {
+      "pss_mib": 222.9,
+      "cpu_s": 0.38,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13933.91365555
+     },
+     "start": {
+      "pss_mib": 244.2,
+      "cpu_s": 0.57,
+      "processes": [
+       "sorite-web",
+       "bash",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13934.075404683
+     },
+     "end": {
+      "pss_mib": 275.1,
+      "cpu_s": 1.41,
+      "processes": [
+       "sorite-web",
+       "bash",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13935.008642558
+     }
+    },
+    "pss_mib_peak": 272.9,
+    "cpu_s": 0.84,
+    "pss_mib_end": 275.1,
+    "pss_mib_start": 244.2,
+    "run": 1
+   },
+   {
+    "error": null,
+    "frame_interval": {
+     "max_ms": 17,
+     "median_ms": 8,
+     "p95_ms": 15,
+     "p99_ms": null,
+     "samples": 45
+    },
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 2,
+     "by_command": {
+      "ai_state": 2,
+      "debug_state": 1,
+      "list_folder": 1,
+      "open_terminal": 1,
+      "perf_mark": 2,
+      "save_layout": 1,
+      "selftest_report": 1,
+      "terminal_input": 2,
+      "terminal_list": 3,
+      "terminal_resize": 3,
+      "terminal_screen": 37
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "terminalChanged": 51,
+      "terminalsChanged": 1
+     },
+     "calls": 53,
+     "event_kib": 2,
+     "events": 53,
+     "reply_kib": 10
+    },
+    "metric": "workload",
+    "name": "terminal",
+    "ok": true,
+    "steps": {
+     "flood": {
+      "max_ms": 371,
+      "median_ms": 371,
+      "p95_ms": 371,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 1469,
+    "marks": {
+     "script": {
+      "pss_mib": 220.7,
+      "cpu_s": 0.44,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13935.957401362
+     },
+     "start": {
+      "pss_mib": 244.2,
+      "cpu_s": 0.66,
+      "processes": [
+       "sorite-web",
+       "bash",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13936.131324908
+     },
+     "end": {
+      "pss_mib": 273.4,
+      "cpu_s": 1.46,
+      "processes": [
+       "sorite-web",
+       "bash",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13937.006738384
+     }
+    },
+    "pss_mib_peak": 273.1,
+    "cpu_s": 0.8,
+    "pss_mib_end": 273.4,
+    "pss_mib_start": 244.2,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "ai",
+    "ok": true,
+    "error": null,
+    "total_ms": 2882,
+    "steps": {
+     "stream": {
+      "median_ms": 388.149,
+      "p95_ms": 388.149,
+      "p99_ms": null,
+      "max_ms": 388.149,
+      "samples": 1
+     }
+    },
+    "frame_interval": {
+     "median_ms": 12.234,
+     "p95_ms": 17.589,
+     "p99_ms": null,
+     "max_ms": 19.419,
+     "samples": 31
+    },
+    "marks": {
+     "start": {
+      "pss_mib": 107.3,
+      "cpu_s": 0.37,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13937.811530125
+     },
+     "approve": {
+      "pss_mib": 107.4,
+      "cpu_s": 1.05,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13938.330028566
+     },
+     "end": {
+      "pss_mib": 120.6,
+      "cpu_s": 2.99,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13940.010784073
+     }
+    },
+    "pss_mib_peak": 120.6,
+    "request_to_answer_shown_ms": 446,
+    "cpu_s": 2.62,
+    "pss_mib_end": 120.6,
+    "pss_mib_start": 107.3,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "ai",
+    "ok": true,
+    "error": null,
+    "total_ms": 2880,
+    "steps": {
+     "stream": {
+      "median_ms": 377.006,
+      "p95_ms": 377.006,
+      "p99_ms": null,
+      "max_ms": 377.006,
+      "samples": 1
+     }
+    },
+    "frame_interval": {
+     "median_ms": 12.107,
+     "p95_ms": 17.267,
+     "p99_ms": null,
+     "max_ms": 17.79,
+     "samples": 31
+    },
+    "marks": {
+     "start": {
+      "pss_mib": 107.4,
+      "cpu_s": 0.29,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13940.838428614
+     },
+     "approve": {
+      "pss_mib": 107.7,
+      "cpu_s": 1.04,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13941.365401354
+     },
+     "end": {
+      "pss_mib": 121.2,
+      "cpu_s": 2.98,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13943.059478385
+     }
+    },
+    "pss_mib_peak": 121.2,
+    "request_to_answer_shown_ms": 448,
+    "cpu_s": 2.69,
+    "pss_mib_end": 121.2,
+    "pss_mib_start": 107.4,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "ai",
+    "ok": true,
+    "error": null,
+    "total_ms": 2904,
+    "steps": {
+     "stream": {
+      "median_ms": 397.013,
+      "p95_ms": 397.013,
+      "p99_ms": null,
+      "max_ms": 397.013,
+      "samples": 1
+     }
+    },
+    "frame_interval": {
+     "median_ms": 12.568,
+     "p95_ms": 17.379,
+     "p99_ms": null,
+     "max_ms": 22.662,
+     "samples": 31
+    },
+    "marks": {
+     "start": {
+      "pss_mib": 107.5,
+      "cpu_s": 0.29,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13943.868132099
+     },
+     "approve": {
+      "pss_mib": 107.7,
+      "cpu_s": 0.98,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13944.387437456
+     },
+     "end": {
+      "pss_mib": 121.2,
+      "cpu_s": 2.97,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13946.099636022
+     }
+    },
+    "pss_mib_peak": 121.2,
+    "request_to_answer_shown_ms": 468,
+    "cpu_s": 2.68,
+    "pss_mib_end": 121.2,
+    "pss_mib_start": 107.5,
+    "run": 2
+   },
+   {
+    "answer_chars": 57026,
+    "error": null,
+    "frame_interval": {
+     "max_ms": 14,
+     "median_ms": 14,
+     "p95_ms": 14,
+     "p99_ms": null,
+     "samples": 1
+    },
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 29,
+     "by_command": {
+      "ai_command": 1,
+      "ai_ghost": 664,
+      "ai_send": 1,
+      "ai_state": 9,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 2,
+      "document_diagnostics": 2,
+      "document_digest": 1,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 4,
+      "problems": 1,
+      "save_layout": 1,
+      "selftest_report": 1,
+      "sync_document": 1,
+      "syntax_spans": 2
+     },
+     "by_event": {
+      "aiChanged": 665,
+      "changed": 1,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 695,
+     "event_kib": 13,
+     "events": 668,
+     "reply_kib": 344
+    },
+    "metric": "workload",
+    "name": "ai",
+    "ok": true,
+    "steps": {
+     "stream": {
+      "max_ms": 17,
+      "median_ms": 17,
+      "p95_ms": 17,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 2729,
+    "marks": {
+     "script": {
+      "pss_mib": 223.6,
+      "cpu_s": 0.41,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13947.03501795
+     },
+     "ready": {
+      "pss_mib": 246.3,
+      "cpu_s": 0.64,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13947.181209291
+     },
+     "start": {
+      "pss_mib": 253.8,
+      "cpu_s": 0.75,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13947.273235379
+     },
+     "approve": {
+      "pss_mib": 253.8,
+      "cpu_s": 0.85,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13947.802564175
+     },
+     "end": {
+      "pss_mib": 283.8,
+      "cpu_s": 1.53,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13949.345024124
+     }
+    },
+    "pss_mib_peak": 283.0,
+    "request_to_answer_shown_ms": 271,
+    "cpu_s": 0.78,
+    "pss_mib_end": 283.8,
+    "pss_mib_start": 253.8,
+    "run": 0
+   },
+   {
+    "answer_chars": 57026,
+    "error": null,
+    "frame_interval": {
+     "max_ms": 16,
+     "median_ms": 16,
+     "p95_ms": 16,
+     "p99_ms": null,
+     "samples": 1
+    },
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 27,
+     "by_command": {
+      "ai_command": 1,
+      "ai_ghost": 600,
+      "ai_send": 1,
+      "ai_state": 5,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 2,
+      "document_diagnostics": 2,
+      "document_digest": 1,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 4,
+      "problems": 1,
+      "save_layout": 1,
+      "selftest_report": 1,
+      "sync_document": 1,
+      "syntax_spans": 2
+     },
+     "by_event": {
+      "aiChanged": 601,
+      "changed": 1,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 627,
+     "event_kib": 12,
+     "events": 604,
+     "reply_kib": 119
+    },
+    "metric": "workload",
+    "name": "ai",
+    "ok": true,
+    "steps": {
+     "stream": {
+      "max_ms": 17,
+      "median_ms": 17,
+      "p95_ms": 17,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 2743,
+    "marks": {
+     "script": {
+      "pss_mib": 223.6,
+      "cpu_s": 0.42,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13950.273118971
+     },
+     "ready": {
+      "pss_mib": 248.1,
+      "cpu_s": 0.7,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13950.480572879
+     },
+     "start": {
+      "pss_mib": 258.2,
+      "cpu_s": 0.82,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13950.565522981
+     },
+     "approve": {
+      "pss_mib": 260.8,
+      "cpu_s": 0.93,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13951.099925881
+     },
+     "end": {
+      "pss_mib": 280.5,
+      "cpu_s": 1.48,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13952.608665226
+     }
+    },
+    "pss_mib_peak": 280.4,
+    "request_to_answer_shown_ms": 243,
+    "cpu_s": 0.66,
+    "pss_mib_end": 280.5,
+    "pss_mib_start": 258.2,
+    "run": 1
+   },
+   {
+    "answer_chars": 57026,
+    "error": null,
+    "frame_interval": {
+     "max_ms": 29,
+     "median_ms": 15,
+     "p95_ms": 29,
+     "p99_ms": null,
+     "samples": 4
+    },
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 24,
+     "by_command": {
+      "ai_command": 1,
+      "ai_ghost": 529,
+      "ai_send": 1,
+      "ai_state": 5,
+      "breakpoints": 1,
+      "debug_state": 1,
+      "document_decorations": 2,
+      "document_diagnostics": 2,
+      "document_digest": 1,
+      "language_status": 2,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 4,
+      "problems": 1,
+      "save_layout": 1,
+      "selftest_report": 1,
+      "sync_document": 1,
+      "syntax_spans": 2
+     },
+     "by_event": {
+      "aiChanged": 530,
+      "changed": 1,
+      "diagnosticsChanged": 1,
+      "languageChanged": 1
+     },
+     "calls": 556,
+     "event_kib": 10,
+     "events": 533,
+     "reply_kib": 82
+    },
+    "metric": "workload",
+    "name": "ai",
+    "ok": true,
+    "steps": {
+     "stream": {
+      "max_ms": 79,
+      "median_ms": 79,
+      "p95_ms": 79,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 2641,
+    "marks": {
+     "script": {
+      "pss_mib": 223.5,
+      "cpu_s": 0.38,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13953.534257706
+     },
+     "ready": {
+      "pss_mib": 247.5,
+      "cpu_s": 0.61,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13953.676316821
+     },
+     "start": {
+      "pss_mib": 260.2,
+      "cpu_s": 0.71,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13953.748237873
+     },
+     "approve": {
+      "pss_mib": 256.3,
+      "cpu_s": 0.82,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13954.267380123
+     },
+     "end": {
+      "pss_mib": 282.8,
+      "cpu_s": 1.36,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13955.74864939
+     }
+    },
+    "pss_mib_peak": 282.8,
+    "request_to_answer_shown_ms": 213,
+    "cpu_s": 0.65,
+    "pss_mib_end": 282.8,
+    "pss_mib_start": 260.2,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "language",
+    "ok": true,
+    "error": null,
+    "total_ms": 14258,
+    "steps": {
+     "edit_to_diagnostics": {
+      "median_ms": 18.894,
+      "p95_ms": 22.202,
+      "p99_ms": null,
+      "max_ms": 27.77,
+      "samples": 20
+     },
+     "open_to_diagnostics": {
+      "median_ms": 68.059,
+      "p95_ms": 68.059,
+      "p99_ms": null,
+      "max_ms": 68.059,
+      "samples": 1
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.1,
+      "cpu_s": 0.17,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13956.444755464
+     },
+     "before_close": {
+      "pss_mib": 108.9,
+      "cpu_s": 2.08,
+      "processes": [
+       "axiom",
+       "ide-fake-lsp"
+      ],
+      "at": 13957.579725009
+     },
+     "after_idle": {
+      "pss_mib": 107.0,
+      "cpu_s": 2.35,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13970.107669971
+     }
+    },
+    "pss_mib_peak": 108.9,
+    "servers_before_close": 1,
+    "servers_after_idle": 0,
+    "pss_mib_before_close": 108.9,
+    "pss_mib_after_idle": 107.0,
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "language",
+    "ok": true,
+    "error": null,
+    "total_ms": 14266,
+    "steps": {
+     "edit_to_diagnostics": {
+      "median_ms": 19.662,
+      "p95_ms": 21.875,
+      "p99_ms": null,
+      "max_ms": 23.028,
+      "samples": 20
+     },
+     "open_to_diagnostics": {
+      "median_ms": 64.077,
+      "p95_ms": 64.077,
+      "p99_ms": null,
+      "max_ms": 64.077,
+      "samples": 1
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.0,
+      "cpu_s": 0.14,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13970.823870893
+     },
+     "before_close": {
+      "pss_mib": 109.0,
+      "cpu_s": 2.08,
+      "processes": [
+       "axiom",
+       "ide-fake-lsp"
+      ],
+      "at": 13971.984932815
+     },
+     "after_idle": {
+      "pss_mib": 107.1,
+      "cpu_s": 2.35,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13984.506536022
+     }
+    },
+    "pss_mib_peak": 109.0,
+    "servers_before_close": 1,
+    "servers_after_idle": 0,
+    "pss_mib_before_close": 109.0,
+    "pss_mib_after_idle": 107.1,
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "language",
+    "ok": true,
+    "error": null,
+    "total_ms": 14231,
+    "steps": {
+     "edit_to_diagnostics": {
+      "median_ms": 17.886,
+      "p95_ms": 22.148,
+      "p99_ms": null,
+      "max_ms": 27.466,
+      "samples": 20
+     },
+     "open_to_diagnostics": {
+      "median_ms": 63.351,
+      "p95_ms": 63.351,
+      "p99_ms": null,
+      "max_ms": 63.351,
+      "samples": 1
+     }
+    },
+    "frame_interval": null,
+    "marks": {
+     "start": {
+      "pss_mib": 101.0,
+      "cpu_s": 0.15,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13985.225709668
+     },
+     "before_close": {
+      "pss_mib": 109.1,
+      "cpu_s": 2.14,
+      "processes": [
+       "axiom",
+       "ide-fake-lsp"
+      ],
+      "at": 13986.354528736
+     },
+     "after_idle": {
+      "pss_mib": 107.1,
+      "cpu_s": 2.44,
+      "processes": [
+       "axiom"
+      ],
+      "at": 13998.871541186
+     }
+    },
+    "pss_mib_peak": 109.1,
+    "servers_before_close": 1,
+    "servers_after_idle": 0,
+    "pss_mib_before_close": 109.1,
+    "pss_mib_after_idle": 107.1,
+    "run": 2
+   },
+   {
+    "document_utf16": 152,
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 11,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "close_document": 1,
+      "debug_state": 1,
+      "document_decorations": 21,
+      "document_diagnostics": 21,
+      "language_status": 3,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 4,
+      "problems": 22,
+      "selftest_report": 1,
+      "sync_document": 20,
+      "syntax_spans": 21
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 67,
+      "diagnosticsChanged": 24,
+      "languageChanged": 3,
+      "tasksChanged": 2
+     },
+     "calls": 119,
+     "event_kib": 2,
+     "events": 97,
+     "reply_kib": 54
+    },
+    "metric": "workload",
+    "name": "language",
+    "ok": true,
+    "server_state_open": {
+     "language": "Rust",
+     "parsed": true,
+     "service": {
+      "server": "rust-analyzer",
+      "state": "running"
+     },
+     "syntaxTooLarge": false
+    },
+    "steps": {
+     "edit_to_diagnostics": {
+      "max_ms": 151,
+      "median_ms": 145,
+      "p95_ms": 146,
+      "p99_ms": null,
+      "samples": 20
+     },
+     "open_to_diagnostics": {
+      "max_ms": 101,
+      "median_ms": 101,
+      "p95_ms": 101,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 16336,
+    "marks": {
+     "script": {
+      "pss_mib": 223.0,
+      "cpu_s": 0.42,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13999.855206141
+     },
+     "start": {
+      "pss_mib": 236.1,
+      "cpu_s": 0.55,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 13999.961176736
+     },
+     "ready": {
+      "pss_mib": 250.0,
+      "cpu_s": 0.72,
+      "processes": [
+       "sorite-web",
+       "ide-fake-lsp",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14000.552095769
+     },
+     "before_close": {
+      "pss_mib": 273.3,
+      "cpu_s": 2.31,
+      "processes": [
+       "sorite-web",
+       "ide-fake-lsp",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14003.275798858
+     },
+     "after_idle": {
+      "pss_mib": 264.1,
+      "cpu_s": 2.41,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14015.786987385
+     }
+    },
+    "pss_mib_peak": 273.0,
+    "servers_before_close": 1,
+    "servers_after_idle": 0,
+    "pss_mib_before_close": 273.3,
+    "pss_mib_after_idle": 264.1,
+    "run": 0
+   },
+   {
+    "document_utf16": 152,
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 11,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "close_document": 1,
+      "debug_state": 1,
+      "document_decorations": 21,
+      "document_diagnostics": 21,
+      "language_status": 3,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 4,
+      "problems": 22,
+      "selftest_report": 1,
+      "sync_document": 20,
+      "syntax_spans": 21
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 67,
+      "diagnosticsChanged": 24,
+      "languageChanged": 3,
+      "tasksChanged": 2
+     },
+     "calls": 119,
+     "event_kib": 2,
+     "events": 97,
+     "reply_kib": 54
+    },
+    "metric": "workload",
+    "name": "language",
+    "ok": true,
+    "server_state_open": {
+     "language": "Rust",
+     "parsed": true,
+     "service": {
+      "server": "rust-analyzer",
+      "state": "running"
+     },
+     "syntaxTooLarge": false
+    },
+    "steps": {
+     "edit_to_diagnostics": {
+      "max_ms": 160,
+      "median_ms": 145,
+      "p95_ms": 160,
+      "p99_ms": null,
+      "samples": 20
+     },
+     "open_to_diagnostics": {
+      "max_ms": 122,
+      "median_ms": 122,
+      "p95_ms": 122,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 16428,
+    "marks": {
+     "script": {
+      "pss_mib": 223.8,
+      "cpu_s": 0.43,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14016.789271316
+     },
+     "start": {
+      "pss_mib": 236.0,
+      "cpu_s": 0.52,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14016.88031108
+     },
+     "ready": {
+      "pss_mib": 250.8,
+      "cpu_s": 0.74,
+      "processes": [
+       "sorite-web",
+       "ide-fake-lsp",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14017.48295205
+     },
+     "before_close": {
+      "pss_mib": 274.6,
+      "cpu_s": 2.39,
+      "processes": [
+       "sorite-web",
+       "ide-fake-lsp",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14020.294431357
+     },
+     "after_idle": {
+      "pss_mib": 264.7,
+      "cpu_s": 2.48,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14032.806660291
+     }
+    },
+    "pss_mib_peak": 274.5,
+    "servers_before_close": 1,
+    "servers_after_idle": 0,
+    "pss_mib_before_close": 274.6,
+    "pss_mib_after_idle": 264.7,
+    "run": 1
+   },
+   {
+    "document_utf16": 152,
+    "error": null,
+    "frontend": "web",
+    "ipc": {
+     "arg_kib": 11,
+     "by_command": {
+      "ai_state": 2,
+      "breakpoints": 1,
+      "close_document": 1,
+      "debug_state": 1,
+      "document_decorations": 21,
+      "document_diagnostics": 21,
+      "language_status": 3,
+      "list_folder": 1,
+      "open_document": 1,
+      "perf_mark": 4,
+      "problems": 22,
+      "selftest_report": 1,
+      "sync_document": 20,
+      "syntax_spans": 21
+     },
+     "by_event": {
+      "aiChanged": 1,
+      "changed": 66,
+      "diagnosticsChanged": 24,
+      "languageChanged": 3,
+      "tasksChanged": 2
+     },
+     "calls": 119,
+     "event_kib": 2,
+     "events": 96,
+     "reply_kib": 55
+    },
+    "metric": "workload",
+    "name": "language",
+    "ok": true,
+    "server_state_open": {
+     "language": "Rust",
+     "parsed": true,
+     "service": {
+      "server": "rust-analyzer",
+      "state": "running"
+     },
+     "syntaxTooLarge": false
+    },
+    "steps": {
+     "edit_to_diagnostics": {
+      "max_ms": 149,
+      "median_ms": 145,
+      "p95_ms": 149,
+      "p99_ms": null,
+      "samples": 20
+     },
+     "open_to_diagnostics": {
+      "max_ms": 104,
+      "median_ms": 104,
+      "p95_ms": 104,
+      "p99_ms": null,
+      "samples": 1
+     }
+    },
+    "total_ms": 16426,
+    "marks": {
+     "script": {
+      "pss_mib": 222.8,
+      "cpu_s": 0.44,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14033.778488211
+     },
+     "start": {
+      "pss_mib": 234.4,
+      "cpu_s": 0.53,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14033.848371335
+     },
+     "ready": {
+      "pss_mib": 250.0,
+      "cpu_s": 0.79,
+      "processes": [
+       "sorite-web",
+       "ide-fake-lsp",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14034.470313722
+     },
+     "before_close": {
+      "pss_mib": 274.4,
+      "cpu_s": 2.4,
+      "processes": [
+       "sorite-web",
+       "ide-fake-lsp",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14037.265837438
+     },
+     "after_idle": {
+      "pss_mib": 264.8,
+      "cpu_s": 2.49,
+      "processes": [
+       "sorite-web",
+       "bwrap",
+       "bwrap",
+       "WebKitWebProces",
+       "WebKitNetworkPr"
+      ],
+      "at": 14049.769397982
+     }
+    },
+    "pss_mib_peak": 274.1,
+    "servers_before_close": 1,
+    "servers_after_idle": 0,
+    "pss_mib_before_close": 274.4,
+    "pss_mib_after_idle": 264.8,
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "windows",
+    "ok": true,
+    "first_pss_mib": 76.1,
+    "second_pss_mib": 77.1,
+    "total_pss_mib": 153.2,
+    "processes": [
+     1,
+     1
+    ],
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "windows",
+    "ok": true,
+    "first_pss_mib": 76.3,
+    "second_pss_mib": 77.2,
+    "total_pss_mib": 153.5,
+    "processes": [
+     1,
+     1
+    ],
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "egui",
+    "name": "windows",
+    "ok": true,
+    "first_pss_mib": 76.1,
+    "second_pss_mib": 77.4,
+    "total_pss_mib": 153.5,
+    "processes": [
+     1,
+     1
+    ],
+    "run": 2
+   },
+   {
+    "metric": "workload",
+    "frontend": "web",
+    "name": "windows",
+    "ok": true,
+    "first_pss_mib": 171.6,
+    "second_pss_mib": 181.5,
+    "total_pss_mib": 353.1,
+    "processes": [
+     5,
+     5
+    ],
+    "run": 0
+   },
+   {
+    "metric": "workload",
+    "frontend": "web",
+    "name": "windows",
+    "ok": true,
+    "first_pss_mib": 172.0,
+    "second_pss_mib": 184.3,
+    "total_pss_mib": 356.3,
+    "processes": [
+     5,
+     5
+    ],
+    "run": 1
+   },
+   {
+    "metric": "workload",
+    "frontend": "web",
+    "name": "windows",
+    "ok": true,
+    "first_pss_mib": 169.9,
+    "second_pss_mib": 184.5,
+    "total_pss_mib": 354.4,
+    "processes": [
+     5,
+     5
+    ],
+    "run": 2
+   }
+  ]
+ ],
+ "compare": [
+  {
+   "app": "egui",
+   "workload": "startup cold small.rs",
+   "run": 0,
+   "metric": "startup",
+   "first_ui_built_ms": 230.1,
+   "first_frame_presented_ms": 353.7,
+   "rss_kib": 126492,
+   "pss_kib": 103291
+  },
+  {
+   "app": "egui",
+   "workload": "startup cold small.rs",
+   "run": 1,
+   "metric": "startup",
+   "first_ui_built_ms": 274.0,
+   "first_frame_presented_ms": 337.9,
+   "rss_kib": 126636,
+   "pss_kib": 103397
+  },
+  {
+   "app": "egui",
+   "workload": "startup cold small.rs",
+   "run": 2,
+   "metric": "startup",
+   "first_ui_built_ms": 356.6,
+   "first_frame_presented_ms": 445.8,
+   "rss_kib": 126544,
+   "pss_kib": 103318
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 0,
+   "metric": "startup",
+   "first_ui_built_ms": 124.3,
+   "first_frame_presented_ms": 159.0,
+   "rss_kib": 125472,
+   "pss_kib": 102235
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 1,
+   "metric": "startup",
+   "first_ui_built_ms": 102.2,
+   "first_frame_presented_ms": 136.5,
+   "rss_kib": 125184,
+   "pss_kib": 101926
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 2,
+   "metric": "startup",
+   "first_ui_built_ms": 97.4,
+   "first_frame_presented_ms": 135.6,
+   "rss_kib": 124824,
+   "pss_kib": 101581
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 3,
+   "metric": "startup",
+   "first_ui_built_ms": 113.5,
+   "first_frame_presented_ms": 148.1,
+   "rss_kib": 124936,
+   "pss_kib": 101705
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 4,
+   "metric": "startup",
+   "first_ui_built_ms": 107.1,
+   "first_frame_presented_ms": 147.7,
+   "rss_kib": 125304,
+   "pss_kib": 102060
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 0,
+   "metric": "startup",
+   "first_ui_built_ms": 127.6,
+   "first_frame_presented_ms": 170.2,
+   "rss_kib": 128616,
+   "pss_kib": 105374
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "startup",
+   "first_ui_built_ms": 105.2,
+   "first_frame_presented_ms": 146.5,
+   "rss_kib": 128488,
+   "pss_kib": 105244
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "startup",
+   "first_ui_built_ms": 114.1,
+   "first_frame_presented_ms": 160.7,
+   "rss_kib": 128944,
+   "pss_kib": 105721
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "startup",
+   "first_ui_built_ms": 161.7,
+   "first_frame_presented_ms": 205.7,
+   "rss_kib": 128700,
+   "pss_kib": 105468
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 4,
+   "metric": "startup",
+   "first_ui_built_ms": 124.4,
+   "first_frame_presented_ms": 165.6,
+   "rss_kib": 128604,
+   "pss_kib": 105371
+  },
+  {
+   "app": "egui",
+   "workload": "startup t1m.txt",
+   "run": 0,
+   "metric": "startup",
+   "first_ui_built_ms": 104.9,
+   "first_frame_presented_ms": 144.2,
+   "rss_kib": 126852,
+   "pss_kib": 103614
+  },
+  {
+   "app": "egui",
+   "workload": "startup t1m.txt",
+   "run": 1,
+   "metric": "startup",
+   "first_ui_built_ms": 109.9,
+   "first_frame_presented_ms": 151.6,
+   "rss_kib": 126744,
+   "pss_kib": 103508
+  },
+  {
+   "app": "egui",
+   "workload": "startup t1m.txt",
+   "run": 2,
+   "metric": "startup",
+   "first_ui_built_ms": 131.7,
+   "first_frame_presented_ms": 173.2,
+   "rss_kib": 126820,
+   "pss_kib": 103584
+  },
+  {
+   "app": "egui",
+   "workload": "startup t10m.txt",
+   "run": 0,
+   "metric": "startup",
+   "first_ui_built_ms": 106.6,
+   "first_frame_presented_ms": 151.0,
+   "rss_kib": 154708,
+   "pss_kib": 123304
+  },
+  {
+   "app": "egui",
+   "workload": "startup t10m.txt",
+   "run": 1,
+   "metric": "startup",
+   "first_ui_built_ms": 121.3,
+   "first_frame_presented_ms": 160.2,
+   "rss_kib": 151072,
+   "pss_kib": 127785
+  },
+  {
+   "app": "egui",
+   "workload": "startup t10m.txt",
+   "run": 2,
+   "metric": "startup",
+   "first_ui_built_ms": 117.1,
+   "first_frame_presented_ms": 168.8,
+   "rss_kib": 136944,
+   "pss_kib": 113711
+  },
+  {
+   "app": "egui",
+   "workload": "startup longline.txt",
+   "run": 0,
+   "metric": "startup",
+   "first_ui_built_ms": 112.3,
+   "first_frame_presented_ms": 157.7,
+   "rss_kib": 128632,
+   "pss_kib": 105385
+  },
+  {
+   "app": "egui",
+   "workload": "startup longline.txt",
+   "run": 1,
+   "metric": "startup",
+   "first_ui_built_ms": 156.9,
+   "first_frame_presented_ms": 202.9,
+   "rss_kib": 128532,
+   "pss_kib": 105303
+  },
+  {
+   "app": "egui",
+   "workload": "startup longline.txt",
+   "run": 2,
+   "metric": "startup",
+   "first_ui_built_ms": 122.6,
+   "first_frame_presented_ms": 168.3,
+   "rss_kib": 128972,
+   "pss_kib": 105669
+  },
+  {
+   "app": "egui",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 5862,
+   "name": "axiom",
+   "rss_kib": 128876,
+   "pss_kib": 105628
+  },
+  {
+   "app": "egui",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory",
+   "after_s": 5,
+   "frames": 22,
+   "processes": 1,
+   "rss_kib": 128876,
+   "pss_kib": 105628
+  },
+  {
+   "app": "egui",
+   "workload": "idle cpu small.rs",
+   "processes": 1,
+   "threads": 16,
+   "cpu_seconds": 0.0,
+   "window_s": 10.0,
+   "pss_start_kib": {
+    "total": 105299,
+    "by_process": {
+     "axiom": 105299
+    }
+   },
+   "pss_end_kib": {
+    "total": 105299,
+    "by_process": {
+     "axiom": 105299
+    }
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "sustained idle 60s small.rs",
+   "processes": 1,
+   "threads": 16,
+   "cpu_seconds": 0.0,
+   "window_s": 60.0,
+   "pss_start_kib": {
+    "total": 105443,
+    "by_process": {
+     "axiom": 105443
+    }
+   },
+   "pss_end_kib": {
+    "total": 105443,
+    "by_process": {
+     "axiom": 105443
+    }
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r100k.rs",
+   "run": 0,
+   "metric": "typing",
+   "document_lines": 3758,
+   "ui_pass": {
+    "median_ms": 0.664,
+    "p95_ms": 0.874,
+    "max_ms": 3.445,
+    "samples": 300
+   },
+   "frame_cpu": {
+    "median_ms": 2.133,
+    "p95_ms": 3.283,
+    "max_ms": 6.139,
+    "samples": 300
+   },
+   "syntax_reparse": {
+    "median_ms": 0.548,
+    "p95_ms": 1.183,
+    "max_ms": 5.844,
+    "samples": 300
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r100k.rs",
+   "run": 1,
+   "metric": "typing",
+   "document_lines": 3758,
+   "ui_pass": {
+    "median_ms": 0.706,
+    "p95_ms": 1.036,
+    "max_ms": 4.554,
+    "samples": 300
+   },
+   "frame_cpu": {
+    "median_ms": 2.3,
+    "p95_ms": 3.601,
+    "max_ms": 6.875,
+    "samples": 300
+   },
+   "syntax_reparse": {
+    "median_ms": 0.58,
+    "p95_ms": 3.249,
+    "max_ms": 6.693,
+    "samples": 300
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r100k.rs",
+   "run": 2,
+   "metric": "typing",
+   "document_lines": 3758,
+   "ui_pass": {
+    "median_ms": 0.686,
+    "p95_ms": 0.905,
+    "max_ms": 4.42,
+    "samples": 300
+   },
+   "frame_cpu": {
+    "median_ms": 2.21,
+    "p95_ms": 4.06,
+    "max_ms": 30.61,
+    "samples": 300
+   },
+   "syntax_reparse": {
+    "median_ms": 0.535,
+    "p95_ms": 1.067,
+    "max_ms": 3.024,
+    "samples": 300
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r900k.rs",
+   "run": 0,
+   "metric": "typing",
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.562,
+    "p95_ms": 1.113,
+    "max_ms": 2.91,
+    "samples": 300
+   },
+   "frame_cpu": {
+    "median_ms": 2.04,
+    "p95_ms": 3.564,
+    "max_ms": 5.075,
+    "samples": 300
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 300
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r900k.rs",
+   "run": 1,
+   "metric": "typing",
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.644,
+    "p95_ms": 0.912,
+    "max_ms": 4.332,
+    "samples": 300
+   },
+   "frame_cpu": {
+    "median_ms": 2.297,
+    "p95_ms": 3.226,
+    "max_ms": 8.296,
+    "samples": 300
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 300
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r900k.rs",
+   "run": 2,
+   "metric": "typing",
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.609,
+    "p95_ms": 0.819,
+    "max_ms": 4.706,
+    "samples": 300
+   },
+   "frame_cpu": {
+    "median_ms": 2.15,
+    "p95_ms": 2.827,
+    "max_ms": 6.455,
+    "samples": 300
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "startup cold small.rs",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 29.5,
+   "host_setup_ms": 297.6,
+   "script_ms": 646.4,
+   "ready_ms": 913.5,
+   "processes": 5,
+   "rss_kib": 394644,
+   "pss_kib": 248658
+  },
+  {
+   "app": "web",
+   "workload": "startup cold small.rs",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 28.7,
+   "host_setup_ms": 300.3,
+   "script_ms": 625.0,
+   "ready_ms": 892.7,
+   "processes": 5,
+   "rss_kib": 394784,
+   "pss_kib": 249004
+  },
+  {
+   "app": "web",
+   "workload": "startup cold small.rs",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 21.2,
+   "host_setup_ms": 283.9,
+   "script_ms": 564.5,
+   "ready_ms": 825.9,
+   "processes": 5,
+   "rss_kib": 392856,
+   "pss_kib": 246901
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.3,
+   "host_setup_ms": 163.4,
+   "script_ms": 396.3,
+   "ready_ms": 495.4,
+   "processes": 5,
+   "rss_kib": 380860,
+   "pss_kib": 236803
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.2,
+   "host_setup_ms": 154.1,
+   "script_ms": 374.3,
+   "ready_ms": 481.2,
+   "processes": 5,
+   "rss_kib": 380864,
+   "pss_kib": 236725
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.2,
+   "host_setup_ms": 183.2,
+   "script_ms": 392.3,
+   "ready_ms": 466.3,
+   "processes": 5,
+   "rss_kib": 381348,
+   "pss_kib": 237293
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 3,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.1,
+   "host_setup_ms": 152.5,
+   "script_ms": 353.3,
+   "ready_ms": 441.5,
+   "processes": 5,
+   "rss_kib": 379068,
+   "pss_kib": 234994
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 4,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.0,
+   "host_setup_ms": 137.8,
+   "script_ms": 325.6,
+   "ready_ms": 404.5,
+   "processes": 5,
+   "rss_kib": 379916,
+   "pss_kib": 236118
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.5,
+   "host_setup_ms": 146.4,
+   "script_ms": 362.6,
+   "ready_ms": 579.1,
+   "processes": 5,
+   "rss_kib": 401932,
+   "pss_kib": 251635
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.6,
+   "host_setup_ms": 167.2,
+   "script_ms": 360.8,
+   "ready_ms": 530.3,
+   "processes": 5,
+   "rss_kib": 401336,
+   "pss_kib": 251154
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.2,
+   "host_setup_ms": 147.1,
+   "script_ms": 361.2,
+   "ready_ms": 523.0,
+   "processes": 5,
+   "rss_kib": 402672,
+   "pss_kib": 253054
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.1,
+   "host_setup_ms": 155.9,
+   "script_ms": 376.5,
+   "ready_ms": 561.9,
+   "processes": 5,
+   "rss_kib": 401916,
+   "pss_kib": 251708
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 4,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.8,
+   "host_setup_ms": 140.6,
+   "script_ms": 329.8,
+   "ready_ms": 498.5,
+   "processes": 5,
+   "rss_kib": 403036,
+   "pss_kib": 253412
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.5,
+   "host_setup_ms": 166.6,
+   "script_ms": 379.7,
+   "ready_ms": 553.3,
+   "processes": 5,
+   "rss_kib": 406344,
+   "pss_kib": 262316
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.6,
+   "host_setup_ms": 130.8,
+   "script_ms": 327.5,
+   "ready_ms": 526.8,
+   "processes": 5,
+   "rss_kib": 406436,
+   "pss_kib": 262223
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.2,
+   "host_setup_ms": 184.2,
+   "script_ms": 397.5,
+   "ready_ms": 616.6,
+   "processes": 5,
+   "rss_kib": 405156,
+   "pss_kib": 260882
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.9,
+   "host_setup_ms": 143.1,
+   "script_ms": 330.5,
+   "ready_ms": 709.7,
+   "processes": 5,
+   "rss_kib": 508524,
+   "pss_kib": 362531
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.3,
+   "host_setup_ms": 144.7,
+   "script_ms": 340.5,
+   "ready_ms": 704.1,
+   "processes": 5,
+   "rss_kib": 502264,
+   "pss_kib": 358006
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.0,
+   "host_setup_ms": 160.2,
+   "script_ms": 344.9,
+   "ready_ms": 659.4,
+   "processes": 5,
+   "rss_kib": 501676,
+   "pss_kib": 355606
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.2,
+   "host_setup_ms": 153.9,
+   "script_ms": 329.9,
+   "ready_ms": 508.8,
+   "processes": 5,
+   "rss_kib": 400192,
+   "pss_kib": 256035
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 9.8,
+   "host_setup_ms": 130.8,
+   "script_ms": 307.0,
+   "ready_ms": 452.6,
+   "processes": 5,
+   "rss_kib": 399956,
+   "pss_kib": 255866
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.3,
+   "host_setup_ms": 146.9,
+   "script_ms": 344.2,
+   "ready_ms": 485.0,
+   "processes": 5,
+   "rss_kib": 399780,
+   "pss_kib": 255592
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7801,
+   "name": "sorite-web",
+   "rss_kib": 170368,
+   "pss_kib": 108782
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7846,
+   "name": "bwrap",
+   "rss_kib": 2164,
+   "pss_kib": 319
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7848,
+   "name": "bwrap",
+   "rss_kib": 1596,
+   "pss_kib": 301
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7857,
+   "name": "WebKitWebProces",
+   "rss_kib": 180956,
+   "pss_kib": 121456
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7818,
+   "name": "WebKitNetworkPr",
+   "rss_kib": 48436,
+   "pss_kib": 21920
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory",
+   "frontend": "web",
+   "after_s": 5,
+   "processes": 5,
+   "rss_kib": 403520,
+   "pss_kib": 252778
+  },
+  {
+   "app": "web",
+   "workload": "idle cpu small.rs",
+   "processes": 5,
+   "threads": 57,
+   "cpu_seconds": 0.28,
+   "window_s": 10.0,
+   "pss_start_kib": {
+    "total": 254498,
+    "by_process": {
+     "sorite-web": 108710,
+     "bwrap": 620,
+     "WebKitWebProces": 123217,
+     "WebKitNetworkPr": 21951
+    }
+   },
+   "pss_end_kib": {
+    "total": 249737,
+    "by_process": {
+     "sorite-web": 108218,
+     "bwrap": 620,
+     "WebKitWebProces": 118898,
+     "WebKitNetworkPr": 22001
+    }
+   }
+  },
+  {
+   "app": "web",
+   "workload": "sustained idle 60s small.rs",
+   "processes": 5,
+   "threads": 50,
+   "cpu_seconds": 1.14,
+   "window_s": 60.0,
+   "pss_start_kib": {
+    "total": 253717,
+    "by_process": {
+     "sorite-web": 108746,
+     "bwrap": 622,
+     "WebKitWebProces": 122488,
+     "WebKitNetworkPr": 21861
+    }
+   },
+   "pss_end_kib": {
+    "total": 249048,
+    "by_process": {
+     "sorite-web": 108218,
+     "bwrap": 622,
+     "WebKitWebProces": 118297,
+     "WebKitNetworkPr": 21911
+    }
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 0,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 596888,
+   "pss_kib": 446851
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 0,
+   "edit_undo_round_trip": {
+    "max_ms": 9,
+    "median_ms": 2,
+    "p95_ms": 5,
+    "p99_ms": 8,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 27
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 5
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 20
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 2
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 199
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 20
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 174,
+    "median_ms": 143,
+    "p95_ms": 162,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 1,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 619504,
+   "pss_kib": 469218
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 1,
+   "edit_undo_round_trip": {
+    "max_ms": 7,
+    "median_ms": 2,
+    "p95_ms": 4,
+    "p99_ms": 7,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 27
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 4
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 19
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 1
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 171
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 17
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 185,
+    "median_ms": 144,
+    "p95_ms": 166,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 2,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 585504,
+   "pss_kib": 435546
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 2,
+   "edit_undo_round_trip": {
+    "max_ms": 27,
+    "median_ms": 2,
+    "p95_ms": 6,
+    "p99_ms": 10,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 26
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 5
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 19
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 3
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 203
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 30
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 212,
+    "median_ms": 151,
+    "p95_ms": 188,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 0,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 7,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 22,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 11,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 11,
+    "median_ms": 2,
+    "p95_ms": 6,
+    "p99_ms": 9,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 39,
+    "median_ms": 19,
+    "p95_ms": 29,
+    "p99_ms": 35,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 1,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 24,
+    "median_ms": 16,
+    "p95_ms": 18,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 10,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 6,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 13,
+    "median_ms": 1,
+    "p95_ms": 5,
+    "p99_ms": 6,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 39,
+    "median_ms": 17,
+    "p95_ms": 28,
+    "p99_ms": 38,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 2,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 20,
+    "median_ms": 16,
+    "p95_ms": 18,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 5,
+    "median_ms": 1,
+    "p95_ms": 2,
+    "p99_ms": 3,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 10,
+    "median_ms": 2,
+    "p95_ms": 5,
+    "p99_ms": 7,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 48,
+    "median_ms": 16,
+    "p95_ms": 24,
+    "p99_ms": 32,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 0,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 20,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 16,
+    "median_ms": 1,
+    "p95_ms": 2,
+    "p99_ms": 9,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 7,
+    "median_ms": 2,
+    "p95_ms": 4,
+    "p99_ms": 6,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 44,
+    "median_ms": 16,
+    "p95_ms": 22,
+    "p99_ms": 36,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 1,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 20,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 8,
+    "median_ms": 0,
+    "p95_ms": 2,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 8,
+    "median_ms": 3,
+    "p95_ms": 5,
+    "p99_ms": 6,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 33,
+    "median_ms": 16,
+    "p95_ms": 23,
+    "p99_ms": 27,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 2,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 9,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 18,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 6,
+    "median_ms": 1,
+    "p95_ms": 1,
+    "p99_ms": 3,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 11,
+    "median_ms": 2,
+    "p95_ms": 4,
+    "p99_ms": 6,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 37,
+    "median_ms": 16,
+    "p95_ms": 23,
+    "p99_ms": 30,
+    "samples": 300
+   }
+  }
+ ]
+}

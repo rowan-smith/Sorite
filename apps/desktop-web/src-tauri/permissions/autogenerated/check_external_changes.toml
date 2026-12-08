@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-external-changes"
+description = "Enables the check_external_changes command without any pre-configured scope."
+commands.allow = ["check_external_changes"]
+
+[[permission]]
+identifier = "deny-check-external-changes"
+description = "Denies the check_external_changes command without any pre-configured scope."
+commands.deny = ["check_external_changes"]

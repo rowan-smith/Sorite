@@ -1,0 +1,590 @@
+//! Command arguments of the document bridge, shared by every transport.
+//!
+//! Each command takes one argument object. With the `ts` feature the types
+//! derive TypeScript declarations; the host's contract test writes them to
+//! `src/bridge/generated/contract.ts` and fails when the committed file
+//! differs (see `docs/docs/architecture/desktop-web.md`, "Typed contract").
+
+use serde::Deserialize;
+
+use crate::documents::WireUpdate;
+use crate::editing::WireQuery;
+use crate::navigation::WireLocationAction;
+use crate::semantics::{WireSemanticAction, WireSemanticRequest};
+
+/// Commands that only need the session generation.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GenerationArgs {
+    pub generation: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenArgs {
+    pub generation: String,
+    /// Workspace-relative path.
+    pub path: String,
+    /// Client request id (1 to 64 bytes), to cancel a slow open.
+    #[serde(default)]
+    pub request: Option<String>,
+}
+
+/// Cancel a running request by its client request id.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelArgs {
+    pub generation: String,
+    pub request: String,
+}
+
+/// Commands on one open document.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocArgs {
+    pub generation: String,
+    pub doc: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloseArgs {
+    pub generation: String,
+    pub doc: String,
+    /// Close even with unsaved changes (the user confirmed).
+    pub force: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncArgs {
+    pub generation: String,
+    pub doc: String,
+    /// Revision the updates were made against (decimal string).
+    pub base: String,
+    /// Transaction id; a repeat answers `duplicate`.
+    pub txn: Option<String>,
+    pub updates: Vec<WireUpdate>,
+}
+
+/// Undo, redo and save: an operation at a base revision.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevisionArgs {
+    pub generation: String,
+    pub doc: String,
+    pub base: String,
+    pub txn: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProbeArgs {
+    pub generation: String,
+    pub doc: String,
+    pub txn: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpansArgs {
+    pub generation: String,
+    pub doc: String,
+    pub from_line: usize,
+    pub to_line: usize,
+}
+
+/// Save As: the text at `base` goes to a new workspace-relative `path`.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveAsArgs {
+    pub generation: String,
+    pub doc: String,
+    pub base: String,
+    pub txn: Option<String>,
+    pub path: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReloadArgs {
+    pub generation: String,
+    pub doc: String,
+    /// Discard unsaved changes (the user confirmed).
+    pub force: bool,
+}
+
+/// Recover or discard a snapshot from an earlier session.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecoveryArgs {
+    pub generation: String,
+    pub key: String,
+}
+
+/// Run a command the core carries out (see `commands::CORE_EXECUTABLE`).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecuteArgs {
+    pub generation: String,
+    pub id: String,
+    /// The active view's document, for commands that act on one.
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LayoutArgs {
+    pub generation: String,
+    pub layout: crate::workbench::WireLayout,
+}
+
+/// Reopen a folder from the host's recent list, by its place in the list.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecentArgs {
+    pub generation: String,
+    pub index: usize,
+    /// Discard unsaved changes (the user confirmed).
+    pub force: bool,
+}
+
+/// Find in one document through the core's search.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindArgs {
+    pub generation: String,
+    pub doc: String,
+    pub query: WireQuery,
+}
+
+/// Replace one match (`at`, UTF-16) or every match, against the revision
+/// the matches came from.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplaceArgs {
+    pub generation: String,
+    pub doc: String,
+    pub query: WireQuery,
+    pub replacement: String,
+    pub revision: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "[number, number] | null"))]
+    pub at: Option<(usize, usize)>,
+}
+
+/// Ask for completion, hover or signature help at a confirmed revision.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SemanticArgs {
+    pub generation: String,
+    pub doc: String,
+    pub revision: String,
+    pub request: WireSemanticRequest,
+}
+
+/// Act on the core's completion, hover or signature popup.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SemanticActionArgs {
+    pub generation: String,
+    pub doc: String,
+    pub action: WireSemanticAction,
+}
+
+/// Go to an entry of the location list, or close it.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocationActionArgs {
+    pub generation: String,
+    pub action: WireLocationAction,
+}
+
+/// Answer the pending review: apply all edits but `rejected` (`[file,
+/// edit]` indices into the review), or cancel.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewAnswerArgs {
+    pub generation: String,
+    pub apply: bool,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "[number, number][]"))]
+    pub rejected: Vec<(usize, usize)>,
+}
+
+/// Switch theme by id.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThemeArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+/// Decorations for zero-based lines `[fromLine, toLine)` (at most 1000).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinesArgs {
+    pub generation: String,
+    pub doc: String,
+    pub from_line: usize,
+    pub to_line: usize,
+}
+
+/// Toggle the breakpoint on a 1-based line.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BreakpointArgs {
+    pub generation: String,
+    pub doc: String,
+    pub line: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PathArgs {
+    pub generation: String,
+    /// Workspace-relative, `/`-separated ("" is the folder itself).
+    pub path: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateArgs {
+    pub generation: String,
+    /// The folder to create in ("" is the open folder).
+    pub dir: String,
+    pub name: String,
+    pub folder: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameArgs {
+    pub generation: String,
+    pub path: String,
+    pub name: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteArgs {
+    pub generation: String,
+    pub path: String,
+    /// The user chose to discard unsaved edits of documents inside.
+    pub discard: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuickOpenArgs {
+    pub generation: String,
+    pub query: String,
+    pub limit: usize,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchArgs {
+    pub generation: String,
+    pub query: crate::editing::WireQuery,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskArgs {
+    pub generation: String,
+    pub task: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskActionArgs {
+    pub generation: String,
+    pub action: crate::tasks::WireTaskAction,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunArgs {
+    pub generation: String,
+    pub run: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskOutputArgs {
+    pub generation: String,
+    pub run: String,
+    pub stream: crate::tasks::WireStream,
+    pub offset: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskResultArgs {
+    pub generation: String,
+    pub run: String,
+    pub kind: crate::tasks::WireResultKind,
+    pub index: usize,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectArgs {
+    pub generation: String,
+    pub project: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SelectToolchainArgs {
+    pub generation: String,
+    pub project: String,
+    pub index: Option<usize>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveTaskArgs {
+    pub generation: String,
+    pub draft: crate::tasks::WireTaskDraft,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenArgs {
+    pub generation: String,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalInputArgs {
+    pub generation: String,
+    pub id: String,
+    pub input: crate::terminal::WireTermInput,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalResizeArgs {
+    pub generation: String,
+    pub id: String,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalScrollArgs {
+    pub generation: String,
+    pub id: String,
+    pub lines: i32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugTargetsArgs {
+    pub generation: String,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugStartArgs {
+    pub generation: String,
+    pub target: crate::debug::WireDebugTarget,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugActionArgs {
+    pub generation: String,
+    pub action: crate::debug::WireDebugAction,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugFrameArgs {
+    pub generation: String,
+    pub frame: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugReferenceArgs {
+    pub generation: String,
+    pub reference: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugExpressionArgs {
+    pub generation: String,
+    pub expression: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DebugWatchArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PredictionArgs {
+    pub generation: String,
+    pub enabled: bool,
+    pub language: Option<String>,
+    /// For `language`: on, off, or `None` to follow the global setting.
+    pub language_value: Option<bool>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiEnabledArgs {
+    pub generation: String,
+    pub enabled: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAskArgs {
+    pub generation: String,
+    pub purpose: crate::ai::WirePurpose,
+    pub text: String,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiCommandArgs {
+    pub generation: String,
+    pub command: crate::ai::WireAiCommand,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiEditArgs {
+    pub generation: String,
+    pub instruction: String,
+    pub doc: Option<String>,
+}
+
+/// A preview the core prepared, by id.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiPreviewArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAttachArgs {
+    pub generation: String,
+    pub kind: crate::ai::WireAttachKind,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiIndexArgs {
+    pub generation: String,
+    pub index: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAgentStartArgs {
+    pub generation: String,
+    pub objective: String,
+    pub accept_unknown_cost: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAgentActionArgs {
+    pub generation: String,
+    pub action: crate::ai::WireAgentAction,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionToggleArgs {
+    pub generation: String,
+    pub id: String,
+    pub enabled: bool,
+}

@@ -1527,6 +1527,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert!(last.contains("passed"), "the real result went back: {last}");
     let tools: Vec<String> = h
         .state()
+        .ai
         .agent
         .run
         .as_ref()

@@ -1,0 +1,43 @@
+[package]
+name = "sorite-web-servo"
+description = "Phase 2.5 extended feasibility (004D): the same frontend and session host on Tauri 2 with the community Servo runtime (tauri-runtime-servo). Experimental; not part of normal CI."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/Sorite"
+publish = false
+
+# Own workspace: never built by the root workspace or the Wry candidates.
+[workspace]
+
+[[bin]]
+name = "sorite-web-servo"
+path = "src/main.rs"
+
+# tauri-runtime-servo 0.1.0 implements the tauri-runtime 2.11 trait. Every
+# tauri-* crate is pinned to a release from on or before its publish date
+# (2026-08-24); newer 2.x releases fail to compile against it (see 004C).
+[build-dependencies]
+tauri-build = { version = "=2.6.3", default-features = false }
+
+[dependencies]
+ide-core = { path = "../../../../crates/ide-core" }
+sorite-session-host = { path = "../../session-host" }
+tauri = { version = "=2.11.5", default-features = false, features = ["common-controls-v6", "compression"] }
+tauri-runtime = "=2.11.3"
+tauri-runtime-servo = "=0.1.0"
+tauri-macros = "=2.6.3"
+tauri-codegen = "=2.6.3"
+tauri-utils = "=2.9.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"

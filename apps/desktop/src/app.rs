@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use ide_ai::commands::AiCommand;
-use ide_ai::service::{AiService, Prepared};
+use ide_core::ai_session::AiSession;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
@@ -126,9 +126,9 @@ enum Dialog {
     },
     CodeActions(Picker),
     Definitions(Picker),
+    /// The core's open preview, approved by its id.
     AiPreview {
-        prepared: Box<Prepared>,
-        pending: Box<ai_ui::Pending>,
+        id: u64,
     },
     /// What to change in the selection (AI: Edit Selection).
     AiInstruction {
@@ -169,6 +169,7 @@ struct Perf {
     frames: u64,
     first_ui_done: Option<Duration>,
     reported: bool,
+    workload: Option<perf_workloads::Workload>,
 }
 
 pub struct AxiomApp {
@@ -180,11 +181,11 @@ pub struct AxiomApp {
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
     chat: ai_ui::ChatPanel,
-    inline: ai_ui::InlineState,
     agent: agent_ui::AgentPanel,
-    /// Built on first use from the global settings; never contacts a
-    /// provider until the user sends a previewed request.
-    ai_service: Option<AiService>,
+    /// Chat, previews, inline suggestions and the agent (the service is
+    /// built on first use from the global settings; no provider is
+    /// contacted until the user sends a previewed request).
+    ai: AiSession,
     show_problems: bool,
     tasks: TasksPanel,
     debug: DebugPanel,
@@ -220,6 +221,7 @@ impl AxiomApp {
             options.server_overrides = args.language_servers.clone();
         }
         let ide = Ide::new(options);
+        let repaint = cc.egui_ctx.clone();
         let mut app = Self {
             ide,
             tabs: Vec::new(),
@@ -229,9 +231,8 @@ impl AxiomApp {
             notices: Vec::new(),
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
-            inline: ai_ui::InlineState::default(),
             agent: agent_ui::AgentPanel::default(),
-            ai_service: None,
+            ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
             show_problems: false,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
@@ -254,6 +255,10 @@ impl AxiomApp {
                 frames: 0,
                 first_ui_done: None,
                 reported: false,
+                workload: args
+                    .perf_workload
+                    .as_deref()
+                    .map(perf_workloads::Workload::new),
             },
         };
         if let Some(path) = args.path {
@@ -413,28 +418,7 @@ impl AxiomApp {
 
     /// Workspace-relative paths a proposal changes (for the agent).
     fn proposal_files(&self, proposal: &ide_core::transaction::EditProposal) -> Vec<String> {
-        use ide_core::transaction::ChangeTarget;
-        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-        proposal
-            .changes
-            .iter()
-            .filter_map(|change| {
-                let path = match &change.target {
-                    ChangeTarget::Document { id, .. } => self.ide.document(*id)?.path.clone(),
-                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
-                        path.clone()
-                    }
-                };
-                let relative = path.strip_prefix(root.as_deref()?).ok()?;
-                Some(
-                    relative
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                )
-            })
-            .collect()
+        AiSession::proposal_files(&self.ide, proposal)
     }
 
     /// Show a proposal for review, or say why it cannot apply.
@@ -731,18 +715,18 @@ impl AxiomApp {
                     self.dialog = Some(Dialog::ConfirmTrust);
                 }
             }
-            ids::EXPLAIN_SELECTION => self.ai_command(AiCommand::ExplainSelection, ctx),
-            ids::AI_EXPLAIN_SYMBOL => self.ai_command(AiCommand::ExplainSymbol, ctx),
-            ids::AI_EXPLAIN_DIAGNOSTIC => self.ai_command(AiCommand::ExplainDiagnostic, ctx),
-            ids::AI_SUGGEST_FIX => self.ai_command(AiCommand::SuggestFix, ctx),
-            ids::AI_GENERATE_TESTS => self.ai_command(AiCommand::GenerateTests, ctx),
-            ids::AI_REVIEW_CHANGES => self.ai_command(AiCommand::ReviewChanges, ctx),
-            ids::AI_EXPLAIN_BUILD_FAILURE => self.ai_command(AiCommand::ExplainBuildFailure, ctx),
-            ids::AI_EXPLAIN_TEST_FAILURE => self.ai_command(AiCommand::ExplainTestFailure, ctx),
-            ids::AI_EXPLAIN_DEBUGGER => self.debugger_command(AiCommand::ExplainDebuggerState, ctx),
-            ids::AI_EXPLAIN_PREDICTION => self.debugger_command(AiCommand::ExplainPrediction, ctx),
-            ids::AI_DEBUG_FIX => self.debugger_command(AiCommand::DebugFix, ctx),
-            ids::AI_ALLOW_DEBUGGER => self.offer_debugger_sharing(None, ctx),
+            ids::EXPLAIN_SELECTION => self.ai_command(AiCommand::ExplainSelection),
+            ids::AI_EXPLAIN_SYMBOL => self.ai_command(AiCommand::ExplainSymbol),
+            ids::AI_EXPLAIN_DIAGNOSTIC => self.ai_command(AiCommand::ExplainDiagnostic),
+            ids::AI_SUGGEST_FIX => self.ai_command(AiCommand::SuggestFix),
+            ids::AI_GENERATE_TESTS => self.ai_command(AiCommand::GenerateTests),
+            ids::AI_REVIEW_CHANGES => self.ai_command(AiCommand::ReviewChanges),
+            ids::AI_EXPLAIN_BUILD_FAILURE => self.ai_command(AiCommand::ExplainBuildFailure),
+            ids::AI_EXPLAIN_TEST_FAILURE => self.ai_command(AiCommand::ExplainTestFailure),
+            ids::AI_EXPLAIN_DEBUGGER => self.debugger_command(AiCommand::ExplainDebuggerState),
+            ids::AI_EXPLAIN_PREDICTION => self.debugger_command(AiCommand::ExplainPrediction),
+            ids::AI_DEBUG_FIX => self.debugger_command(AiCommand::DebugFix),
+            ids::AI_ALLOW_DEBUGGER => self.offer_debugger_sharing(None),
             ids::AI_STOP_DEBUGGER => self.stop_debugger_sharing(),
             ids::AI_AGENT => self.toggle_agent(),
             ids::AI_CHAT => self.toggle_chat(),
@@ -752,14 +736,14 @@ impl AxiomApp {
                 });
             }
             ids::AI_INLINE_SUGGEST => {
-                if let Err(message) = self.ensure_ai_service(ctx) {
+                if let Err(message) = self.ensure_ai_service() {
                     self.notify(Notice::Info(format!("AI is not set up. {message}")));
                 } else {
                     self.request_inline(true);
                 }
             }
             ids::AI_ALLOW_INLINE => {
-                if let Err(message) = self.ensure_ai_service(ctx) {
+                if let Err(message) = self.ensure_ai_service() {
                     self.notify(Notice::Info(format!("AI is not set up. {message}")));
                 } else {
                     self.offer_inline_opt_in();
@@ -2313,14 +2297,24 @@ impl AxiomApp {
                     None => next = Some(Dialog::Review(review)),
                 }
             }
-            Dialog::AiPreview { prepared, pending } => {
-                let destination = prepared.destination();
-                let redactions = prepared.bundle.redactions();
-                let history = prepared.request.messages.len().saturating_sub(1);
+            Dialog::AiPreview { id } => {
+                // Gone when replaced, or dropped when AI was switched off.
+                let shown = self.ai.preview().filter(|p| p.id == id).map(|p| {
+                    let prepared = &p.prepared;
+                    (
+                        prepared.destination(),
+                        prepared.bundle.redactions(),
+                        prepared.request.messages.len().saturating_sub(1),
+                        prepared.title.clone(),
+                        prepared.preview(),
+                    )
+                });
                 let mut send = false;
-                modal.show(ctx, |ui| {
+                let mut send_at = None;
+                if let Some((destination, redactions, history, title, text)) = shown {
+                    modal.show(ctx, |ui| {
                     ui.set_width(620.0);
-                    ui.heading(prepared.title.as_str());
+                    ui.heading(title.as_str());
                     ui.label(format!(
                         "The request below is sent to {destination}, exactly as shown. Nothing else from your workspace is sent, and no file will be changed without your review."
                     ));
@@ -2334,19 +2328,30 @@ impl AxiomApp {
                         );
                     }
                     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(prepared.preview()).monospace()).selectable(true).wrap());
+                        ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).selectable(true).wrap());
                     });
                     ui.horizontal(|ui| {
-                        send = ui.button("Send").clicked();
+                        let button = ui.button("Send");
+                        send = button.clicked();
+                        send_at = Some(button.rect.center() * ui.ctx().pixels_per_point());
                         if ui.button("Cancel").clicked() {
                             keep_open = false;
                         }
                     });
                 });
+                } else {
+                    keep_open = false;
+                }
+                if let (Some(at), Some(w)) = (send_at, self.perf.workload.as_mut()) {
+                    // Where a benchmark driver clicks, as a person would.
+                    w.send_button = Some(at);
+                }
                 if send {
-                    self.send_prepared(*prepared, *pending);
+                    self.send_prepared(id);
                 } else if keep_open && !escape {
-                    next = Some(Dialog::AiPreview { prepared, pending });
+                    next = Some(Dialog::AiPreview { id });
+                } else {
+                    self.ai.dismiss_preview(id);
                 }
             }
             Dialog::AiInstruction { mut input } => {
@@ -2370,7 +2375,7 @@ impl AxiomApp {
                     });
                 });
                 if submit && !input.trim().is_empty() {
-                    self.ai_edit_selection(input.trim().to_owned(), ctx);
+                    self.ai_edit_selection(input.trim().to_owned());
                 } else if keep_open && !escape {
                     next = Some(Dialog::AiInstruction { input });
                 }
@@ -2430,7 +2435,7 @@ impl AxiomApp {
                 if allow {
                     self.allow_debugger_sharing();
                     if let Some(command) = then {
-                        self.ai_command(command, ctx);
+                        self.ai_command(command);
                     }
                 } else if keep_open && !escape {
                     next = Some(Dialog::AllowDebugger { destinations, then });
@@ -2550,6 +2555,7 @@ impl AxiomApp {
     fn perf_before_frame(&mut self) {
         self.perf.frame_started = Some(Instant::now());
         self.perf.synthetic_input = false;
+        self.workload_before_frame();
         if let (Some(remaining), Some(doc)) = (self.perf.typing, self.active)
             && remaining > 0
             && self.perf.frames >= 3
@@ -2564,11 +2570,21 @@ impl AxiomApp {
 
     fn perf_hooks(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.perf.frames += 1;
+        if self.perf.workload.is_some() {
+            self.workload_after_frame(ctx);
+            return;
+        }
         if self.perf.reported {
             return;
         }
         if let Some(remaining) = self.perf.typing {
             if self.active.is_none() {
+                // Files are opened in the background; give a large file
+                // time to arrive before reporting that none was opened.
+                if self.perf.process_start.elapsed() < Duration::from_secs(30) {
+                    ctx.request_repaint();
+                    return;
+                }
                 println!(
                     "{{\"metric\":\"typing\",\"error\":\"open a file: axiom --perf-typing N FILE\"}}"
                 );
@@ -2910,6 +2926,9 @@ mod ai_ui;
 
 #[path = "agent_ui.rs"]
 mod agent_ui;
+
+#[path = "perf_workloads.rs"]
+mod perf_workloads;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breakpoints"
+description = "Enables the breakpoints command without any pre-configured scope."
+commands.allow = ["breakpoints"]
+
+[[permission]]
+identifier = "deny-breakpoints"
+description = "Denies the breakpoints command without any pre-configured scope."
+commands.deny = ["breakpoints"]

@@ -45,6 +45,7 @@ module.exports = {
         'architecture/theming',
         'architecture/ai',
         'architecture/security',
+        'architecture/desktop-web',
       ],
     },
     {
@@ -55,6 +56,8 @@ module.exports = {
         'development/coding-standards',
         'development/testing',
         'development/benchmarking',
+        'development/native-benchmarks',
+        'development/web-dev-builds',
         'performance',
         'development/dependencies',
         'development/naming',
@@ -76,6 +79,9 @@ module.exports = {
         'roadmap/backlog',
         'roadmap/phase-2-validation',
         'roadmap/phase-2-hardening',
+        'roadmap/phase-2-5-feasibility',
+        'roadmap/phase-2-5-migration',
+        'roadmap/phase-2-5h',
       ],
     },
     {

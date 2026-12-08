@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-results"
+description = "Enables the run_results command without any pre-configured scope."
+commands.allow = ["run_results"]
+
+[[permission]]
+identifier = "deny-run-results"
+description = "Denies the run_results command without any pre-configured scope."
+commands.deny = ["run_results"]

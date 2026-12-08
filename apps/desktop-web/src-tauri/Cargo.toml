@@ -1,0 +1,83 @@
+[package]
+name = "sorite-desktop-web"
+description = "Phase 2.5 feasibility candidate: Tauri 2 host for a React + CodeMirror frontend over the Rust core (ADR 0027)."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/Sorite"
+publish = false
+
+# Separate workspace: excluded from the root so the existing CI and the egui
+# app never need WebKitGTK.
+[workspace]
+
+[[bin]]
+name = "sorite-web"
+path = "src/main.rs"
+
+[lib]
+name = "sorite_web"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", default-features = false }
+
+[dependencies]
+ide-core = { path = "../../../crates/ide-core" }
+sorite-session-host = { path = "../session-host" }
+tauri = { version = "2.13", default-features = false, features = ["wry", "common-controls-v6", "compression"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+getrandom = "0.3"
+log = "0.4"
+thiserror = "2.0"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree through Wry; used for the renderer probe fallback.
+webkit2gtk = { version = "3", default-features = false, features = ["v2_38"] }
+# Already in the tree through Tauri; the startup error dialog.
+gtk = "0.19"
+# Direct use only for `wry::set_engine_options` (sandbox, renderer policy).
+wry = { version = "=0.58.2", default-features = false, features = ["os-webview"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# Native confirmations and the folder chooser (the egui app's choice too).
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+
+[dev-dependencies]
+# examples/bare_wry.rs (004K): the same versions Tauri already pulls in.
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+tempfile = "3.27"
+# Contract test only: TypeScript declarations of the wire types.
+ts-rs = "12"
+sorite-session-host = { path = "../session-host", features = ["ts"] }
+# tests/ipc_fuzz.rs: Tauri's mock runtime (no new crate).
+tauri = { version = "2.13", default-features = false, features = ["test"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Pinned, reviewed Wry with the Sorite engine-options patch (WebKitGTK
+# sandbox and hardware-acceleration policy before the first web process).
+# Upstream Wry has no option for either yet. Diff:
+# ../patches/wry-0.58.2-sorite.patch; see docs/docs/development/dependencies.md.
+[patch.crates-io]
+wry = { path = "../vendor/wry" }

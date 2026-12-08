@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toggle-breakpoint"
+description = "Enables the toggle_breakpoint command without any pre-configured scope."
+commands.allow = ["toggle_breakpoint"]
+
+[[permission]]
+identifier = "deny-toggle-breakpoint"
+description = "Denies the toggle_breakpoint command without any pre-configured scope."
+commands.deny = ["toggle_breakpoint"]

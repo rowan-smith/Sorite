@@ -103,6 +103,20 @@ class Impact(unittest.TestCase):
         p = plan("push", ["README.md", "next-impl/007-x.md", ".skills/a/SKILL.md"], ref="refs/heads/x")
         self.assertFalse(p["rust"] or p["docs"] or p["dependencies"])
 
+    def test_web_candidate_alone_selects_only_the_web_job(self):
+        p = plan("push", ["apps/desktop-web/src/main.tsx", "apps/desktop-web/src-tauri/Cargo.lock"],
+                 ref="refs/heads/x")
+        self.assertTrue(p["web"])
+        self.assertFalse(p["rust"], "the separate workspace does not widen the Rust jobs")
+        self.assertFalse(p["dependencies"])
+
+    def test_core_change_revalidates_web_candidate(self):
+        self.assertTrue(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["web"])
+        self.assertTrue(plan("push", ["crates/ide-ai/src/lib.rs"], ref="refs/heads/x")["web"],
+                        "ide-core depends on ide-ai")
+        self.assertFalse(plan("push", ["apps/desktop/src/app.rs"], ref="refs/heads/x")["web"])
+        self.assertFalse(plan("push", ["docs/docs/a.md"], ref="refs/heads/x")["web"])
+
     def test_code_and_docs_together_still_test_code(self):
         p = plan("pull_request", ["docs/docs/a.md", "crates/ide-process/src/lib.rs"])
         self.assertIn("ide-process", p["packages"].split())
@@ -151,7 +165,7 @@ class Tiers(unittest.TestCase):
 
     def test_unclassified_target_is_refused(self):
         ws = {k: dict(v) for k, v in WS.items()}
-        ws["ide-text"] = dict(ws["ide-text"], tests=["brand_new"])
+        ws["ide-text"] = dict(ws["ide-text"], tests=ws["ide-text"]["tests"] + ["brand_new"])
         with self.assertRaisesRegex(ci.PlanError, "unclassified"):
             ci.load_tiers(ws)
 

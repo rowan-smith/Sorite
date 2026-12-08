@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-debug-select-frame"
+description = "Enables the debug_select_frame command without any pre-configured scope."
+commands.allow = ["debug_select_frame"]
+
+[[permission]]
+identifier = "deny-debug-select-frame"
+description = "Denies the debug_select_frame command without any pre-configured scope."
+commands.deny = ["debug_select_frame"]

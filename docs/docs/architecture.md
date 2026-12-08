@@ -4,12 +4,12 @@ title: Architecture overview
 
 # Architecture overview
 
-Sorite is one Rust process with a native UI, plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core; the desktop app paints core state and turns input into core calls.
+Sorite's default desktop app is a Rust process hosting a WebView frontend (React and CodeMirror 6 in Tauri 2 + Wry), plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core. The frontend shows core state and turns input into core calls through `sorite-session-host`; see [WebView desktop app](architecture/desktop-web.md). The egui app (`apps/desktop`) is a lightweight fallback over the same core ([ADR 0029](adr/0029-frontend-roles-after-phase-2-5h.md)).
 
 ```mermaid
 flowchart TB
   subgraph Process["Sorite process"]
-    UI["apps/desktop<br/>egui/eframe UI"]
+    UI["apps/desktop-web (default, via sorite-session-host)<br/>or apps/desktop (egui fallback)"]
     Core["ide-core<br/>session, workspace, documents,<br/>trust, profiles, themes, commands"]
     Text["ide-text<br/>rope, edits, undo"]
     Lang["ide-languages<br/>registry, Tree-sitter,<br/>LSP client + lifecycle"]

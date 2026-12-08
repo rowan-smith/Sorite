@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-replace-in-document"
+description = "Enables the replace_in_document command without any pre-configured scope."
+commands.allow = ["replace_in_document"]
+
+[[permission]]
+identifier = "deny-replace-in-document"
+description = "Denies the replace_in_document command without any pre-configured scope."
+commands.deny = ["replace_in_document"]

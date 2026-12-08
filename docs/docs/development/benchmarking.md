@@ -27,6 +27,18 @@ axiom --perf-typing 300 FILE        # type 300 chars (one per frame), report UI 
 
 Output is one JSON line per metric. Headless machines can use `xvfb-run -a -s "-screen 0 1440x900x24"`.
 
+## Comparing the egui and WebView apps
+
+Both apps run the same named workloads with `--perf-workload NAME`: 50 documents, tab switching, scrolling a decorated 900 KB file, a 10 MB file, a 1 MB line, split views (WebView only), a terminal flood, a streamed AI answer, language-server diagnostics and idle shutdown. `apps/desktop-web/scripts/workloads.py` generates the folder, runs each workload in a fresh process, samples process-tree memory and CPU, and answers the AI confirmation as a person would:
+
+```sh
+DISPLAY=:99 python3 apps/desktop-web/scripts/workloads.py --runs 3 \
+  --app egui=target/release/axiom --app web=apps/desktop-web/src-tauri/target/release/sorite-web \
+  --fake-lsp target/debug/ide-fake-lsp --out results.json
+```
+
+Linux only (`/proc`, `xdotool`). Results and method: [Phase 2.5 migration, task 013](../roadmap/phase-2-5-migration.md#013--performance-and-parity).
+
 ## Rules
 
 - Report hardware, OS, build mode, renderer, sample count, warm or cold, and which language servers ran.
@@ -34,3 +46,4 @@ Output is one JSON line per metric. Headless machines can use `xvfb-run -a -s "-
 - Compare before and after on the same machine in the same session.
 - Never estimate a number you did not measure. If a target is missed, publish the measurement and open a ticket.
 - Memory figures include child processes. Prefer PSS on Linux; RSS double-counts shared libraries.
+- For the WebView candidate on Windows, macOS and GPU Linux, follow [native-platform benchmarks](native-benchmarks.md).

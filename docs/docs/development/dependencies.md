@@ -29,10 +29,33 @@ Direct dependencies with a security or platform role:
 | `win32job` (`ide-process`, Windows only) | MIT OR Apache-2.0 | Safe wrapper for job objects (kill-on-close) so whole process trees can be owned on Windows without `unsafe` in this repository. Pulls in the `windows` bindings crate. |
 | `unicode-segmentation` (`ide-text`) | MIT OR Apache-2.0 | Extended grapheme clusters for caret movement and deletion (UAX #29), maintained by the unicode-rs project; no `unsafe` needed here. |
 | `rfd` (desktop) | MIT | Native open-folder and save dialogs. Built with only the `xdg-portal` backend on Linux, so no GTK dependency; Windows and macOS use the system dialogs. |
+| `rfd` (WebView app, macOS and Windows only) | MIT | The same crate for the WebView app's native confirmations and folder chooser where GTK is not used. Linux keeps GTK dialogs, which the app already links through WebKitGTK. |
 | `portable-pty` (`ide-terminal`) | MIT | Pseudo-terminals on Unix and Windows (ConPTY) from the WezTerm project, so the terminal is a real one without `unsafe` in this repository. Pulls in `nix`, `filedescriptor`, `serial2` (BSD-2-Clause OR Apache-2.0), `shared_library` and `winapi`/`winreg` on Windows. |
 | `vt100` (`ide-terminal`) | MIT | Terminal emulator (screen, scrollback, modes) on top of `vte`; small and maintained. |
 | `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |
 | `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
+
+### WebView candidate (`apps/desktop-web`)
+
+The Phase 2.5 candidate ([ADR 0027](../adr/0027-webview-frontend-candidate.md)) is a separate Cargo workspace with its own `Cargo.lock` and `deny.toml`, and an npm package with `package-lock.json`. Its review is in [Phase 2.5 feasibility](../roadmap/phase-2-5-feasibility.md#dependency-review). Additional exceptions in its `deny.toml`:
+
+| Crate | Licence | Why it is acceptable |
+|---|---|---|
+| `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` (via `tauri-utils`) | MPL-2.0 | Servo's HTML/CSS parsing, used to process the bundled `index.html`; file-level weak copyleft, used unmodified. |
+
+Tauri's `test` feature is enabled for `src-tauri` tests only (`tests/ipc_fuzz.rs`). It adds no crate: it compiles Tauri's mock runtime, so IPC requests can be sent through the app's real handlers and permission checks without a window. Shipped builds never enable it.
+
+`ts-rs` (MIT) is a dev-only dependency of `src-tauri`, and an optional feature of `sorite-session-host` that only those tests enable. It renders the wire types as TypeScript for the contract drift test and is never in a shipped build. It is widely used and small (the crate plus its derive macro), and it understands the serde attributes the wire types already use.
+
+`@codemirror/language` (MIT, pinned 6.13.1) is a direct npm dependency since task 007, for bracket matching and the fold gutter. It was already in the tree at that version through `@codemirror/commands`, so the lockfile gained no packages. Its parser framework (Lezer) is not used: highlighting still comes from the core's Tree-sitter.
+
+`@codemirror/merge` (MIT, pinned 6.13.0, same author and release process as the rest of CodeMirror) is a direct npm dependency since task 007, for the read-only Compare with Saved view. Its dependencies were already in the tree, so the lockfile gained one package. It is loaded only when a comparison opens: a separate 23 kB chunk (8.2 kB gzip) in `npm run build`, not part of the main bundle. Writing our own side-by-side diff was the alternative; it would duplicate the alignment, collapsing of unchanged lines and change highlighting that this package already maintains.
+
+On Linux Tauri links the system WebKitGTK and GTK 3 libraries (LGPL-2.1+, dynamically linked, not bundled).
+
+**Vendored, patched Wry.** `apps/desktop-web/vendor/wry` is Wry 0.58.2 (Apache-2.0 OR MIT, licence files kept) with the Sorite engine-options patch (`patches/wry-0.58.2-sorite.patch`, about 45 lines). It sets WebKitGTK's sandbox and hardware-acceleration policy before the first web process, which upstream cannot do yet ([ADR 0028](../adr/0028-rendering-runtime-independence.md)). `Cargo.toml` pins `wry = "=0.58.2"` and redirects it with `[patch.crates-io]`. To update: copy the new release from the registry, apply the patch, review the diff, run the isolation and functional checks, and change the pin. Remove the copy once upstream has an option. `gtk`, `webkit2gtk` and `wry` are direct Linux dependencies of the candidate for the startup dialog and the engine options. All three were already in its tree at the same versions.
+
+The experimental hosts under `apps/desktop-web/hosts/` have their own lockfiles and are not part of the product. The Tauri 3 + Wry host passes the same policy. The Servo host does **not**: Servo, Stylo, WebRender and SpiderMonkey bring 76 MPL-2.0 crates that this policy does not allow, plus 3 open advisories. No exception has been added, because the Servo runtime is not selected. See [004I](../roadmap/phase-2-5-feasibility.md#004i--licensing-and-maintenance).
 
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 

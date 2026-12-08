@@ -37,6 +37,13 @@ private = { ignore = true }
 exceptions = [
     # File-level weak copyleft, used unmodified (via `dirs`).
     { allow = ["MPL-2.0"], crate = "option-ext" },
+    # WebView app (apps/desktop-web, checked with --manifest-path): Servo's
+    # CSS parsing via tauri-utils, file-level weak copyleft used unmodified
+    # (see dependencies.md).
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
 ]
 
 [bans]

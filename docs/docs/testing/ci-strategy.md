@@ -81,7 +81,8 @@ flowchart LR
   P --> N[.NET SDK 10 / 11]
   P --> D[Licences and advisories]
   P --> W[Docs build]
-  L & O & R & N & D & W --> C{CI result}
+  P --> V[WebView candidate]
+  L & O & R & N & D & W & V --> C{CI result}
 ```
 
 | Event | Tier | What runs |
@@ -99,6 +100,10 @@ A manual run can pick `fast`, `deep` or `extended`. It always covers every packa
 
 The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `ci.yml` with `real_tools_other_os` ticked. It installs the same pinned tool versions where the platform has a package, runs the opt-in real-tool tests one step at a time, and launches the desktop app on the runner's own display. It is not part of **CI result** and uses no secrets: a failure is evidence to record, not a gate. Debug adapters without a package for the platform are not attempted (netcoredbg on arm64 macOS, lldb-dap on Windows), and the job says so in its steps.
 
+### WebView development builds (manual)
+
+The **WebView dev build** jobs run only in a manual run of `ci.yml` with `dev_builds` ticked. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).
+
 ### Hosted AI providers
 
 CI never calls a hosted model. Adapter tests use local fixture servers. To smoke-test a real provider, configure it in Sorite with your own key on your own machine and use the AI panel; do not add keys to the repository or to CI.
@@ -107,7 +112,9 @@ CI never calls a hosted model. Adapter tests use local fixture servers. To smoke
 
 - A changed file belongs to the workspace member whose folder contains it. That package and everything that depends on it, through normal, dev, build or target-specific dependencies, are tested.
 - Root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, workflows, `tools/ci/`, `extensions/` and any path the script does not recognise select **every** package.
-- `docs/` selects the docs build only. Root README, legal and contributor files, `next-impl/` and `.skills/` select nothing.
+- `docs/` selects the docs build only.
+- `apps/desktop-web/` (the Phase 2.5 WebView candidate, a separate Cargo workspace) selects only the **WebView candidate (Linux)** job: type check, Vitest, production build, `cargo fmt`, Clippy and tests of its host. A change to `ide-core` or anything it depends on selects that job too, because the candidate runs on the real core.
+- Root README, legal and contributor files, `next-impl/` and `.skills/` select nothing.
 - If the changed files are unknown, for example on a new branch or after a force-push, every package is selected.
 
 ### Fast and deep tests

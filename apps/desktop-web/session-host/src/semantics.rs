@@ -1,0 +1,370 @@
+//! Completion, hover and signature help from the core's language services
+//! (`ide_core::semantics`). The core owns the popups' state: what is open,
+//! the filtered completion list, the selected entry and when typing
+//! triggers a request (replica updates run the same typing hooks as the
+//! egui editor). The frontend asks for a request at a confirmed revision,
+//! hears `semanticChanged` when anything it may show changed, and pulls the
+//! state for its document. Offsets are UTF-16; answers are bounded.
+//! Definition, references and code actions are asked for here too; their
+//! results are handled in [`crate::navigation`].
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use ide_core::languages::lsp::semantic::CompletionTrigger;
+use serde::{Deserialize, Serialize};
+
+use crate::diagnostics::bounded;
+use crate::documents::parse_u64;
+use crate::owner::Owner;
+use crate::protocol::BridgeError;
+
+/// Largest completion step accepted (one page in a long list).
+pub const MAX_SELECT_DELTA: isize = 1000;
+/// Code actions returned for one menu.
+pub const MAX_CODE_ACTIONS: usize = 200;
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WireSemanticRequest {
+    /// Completion at the caret (the explicit shortcut).
+    Completion,
+    /// Hover at a UTF-16 offset (pointer rest).
+    Hover { at: usize },
+    /// Signature help at the caret.
+    SignatureHelp,
+    /// Definition of the symbol at the caret: one result navigates,
+    /// several become a location list.
+    Definition,
+    /// References to the symbol at the caret (a location list).
+    References,
+    /// Code actions (quick fixes) at the selection.
+    CodeActions,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SemanticReply {
+    /// Sent; the answer arrives as `semanticChanged`.
+    Requested,
+    /// The document moved on since `revision`: the client syncs first.
+    Stale,
+    /// No language service can answer (no server, untrusted folder, not
+    /// supported); `message` says why.
+    Unavailable { message: String },
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WireSemanticAction {
+    /// Move the completion selection (wraps around).
+    Select {
+        delta: isize,
+    },
+    /// Insert the selected completion. The edit reaches the editor as a
+    /// backend change.
+    Accept,
+    CloseCompletion,
+    CloseHover,
+    CloseSignature,
+    /// Choose entry `index` of the code-action menu: its edit is proposed
+    /// for review (`reviewRequested`); nothing changes before that.
+    ChooseCodeAction {
+        index: usize,
+    },
+    CloseCodeActions,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireCodeAction {
+    pub title: String,
+    pub kind: Option<String>,
+    pub preferred: bool,
+    /// Why it cannot be chosen.
+    pub disabled: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireCompletionEntry {
+    pub label: String,
+    pub kind: Option<String>,
+    pub detail: Option<String>,
+    pub documentation: Option<String>,
+    pub deprecated: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireCompletion {
+    /// Start of the completed word (UTF-16); the popup goes under it.
+    pub anchor: usize,
+    pub entries: Vec<WireCompletionEntry>,
+    pub selected: usize,
+    /// A request is still running (the list may change).
+    pub loading: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHover {
+    /// The UTF-16 offset the hover was asked for.
+    pub at: usize,
+    /// Plain text (the core converts Markdown).
+    pub text: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSignature {
+    pub label: String,
+    /// The active parameter within `label`, UTF-16 `[from, to)`.
+    #[cfg_attr(feature = "ts", ts(type = "[number, number] | null"))]
+    pub active: Option<(usize, usize)>,
+    pub documentation: Option<String>,
+    /// e.g. "1/2" when there are overloads.
+    pub overloads: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticState {
+    /// The core revision the offsets belong to.
+    pub revision: String,
+    pub completion: Option<WireCompletion>,
+    pub hover: Option<WireHover>,
+    pub signature: Option<WireSignature>,
+    /// The code-action menu at the selection (empty: none offered).
+    pub code_actions: Option<Vec<WireCodeAction>>,
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// Char range within `label` to UTF-16.
+fn label_range(label: &str, range: std::ops::Range<usize>) -> (usize, usize) {
+    let prefix: String = label.chars().take(range.start).collect();
+    let part: String = label
+        .chars()
+        .skip(range.start)
+        .take(range.end.saturating_sub(range.start))
+        .collect();
+    let from = utf16_len(&prefix);
+    (from, from + utf16_len(&part))
+}
+
+impl Owner {
+    pub fn semantic_request(
+        &mut self,
+        doc: &str,
+        revision: &str,
+        request: &WireSemanticRequest,
+    ) -> Result<SemanticReply, BridgeError> {
+        let id = self.document_id(doc)?;
+        let revision = parse_u64(revision, "revision")?;
+        let text = &self.ide.document(id).expect("exists").text;
+        if text.revision().0 != revision {
+            return Ok(SemanticReply::Stale);
+        }
+        let result = match request {
+            WireSemanticRequest::Completion => {
+                self.ide.request_completion(id, CompletionTrigger::Invoked)
+            }
+            WireSemanticRequest::Hover { at } => {
+                let Some(offset) = text.checked_utf16_offset_to_char(*at) else {
+                    return Err(BridgeError::invalid("hover offset"));
+                };
+                self.ide.request_hover(id, offset)
+            }
+            WireSemanticRequest::SignatureHelp => self.ide.request_signature_help(id, None, false),
+            WireSemanticRequest::Definition => self.ide.goto_definition(id),
+            WireSemanticRequest::References => self.ide.find_references(id),
+            WireSemanticRequest::CodeActions => self.ide.request_code_actions(id),
+        };
+        Ok(match result {
+            Ok(()) => SemanticReply::Requested,
+            Err(message) => SemanticReply::Unavailable {
+                message: bounded(&message),
+            },
+        })
+    }
+
+    pub fn semantic_action(
+        &mut self,
+        doc: &str,
+        action: &WireSemanticAction,
+    ) -> Result<(), BridgeError> {
+        let id = self.document_id(doc)?;
+        let completion_here = self.ide.completion().is_some_and(|c| c.doc == id);
+        match action {
+            WireSemanticAction::Select { delta } => {
+                if delta.unsigned_abs() > MAX_SELECT_DELTA.unsigned_abs() {
+                    return Err(BridgeError::invalid("delta"));
+                }
+                if completion_here {
+                    self.ide.completion_select(*delta);
+                }
+            }
+            WireSemanticAction::Accept => {
+                if completion_here {
+                    self.ide
+                        .completion_accept()
+                        .map_err(|e| BridgeError::Refused(bounded(&e)))?;
+                }
+            }
+            WireSemanticAction::CloseCompletion => {
+                if completion_here {
+                    self.ide.completion_close();
+                }
+            }
+            WireSemanticAction::CloseHover => {
+                if self.ide.hover().is_some_and(|h| h.doc == id) {
+                    self.ide.clear_hover();
+                }
+            }
+            WireSemanticAction::CloseSignature => {
+                if self.ide.signature_help().is_some_and(|s| s.doc == id) {
+                    self.ide.close_signature_help();
+                }
+            }
+            WireSemanticAction::ChooseCodeAction { index } => {
+                if self.ide.code_actions_document() != Some(id) {
+                    return Err(BridgeError::NotFound("code actions".into()));
+                }
+                let events = self
+                    .ide
+                    .choose_code_action(*index)
+                    .map_err(|e| BridgeError::Refused(bounded(&e)))?;
+                self.handle_ide_events(events);
+            }
+            WireSemanticAction::CloseCodeActions => {
+                if self.ide.code_actions_document() == Some(id) {
+                    self.ide.close_code_actions();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn semantic_state(&self, doc: &str) -> Result<SemanticState, BridgeError> {
+        let id = self.document_id(doc)?;
+        Ok(self.state_of(id))
+    }
+
+    fn state_of(&self, id: ide_core::documents::DocumentId) -> SemanticState {
+        let text = &self.ide.document(id).expect("exists").text;
+        let completion = self
+            .ide
+            .completion()
+            .filter(|c| c.doc == id)
+            .map(|c| WireCompletion {
+                anchor: text.char_to_utf16_offset(c.anchor.min(text.len_chars())),
+                selected: c.selected,
+                loading: c.loading,
+                entries: c
+                    .entries
+                    .into_iter()
+                    .map(|e| WireCompletionEntry {
+                        label: bounded(&e.label),
+                        kind: e.kind.map(str::to_owned),
+                        detail: e.detail.as_deref().map(bounded),
+                        documentation: e.documentation.as_deref().map(bounded),
+                        deprecated: e.deprecated,
+                    })
+                    .collect(),
+            });
+        let hover = self.ide.hover().filter(|h| h.doc == id).map(|h| WireHover {
+            at: text.char_to_utf16_offset(h.offset.min(text.len_chars())),
+            text: bounded(&h.text),
+        });
+        let signature = self.ide.signature_help().filter(|s| s.doc == id).map(|s| {
+            let label = bounded(&s.label);
+            WireSignature {
+                active: s.active.clone().map(|r| label_range(&label, r)),
+                label,
+                documentation: s.documentation.as_deref().map(bounded),
+                overloads: s.overloads.clone(),
+            }
+        });
+        let code_actions = (self.ide.code_actions_document() == Some(id))
+            .then(|| self.ide.code_actions())
+            .flatten()
+            .map(|actions| {
+                actions
+                    .into_iter()
+                    .take(MAX_CODE_ACTIONS)
+                    .map(|a| WireCodeAction {
+                        title: bounded(&a.title),
+                        kind: a.kind,
+                        preferred: a.preferred,
+                        disabled: a.disabled.as_deref().map(bounded),
+                    })
+                    .collect()
+            });
+        SemanticState {
+            revision: text.revision().0.to_string(),
+            completion,
+            hover,
+            signature,
+            code_actions,
+        }
+    }
+
+    /// A summary of the popups' state, to tell whether `semanticChanged`
+    /// is due.
+    pub(crate) fn semantic_fingerprint(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        let docs = [
+            self.ide.completion().map(|c| c.doc),
+            self.ide.hover().map(|x| x.doc),
+            self.ide.signature_help().map(|s| s.doc),
+            self.ide.code_actions_document(),
+        ];
+        let mut any = false;
+        for id in docs.into_iter().flatten() {
+            if self.ide.document(id).is_some() {
+                any = true;
+                id.as_u64().hash(&mut h);
+                self.state_of(id).hash(&mut h);
+            }
+        }
+        // Nothing open is 0, as at the start.
+        if any { h.finish() | 1 } else { 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_ranges_are_utf16() {
+        assert_eq!(label_range("fn f(a: i32)", 5..11), (5, 11));
+        assert_eq!(label_range("f(é😀, b)", 2..4), (2, 5));
+    }
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-toolchain"
+description = "Enables the task_toolchain command without any pre-configured scope."
+commands.allow = ["task_toolchain"]
+
+[[permission]]
+identifier = "deny-task-toolchain"
+description = "Denies the task_toolchain command without any pre-configured scope."
+commands.deny = ["task_toolchain"]

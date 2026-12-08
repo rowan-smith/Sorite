@@ -77,6 +77,8 @@ mod toolchains;
 pub mod debug;
 #[path = "prediction.rs"]
 pub mod prediction;
+#[path = "replica.rs"]
+pub mod replica;
 
 use semantics::SemanticState;
 
@@ -264,6 +266,8 @@ impl IdeOptions {
 enum PendingJob {
     Open {
         epoch: u64,
+        /// The path as requested (before canonicalisation).
+        path: PathBuf,
         /// Place the caret here once open (go to definition).
         reveal: Option<Utf16Position>,
     },
@@ -975,6 +979,14 @@ impl Ide {
     /// Open a file without blocking: canonicalising, reading and decoding
     /// happen on a background thread, and [`IdeEvent::Navigate`] (or an
     /// error notice) arrives through [`Ide::poll`].
+    /// Whether a background open of `path` (as passed to
+    /// [`Ide::open_file_async`]) is still running.
+    pub fn is_opening(&self, path: &Path) -> bool {
+        self.jobs
+            .values()
+            .any(|job| matches!(job, PendingJob::Open { path: p, .. } if p == path))
+    }
+
     pub fn open_file_async(&mut self, path: &Path) -> Result<OpenRequest, Busy> {
         if let Some(doc) = self.documents.values().find(|d| d.path == path) {
             return Ok(OpenRequest::Existing(doc.id));
@@ -992,6 +1004,7 @@ impl Ide {
             id,
             PendingJob::Open {
                 epoch: self.workspace_epoch,
+                path: path.to_path_buf(),
                 reveal,
             },
         );
@@ -1009,6 +1022,7 @@ impl Ide {
         let language = self.languages.detect(&canonical);
         self.next_document += 1;
         let id = DocumentId(self.next_document);
+        let text_revision = text.revision();
         let document = OpenDocument {
             id,
             uri: path_to_uri(&canonical),
@@ -1016,6 +1030,7 @@ impl Ide {
             language: language.id.clone(),
             text,
             selection: Selection::default(),
+            secondary_selections: Vec::new(),
             preferred_column: None,
             syntax: None,
             diagnostics: Vec::new(),
@@ -1027,6 +1042,7 @@ impl Ide {
             external: None,
             acknowledged: None,
             untitled: false,
+            feed: replica::ChangeFeed::new(text_revision),
         };
         if document.text.had_mixed_line_endings() {
             self.notices.push(Notice::Warning(format!(
@@ -1169,9 +1185,10 @@ impl Ide {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
-        if let Some((changes, selection)) = doc.text.undo() {
-            doc.selection = selection;
+        if let Some((changes, selection)) = doc.text.undo_set() {
+            doc.selection = selection.primary;
             self.after_changes(id, &changes);
+            self.set_secondary_selections(id, selection.secondary);
         }
     }
 
@@ -1179,9 +1196,19 @@ impl Ide {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
-        if let Some((changes, selection)) = doc.text.redo() {
-            doc.selection = selection;
+        if let Some((changes, selection)) = doc.text.redo_set() {
+            doc.selection = selection.primary;
             self.after_changes(id, &changes);
+            self.set_secondary_selections(id, selection.secondary);
+        }
+    }
+
+    /// Set the further selections of a multi-cursor replica (after the
+    /// edit that produced them, since every edit clears them).
+    pub(crate) fn set_secondary_selections(&mut self, id: DocumentId, secondary: Vec<Selection>) {
+        if let Some(doc) = self.documents.get_mut(&id) {
+            let len = doc.text.len_chars();
+            doc.secondary_selections = secondary.into_iter().map(|s| s.clamped(len)).collect();
         }
     }
 
@@ -1195,6 +1222,12 @@ impl Ide {
             return;
         };
         let revision = doc.revision().0;
+        doc.secondary_selections.clear();
+        doc.feed.record(changes, doc.revision());
+        self.trim_replica_feeds();
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         if let Some(syntax) = &mut doc.syntax {
             // Never parses here: the worker gets a snapshot and the edits.
             let edits: Vec<SyntaxEdit> = changes.iter().map(SyntaxEdit::from).collect();
@@ -2266,7 +2299,7 @@ impl Ide {
                     self.attach_unattached();
                     events.push(IdeEvent::Changed);
                 }
-                (PendingJob::Open { epoch, reveal }, Outcome::Opened(result)) => {
+                (PendingJob::Open { epoch, reveal, .. }, Outcome::Opened(result)) => {
                     if epoch != self.workspace_epoch {
                         continue;
                     }
@@ -2670,6 +2703,7 @@ impl Ide {
             self.services.next_deadline(),
             self.semantics_deadline(),
             self.debug.next_deadline(),
+            self.recovery_deadline(),
         ]
         .into_iter()
         .flatten()

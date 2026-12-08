@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-remove-attachment"
+description = "Enables the ai_remove_attachment command without any pre-configured scope."
+commands.allow = ["ai_remove_attachment"]
+
+[[permission]]
+identifier = "deny-ai-remove-attachment"
+description = "Denies the ai_remove_attachment command without any pre-configured scope."
+commands.deny = ["ai_remove_attachment"]

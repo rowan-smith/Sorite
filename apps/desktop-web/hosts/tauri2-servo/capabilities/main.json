@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The only capability: Sorite's own commands for the main window. No plugins, no core filesystem, shell, process or network permissions.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-hello",
+    "allow-subscribe",
+    "allow-list-files",
+    "allow-open-document",
+    "allow-close-document",
+    "allow-sync-document",
+    "allow-undo",
+    "allow-redo",
+    "allow-save-document",
+    "allow-syntax-spans",
+    "allow-document-state",
+    "allow-document-snapshot",
+    "allow-document-digest",
+    "allow-probe-transaction",
+    "allow-perf-mark",
+    "allow-selftest-report",
+    "allow-quit"
+  ]
+}

@@ -82,6 +82,20 @@ impl fmt::Display for TaskId {
     }
 }
 
+/// Output read incrementally: the bytes from `start` to `end` of a stream
+/// (counted from the run's first byte), as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputChunk {
+    pub start: u64,
+    pub end: u64,
+    /// Bytes between the requested offset and `start` that were dropped
+    /// (the ring keeps only the newest output).
+    pub skipped: u64,
+    pub text: String,
+    /// Bytes received so far; more can be read while `end < total`.
+    pub total: u64,
+}
+
 /// One run of a task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RunId(pub u64);
@@ -293,6 +307,46 @@ impl ByteRing {
             )
         } else {
             text.into_owned()
+        }
+    }
+
+    /// Bytes received so far (kept and dropped).
+    fn total(&self) -> u64 {
+        self.dropped + self.bytes.len() as u64
+    }
+
+    /// Up to `max` bytes received from `offset` on (clamped to what is
+    /// kept), never ending inside a UTF-8 sequence unless the sequence is
+    /// longer than `max`.
+    fn since(&self, offset: u64, max: usize) -> OutputChunk {
+        let total = self.total();
+        let start = offset.clamp(self.dropped, total);
+        let from = (start - self.dropped) as usize;
+        let mut to = from + max.min(self.bytes.len() - from);
+        if to < self.bytes.len() {
+            // Back off to the start of a sequence the cut would split.
+            let mut lead = to - 1;
+            while lead > from && to - lead < 4 && (self.bytes[lead] & 0xC0) == 0x80 {
+                lead -= 1;
+            }
+            let first = self.bytes[lead];
+            let length = match first {
+                0xF0.. => 4,
+                0xE0.. => 3,
+                0xC0.. => 2,
+                _ => 1,
+            };
+            if lead > from && lead + length > to {
+                to = lead;
+            }
+        }
+        let bytes: Vec<u8> = self.bytes.range(from..to).copied().collect();
+        OutputChunk {
+            start,
+            end: start + (to - from) as u64,
+            skipped: start - offset.min(start),
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+            total,
         }
     }
 
@@ -1013,6 +1067,30 @@ impl Ide {
         })
     }
 
+    /// Bytes received per stream so far (stdout, stderr): cheap, for
+    /// noticing new output.
+    pub fn task_output_totals(&self, run: RunId) -> Option<(u64, u64)> {
+        let shared = self.tasks.run(run)?;
+        let inner = lock(&shared.inner);
+        Some((inner.stdout.total(), inner.stderr.total()))
+    }
+
+    /// Output of one stream from byte `offset` on, at most `max` bytes.
+    pub fn task_output_since(
+        &self,
+        run: RunId,
+        stream: OutputStream,
+        offset: u64,
+        max: usize,
+    ) -> Option<OutputChunk> {
+        let shared = self.tasks.run(run)?;
+        let inner = lock(&shared.inner);
+        Some(match stream {
+            OutputStream::Stdout => inner.stdout.since(offset, max),
+            OutputStream::Stderr => inner.stderr.since(offset, max),
+        })
+    }
+
     /// Go to a problem reported by a run (only if it is in the workspace).
     pub fn open_task_problem(&mut self, run: RunId, index: usize) -> Vec<IdeEvent> {
         let target = self.tasks.run(run).and_then(|r| {
@@ -1590,5 +1668,32 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
             }
             inner.malformed.push(text);
         }
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::ByteRing;
+
+    #[test]
+    fn output_is_read_incrementally_without_splitting_characters() {
+        let mut ring = ByteRing::new(16);
+        ring.push("ab😀cd".as_bytes()); // 2 + 4 + 2 bytes
+        let first = ring.since(0, 4);
+        assert_eq!((first.start, first.end, first.text.as_str()), (0, 2, "ab"));
+        let next = ring.since(first.end, 64);
+        assert_eq!((next.end, next.text.as_str(), next.total), (8, "😀cd", 8));
+        // Nothing new: an empty chunk at the end.
+        assert_eq!(ring.since(8, 64).text, "");
+        // A cut that would split the emoji keeps it whole in the next read.
+        let cut = ring.since(1, 3);
+        assert_eq!((cut.end, cut.text.as_str()), (2, "b"));
+        // Dropped bytes are reported, and reading resumes at the oldest kept.
+        ring.push(b"0123456789abcdef");
+        let late = ring.since(3, 64);
+        assert_eq!((late.start, late.skipped, late.end), (8, 5, 24));
+        assert_eq!(late.text, "0123456789abcdef");
+        // An offset past the end is clamped.
+        assert_eq!(ring.since(99, 4).start, 24);
     }
 }

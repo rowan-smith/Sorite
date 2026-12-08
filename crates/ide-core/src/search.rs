@@ -409,6 +409,27 @@ impl Ide {
         Ok(replaced)
     }
 
+    /// Replace `range` if it is one of the current matches, as one undoable
+    /// step, without touching the selection (editors that keep their own
+    /// selection, such as the WebView, move to the next match themselves).
+    /// Returns whether something was replaced.
+    pub fn replace_match(
+        &mut self,
+        id: DocumentId,
+        query: &SearchQuery,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Result<bool, String> {
+        let matches = self.find_in_document(id, query)?;
+        if !matches.contains(&range) {
+            return Ok(false);
+        }
+        let doc = self.document(id).ok_or("the document is closed")?;
+        let new_text = expand(query, &doc.text.slice_to_string(range.clone()), replacement)?;
+        self.replace_ranges(id, vec![(range, new_text)], "Replace")?;
+        Ok(true)
+    }
+
     /// Replace every match as one undoable step. Returns the count.
     pub fn replace_all(
         &mut self,
@@ -565,6 +586,12 @@ impl Ide {
             self.search.listing = false;
         }
         result
+    }
+
+    /// Whether the quick-open file list has arrived (else
+    /// [`Ide::quick_open`] is empty).
+    pub fn file_list_ready(&self) -> bool {
+        self.search.files.is_some()
     }
 
     /// Files matching a quick-open query, best first. Empty until the list

@@ -8,6 +8,7 @@
 
 mod ai_edit;
 mod ai_host;
+pub mod ai_session;
 pub mod ai_tools;
 mod background;
 pub mod commands;
@@ -31,7 +32,7 @@ pub use session::{
     LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
 };
 pub use session::{
-    debug, fileops, prediction, recovery, search, semantics, tasks, terminals, transaction,
+    debug, fileops, prediction, recovery, replica, search, semantics, tasks, terminals, transaction,
 };
 
 pub use ide_ai as ai;

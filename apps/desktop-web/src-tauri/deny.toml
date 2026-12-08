@@ -1,0 +1,60 @@
+# cargo-deny policy for the WebView candidate workspace (ADR 0027): the root
+# policy plus the exceptions Tauri brings, each justified in
+# docs/docs/development/dependencies.md. Keep in step with /deny.toml.
+#
+# cargo-deny policy. See docs/docs/development/dependencies.md for the
+# reasoning. The project is AGPL-3.0-or-later and may be relicensed by the
+# owner under the draft CLA, so third-party code must be under permissive
+# licences (or weak copyleft used unmodified, see exceptions).
+
+[graph]
+all-features = false
+
+[advisories]
+# Fails on RustSec vulnerabilities; unmaintained notices are reported as
+# warnings so they can be triaged without blocking unrelated work.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    # Bundled egui fonts (Hack, Ubuntu): notices must ship with binaries.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+# Our own crates are AGPL-3.0-or-later and unpublished; this policy is
+# about third-party code, so private workspace crates are not checked.
+private = { ignore = true }
+exceptions = [
+    # File-level weak copyleft, used unmodified (via `dirs`).
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    # Servo CSS/HTML parsing used by tauri-utils to process the bundled
+    # index.html (CSP nonces); file-level weak copyleft, used unmodified.
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

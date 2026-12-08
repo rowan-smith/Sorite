@@ -46,9 +46,59 @@ impl Selection {
     }
 }
 
+/// Most selection ranges a [`SelectionSet`] keeps (multi-cursor). More are
+/// dropped from the end, never the primary.
+pub const MAX_SELECTION_RANGES: usize = 1000;
+
+/// Several selections edited together (multi-cursor). `primary` is the one
+/// the caret, scrolling and single-cursor commands follow; `secondary` holds
+/// the others in any order. A plain selection is a set with no secondaries.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SelectionSet {
+    pub primary: Selection,
+    pub secondary: Vec<Selection>,
+}
+
+impl SelectionSet {
+    pub fn new(primary: Selection, mut secondary: Vec<Selection>) -> Self {
+        secondary.truncate(MAX_SELECTION_RANGES - 1);
+        Self { primary, secondary }
+    }
+
+    /// Clamp every range to a document of `len_chars` chars.
+    pub fn clamped(self, len_chars: usize) -> Self {
+        Self {
+            primary: self.primary.clamped(len_chars),
+            secondary: self
+                .secondary
+                .into_iter()
+                .map(|s| s.clamped(len_chars))
+                .collect(),
+        }
+    }
+}
+
+impl From<Selection> for SelectionSet {
+    fn from(primary: Selection) -> Self {
+        Self {
+            primary,
+            secondary: Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_set_clamps_and_bounds_ranges() {
+        let set = SelectionSet::new(Selection::caret(9), vec![Selection::new(2, 12); 5000]);
+        assert_eq!(set.secondary.len(), MAX_SELECTION_RANGES - 1);
+        let set = set.clamped(4);
+        assert_eq!(set.primary, Selection::caret(4));
+        assert!(set.secondary.iter().all(|s| *s == Selection::new(2, 4)));
+    }
 
     #[test]
     fn range_is_ordered() {

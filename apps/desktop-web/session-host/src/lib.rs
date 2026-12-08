@@ -1,0 +1,29 @@
+//! The shared session host for WebView frontends (Phase 2.5).
+//!
+//! One owner thread holds the [`ide_core::Ide`]; [`owner::OwnerHandle`]
+//! sends it jobs through a bounded channel. [`documents`] implements the
+//! document bridge (replica sync, undo, save, spans) and [`protocol`] the
+//! wire types. Nothing here depends on Tauri or a WebView, so every
+//! desktop host (Tauri 2 or 3, Wry or Servo) and a future local or remote
+//! transport reuse it unchanged. See `docs/docs/architecture/desktop-web.md`.
+
+pub mod ai;
+pub mod appearance;
+pub mod commands;
+pub mod contract;
+pub mod debug;
+pub mod diagnostics;
+pub mod disk;
+pub mod documents;
+pub mod editing;
+pub mod extensions;
+pub mod files;
+pub mod languages;
+pub mod navigation;
+pub mod owner;
+pub mod protocol;
+pub mod search;
+pub mod semantics;
+pub mod tasks;
+pub mod terminal;
+pub mod workbench;

@@ -1,6 +1,6 @@
 # 0002: UI framework: egui/eframe with a custom editor widget
 
-- Status: Proposed (implemented in the MVP)
+- Status: Proposed (implemented in the MVP). Role amended by [0029](./0029-frontend-roles-after-phase-2-5h.md): the WebView frontend is the default and gets all new UI work; egui is a lightweight fallback.
 - Date: 2026-12-05
 
 ## Context

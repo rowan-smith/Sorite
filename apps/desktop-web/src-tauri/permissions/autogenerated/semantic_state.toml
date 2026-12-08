@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-state"
+description = "Enables the semantic_state command without any pre-configured scope."
+commands.allow = ["semantic_state"]
+
+[[permission]]
+identifier = "deny-semantic-state"
+description = "Denies the semantic_state command without any pre-configured scope."
+commands.deny = ["semantic_state"]

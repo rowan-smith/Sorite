@@ -2,9 +2,9 @@ use std::ops::Range;
 
 use ropey::{Rope, RopeSlice};
 
-use crate::Selection;
 use crate::history::{ChangeRecord, EditGroupHint, History, StateId};
 use crate::position::{self, ByteTextPosition, TextPosition, Utf16Position};
+use crate::{Selection, SelectionSet};
 
 /// Files larger than this are refused rather than loaded into memory.
 ///
@@ -110,6 +110,10 @@ pub struct AppliedChange {
     pub new_end_position: ByteTextPosition,
     pub start_utf16: Utf16Position,
     pub old_end_utf16: Utf16Position,
+    /// Absolute UTF-16 code-unit offsets of `start` and `old_end` in the
+    /// document before the change (the coordinates of a WebView editor).
+    pub start_utf16_offset: usize,
+    pub old_end_utf16_offset: usize,
     pub inserted_text: String,
 }
 
@@ -248,6 +252,7 @@ impl Document {
         let old_end_position = position::char_to_byte_position(&self.rope, end);
         let old_end_utf16 = position::char_to_utf16_position(&self.rope, end);
         let old_end_byte = self.rope.len_bytes();
+        let old_end_utf16_offset = self.rope.len_utf16_cu();
         self.rope = fresh.rope;
         self.revision.0 += 1;
         self.line_ending = fresh.line_ending;
@@ -268,6 +273,8 @@ impl Document {
             new_end_position: position::char_to_byte_position(&self.rope, new_end_char),
             start_utf16: Utf16Position::default(),
             old_end_utf16,
+            start_utf16_offset: 0,
+            old_end_utf16_offset,
             inserted_text: self.rope.to_string(),
         }
     }
@@ -369,6 +376,23 @@ impl Document {
         position::checked_utf16_position_to_char(&self.rope, position)
     }
 
+    /// Length in UTF-16 code units.
+    pub fn len_utf16(&self) -> usize {
+        self.rope.len_utf16_cu()
+    }
+
+    /// Absolute UTF-16 code-unit offset of a char offset (clamped).
+    pub fn char_to_utf16_offset(&self, char_offset: usize) -> usize {
+        self.rope
+            .char_to_utf16_cu(char_offset.min(self.rope.len_chars()))
+    }
+
+    /// Strict conversion of an absolute UTF-16 offset from another process:
+    /// `None` past the end or inside a surrogate pair. Never clamps.
+    pub fn checked_utf16_offset_to_char(&self, offset: usize) -> Option<usize> {
+        checked_utf16_offset_to_char(&self.rope, offset)
+    }
+
     pub fn char_to_byte_position(&self, char_offset: usize) -> ByteTextPosition {
         position::char_to_byte_position(&self.rope, char_offset)
     }
@@ -429,6 +453,21 @@ impl Document {
         selection_after: Selection,
         hint: EditGroupHint,
     ) -> Result<Vec<AppliedChange>, DocumentError> {
+        self.apply_set(edits, selection_before.into(), selection_after.into(), hint)
+    }
+
+    /// [`Document::apply`] for several selections (multi-cursor): the edits
+    /// are one undo step, and undo and redo restore every selection range.
+    /// Typing or deleting at the same cursors keeps merging into one step,
+    /// as with one cursor, when the edits come in descending offset order
+    /// (each in the coordinates before the call), as replicas send them.
+    pub fn apply_set(
+        &mut self,
+        edits: Vec<Edit>,
+        selection_before: SelectionSet,
+        selection_after: SelectionSet,
+        hint: EditGroupHint,
+    ) -> Result<Vec<AppliedChange>, DocumentError> {
         // Validate against a simulated length first so a bad edit never leaves
         // the document half-modified.
         let mut len = self.len_chars();
@@ -486,26 +525,36 @@ impl Document {
     /// Undo the last transaction. Returns the changes applied and the
     /// selection to restore, or `None` if there is nothing to undo.
     pub fn undo(&mut self) -> Option<(Vec<AppliedChange>, Selection)> {
+        self.undo_set().map(|(changes, set)| (changes, set.primary))
+    }
+
+    /// Redo the last undone transaction.
+    pub fn redo(&mut self) -> Option<(Vec<AppliedChange>, Selection)> {
+        self.redo_set().map(|(changes, set)| (changes, set.primary))
+    }
+
+    /// [`Document::undo`], restoring every selection range.
+    pub fn undo_set(&mut self) -> Option<(Vec<AppliedChange>, SelectionSet)> {
         let entry = self.history.pop_undo()?;
         let mut applied = Vec::with_capacity(entry.changes.len());
         for record in entry.changes.iter().rev() {
             let end = record.inserted_end();
             applied.push(self.apply_primitive(record.start, end, &record.removed));
         }
-        let selection = entry.selection_before.clamped(self.len_chars());
+        let selection = entry.selection_before.clone().clamped(self.len_chars());
         self.history.push_redo(entry);
         Some((applied, selection))
     }
 
-    /// Redo the last undone transaction.
-    pub fn redo(&mut self) -> Option<(Vec<AppliedChange>, Selection)> {
+    /// [`Document::redo`], restoring every selection range.
+    pub fn redo_set(&mut self) -> Option<(Vec<AppliedChange>, SelectionSet)> {
         let entry = self.history.pop_redo()?;
         let mut applied = Vec::with_capacity(entry.changes.len());
         for record in &entry.changes {
             let end = record.start + record.removed.chars().count();
             applied.push(self.apply_primitive(record.start, end, &record.inserted));
         }
-        let selection = entry.selection_after.clamped(self.len_chars());
+        let selection = entry.selection_after.clone().clamped(self.len_chars());
         self.history.push_undo_from_redo(entry);
         Some((applied, selection))
     }
@@ -518,6 +567,8 @@ impl Document {
         let old_end_position = position::char_to_byte_position(&self.rope, end);
         let start_utf16 = position::char_to_utf16_position(&self.rope, start);
         let old_end_utf16 = position::char_to_utf16_position(&self.rope, end);
+        let start_utf16_offset = self.rope.char_to_utf16_cu(start);
+        let old_end_utf16_offset = self.rope.char_to_utf16_cu(end);
 
         if start < end {
             self.rope.remove(start..end);
@@ -540,9 +591,22 @@ impl Document {
             new_end_position: position::char_to_byte_position(&self.rope, new_end_char),
             start_utf16,
             old_end_utf16,
+            start_utf16_offset,
+            old_end_utf16_offset,
             inserted_text: text.to_owned(),
         }
     }
+}
+
+/// [`Document::checked_utf16_offset_to_char`] for any rope (for example a
+/// scratch copy used to validate a batch before applying it).
+pub fn checked_utf16_offset_to_char(rope: &Rope, offset: usize) -> Option<usize> {
+    if offset > rope.len_utf16_cu() {
+        return None;
+    }
+    let char_idx = rope.utf16_cu_to_char(offset);
+    // Inside a surrogate pair `utf16_cu_to_char` rounds down; detect it.
+    (rope.char_to_utf16_cu(char_idx) == offset).then_some(char_idx)
 }
 
 struct Decoded {
@@ -602,6 +666,37 @@ mod tests {
         let end = at + text.chars().count();
         doc.apply(vec![Edit::insert(at, text)], caret(at), caret(end), hint)
             .unwrap();
+    }
+
+    #[test]
+    fn absolute_utf16_offsets_count_surrogate_pairs() {
+        // "a😀b\né": 😀 is two UTF-16 units and one char.
+        let mut doc = Document::from_text("a\u{1F600}b\n\u{e9}");
+        assert_eq!(doc.len_utf16(), 6);
+        assert_eq!(doc.char_to_utf16_offset(2), 3);
+        assert_eq!(doc.checked_utf16_offset_to_char(3), Some(2));
+        assert_eq!(doc.checked_utf16_offset_to_char(2), None, "inside the pair");
+        assert_eq!(doc.checked_utf16_offset_to_char(6), Some(5));
+        assert_eq!(doc.checked_utf16_offset_to_char(7), None, "past the end");
+        let changes = doc
+            .apply(
+                vec![Edit::replace(2..3, "\u{1F680}!")],
+                caret(2),
+                caret(4),
+                EditGroupHint::Standalone,
+            )
+            .unwrap();
+        assert_eq!(changes[0].start_utf16_offset, 3);
+        assert_eq!(changes[0].old_end_utf16_offset, 4);
+        let (undone, _) = doc.undo().unwrap();
+        // Undo reports offsets in the text it changes (after the redo state).
+        assert_eq!(undone[0].start_utf16_offset, 3);
+        assert_eq!(undone[0].old_end_utf16_offset, 6);
+        let reload = doc.reload_from(Document::from_text("x"));
+        assert_eq!(
+            (reload.start_utf16_offset, reload.old_end_utf16_offset),
+            (0, 6)
+        );
     }
 
     #[test]

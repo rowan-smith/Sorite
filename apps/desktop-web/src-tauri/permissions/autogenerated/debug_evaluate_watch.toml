@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-debug-evaluate-watch"
+description = "Enables the debug_evaluate_watch command without any pre-configured scope."
+commands.allow = ["debug_evaluate_watch"]
+
+[[permission]]
+identifier = "deny-debug-evaluate-watch"
+description = "Denies the debug_evaluate_watch command without any pre-configured scope."
+commands.deny = ["debug_evaluate_watch"]
