@@ -680,3 +680,7 @@ The migration has reached functional parity, so 014 is now a performance and pla
 3. Run the manual platform checks (dialogs, DPI, IME, screen readers).
 
 Keep egui as the default and fallback until then. The decision belongs to the owner.
+
+### 013 done
+
+Task 013 is complete: both apps run the same workload matrix, the baseline was re-measured, and the parity matrix and recommendation above are ready for the final architectural and feature-parity review. Deep CI run 48052083495 on `5094d87` passed on Linux, macOS and Windows. Migration work stops here. Task 014 (default frontend, retiring egui) needs separate approval.
