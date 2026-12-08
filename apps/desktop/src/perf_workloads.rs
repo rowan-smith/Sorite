@@ -837,6 +837,7 @@ mod tests {
             "multiselect",
             "lifecycle",
             "ipc",
+            "idle",
             "terminal",
             "ai",
             "language",
@@ -845,7 +846,7 @@ mod tests {
                 web.contains(&format!("async {name}(")),
                 "{name} missing in workloads.ts"
             );
-            if !matches!(name, "split" | "multiselect" | "lifecycle" | "ipc") {
+            if !matches!(name, "split" | "multiselect" | "lifecycle" | "ipc" | "idle") {
                 assert!(script(name).is_some(), "{name} missing here");
             }
         }

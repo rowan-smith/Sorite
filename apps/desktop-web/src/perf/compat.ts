@@ -4,7 +4,7 @@
 // on and inspects the result (DOM, layout, CodeMirror state); none passes
 // merely because a feature name exists. Real OS-level input is checked
 // separately (scripts/input_check.py, scripts/compat-browser.mjs).
-import { EditorSelection, EditorState, RangeSetBuilder, StateField } from "@codemirror/state";
+import { EditorSelection, EditorState, type Extension, RangeSetBuilder, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -18,6 +18,7 @@ import {
 import { createElement, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { blinkTimeout, IDLE_CLASS } from "../editor/blink";
 
 export interface CompatResult {
   area: string;
@@ -81,7 +82,7 @@ const tooltipField = StateField.define<readonly Tooltip[]>({
   provide: (f) => showTooltip.computeN([f], (s) => s.field(f)),
 });
 
-function mountEditor(doc: string, extra: ReturnType<typeof lineNumbers>[] = []) {
+function mountEditor(doc: string, extra: Extension = []) {
   const parent = box("width:600px;height:300px;overflow:hidden;font-family:var(--font-code, monospace)");
   const view = new EditorView({
     parent,
@@ -97,7 +98,7 @@ function mountEditor(doc: string, extra: ReturnType<typeof lineNumbers>[] = []) 
           "&": { height: "300px" },
           ".cx-under": { textDecoration: "underline wavy red" },
         }),
-        ...extra,
+        extra,
       ],
     }),
   });
@@ -392,6 +393,31 @@ export async function runCompat(
     const c = ed2.view.coordsAtPos(long.length);
     ed2.destroy();
     return c && ms < 5000 ? null : `coords ${c ? "ok" : "missing"}, ${ms.toFixed(0)} ms`;
+  });
+
+  await check("codemirror", "cursor stops blinking when idle and blinks again on input", async () => {
+    const ed3 = mountEditor("abcdefg hello", blinkTimeout(60));
+    ed3.view.focus();
+    await frame();
+    const layer = ed3.view.dom.querySelector(".cm-cursorLayer");
+    // Headless hosts may not give the page focus; the blink animation then
+    // never runs, and only the idle class can be checked.
+    const focused = ed3.view.hasFocus;
+    const state = () => ({
+      idle: ed3.view.dom.classList.contains(IDLE_CLASS),
+      anim: layer ? getComputedStyle(layer).animationName : "missing",
+    });
+    const before = state();
+    await sleep(150);
+    const idle = state();
+    ed3.view.dispatch({ selection: { anchor: 1 } });
+    await frame();
+    const again = state();
+    ed3.destroy();
+    const blinking = (s: { idle: boolean; anim: string }) => !s.idle && (!focused || s.anim.startsWith("cm-blink"));
+    if (!blinking(before)) return `not blinking at start (${before.anim})`;
+    if (!idle.idle || idle.anim !== "none") return `still ${idle.anim} when idle`;
+    return blinking(again) ? null : `${again.anim} after input`;
   });
 
   // ---- Platform -------------------------------------------------------------

@@ -75,6 +75,26 @@ interface DocUi {
 
 const EMPTY_UI: DocUi = { status: { kind: "synced" }, conflict: null, journalOk: true, core: null };
 
+/** A document's sync observer. Built outside the workbench component on
+ * purpose (H08): a closure made during a render keeps that render's whole
+ * scope alive, including the tabs of that moment and so the full text of
+ * documents closed long ago. This one holds only the document id and two
+ * stable functions. */
+function syncObserver(
+  doc: string,
+  setDocUi: (f: (all: Record<string, DocUi>) => Record<string, DocUi>) => void,
+  say: (level: "error", text: string) => void,
+): SyncObserver {
+  const patch = (p: Partial<DocUi>) => setDocUi((all) => ({ ...all, [doc]: { ...(all[doc] ?? EMPTY_UI), ...p } }));
+  return {
+    status: (status) => patch({ status }),
+    state: (core) => patch({ core }),
+    conflict: (conflict) => patch({ conflict }),
+    journal: (journalOk) => patch({ journalOk }),
+    refused: (reason) => say("error", `Edit refused: ${reason}`),
+  };
+}
+
 /** How long closing, switching and quitting wait for unconfirmed edits. */
 const FLUSH_TIMEOUT_MS = 5000;
 /** Key of `tasksChanged` in the workbench's event fan-out. */
@@ -207,6 +227,8 @@ export function App({ transport }: { transport: Transport }) {
   useEffect(() => () => problemsRefresh.dispose(), [problemsRefresh]);
   const [compare, setCompare] = useState<DiffBlock | null>(null);
   const handles = useRef(new Map<string, EditorHandle>()).current;
+  // One sync observer per open document; dropped with its tab.
+  const observers = useRef(new Map<string, SyncObserver>()).current;
   const registry = useRef(new SyncRegistry()).current;
   const semanticEvents = useRef(new SemanticEvents()).current;
   const hostRef = useRef<Host | null>(null);
@@ -253,6 +275,7 @@ export function App({ transport }: { transport: Transport }) {
 
   const dropTab = (doc: string) => {
     handles.delete(doc);
+    observers.delete(doc);
     languageCache.delete(doc);
     setSplits((s) => (s.has(doc) ? new Set([...s].filter((d) => d !== doc)) : s));
     setTabs((t) => {
@@ -476,7 +499,7 @@ export function App({ transport }: { transport: Transport }) {
 
         // `--diag no-editor` / `blank` (004K): workbench without CodeMirror,
         // or an empty page, for the startup and idle CPU breakdowns.
-        const noEditor = h.hello.diag.includes("no-editor") || h.hello.diag.includes("blank");
+        const noEditor = h.hello.diag.includes("no-editor") || h.hello.diag.includes("blank") || h.hello.diag.includes("blank-input");
         if (h.hello.initialFile && !noEditor) showDoc(await h.open(h.hello.initialFile));
         else markReady(h);
       },
@@ -1111,6 +1134,8 @@ export function App({ transport }: { transport: Transport }) {
       }),
     hide: async () => {
       await editor.current?.sync.settled();
+      // The same clean-up as closing a tab (H08: the cycle used to skip it).
+      for (const t of tabsRef.current) dropTab(t.doc);
       handles.clear();
       setTabs([]);
       setActive(null);
@@ -1192,17 +1217,10 @@ export function App({ transport }: { transport: Transport }) {
     else markReady(h);
   };
 
-  const observers = useRef(new Map<string, SyncObserver>()).current;
   const observerFor = (doc: string): SyncObserver => {
     let o = observers.get(doc);
     if (!o) {
-      o = {
-        status: (status) => patchUi(doc, { status }),
-        state: (core) => patchUi(doc, { core }),
-        conflict: (conflict) => patchUi(doc, { conflict }),
-        journal: (journalOk) => patchUi(doc, { journalOk }),
-        refused: (reason) => say("error", `Edit refused: ${reason}`),
-      };
+      o = syncObserver(doc, setDocUi, say);
       observers.set(doc, o);
     }
     return o;
@@ -1253,6 +1271,9 @@ export function App({ transport }: { transport: Transport }) {
     };
   }, [host, active, languageTick]);
 
+  // `blank-input` (H08): an empty page with one focused text field, to
+  // separate WebKit's own caret from the editor's cursor at idle.
+  if (host?.hello.diag.includes("blank-input")) return <textarea autoFocus aria-label="probe" />;
   if (host?.hello.diag.includes("blank")) return <div />;
   const diagCss = [
     host?.hello.diag.includes("no-scrollbar") && ".cm-scroller{scrollbar-width:none}.cm-scroller::-webkit-scrollbar{display:none}",

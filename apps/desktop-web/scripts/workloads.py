@@ -38,10 +38,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll", "large", "longline", "files",
-       "split", "multiselect", "lifecycle", "ipc", "terminal", "ai", "language", "windows"]
+       "split", "multiselect", "lifecycle", "ipc", "idle", "terminal", "ai", "language", "windows"]
 # Workloads only the WebView app can run (egui has one view per document
 # and one caret, and no view lifecycle to check).
-WEB_ONLY = {"split", "multiselect", "lifecycle", "ipc"}
+WEB_ONLY = {"split", "multiselect", "lifecycle", "ipc", "idle"}
 TRUSTED = {"terminal", "language"}
 TICK = os.sysconf("SC_CLK_TCK")
 
@@ -248,7 +248,7 @@ def approve(frontend: str, pid: int, provider: Provider, before: int, click: lis
             time.sleep(0.1)
             if provider.requests > before:
                 return True
-        if frontend == "web":
+        if frontend != "egui":  # any WebView build label (A/B runs)
             xdotool("key", "alt+s")
         elif click:
             window = xdotool("search", "--onlyvisible", "--pid", str(pid)).splitlines()
@@ -417,6 +417,9 @@ def main() -> int:
                     else:
                         r = run_one(frontend, binary, workload, folder, provider, a.fake_lsp, tmp, a.web_diag)
                     r["run"] = run
+                    # The app's own report says "web" or "egui"; keep the
+                    # --app label too, so A/B runs of two builds stay apart.
+                    r["app"] = frontend
                     results.append(r)
                     brief = {k: v for k, v in r.items() if k not in ("marks",)}
                     print(json.dumps(brief), flush=True)

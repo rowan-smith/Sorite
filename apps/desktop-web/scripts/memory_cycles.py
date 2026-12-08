@@ -73,6 +73,9 @@ def main() -> int:
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--label", default="")
     ap.add_argument("--trim", action="store_true", help="also sample after gdb calls malloc_trim(0) in the host")
+    ap.add_argument("--max-web-growth-mib", type=float, default=None,
+                    help="fail if the WebKit web process holds more than this much PSS after 30 s idle than "
+                         "before the cycles (H08: catches closed documents kept alive by the page)")
     ap.add_argument("--bridge-only", action="store_true", help="open/close through the bridge without mounting CodeMirror")
     a = ap.parse_args()
     env = dict(os.environ)
@@ -88,6 +91,7 @@ def main() -> int:
                                  *(["--diag", "cycles-bridge"] if a.bridge_only else []), str(ws)],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         report = None
+        web: dict[str, float] = {}
         assert proc.stdout
         for out in proc.stdout:
             if not out.startswith("{"):
@@ -98,6 +102,7 @@ def main() -> int:
                 procs = [s for s in (sample(p) for p in tree(proc.pid)) if s]
                 print(json.dumps({"metric": "memory_checkpoint", "label": a.label, "checkpoint": label[4:],
                                   "ms": rec.get("ms"), "processes": procs}), flush=True)
+                web[label[4:]] = sum(p["pss_kib"] for p in procs if p["name"].startswith("WebKitWebProc")) / 1024
                 if a.trim and label != "mem start":
                     subprocess.run(["gdb", "-p", str(proc.pid), "-batch", "-ex", "call (int) malloc_trim(0)"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
@@ -107,8 +112,17 @@ def main() -> int:
             elif rec.get("metric") == "cycles":
                 report = rec
         proc.wait(timeout=60)
-    print(json.dumps({"label": a.label, **(report or {"metric": "cycles", "error": "no report"})}), flush=True)
-    return 0 if report and report.get("ok", True) else 1
+    ok = bool(report) and report.get("ok", True)
+    growth = web["idle 30s"] - web["before"] if "idle 30s" in web and "before" in web else None
+    if a.max_web_growth_mib is not None:
+        if growth is None:
+            ok = False
+        elif growth > a.max_web_growth_mib:
+            ok = False
+            print(f"web process grew by {growth:.0f} MiB (limit {a.max_web_growth_mib:.0f})", file=sys.stderr)
+    print(json.dumps({"label": a.label, "web_growth_mib": None if growth is None else round(growth, 1),
+                      **(report or {"metric": "cycles", "error": "no report"}), "ok": ok}), flush=True)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

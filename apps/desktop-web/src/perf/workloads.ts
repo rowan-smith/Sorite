@@ -230,6 +230,25 @@ const WORKLOADS: Record<string, Workload> = {
     await mark(d, "end");
   },
 
+  // Idle (H08): with a file open and settled, what still happens in the
+  // page over 10 s: bridge calls, events and renders. It counts no
+  // animation frames on purpose, because a requestAnimationFrame loop would
+  // itself keep WebKit drawing; scripts/idle_cpu.py measures idle CPU.
+  async idle(d, steps, extra) {
+    await d.open("main.rs");
+    await new Promise((r) => setTimeout(r, 5000));
+    await mark(d, "start");
+    resetMeter(true);
+    await new Promise((r) => setTimeout(r, 10_000));
+    extra.idle_calls = meter.calls;
+    extra.idle_events = meter.events;
+    extra.idle_by_command = { ...meter.byCommand };
+    extra.idle_by_event = { ...meter.byEvent };
+    extra.idle_renders = { ...meter.renders };
+    steps.add("idle_window", 10_000);
+    await mark(d, "end");
+  },
+
   // Bridge round trips (H06): a trivial command, one viewport of syntax
   // spans, and a burst of concurrent calls, with the page otherwise idle.
   async ipc(d, steps) {

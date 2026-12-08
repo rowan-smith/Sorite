@@ -26,7 +26,7 @@ def main() -> int:
     groups: dict = defaultdict(list)
     order: list = []
     for r in rows:
-        key = (r["name"], r["frontend"])
+        key = (r["name"], r.get("app", r["frontend"]))
         if key not in groups:
             order.append(key)
         groups[key].append(r)

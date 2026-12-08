@@ -21,7 +21,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | H05 | React and DOM rendering | Done |
 | H06 | IPC and shared-core costs | Done |
 | H07 | WebView runtime, startup and bundle | Done |
-| H08 | Idle CPU, background work and reclamation | Not started |
+| H08 | Idle CPU, background work and reclamation | Done |
 | H09 | Experimental development builds | Not started |
 | H10 | Report and recommendation | Not started |
 
@@ -403,3 +403,57 @@ The fixed cost of WebKitGTK is about 233 MiB and 330 ms before any Sorite script
 :::
 
 Run-to-run drift on this VM is large: the same build ranged 522–589 ms between runs hours apart. So this change is reported as an interleaved A/B, not against the H01 numbers. Raw data: [phase-2-5h-h07.json](data/phase-2-5h-h07.json).
+
+## H08 — Idle CPU, background work and reclamation
+
+### Idle: nothing in the page runs, but the cursor kept WebKit drawing
+
+A new `idle` workload opens a file, lets it settle for 5 s and then watches the page for 10 s. Over that window the page made **no bridge calls, received no events and rendered no React component**. The session host's loop is event-driven (it sleeps until the core's next deadline), and the H02 refresher removed the last timer. What is left is WebKit drawing.
+
+`scripts/idle_cpu.py` (CPU of every process in the app's tree over 10 s, after 12 s idle, two runs each) splits it:
+
+| Variant (same build) | CPU per 10 s |
+|---|---|
+| Cursor blinking forever (`--diag blink-idle-0`, the behaviour before H08) | 0.16–0.17 s |
+| **As shipped: blinking stops after 10 s idle** | **0.07–0.11 s** |
+| No blink at all (`no-blink`) | 0.08–0.12 s |
+| Empty page with one focused `<textarea>` (`blank-input`, new) | 0.08–0.09 s |
+| No blink and no focus | 0.00 s |
+| Empty page | 0.00 s |
+
+- **CodeMirror's blinking cursor cost about half of the idle CPU.** It is an infinite CSS animation, and every blink repaints and recomposites the page under WebKitGTK. GTK stops blinking text cursors after `gtk-cursor-blink-timeout` (10 s by default), and so do most native editors. `src/editor/blink.ts` does the same: after 10 s with no transaction and no focus change the cursor stays solid; any input or focus change starts the blink again. `--diag blink-idle-MS` changes the period (0 blinks forever). A new in-page compat check covers it (42 checks now).
+- **The remaining ~0.09 s is WebKit's own caret in a focused editable element.** An empty page with nothing but a focused textarea costs the same, so it is not Sorite's code. Without focus the idle CPU is zero. CodeMirror hides the native caret with a transparent colour, but WebKit still blinks it. Setting GTK's blink setting for the whole process would also change native dialogs, and a quick probe did not show a clear gain, so this stays as it is and is listed for H10 as a WebKit cost.
+- The H01 baseline was 0.26–0.27 s per 10 s after 5 s idle; the shipped build is 0.07–0.11 s after 12 s. The target is "near zero": with the editor focused this VM does not get there, without focus it does.
+
+### Leak found and fixed: every closed document's text stayed in the web process
+
+Repeating 004K's cycle benchmark with the editor mounted (`memory_cycles.py`, 10 MB file) showed **the web process growing by about 10 MiB, one copy of the text, per open/close, without limit**: 1.17 GiB after 100 cycles, still there after 30 s idle. Bridge-only cycles did not grow, and every editor view was destroyed and garbage collected, so the text was held by something outside CodeMirror.
+
+**How it was found.** Two tools, both now available for later work:
+- `FinalizationRegistry` probes on the editor's objects. The sync, its state and every closure from the editor were collected; only the `OpenedDocument` (the reply holding the text) never was.
+- A **JavaScript heap snapshot from WebKitGTK**. With a debug build and `WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222`, the inspector protocol's `Heap.snapshot` works through `Target.sendMessageToTarget`. H07 said WebKitGTK does not expose heap sizes; this was wrong for debug builds. The retaining path read: per-document sync observer → its `refused` closure → the workbench render scope → `tab` / `tabs` → the document → its 10 MB text.
+
+**Cause.** The workbench made one sync observer per document and kept it in a map that was never cleared, even when the tab closed. Its closures were made during a render, and in JavaScriptCore such a closure keeps that whole render scope alive: the `tabs` array and the active tab of that moment, so the full text of that document. This affected every closed document in normal use, not only the benchmark. It predates 2.5H (H01's `cycles` workload already ended about 130 MiB above its start).
+
+**Fix (`App.tsx`).** The observer is built by a function outside the component that captures only the document id and two stable setters, and closing a tab drops it. The benchmark's close now runs the same clean-up as a real tab close.
+
+| 10 MB file, PSS MiB | 20 cycles | 100 cycles | 500 cycles | 30 s idle after |
+|---|---|---|---|---|
+| Web process, before | 401 | 1,216 | — | 1,172 (after 100) |
+| Web process, after | 269–376 | 295–385 | 348 | 158–165 |
+| Whole app, after | 483–600 | 506–612 | 575 | 320–383 |
+
+While cycling, the web process now plateaus (GC working set) and returns to its pre-cycle level when idle, as 004K measured before 006–013. The host stays at about 190–205 MiB, which 004K showed is glibc arena retention, not live data (`--trim` brings it to about 140 MiB).
+
+**Guard.** `memory_cycles.py --max-web-growth-mib N` fails when the web process holds more than N MiB after idle than before the cycles. CI's window-check job now runs 20 cycles of 10 MB with a limit of 80 MiB: the H07 build fails it (195 MiB), the H08 build passes (4–32 MiB over five runs of 5 and 10 MB).
+
+### Background work
+
+- **Language servers, debug adapters, terminals, tasks and AI requests** start only on use and stop on close (unchanged; the `language` workload checks the server's idle shutdown, `cleanup_check.py` finds no process left after exit, and the 010/011 tests cover terminals, tasks, debugging and AI cancellation).
+- **Bounded caches.** The page's long-lived maps are keyed by open document and cleared on close (`handles`, `languageCache`, observers), or bounded by kind (decoration caches keyed by class name, 10,000 event arrival times while metering).
+- **Workload driver fixes.** A/B runs with two WebView builds labelled other than `web` were treated as egui for the AI approval and merged into one row by the table; reports now carry the `--app` label.
+
+### Workload matrix, H07 build against H08 build
+
+One interleaved run of every workload per build (the AI, terminal and language rows were run twice more after the driver fix). No workload got worse beyond this VM's run-to-run noise; for example, terminal flood was 323 vs 450 ms in one run and 436 vs 345 ms in the next. Typing, tab switching, scrolling and start-up do not touch the changed code, and their numbers match H07. Raw data: [phase-2-5h-h08.json](data/phase-2-5h-h08.json).
+

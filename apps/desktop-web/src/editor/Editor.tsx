@@ -15,6 +15,7 @@ import {
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { DecorationsReply, DiagnosticsReply, DocumentTransport, OpenedDocument } from "../bridge/protocol";
 import { type ConvenienceOptions, conveniences } from "./conveniences";
+import { blinkIdleMs, blinkTimeout } from "./blink";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
 import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
 import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
@@ -292,6 +293,7 @@ export function Editor({
           indentFolding,
           bracketMatching(),
           drawSelection(diag.includes("no-blink") ? { cursorBlinkRate: 0 } : {}),
+          blinkTimeout(blinkIdleMs(diag)),
           diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
           providerField,

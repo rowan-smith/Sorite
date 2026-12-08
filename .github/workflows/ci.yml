@@ -480,8 +480,10 @@ jobs:
           # The host's native folder chooser: cancel, then accept a folder.
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/dialog_check.py "$BIN"
           # Resource safety, not a performance gate: every closed CodeMirror
-          # view must be destroyed (memory numbers are reported only).
-          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/memory_cycles.py "$BIN" --cycles 20 --size-mb 1
+          # view must be destroyed, and closed documents must not stay in
+          # the web process (H08: 20 x 10 MB kept about 180 MiB; after the fix
+          # it is 4-32 MiB, depending on when WebKit last collected).
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/memory_cycles.py "$BIN" --cycles 20 --size-mb 10 --max-web-growth-mib 80
           # The accessibility tree screen readers read (AT-SPI), on a
           # session bus with the accessibility bus it activates.
           dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" /usr/bin/python3 scripts/a11y_tree_check.py "$BIN"
