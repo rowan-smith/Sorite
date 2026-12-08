@@ -27,7 +27,7 @@ OURS = "AGPL-3.0-or-later"
 
 
 def policy() -> tuple[set[str], dict[str, set[str]]]:
-    text = (REPO / "deny.toml").read_text()
+    text = (REPO / "deny.toml").read_text(encoding="utf-8")
     allow_block = text.split("allow = [", 1)[1].split("]", 1)[0]
     allowed = set(re.findall(r'"([^"]+)"', allow_block))
     exceptions: dict[str, set[str]] = {}
@@ -82,7 +82,7 @@ def rust_packages() -> list[dict]:
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked",
          "--manifest-path", str(HERE / "src-tauri/Cargo.toml")],
-        capture_output=True, text=True, check=True).stdout)
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     by_id = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     root = meta["resolve"]["root"]
@@ -112,13 +112,13 @@ def rust_packages() -> list[dict]:
 
 
 def npm_packages() -> list[dict]:
-    lock = json.loads((HERE / "package-lock.json").read_text())
+    lock = json.loads((HERE / "package-lock.json").read_text(encoding="utf-8"))
     out = []
     for key, p in sorted(lock["packages"].items()):
         if not key or p.get("dev") or p.get("devOptional"):
             continue
         directory = HERE / key
-        info = json.loads((directory / "package.json").read_text()) if (directory / "package.json").exists() else {}
+        info = json.loads((directory / "package.json").read_text(encoding="utf-8")) if (directory / "package.json").exists() else {}
         repo = info.get("repository", "")
         out.append({
             "kind": "npm",
@@ -150,7 +150,7 @@ def render(packages: list[dict]) -> str:
         if not p["files"]:
             lines += ["The package carries no licence file; its declared licence applies.", ""]
         for f in p["files"]:
-            body = f.read_text(errors="replace").strip()
+            body = f.read_text(encoding="utf-8", errors="replace").strip()
             digest = hashlib.sha256(body.encode()).hexdigest()[:12]
             if digest in texts:
                 lines += [f"{f.name}: same text as {texts[digest]}.", ""]
@@ -179,7 +179,7 @@ def main() -> int:
           f"{sum(p['kind'] == 'npm' for p in packages)} npm); {len(missing)} without a licence file",
           file=sys.stderr)
     if a.out:
-        a.out.write_text(render(packages))
+        a.out.write_text(render(packages), encoding="utf-8")
         print(f"wrote {a.out} ({a.out.stat().st_size // 1024} KiB)", file=sys.stderr)
     for p in problems:
         print(f"problem: {p}", file=sys.stderr)

@@ -30,13 +30,13 @@ REPO = HERE.parent.parent
 
 def run(*cmd: str, cwd: Path = HERE) -> str:
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
 
 
 def version() -> str:
-    for line in (HERE / "src-tauri/Cargo.toml").read_text().splitlines():
+    for line in (HERE / "src-tauri/Cargo.toml").read_text(encoding="utf-8").splitlines():
         if line.startswith("version"):
             return line.split("=", 1)[1].strip().strip('"')
     return "0.0.0"
@@ -90,7 +90,7 @@ def main() -> int:
         notices = root / "THIRD_PARTY_NOTICES.md"
         subprocess.run([sys.executable, str(HERE / "scripts/notices.py"), "--check", "--out", str(notices)],
                        cwd=HERE, check=True)
-        (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n")
+        (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         if a.target.endswith("windows-msvc"):
             archive = out / f"{stem}.zip"
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
