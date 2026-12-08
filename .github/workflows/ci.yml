@@ -200,11 +200,12 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p axiom-desktop acceptance -- --ignored --test-threads=1
-      - name: WebKitGTK headers for the WebView workbench
+      - name: WebKitGTK headers and the frontend for the WebView workbench
         if: ${{ !cancelled() }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+          cd apps/desktop-web && npm ci && npm run build
       - name: Polyglot acceptance through the WebView session host (fixtures/polyglot)
         # The same language workflows as the WebView workbench drives them.
         if: ${{ !cancelled() }}
