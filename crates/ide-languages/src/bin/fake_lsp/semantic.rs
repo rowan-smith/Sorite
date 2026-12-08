@@ -11,6 +11,9 @@
 //! - references: whole-word occurrences in all open documents;
 //! - formatting: removes trailing spaces (`BAD_FORMAT` adds overlapping edits);
 //! - prepareRename / rename: the word, versioned edits in every open document;
+//! - workspace/symbol: every `fn NAME` in open documents whose name
+//!   contains the query (case-insensitive); the query `dep` also returns a
+//!   symbol in a file outside any workspace and one with a non-file URI;
 //! - codeAction: on an `ERROR` diagnostic, a quick fix with an edit, one that
 //!   needs `codeAction/resolve`, a command-only action and a disabled one.
 
@@ -33,6 +36,7 @@ pub fn capabilities() -> Value {
         "documentFormattingProvider": true,
         "renameProvider": { "prepareProvider": true },
         "codeActionProvider": { "resolveProvider": true },
+        "workspaceSymbolProvider": true,
     })
 }
 
@@ -238,6 +242,37 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                 }
                 None => Value::Null,
             }
+        }
+        "workspace/symbol" => {
+            let query = params["query"].as_str().unwrap_or_default().to_lowercase();
+            let mut uris: Vec<&String> = docs.keys().collect();
+            uris.sort();
+            let mut out = Vec::new();
+            for u in uris {
+                let doc = &docs[u].doc;
+                let text = doc.text();
+                for (i, _) in text.match_indices("fn ") {
+                    let name: String = text[i + 3..].chars().take_while(|c| is_word(*c)).collect();
+                    if name.is_empty() || !name.to_lowercase().contains(&query) {
+                        continue;
+                    }
+                    let start = doc.byte_to_char(i + 3);
+                    out.push(json!({
+                        "name": name, "kind": 12, "containerName": "fake",
+                        "location": { "uri": u, "range": range(doc, start, start + name.chars().count()) },
+                    }));
+                }
+            }
+            if query == "dep" {
+                out.push(json!({ "name": "dep_fn", "kind": 12,
+                    "location": { "uri": "file:///nonexistent-dependency/src/lib.rs",
+                                  "range": { "start": { "line": 3, "character": 4 },
+                                             "end": { "line": 3, "character": 10 } } } }));
+                out.push(
+                    json!({ "name": "virtual", "kind": 5, "location": { "uri": "untitled:x" } }),
+                );
+            }
+            Value::Array(out)
         }
         "textDocument/references" => {
             let Some(Open { doc, .. }) = open else {

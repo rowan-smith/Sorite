@@ -82,6 +82,8 @@ export type {
   QuickOpenReply,
   WireHit,
   WireSearch,
+  WireSymbol,
+  WireSymbols,
   FileOpReply,
   FolderReply,
   WireEntry,

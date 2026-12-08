@@ -685,3 +685,96 @@ fn servers_start_lazily_and_stop_when_idle_without_requests() {
     assert_eq!(spawned(&s), 1, "stopped, not restarted");
     let _ = notes;
 }
+
+#[test]
+fn workspace_symbols_stream_to_the_page_and_open_where_they_are() {
+    let s = session(&[
+        ("src/main.rs", "fn main() {}\n"),
+        ("src/lib.rs", "// 😀\nfn helper() {}\nfn helper_two() {}\n"),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    // Nothing is running: the page is told, nothing starts.
+    owner
+        .call_blocking(g, |o| o.symbol_search("help").map(|_| ()))
+        .unwrap();
+    let reply = owner
+        .call_blocking(g, |o| Ok(o.symbol_results()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.servers, 0);
+    assert!(reply.errors[0].contains("No running language server"));
+
+    let lib = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/lib.rs", None, r))
+        .unwrap();
+    let main = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    // Wait for the server: a query that reaches it.
+    let mut reply = None;
+    for _ in 0..200 {
+        let generation = owner.call_blocking(g, |o| o.symbol_search("help")).unwrap();
+        wait_for(&s.events, "searchChanged", |e| {
+            matches!(e, Event::SearchChanged)
+        });
+        let r = owner
+            .call_blocking(g, |o| Ok(o.symbol_results()))
+            .unwrap()
+            .unwrap();
+        if r.query_generation == generation && r.pending == 0 && !r.symbols.is_empty() {
+            reply = Some(r);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reply = reply.expect("symbols arrived");
+    let names: Vec<_> = reply.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["helper", "helper_two"]);
+    assert_eq!(reply.symbols[0].path, "src/lib.rs");
+    assert_eq!(reply.symbols[0].line, Some(1));
+    assert_eq!(reply.symbols[0].kind, "function");
+
+    // Opening goes to the symbol in the already open document.
+    let q = reply.query_generation;
+    owner
+        .call_blocking(g, move |o| o.open_symbol(q, 1))
+        .unwrap();
+    let mut target = None;
+    wait_for(&s.events, "navigate", |e| match e {
+        Event::Navigate {
+            doc,
+            line,
+            character,
+        } => {
+            target = Some((doc.clone(), *line, *character));
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(target, Some((lib.doc.clone(), 2, 3)));
+    let _ = main;
+
+    // A stale list or index is refused; cancelling forgets the query.
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.open_symbol(q + 1, 0))
+            .is_err()
+    );
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.open_symbol(q, 9999))
+            .is_err()
+    );
+    owner
+        .call_blocking(g, |o| {
+            o.cancel_symbol_search();
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        owner
+            .call_blocking(g, |o| Ok(o.symbol_results()))
+            .unwrap()
+            .is_none()
+    );
+}

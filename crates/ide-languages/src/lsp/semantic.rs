@@ -18,7 +18,8 @@ use lsp_types::{
     Hover, HoverParams, HoverProviderCapability, Location, OneOf, Position, PrepareRenameResponse,
     Range, ReferenceContext, ReferenceParams, RenameParams, ServerCapabilities, SignatureHelp,
     SignatureHelpContext, SignatureHelpParams, SignatureHelpTriggerKind, TextDocumentIdentifier,
-    TextDocumentPositionParams, TextEdit, Uri, WorkspaceEdit,
+    TextDocumentPositionParams, TextEdit, Uri, WorkspaceEdit, WorkspaceSymbolParams,
+    WorkspaceSymbolResponse,
 };
 use serde_json::Value;
 
@@ -29,6 +30,10 @@ pub const MAX_COMPLETION_ITEMS: usize = 2_000;
 pub const MAX_LOCATIONS: usize = 5_000;
 /// Most code actions kept from one answer.
 pub const MAX_CODE_ACTIONS: usize = 200;
+/// Most symbols kept from one workspace symbol answer.
+pub const MAX_WORKSPACE_SYMBOLS: usize = 2_000;
+/// Longest workspace symbol query sent to a server, in bytes.
+pub const MAX_SYMBOL_QUERY: usize = 256;
 /// Most edits accepted from a formatting answer.
 pub const MAX_FORMAT_EDITS: usize = 50_000;
 
@@ -47,6 +52,9 @@ pub enum SemanticOp {
     Rename,
     CodeActions,
     CodeActionResolve,
+    /// `workspace/symbol`: not about one document; sent to each running
+    /// server of the workspace.
+    WorkspaceSymbols,
 }
 
 impl SemanticOp {
@@ -63,6 +71,7 @@ impl SemanticOp {
             SemanticOp::Rename => "textDocument/rename",
             SemanticOp::CodeActions => "textDocument/codeAction",
             SemanticOp::CodeActionResolve => "codeAction/resolve",
+            SemanticOp::WorkspaceSymbols => "workspace/symbol",
         }
     }
 
@@ -80,6 +89,7 @@ impl SemanticOp {
             SemanticOp::Rename => "rename",
             SemanticOp::CodeActions => "code actions",
             SemanticOp::CodeActionResolve => "code action details",
+            SemanticOp::WorkspaceSymbols => "workspace symbols",
         }
     }
 
@@ -120,6 +130,7 @@ impl SemanticOp {
                 Some(CodeActionProviderCapability::Options(options))
                     if options.resolve_provider == Some(true)
             ),
+            SemanticOp::WorkspaceSymbols => one_of(&caps.workspace_symbol_provider),
         }
     }
 }
@@ -174,6 +185,11 @@ pub enum SemanticRequest {
         diagnostics: Vec<Diagnostic>,
     },
     CodeActionResolve(Box<CodeAction>),
+    /// Symbols matching `query` anywhere the server knows (its project and,
+    /// for some servers, dependencies). The document is ignored.
+    WorkspaceSymbols {
+        query: String,
+    },
 }
 
 impl SemanticRequest {
@@ -190,6 +206,7 @@ impl SemanticRequest {
             SemanticRequest::Rename { .. } => SemanticOp::Rename,
             SemanticRequest::CodeActions { .. } => SemanticOp::CodeActions,
             SemanticRequest::CodeActionResolve(_) => SemanticOp::CodeActionResolve,
+            SemanticRequest::WorkspaceSymbols { .. } => SemanticOp::WorkspaceSymbols,
         }
     }
 
@@ -295,6 +312,17 @@ impl SemanticRequest {
                 })
             }
             SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
+            SemanticRequest::WorkspaceSymbols { query } => {
+                let mut end = query.len().min(MAX_SYMBOL_QUERY);
+                while !query.is_char_boundary(end) {
+                    end -= 1;
+                }
+                serde_json::to_value(WorkspaceSymbolParams {
+                    query: query[..end].to_owned(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
         };
         value.unwrap_or(Value::Null)
     }
@@ -318,6 +346,23 @@ pub enum SemanticResponse {
     WorkspaceEdit(Option<WorkspaceEdit>),
     CodeActions(Vec<CodeActionOrCommand>),
     CodeAction(Box<CodeAction>),
+    Symbols {
+        symbols: Vec<SymbolMatch>,
+        /// More than [`MAX_WORKSPACE_SYMBOLS`] arrived.
+        truncated: bool,
+    },
+}
+
+/// One `workspace/symbol` result, flattened from either answer form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolMatch {
+    pub name: String,
+    pub kind: lsp_types::SymbolKind,
+    pub container: Option<String>,
+    pub uri: Uri,
+    /// Where the symbol starts; `None` when the server sent only a file
+    /// (`WorkspaceLocation`) and the symbol needs resolving to find it.
+    pub start: Option<Position>,
 }
 
 /// Decode the answer to `op`. A malformed answer is an error naming the
@@ -378,6 +423,42 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             SemanticResponse::CodeActions(actions)
         }
         SemanticOp::CodeActionResolve => SemanticResponse::CodeAction(parse(op, value)?),
+        SemanticOp::WorkspaceSymbols => {
+            let mut symbols: Vec<SymbolMatch> =
+                match parse::<Option<WorkspaceSymbolResponse>>(op, value)? {
+                    None => Vec::new(),
+                    #[allow(deprecated)] // `deprecated` field of the old form
+                    Some(WorkspaceSymbolResponse::Flat(list)) => list
+                        .into_iter()
+                        .map(|s| SymbolMatch {
+                            name: s.name,
+                            kind: s.kind,
+                            container: s.container_name,
+                            uri: s.location.uri,
+                            start: Some(s.location.range.start),
+                        })
+                        .collect(),
+                    Some(WorkspaceSymbolResponse::Nested(list)) => list
+                        .into_iter()
+                        .map(|s| {
+                            let (uri, start) = match s.location {
+                                OneOf::Left(location) => (location.uri, Some(location.range.start)),
+                                OneOf::Right(location) => (location.uri, None),
+                            };
+                            SymbolMatch {
+                                name: s.name,
+                                kind: s.kind,
+                                container: s.container_name,
+                                uri,
+                                start,
+                            }
+                        })
+                        .collect(),
+                };
+            let truncated = symbols.len() > MAX_WORKSPACE_SYMBOLS;
+            symbols.truncate(MAX_WORKSPACE_SYMBOLS);
+            SemanticResponse::Symbols { symbols, truncated }
+        }
     })
 }
 
@@ -666,5 +747,48 @@ mod tests {
             decode(SemanticOp::References, Value::Null).unwrap(),
             SemanticResponse::Locations(l) if l.is_empty()
         ));
+    }
+
+    #[test]
+    fn workspace_symbols_decode_both_forms_and_are_bounded() {
+        let flat = serde_json::json!([{ "name": "a", "kind": 12,
+            "location": { "uri": "file:///w/a.rs",
+                          "range": { "start": { "line": 1, "character": 2 },
+                                     "end": { "line": 1, "character": 3 } } } }]);
+        let SemanticResponse::Symbols { symbols, truncated } =
+            decode(SemanticOp::WorkspaceSymbols, flat).unwrap()
+        else {
+            panic!()
+        };
+        assert!(!truncated);
+        assert_eq!(symbols[0].start, Some(Position::new(1, 2)));
+        let nested = serde_json::json!([{ "name": "b", "kind": 5, "containerName": "m",
+            "location": { "uri": "file:///w/b.rs" } }]);
+        let SemanticResponse::Symbols { symbols, .. } =
+            decode(SemanticOp::WorkspaceSymbols, nested).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (symbols[0].start, symbols[0].container.as_deref()),
+            (None, Some("m"))
+        );
+        let many: Vec<_> = (0..MAX_WORKSPACE_SYMBOLS + 5)
+            .map(|n| {
+                serde_json::json!({ "name": format!("s{n}"), "kind": 12,
+                "location": { "uri": "file:///w/a.rs" } })
+            })
+            .collect();
+        let SemanticResponse::Symbols { symbols, truncated } =
+            decode(SemanticOp::WorkspaceSymbols, Value::Array(many)).unwrap()
+        else {
+            panic!()
+        };
+        assert!(truncated);
+        assert_eq!(symbols.len(), MAX_WORKSPACE_SYMBOLS);
+        let long = "é".repeat(MAX_SYMBOL_QUERY);
+        let params =
+            SemanticRequest::WorkspaceSymbols { query: long }.params(&"file:///w".parse().unwrap());
+        assert!(params["query"].as_str().unwrap().len() <= MAX_SYMBOL_QUERY);
     }
 }

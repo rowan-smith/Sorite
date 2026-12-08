@@ -32,6 +32,7 @@ module.exports = {
         'architecture',
         'architecture/components',
         'architecture/lifecycle',
+        'architecture/files-and-search',
         'architecture/text',
         'architecture/languages',
         'architecture/lsp',

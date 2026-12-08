@@ -1,0 +1,600 @@
+//! The shared file system event service.
+//!
+//! One watcher per [`Ide`] serves every consumer: open documents, folders
+//! loaded in the explorer, project manifests, Git metadata, ignore rules,
+//! EditorConfig and schema files. It watches **folders, not trees**:
+//! each subscription is one non-recursive native watch, so the number of
+//! watches is the number of folders someone looks at, never the size of
+//! the workspace. Generated and ignored folders (`target`, `node_modules`)
+//! and folders reached through links out of the workspace are never
+//! watched natively; ignored folders a user has open are polled instead.
+//!
+//! Events are coalesced: the first one wakes the owner thread once, more
+//! arrive in a bounded channel, and the batch is applied after a short
+//! quiet period. A full channel, too many changed paths, or the platform
+//! reporting lost events starts a **rescan**: every loaded folder is read
+//! again, every open document is checked, and every cached decision is
+//! dropped. Folders over the native budget, or when the platform watcher
+//! is unavailable, are polled by modification time at a slow interval.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+use notify::Watcher;
+
+use super::{Ide, IdeEvent, PendingJob};
+use crate::background::Job;
+use crate::documents::DocumentId;
+use crate::workspace::RootId;
+
+/// Bounds of the watcher. Functional limits, not performance goals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchLimits {
+    /// Use the platform's watcher (else everything is polled).
+    pub native: bool,
+    /// Folders watched natively.
+    pub max_native_dirs: usize,
+    /// Folders polled when over the native budget or without a native
+    /// watcher; folders beyond this are only checked on focus.
+    pub max_polled_dirs: usize,
+    /// Quiet time before a batch of events is applied.
+    pub debounce: Duration,
+    /// How often polled folders are checked.
+    pub poll_interval: Duration,
+    /// Events queued between batches; more means a rescan.
+    pub max_queued_events: usize,
+    /// Changed paths in one batch; more means a rescan.
+    pub max_batch_paths: usize,
+}
+
+impl Default for WatchLimits {
+    fn default() -> Self {
+        Self {
+            native: true,
+            max_native_dirs: 2048,
+            max_polled_dirs: 256,
+            debounce: Duration::from_millis(100),
+            poll_interval: Duration::from_secs(5),
+            max_queued_events: 4096,
+            max_batch_paths: 8192,
+        }
+    }
+}
+
+/// What the watcher did, for tests and diagnostics.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WatchStatus {
+    /// Folders watched natively.
+    pub native: usize,
+    /// Folders polled.
+    pub polled: usize,
+    /// Folders wanted but over both budgets (checked on focus only).
+    pub unwatched: usize,
+    /// Why the platform watcher is not used, if it is not.
+    pub native_error: Option<String>,
+    /// Batches applied, and how many of them were rescans.
+    pub batches: u64,
+    pub rescans: u64,
+    /// Bumped when Git metadata changed (`.git/HEAD`, index, refs).
+    pub git_version: u64,
+    /// Bumped when an EditorConfig or JSON schema file changed.
+    pub config_version: u64,
+}
+
+type EventResult = notify::Result<notify::Event>;
+
+pub(crate) struct WatchState {
+    limits: WatchLimits,
+    native: Option<notify::RecommendedWatcher>,
+    events: Option<crossbeam_channel::Receiver<EventResult>>,
+    /// Set by the watcher thread when the channel was full.
+    overflow: Arc<AtomicBool>,
+    /// Set by the watcher thread on its first event of a batch, so the
+    /// owner is woken once per batch.
+    signalled: Arc<AtomicBool>,
+    watched: BTreeSet<PathBuf>,
+    polled: BTreeMap<PathBuf, Option<Stamp>>,
+    pending: BTreeSet<PathBuf>,
+    rescan: bool,
+    deadline: Option<Instant>,
+    next_poll: Option<Instant>,
+    /// Inputs of the last reconciliation.
+    inputs: u64,
+    status: WatchStatus,
+    waker: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl std::fmt::Debug for WatchState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WatchState")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A polled folder's state: its modification time and those of the open
+/// documents in it.
+type Stamp = (Option<SystemTime>, u64);
+
+impl WatchState {
+    pub(crate) fn new(limits: WatchLimits, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            limits,
+            native: None,
+            events: None,
+            overflow: Arc::new(AtomicBool::new(false)),
+            signalled: Arc::new(AtomicBool::new(false)),
+            watched: BTreeSet::new(),
+            polled: BTreeMap::new(),
+            pending: BTreeSet::new(),
+            rescan: false,
+            deadline: None,
+            next_poll: None,
+            inputs: 0,
+            status: WatchStatus::default(),
+            waker,
+        }
+    }
+
+    /// Start the platform watcher the first time a folder is wanted.
+    fn ensure_native(&mut self) {
+        if self.native.is_some() || self.status.native_error.is_some() {
+            return;
+        }
+        if !self.limits.native {
+            self.status.native_error = Some("turned off".into());
+            return;
+        }
+        let (tx, rx) = crossbeam_channel::bounded(self.limits.max_queued_events);
+        let overflow = Arc::clone(&self.overflow);
+        let signalled = Arc::clone(&self.signalled);
+        let waker = Arc::clone(&self.waker);
+        let handler = move |event: EventResult| {
+            // Reads (ours included: discovery, search) change nothing and
+            // must not wake the owner.
+            if let Ok(e) = &event
+                && matches!(e.kind, notify::EventKind::Access(_))
+            {
+                return;
+            }
+            if tx.try_send(event).is_err() {
+                overflow.store(true, Ordering::Release);
+            }
+            if !signalled.swap(true, Ordering::AcqRel) {
+                waker();
+            }
+        };
+        match notify::recommended_watcher(handler) {
+            Ok(watcher) => {
+                self.native = Some(watcher);
+                self.events = Some(rx);
+            }
+            Err(err) => {
+                log::warn!("file watching unavailable, polling instead: {err}");
+                self.status.native_error = Some(err.to_string());
+            }
+        }
+    }
+
+    /// Watch exactly `wanted` (in priority order): natively up to the
+    /// budget, then polled, the rest not at all.
+    fn subscribe(&mut self, wanted: Vec<(PathBuf, bool)>) {
+        if !wanted.is_empty() {
+            self.ensure_native();
+        }
+        let mut native = BTreeSet::new();
+        let mut polled = BTreeSet::new();
+        let mut unwatched = 0;
+        for (dir, natively) in wanted {
+            if native.contains(&dir) || polled.contains(&dir) {
+                continue;
+            }
+            if natively && self.native.is_some() && native.len() < self.limits.max_native_dirs {
+                native.insert(dir);
+            } else if polled.len() < self.limits.max_polled_dirs {
+                polled.insert(dir);
+            } else {
+                unwatched += 1;
+            }
+        }
+        // Native: drop what is no longer wanted, add what is new; a folder
+        // the platform refuses (gone, or out of watches) is polled.
+        if let Some(watcher) = &mut self.native {
+            for gone in self.watched.difference(&native) {
+                let _ = watcher.unwatch(gone);
+            }
+            for dir in native.difference(&self.watched) {
+                if let Err(err) = watcher.watch(dir, notify::RecursiveMode::NonRecursive) {
+                    log::debug!("not watching {}: {err}", dir.display());
+                    if dir.is_dir() && polled.len() < self.limits.max_polled_dirs {
+                        polled.insert(dir.clone());
+                    } else {
+                        unwatched += 1;
+                    }
+                }
+            }
+            native.retain(|d| !polled.contains(d));
+        }
+        self.watched = native;
+        let mut next = BTreeMap::new();
+        for dir in polled {
+            let stamp = self.polled.remove(&dir).flatten();
+            next.insert(dir, stamp);
+        }
+        self.polled = next;
+        self.status.native = self.watched.len();
+        self.status.polled = self.polled.len();
+        self.status.unwatched = unwatched;
+        if self.polled.is_empty() {
+            self.next_poll = None;
+        } else if self.next_poll.is_none() {
+            self.next_poll = Some(Instant::now() + self.limits.poll_interval);
+        }
+    }
+
+    /// Move queued events into the pending batch; `true` if anything
+    /// arrived.
+    fn drain(&mut self, now: Instant) -> bool {
+        self.signalled.store(false, Ordering::Release);
+        let mut arrived = false;
+        if let Some(rx) = &self.events {
+            for event in rx.try_iter().take(self.limits.max_queued_events) {
+                arrived = true;
+                match event {
+                    // Reads (ours included: discovery, search) change nothing.
+                    Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => {}
+                    Ok(event) => {
+                        if event.need_rescan() {
+                            self.rescan = true;
+                        }
+                        for path in event.paths {
+                            if self.pending.len() >= self.limits.max_batch_paths {
+                                self.rescan = true;
+                                break;
+                            }
+                            self.pending.insert(path);
+                        }
+                    }
+                    Err(err) => {
+                        log::debug!("watch error: {err}");
+                        self.rescan = true;
+                    }
+                }
+            }
+        }
+        if self.overflow.swap(false, Ordering::AcqRel) {
+            arrived = true;
+            self.rescan = true;
+        }
+        if arrived {
+            // Applied once the folder has been quiet for a moment.
+            self.deadline = Some(now + self.limits.debounce);
+        }
+        arrived
+    }
+
+    /// Make the next reconciliation recompute subscriptions.
+    pub(crate) fn invalidate(&mut self) {
+        self.inputs = 0;
+    }
+
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        [self.deadline, self.next_poll].into_iter().flatten().min()
+    }
+}
+
+impl Ide {
+    /// What the watcher is doing.
+    pub fn watch_status(&self) -> WatchStatus {
+        self.watch.status.clone()
+    }
+
+    /// The folders watched natively and the folders polled (tests and
+    /// diagnostics).
+    pub fn watch_subscriptions(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        (
+            self.watch.watched.iter().cloned().collect(),
+            self.watch.polled.keys().cloned().collect(),
+        )
+    }
+
+    /// From [`Ide::poll`]: keep subscriptions current, take events, poll
+    /// what is polled, and apply a batch once it is quiet.
+    pub(super) fn watch_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
+        self.reconcile_watches();
+        self.watch.drain(now);
+        if self.watch.next_poll.is_some_and(|t| now >= t) {
+            self.poll_folders();
+            self.watch.next_poll = Some(now + self.watch.limits.poll_interval);
+        } else if self.watch.polled.values().any(Option::is_none) {
+            // Baseline newly polled folders right away, so a change before
+            // the first interval is still seen.
+            self.poll_folders();
+        }
+        if self.watch.deadline.is_some_and(|t| now >= t) {
+            self.watch.deadline = None;
+            self.apply_watch_batch(events);
+        }
+    }
+
+    /// Recompute subscriptions when their inputs changed.
+    pub(super) fn reconcile_watches(&mut self) {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.roots_generation.hash(&mut h);
+        self.workspace_epoch.hash(&mut h);
+        for root in &self.roots {
+            root.tree.version().hash(&mut h);
+        }
+        for doc in self.documents.values() {
+            doc.path.hash(&mut h);
+        }
+        if let super::ProjectsState::Ready(report) = &self.projects {
+            report.projects.len().hash(&mut h);
+        }
+        self.exclusions.version().hash(&mut h);
+        let inputs = h.finish();
+        if inputs == self.watch.inputs {
+            return;
+        }
+        self.watch.inputs = inputs;
+        let wanted = self.wanted_folders();
+        self.watch.subscribe(wanted);
+    }
+
+    /// Folders to watch, most important first, each with whether it may
+    /// be watched natively (`false`: poll it).
+    fn wanted_folders(&self) -> Vec<(PathBuf, bool)> {
+        let mut wanted = Vec::new();
+        let inside_roots = |path: &Path| self.roots.iter().any(|r| path.starts_with(r.root()));
+        for root in &self.roots {
+            wanted.push((root.root().to_path_buf(), true));
+            let git = root.root().join(".git");
+            if git.is_dir() {
+                wanted.push((git.join("info"), true));
+                wanted.push((git, true));
+            }
+        }
+        for doc in self.documents.values() {
+            if let Some(dir) = doc.path.parent() {
+                wanted.push((dir.to_path_buf(), true));
+            }
+        }
+        if let super::ProjectsState::Ready(report) = &self.projects {
+            for project in &report.projects {
+                if inside_roots(&project.root) {
+                    wanted.push((project.root.clone(), true));
+                }
+            }
+        }
+        // Loaded explorer folders, shallow first. Ignored or excluded
+        // folders (build output, dependencies) are polled, never watched
+        // natively; folders reached through a link out of the workspace
+        // are not watched at all.
+        let mut folders: Vec<(usize, PathBuf, bool)> = Vec::new();
+        for root in &self.roots {
+            // Links leading out of the workspace, from the tree's own
+            // records (no file system calls except for the links).
+            let outward: Vec<&Path> = root
+                .tree
+                .loaded_folders()
+                .map(|(_, n)| n)
+                .filter(|n| n.is_symlink)
+                .filter(|n| {
+                    !crate::workspace::canonicalize(&n.path).is_ok_and(|r| inside_roots(&r))
+                })
+                .map(|n| n.path.as_path())
+                .collect();
+            for (_, node) in root.tree.loaded_folders() {
+                if outward.iter().any(|link| node.path.starts_with(link)) {
+                    continue;
+                }
+                let status = self.exclusions.status(&node.path, true);
+                let generated = status.excluded || status.ignored();
+                folders.push((node.depth, node.path.clone(), !generated));
+            }
+        }
+        folders.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        wanted.extend(folders.into_iter().map(|(_, p, n)| (p, n)));
+        wanted
+    }
+
+    /// Check polled folders for changes by modification time.
+    fn poll_folders(&mut self) {
+        let docs: Vec<PathBuf> = self.documents.values().map(|d| d.path.clone()).collect();
+        let dirs: Vec<PathBuf> = self.watch.polled.keys().cloned().collect();
+        for dir in dirs {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
+                crate::exclusions::stamp(doc).hash(&mut h);
+            }
+            let stamp = (
+                std::fs::symlink_metadata(&dir)
+                    .ok()
+                    .and_then(|m| m.modified().ok()),
+                h.finish(),
+            );
+            let previous = self.watch.polled.insert(dir.clone(), Some(stamp));
+            // A folder just moved to polling may have changed between its
+            // last listing (or native event) and this baseline: read it
+            // once more.
+            if previous.flatten().is_none_or(|p| p != stamp) {
+                self.watch.pending.insert(dir.clone());
+                for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
+                    self.watch.pending.insert(doc.clone());
+                }
+                self.watch.deadline = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Apply a batch: rules and caches first, then folders, documents,
+    /// manifests and versions.
+    fn apply_watch_batch(&mut self, events: &mut Vec<IdeEvent>) {
+        let rescan = std::mem::take(&mut self.watch.rescan);
+        let paths = std::mem::take(&mut self.watch.pending);
+        if !rescan && paths.is_empty() {
+            return;
+        }
+        self.watch.status.batches += 1;
+        let mut refresh: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();
+        let mut docs: HashSet<DocumentId> = HashSet::new();
+        let mut rules = false;
+        let mut manifests = false;
+        if rescan {
+            self.watch.status.rescans += 1;
+            self.exclusions.invalidate_all();
+            rules = true;
+            manifests = true;
+            self.watch.status.git_version += 1;
+            self.watch.status.config_version += 1;
+            for root in &self.roots {
+                for (id, _) in root.tree.loaded_folders() {
+                    refresh.push((root.id(), id));
+                }
+            }
+            docs.extend(self.documents.keys().copied());
+        } else {
+            for path in &paths {
+                rules |= self.exclusions.file_changed(path);
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.components().any(|c| c.as_os_str() == ".git") || name == ".git" {
+                    self.watch.status.git_version += 1;
+                }
+                if name == ".editorconfig" || name.ends_with(".schema.json") {
+                    self.watch.status.config_version += 1;
+                }
+                manifests |= is_manifest(name);
+                for doc in self.documents.values() {
+                    if doc.path == *path {
+                        docs.insert(doc.id);
+                    }
+                }
+                for root in &self.roots {
+                    for candidate in [Some(path.as_path()), path.parent()].into_iter().flatten() {
+                        if let Some(id) = root.tree.find(candidate)
+                            && root.tree.node(id).children.is_some()
+                        {
+                            refresh.push((root.id(), id));
+                        }
+                    }
+                }
+            }
+        }
+        if rules {
+            for root in &mut self.roots {
+                root.tree.remark_ignored();
+            }
+        }
+        if rules || !refresh.is_empty() {
+            self.invalidate_file_list();
+        }
+        if manifests && !matches!(self.projects, super::ProjectsState::NotRequested) {
+            // Consumers ask again (the tasks view does on `Changed`).
+            self.cancel_discovery();
+        }
+        refresh.sort();
+        refresh.dedup();
+        for (root, node) in refresh {
+            self.refresh_folder(root, node);
+        }
+        if !docs.is_empty() {
+            self.check_documents_async(&docs);
+        }
+        // Ignore decisions decide native versus polled.
+        if rules {
+            self.watch.invalidate();
+            self.reconcile_watches();
+        }
+        events.push(IdeEvent::Changed);
+    }
+
+    /// Re-read one loaded folder in the background.
+    fn refresh_folder(&mut self, root: RootId, node: crate::workspace::NodeId) {
+        let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) else {
+            return;
+        };
+        let Some(job) = workspace.tree.begin_refresh(node) else {
+            return;
+        };
+        match self.background.submit(Job::List(job.clone())) {
+            Ok(id) => {
+                self.jobs.insert(id, PendingJob::List { root, job });
+            }
+            Err(_) => {
+                // Busy: the next batch or focus check catches up.
+                self.watch.rescan = true;
+                self.watch.deadline = Some(Instant::now() + self.watch.limits.debounce);
+            }
+        }
+    }
+}
+
+/// Files whose change can change discovered projects and tasks.
+fn is_manifest(name: &str) -> bool {
+    matches!(
+        name,
+        "Cargo.toml"
+            | "Cargo.lock"
+            | "package.json"
+            | "pyproject.toml"
+            | "setup.py"
+            | "setup.cfg"
+            | "requirements.txt"
+            | "global.json"
+            | "Directory.Build.props"
+            | "go.mod"
+            | "CMakeLists.txt"
+            | "Makefile"
+    ) || [".csproj", ".fsproj", ".vbproj", ".sln", ".slnx"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifests_are_recognised() {
+        for name in ["Cargo.toml", "package.json", "App.csproj", "x.sln"] {
+            assert!(is_manifest(name), "{name}");
+        }
+        for name in ["main.rs", "Cargo.toml.bak", "csproj"] {
+            assert!(!is_manifest(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn subscriptions_respect_both_budgets() {
+        let limits = WatchLimits {
+            native: false,
+            max_polled_dirs: 2,
+            ..WatchLimits::default()
+        };
+        let mut state = WatchState::new(limits, Arc::new(|| {}));
+        let dir = tempfile::tempdir().unwrap();
+        let wanted: Vec<(PathBuf, bool)> = (0..5)
+            .map(|n| {
+                let d = dir.path().join(format!("d{n}"));
+                std::fs::create_dir(&d).unwrap();
+                (d, true)
+            })
+            .collect();
+        state.subscribe(wanted);
+        assert_eq!(state.status.native, 0);
+        assert_eq!(state.status.polled, 2);
+        assert_eq!(state.status.unwatched, 3);
+        assert_eq!(state.status.native_error.as_deref(), Some("turned off"));
+        assert!(state.next_deadline().is_some(), "polling is scheduled");
+        state.subscribe(Vec::new());
+        assert_eq!(state.status.polled, 0);
+        assert!(
+            state.next_deadline().is_none(),
+            "nothing to poll, no wakeups"
+        );
+    }
+}

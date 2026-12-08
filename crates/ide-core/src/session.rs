@@ -64,6 +64,12 @@ pub mod roots;
 #[path = "search.rs"]
 pub mod search;
 
+#[path = "watch.rs"]
+pub mod watch;
+
+#[path = "symbols.rs"]
+pub mod symbols;
+
 #[path = "semantics.rs"]
 pub mod semantics;
 
@@ -236,6 +242,8 @@ pub struct IdeOptions {
     pub prediction: ide_languages::predict::PredictLimits,
     /// The user's global Git excludes (tests pin a file or none).
     pub global_excludes: crate::exclusions::GlobalExcludes,
+    /// Bounds of the file system watcher.
+    pub watch: watch::WatchLimits,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -261,6 +269,7 @@ impl IdeOptions {
             debug: debug::DebugLimits::default(),
             prediction: ide_languages::predict::PredictLimits::default(),
             global_excludes: crate::exclusions::GlobalExcludes::default(),
+            watch: watch::WatchLimits::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -406,6 +415,10 @@ pub struct Ide {
     /// The shared ignore and exclusion service (explorer, search, scans,
     /// watcher).
     exclusions: crate::exclusions::Exclusions,
+    /// The shared file system watcher.
+    watch: watch::WatchState,
+    /// The workspace symbol query.
+    symbols: symbols::SymbolState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -542,6 +555,8 @@ impl Ide {
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
             background: Background::new(options.background, Arc::clone(&waker)),
+            watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
+            symbols: symbols::SymbolState::default(),
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
@@ -1051,6 +1066,7 @@ impl Ide {
         }
         let grammar = language.grammar;
         self.documents.insert(id, document);
+        self.reconcile_watches();
         self.start_syntax(id, grammar);
         self.attach_service(id);
         id
@@ -1687,14 +1703,24 @@ impl Ide {
     /// a save, reload or check in progress are skipped; results arrive
     /// through [`Ide::poll`].
     pub fn check_external_changes_async(&mut self) {
+        let ids: HashSet<DocumentId> = self.documents.keys().copied().collect();
+        self.check_documents_async(&ids);
+    }
+
+    /// [`Ide::check_external_changes_async`] for some documents (the
+    /// watcher's changed files).
+    pub(crate) fn check_documents_async(&mut self, ids: &HashSet<DocumentId>) {
         let busy: HashSet<DocumentId> = self
             .jobs
             .values()
             .filter_map(PendingJob::document)
             .collect();
-        let ids: Vec<_> = self.documents.keys().copied().collect();
+        let mut ids: Vec<_> = ids.iter().copied().collect();
+        ids.sort();
         for id in ids {
-            let doc = &self.documents[&id];
+            let Some(doc) = self.documents.get(&id) else {
+                continue;
+            };
             let Some(known) = doc.fingerprint else {
                 continue;
             };
@@ -2116,6 +2142,7 @@ impl Ide {
         if self.apply_syntax_updates() | self.search_progressed() {
             events.push(IdeEvent::Changed);
         }
+        self.watch_tick(now, &mut events);
         for event in self.services.poll(now) {
             match event {
                 ManagerEvent::Ready { key } => {
@@ -2489,6 +2516,10 @@ impl Ide {
         match self.background.submit(Job::List(job.clone())) {
             Ok(id) => {
                 self.jobs.insert(id, PendingJob::List { root, job });
+                // Watch before the listing is read, so nothing between the
+                // read and the subscription is missed.
+                self.watch.invalidate();
+                self.reconcile_watches();
                 Ok(())
             }
             Err(err) => {
@@ -2730,6 +2761,7 @@ impl Ide {
             self.semantics_deadline(),
             self.debug.next_deadline(),
             self.recovery_deadline(),
+            self.watch.next_deadline(),
         ]
         .into_iter()
         .flatten()

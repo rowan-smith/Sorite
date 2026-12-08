@@ -314,6 +314,23 @@ pub struct QuickOpenArgs {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SymbolQueryArgs {
+    pub generation: String,
+    pub query: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenSymbolArgs {
+    pub generation: String,
+    pub query_generation: u32,
+    pub index: usize,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchArgs {
     pub generation: String,
     pub query: crate::editing::WireQuery,

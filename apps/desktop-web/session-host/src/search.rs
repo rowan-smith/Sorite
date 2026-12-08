@@ -96,7 +96,108 @@ fn preview(line: &str, start: usize, end: usize) -> (String, usize, usize) {
     )
 }
 
+/// Symbol results sent to the page per query.
+pub const MAX_WIRE_SYMBOLS: usize = 500;
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSymbol {
+    pub name: String,
+    pub kind: String,
+    pub container: Option<String>,
+    /// Workspace path, or the file name outside the workspace.
+    pub path: String,
+    /// The file is outside every root (a dependency).
+    pub external: bool,
+    /// Zero-based line, when the server said where.
+    pub line: Option<u32>,
+    pub server: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSymbols {
+    pub query: String,
+    /// Pass back to `open_symbol`.
+    pub query_generation: u32,
+    pub symbols: Vec<WireSymbol>,
+    /// Servers still answering (results stream in with `searchChanged`).
+    pub pending: usize,
+    pub servers: usize,
+    pub truncated: bool,
+    pub errors: Vec<String>,
+}
+
 impl Owner {
+    /// Ask the running language servers for symbols (cancels the previous
+    /// query); answers stream in with `searchChanged`.
+    pub fn symbol_search(&mut self, query: &str) -> Result<u32, BridgeError> {
+        if query.len() > 1024 {
+            return Err(BridgeError::invalid("query length"));
+        }
+        if self.ide.workspace().is_none() {
+            return Err(BridgeError::NoWorkspace);
+        }
+        self.ide
+            .request_workspace_symbols(query)
+            .map(|g| g as u32)
+            .map_err(BridgeError::Invalid)
+    }
+
+    pub fn cancel_symbol_search(&mut self) {
+        self.ide.clear_workspace_symbols();
+    }
+
+    pub fn symbol_results(&self) -> Option<WireSymbols> {
+        let search = self.ide.workspace_symbols()?;
+        Some(WireSymbols {
+            query: search.query.clone(),
+            query_generation: search.generation as u32,
+            symbols: search
+                .items
+                .iter()
+                .take(MAX_WIRE_SYMBOLS)
+                .map(|s| WireSymbol {
+                    name: s.name.chars().take(PREVIEW_CHARS).collect(),
+                    kind: s.kind.to_owned(),
+                    container: s
+                        .container
+                        .as_ref()
+                        .map(|c| c.chars().take(PREVIEW_CHARS).collect()),
+                    path: self.wire_path(&s.path),
+                    external: s.external,
+                    line: s.position.map(|p| p.line),
+                    server: s.server.clone(),
+                })
+                .collect(),
+            pending: search.pending,
+            servers: search.servers,
+            truncated: search.truncated || search.items.len() > MAX_WIRE_SYMBOLS,
+            errors: search.errors.iter().take(20).cloned().collect(),
+        })
+    }
+
+    /// Go to result `index` of the query numbered `query_generation`.
+    pub fn open_symbol(&mut self, query_generation: u32, index: usize) -> Result<(), BridgeError> {
+        if index >= MAX_WIRE_SYMBOLS {
+            return Err(BridgeError::invalid("no such symbol"));
+        }
+        let current = self
+            .ide
+            .workspace_symbols()
+            .map(|s| s.generation)
+            .filter(|g| *g as u32 == query_generation)
+            .ok_or_else(|| BridgeError::invalid("the symbol list changed"))?;
+        let events = self
+            .ide
+            .open_workspace_symbol(current, index)
+            .map_err(BridgeError::Invalid)?;
+        self.handle_ide_events(events);
+        Ok(())
+    }
+
     /// Files matching `query`, best first; starts listing the folder the
     /// first time.
     pub fn quick_open(&mut self, query: &str, limit: usize) -> Result<QuickOpenReply, BridgeError> {
@@ -205,6 +306,15 @@ impl Owner {
                 r.hits.first().map(|h| (&h.path, h.line)).hash(&mut h);
             }
             SearchState::Failed(m) => (3u8, m).hash(&mut h),
+        }
+        if let Some(symbols) = self.ide.workspace_symbols() {
+            (
+                symbols.generation,
+                symbols.items.len(),
+                symbols.pending,
+                symbols.errors.len(),
+            )
+                .hash(&mut h);
         }
         h.finish()
     }

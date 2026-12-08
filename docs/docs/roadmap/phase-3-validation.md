@@ -14,7 +14,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 |---|---|---|
 | 001 | Phase 2 and 2.5 handoff review | Done (no open P0; P1 findings listed) |
 | 002 | Multi-root workspace ownership and trust | Done (limits listed) |
-| 003 | Shared filesystem monitoring, exclusions and incremental search | Pending |
+| 003 | Shared filesystem monitoring, exclusions and incremental search | Done (limits listed) |
 | 004 | Local history and extended document transactions | Pending |
 | 005 | Versioned capability, schema and command contracts | Pending |
 | 006 | Git repository discovery, status and ignore integration | Pending |
@@ -153,6 +153,52 @@ Not run here: native dialogs by hand (unattended runs refuse dialogs; covered by
 - Ownership on case-insensitive file systems relies on the platform's canonical paths; verified on Linux only.
 - The egui fallback shows the first folder only (ADR 0029: no duplicate UI).
 - Removing the last folder is refused; Open Folder replaces it.
+
+## 003 — Shared filesystem monitoring, exclusions and incremental search
+
+Commits `phase3(003): shared ignore service; scoped, streaming search over unsaved edits` (`edb1ab2`) and `phase3(003): shared file watcher and workspace symbol search`. Design: [Files, watching and search](../architecture/files-and-search.md), proposed [ADR 0031](../adr/0031-shared-watcher-and-ignore-service.md).
+
+**Changed:** `crates/ide-core/src/{exclusions.rs, watch.rs, symbols.rs (new), workspace, search, session, semantics, roots, ai_tools, lib}.rs`, `crates/ide-core/tests/{exclusions, search_scope, watch (new), search, semantics}.rs`, `crates/ide-languages/src/lsp/semantic.rs` and the fake server, `apps/desktop/src/workflows.rs` (scope default only), `session-host/src/{search, files, editing, owner, contract}.rs`, `src-tauri/{src/app.rs, src/contract.rs, build.rs, capabilities, permissions, tests/search.rs, tests/language.rs}`, `hosts/tauri3-wry/capabilities/main.json`, `src/workbench/{QuickOpen, SearchView, Explorer, App}.tsx`, `src/bridge/*`, `tests/explorer.test.ts`, `deny.toml` (both), `tools/ci/test-tiers.toml`, lock files, docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| One bounded event service | `watch.rs`: one `notify` watcher; non-recursive watches on roots, `.git`, `.git/info`, open documents' folders, project folders and loaded Explorer folders; budgets 2048 native / 256 polled; 100 ms debounce; bounded queue (4096) and batch (8192 paths) | `subscriptions_respect_both_budgets`, `polling_budget_is_bounded_and_extra_folders_are_left_to_focus_checks` |
+| Consumers: documents, folders, manifests, Git metadata, ignore files, EditorConfig, schemas | Batch refreshes folders (ids and expansion kept), checks changed documents (clean reload, dirty flagged), re-marks on rule changes, re-runs discovery on manifests, bumps Git and config versions for tasks 006 and 013 | `created_renamed_and_deleted_files_refresh_loaded_folders`, `documents_changed_outside_reload_when_clean_and_are_flagged_when_dirty`, `ignore_rule_changes_re_mark_the_tree_and_ignored_folders_are_polled` |
+| Overflow and rescan; native plus fallback | Full queue, too many paths or lost events trigger a rescan; without a platform watcher everything is polled; a folder moving to polling is read once more | `an_overflowing_event_queue_becomes_one_rescan`, `without_a_platform_watcher_everything_is_polled` |
+| No traversal of generated folders or external links | Ignored/excluded folders polled only while open, links leaving the workspace not watched; reads (`Access` events) ignored | `links_out_of_the_workspace_are_not_watched`, ignore test, discovery test (`languages`) |
+| Root removal | Subscriptions follow roots | `removing_a_root_drops_its_subscriptions` |
+| Repository-aware ignore service | `exclusions.rs` (first commit): nested `.gitignore`, `info/exclude`, global excludes, negation, escapes, whitespace, anchoring, `**`, case, excluded-parent limit, nested repos, worktrees, tracked status from the index; invalidated by watcher | `decisions_match_git_check_ignore` and three more compared with real `git check-ignore` |
+| Separate Git ignore, tracked, indexing exclusion, AI privacy | Three answers per path, `Consumer` policies; AI sharing unchanged and separate | exclusions tests, existing `ai_privacy` |
+| Search unsaved documents, scopes, include ignored, streaming, cancellation | First commit: dirty buffers searched as edited, include/exclude globs, include-ignored, partial hits streamed | `search_scope`, `search`, host `find_in_files_takes_a_scope_from_the_page` |
+| Cancellable streaming symbol navigation, reuse provider indexes | `symbols.rs`: `workspace/symbol` to running servers only, merged per answer, newer query cancels older, permission change and restart make answers stale, bounded; `#` in Go to File and *Go to Symbol in Workspace…*; dependency results marked external | core `workspace_symbols_stream_from_running_servers_and_go_stale`, decode unit test, host `workspace_symbols_stream_to_the_page_and_open_where_they_are`, Vitest `go to symbol` |
+| Incremental index only if justified | No index built (see design page) | — |
+
+Defects found while testing and fixed: discovery never finished because reading manifests produced access events that restarted it (reads are now ignored); a folder could change unseen while moving from native to polled watching (it is now read once more).
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Node 22, WebKitGTK 2.52.6, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace --no-fail-fast` | 599 passed, 0 failed, 24 ignored |
+| `cargo test -p ide-core --test watch` × 8 | 8/8 each run |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `src-tauri`: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --no-fail-fast` | clean; 73 passed, 0 failed, 3 ignored |
+| `session-host`: `cargo fmt --check`, clippy | clean |
+| `npm run check`, `npm test`, `npm run build` | pass; 1040 tests |
+| `selftest.py`, `compat.py` (debug build, Xvfb) | pass; 42/42 |
+| `python3 -m unittest discover -s tools/ci` | pass (`watch` classified fast) |
+| `npm run build` in `docs` | success |
+
+Not run here: `cargo deny` (not installed in this container; CI runs it; new licences checked by hand: `notify` CC0-1.0 exception added to both `deny.toml` files), FSEvents and ReadDirectoryChangesW (macOS and Windows CI), a real-window check of `#` symbol search with a real language server.
+
+### Limitations
+
+- Folders over the budgets, and polled folders between checks (5 s), are caught on focus; a change during a file open is caught on focus.
+- Symbol search uses running servers only; nothing starts for it. Results that give only a file open at its start.
+- No editor-specific ignore file; ignore decisions are not a security boundary.
+- The egui fallback benefits from the watcher and ignore service but gets no symbol search UI (ADR 0029).
 
 ## Final acceptance
 
