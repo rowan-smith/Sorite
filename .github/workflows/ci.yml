@@ -365,6 +365,28 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+      # The WebView app's two Cargo workspaces, under the same policy.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: WebView app (licences, advisories, bans, sources)
+        run: |
+          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host; do
+            cargo deny --manifest-path "$m/Cargo.toml" --config deny.toml check
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: WebView app npm advisories and third-party notices
+        working-directory: apps/desktop-web
+        run: |
+          npm audit --audit-level=moderate
+          npm ci --ignore-scripts
+          python3 scripts/notices.py --check --out "$RUNNER_TEMP/THIRD_PARTY_NOTICES.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webview-third-party-notices
+          path: ${{ runner.temp }}/THIRD_PARTY_NOTICES.md
 
   docs:
     name: Documentation build

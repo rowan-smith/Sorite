@@ -548,3 +548,9 @@ Every request must be answered within 20 s with a typed refusal or Tauri's own a
 - In `scripts/a11y-browser.mjs` (Chromium, Playwright from the machine), which mounts the real workbench on an in-memory host (`a11y/harness.tsx`) and opens the explorer and editor, search, Run and Debug, AI chat and agent, the command palette and the Extensions dialog.
 
 The first run found the command palette and quick open inputs without a name and four dialogs without `aria-modal`; both are fixed, and all seven views now pass. This is a DOM-level check, not a screen reader run.
+
+### Dependency audit and third-party notices
+
+- **Cargo.** `cargo deny` with the repository policy (`deny.toml`) now also checks the WebView app's two workspaces (`--manifest-path apps/desktop-web/src-tauri/Cargo.toml` and `session-host`), in CI's dependency job. Advisories, bans and sources pass. Licences pass once the four MPL-2.0 crates of Servo's CSS parsing (used unmodified through `tauri-utils`, already recorded in [dependencies](../development/dependencies.md)) are listed as per-crate exceptions, like `option-ext`.
+- **npm.** `npm audit` reports 0 vulnerabilities, with and without dev dependencies; CI runs it at moderate level.
+- **Notices.** `scripts/notices.py` lists every third-party package that ships: 442 crates reachable through normal dependencies on any target, plus 18 bundled npm packages. For each it gives the licence, the source and the licence and notice files the package carries; identical texts are printed once. `--check` fails on an undeclared licence or one outside the policy; today there are none. 38 crates carry no licence file, so their declared SPDX licence applies. CI uploads the generated file (about 800 KiB) as an artifact; shipping it inside the installers belongs to packaging (014).
