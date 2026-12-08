@@ -848,3 +848,51 @@ fn permissions_change_only_for_the_folder_that_was_confirmed() {
         .unwrap();
     assert!(info.trusted && !info.sharing);
 }
+
+/// H07: the file given on the command line is read while the WebView
+/// starts; the page's open takes that read over (one core document, one
+/// view), whether it asks before or after the read finished.
+#[test]
+fn command_line_file_is_opened_early_and_taken_over() {
+    for wait in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        fs::write(ws.join("a.txt"), "early\n").unwrap();
+        let owner = OwnerHandle::start(OwnerOptions {
+            config: Some(dir.path().join("config")),
+            workspace: Some(ws.join("a.txt")),
+            capacity: None,
+            ..Default::default()
+        });
+        let g = owner.generation().to_owned();
+        let initial = owner
+            .call_blocking(&g, |o| Ok(o.hello().initial_file))
+            .unwrap();
+        assert_eq!(initial.as_deref(), Some("a.txt"));
+        if wait {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let first = owner
+            .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+            .unwrap();
+        assert_eq!(first.text, "early\n");
+        let second = owner
+            .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+            .unwrap();
+        assert_eq!(first.doc, second.doc, "one core document (wait={wait})");
+        // Two views: the first close keeps it, the second closes it.
+        let d = first.doc.clone();
+        owner
+            .call_blocking(&g, move |o| o.close_document(&d, false))
+            .unwrap();
+        let d = first.doc.clone();
+        owner
+            .call_blocking(&g, move |o| o.close_document(&d, false))
+            .unwrap();
+        let d = first.doc.clone();
+        let again = owner.call_blocking(&g, move |o| o.close_document(&d, false));
+        assert!(again.is_err(), "closed after its two views (wait={wait})");
+    }
+}

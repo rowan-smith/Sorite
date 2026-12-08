@@ -20,7 +20,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | H04 | Long lines and large files | Done |
 | H05 | React and DOM rendering | Done |
 | H06 | IPC and shared-core costs | Done |
-| H07 | WebView runtime, startup and bundle | Not started |
+| H07 | WebView runtime, startup and bundle | Done |
 | H08 | Idle CPU, background work and reclamation | Not started |
 | H09 | Experimental development builds | Not started |
 | H10 | Report and recommendation | Not started |
@@ -355,3 +355,51 @@ The remaining calls per action are needed. An open makes one each of open, spans
 Opening a document sends its whole text inside the JSON reply. For a 10 MB file the open round trip is 216–239 ms, against 80 ms for egui's whole open. For 50 MB the open takes 1.5 s and moves 77 MB, against 0.28 s in egui. A raw-bytes transfer for documents above about 1 MiB would avoid JSON escaping, parsing and several copies, for example a `document_text` command answered with Tauri's binary IPC response.
 
 It was not done because it adds a command and a non-JSON reply type to the protocol, which this stage is to leave unchanged. It also helps only files above about 1 MiB, where typing is already at the frame floor (H04). It is listed as a proposal for review in H10.
+
+## H07 — WebView runtime, startup and bundle
+
+### Where start-up time goes
+
+A new mark, `bundle_start`, comes from the first module the bundle evaluates (`src/perf/early.ts`). It splits start-up into the parts before and after any script runs. The table shows medians of `scripts/startup_breakdown.py` (five runs before the change, seven after):
+
+| Stage | Host set up | First script | Bundle evaluated | Ready | PSS |
+|---|---|---|---|---|---|
+| Tauri, empty page (full bundle loaded) | 168 ms | 338 ms | 361 ms | 435 ms | 233 MiB |
+| Workbench, no editor | 160 ms | 322 ms | 340 ms | 425 ms | 240 MiB |
+| Editor on a small file, no colours | 151 ms | 337 ms | 358 ms | 529 ms | 253 MiB |
+| As shipped, small file | 159 ms | 331 ms | 351 ms | 522 ms | 253 MiB |
+
+- **Before any script runs (about 330 ms on this VM):** process start, GTK and Tauri set-up (about 160 ms, including the 10 ms sandbox preflight), then WebKit starting its sandboxed web and network processes and loading the page. The frontend cannot shorten this. The sandbox stays on, and the renderer is still chosen before the WebView is created.
+- **Evaluating the whole bundle: about 23 ms.** The 671 KiB main chunk is 85% React DOM and CodeMirror, which the first frame needs. All the lazily loadable panels together (AI, debugger, tasks, terminal, task editor, search, review, extensions) are 33 KiB, about 5% of the parse. Splitting them out would save a few milliseconds and add a fetch on first use, so they stay. Diagnostic, self-test and benchmark code is already loaded only on demand.
+- **From the bundle to the first frame with a file:** about 170 ms. It covers the handshake, the open of the command-line file and mounting the editor.
+
+### Change: read the command-line file while WebKit starts
+
+The host knows the file given on the command line before the page exists, but only began reading and parsing it when the page asked, two round trips after its script started. The session host now starts that open while the WebView is starting. The page's `open_document` takes it over: one core document and one view, whether the page asks before or after the read finished. If the page never asks (the `--diag no-editor` and `blank` measurement modes), the document simply stays open. A new test in `src-tauri/tests/documents.rs` covers both orders and the view count.
+
+Interleaved A/B, eight pairs of fresh-config start-ups of the same build without and with the change:
+
+| Start-up | Without | With |
+|---|---|---|
+| Small file, median | 624 ms | 585 ms |
+| 10 MB file, median | 782 ms | 771 ms (the open is dominated by the JSON transfer, H06) |
+
+### Memory at idle
+
+| Process | PSS |
+|---|---|
+| Host (`sorite-web`: core, Tauri, GTK, WebKit UI side) | 104 MiB |
+| WebKit web process | 121 MiB |
+| WebKit network process | 21 MiB |
+| Sandbox (`bwrap`, two) | 0.6 MiB |
+| **Total** | 248–253 MiB (egui 105 MiB) |
+
+The breakdown stages show what the page itself adds. An empty page with the full bundle loaded already takes 233 MiB, the workbench adds about 7 MiB, and an editor with a file about 13 MiB more. WebKitGTK does not expose JavaScript heap or DOM sizes, so they are inferred from these differences.
+
+:::warning[The memory and start-up targets are not reachable by frontend work on this VM]
+
+The fixed cost of WebKitGTK is about 233 MiB and 330 ms before any Sorite script runs, under software rendering. That is above the 150 MiB target and the 300 ms warm-start target. Only native hardware with GPU compositing can show whether this cost is lower there; until then the numbers in this log stay VM numbers. H10 weighs this.
+
+:::
+
+Run-to-run drift on this VM is large: the same build ranged 522–589 ms between runs hours apart. So this change is reported as an interleaved A/B, not against the H01 numbers. Raw data: [phase-2-5h-h07.json](data/phase-2-5h-h07.json).

@@ -41,6 +41,10 @@ pub(crate) struct PendingOpen {
     /// `None` once answered (cancelled): the read still finishes in the
     /// core, and the document is then closed unless something else uses it.
     pub(crate) reply: Option<Responder<crate::documents::OpenedDocument>>,
+    /// Started by the host for the file given on the command line, before
+    /// the page asks (H07): the page's open takes it over, and it stays
+    /// open if it finishes first.
+    pub(crate) prefetch: bool,
 }
 
 /// Longest client request id accepted.
@@ -641,7 +645,18 @@ impl Owner {
             && let Ok(canonical) = ide_core::workspace::canonicalize(&file)
             && let Ok(relative) = canonical.strip_prefix(ws.root())
         {
-            self.initial_file = Some(slash_path(relative));
+            let relative = slash_path(relative);
+            // Read and parse it while the WebView starts (H07).
+            if let Ok(ide_core::OpenRequest::Started) = self.ide.open_file_async(&canonical) {
+                self.pending_opens.push(PendingOpen {
+                    path: canonical.clone(),
+                    relative: relative.clone(),
+                    request: None,
+                    reply: None,
+                    prefetch: true,
+                });
+            }
+            self.initial_file = Some(relative);
         }
     }
 

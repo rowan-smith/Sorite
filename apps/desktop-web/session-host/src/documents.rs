@@ -222,6 +222,19 @@ impl Owner {
             Ok(path) => path,
             Err(err) => return reply(Err(err)),
         };
+        // The host's early open of the command-line file (H07): answer
+        // this request when it finishes instead of reading the file twice.
+        if let Some(early) = self
+            .pending_opens
+            .iter_mut()
+            .find(|p| p.prefetch && p.reply.is_none() && p.path == path)
+        {
+            early.prefetch = false;
+            early.reply = Some(reply);
+            early.request = request;
+            early.relative = relative.to_owned();
+            return;
+        }
         if self.pending_opens.len() >= MAX_PENDING_OPENS {
             return reply(Err(BridgeError::Busy));
         }
@@ -232,6 +245,7 @@ impl Owner {
                 relative: relative.to_owned(),
                 request,
                 reply: Some(reply),
+                prefetch: false,
             }),
             Err(_) => reply(Err(BridgeError::Busy)),
         }
@@ -252,6 +266,10 @@ impl Owner {
                 .find(|d| d.path == open.path)
                 .map(|d| d.id);
             let Some(reply) = open.reply else {
+                if open.prefetch {
+                    // Read before the page asked: keep it for its open.
+                    continue;
+                }
                 // Cancelled: close the document again unless the frontend
                 // holds it or another open of the same file is waiting.
                 let wanted = self

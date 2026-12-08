@@ -1,0 +1,1539 @@
+{
+ "task": "H07",
+ "machine": "same VM as H01 (performance drifted during the session; compare A/B pairs, not across days)",
+ "build": "release, H07 working tree on 5c6034c",
+ "startup_breakdown_before": [
+  {
+   "label": "",
+   "stage": "bare-wry",
+   "runs": 5,
+   "pss_kib": 297430,
+   "ready_ms": 878.0,
+   "script_ms": 799.4,
+   "webview_ms": 138.8,
+   "window_ms": 81.8,
+   "ready_ms_all": [
+    910.1,
+    878.0,
+    863.4,
+    878.3,
+    850.7
+   ]
+  },
+  {
+   "label": "",
+   "stage": "tauri-blank",
+   "runs": 5,
+   "host_setup_ms": 159.6,
+   "owner_ready_ms": 11.9,
+   "pss_kib": 239289,
+   "ready_ms": 489.5,
+   "script_ms": 404.2,
+   "ready_ms_all": [
+    490.7,
+    415.9,
+    489.5,
+    490.4,
+    446.0
+   ]
+  },
+  {
+   "label": "",
+   "stage": "workbench",
+   "runs": 5,
+   "host_setup_ms": 154.6,
+   "owner_ready_ms": 12.0,
+   "pss_kib": 242329,
+   "ready_ms": 449.2,
+   "script_ms": 359.6,
+   "ready_ms_all": [
+    499.6,
+    449.2,
+    444.8,
+    479.6,
+    443.9
+   ]
+  },
+  {
+   "label": "",
+   "stage": "codemirror",
+   "runs": 5,
+   "host_setup_ms": 176.6,
+   "owner_ready_ms": 11.3,
+   "pss_kib": 257459,
+   "ready_ms": 595.8,
+   "script_ms": 403.0,
+   "ready_ms_all": [
+    647.8,
+    584.2,
+    566.9,
+    595.8,
+    703.8
+   ]
+  },
+  {
+   "label": "",
+   "stage": "full",
+   "runs": 5,
+   "host_setup_ms": 187.4,
+   "owner_ready_ms": 12.7,
+   "pss_kib": 257657,
+   "ready_ms": 626.7,
+   "script_ms": 421.4,
+   "ready_ms_all": [
+    626.7,
+    610.8,
+    633.2,
+    606.7,
+    653.6
+   ]
+  }
+ ],
+ "ab_early_open": {
+  "A:small.rs": [
+   598.4,
+   595.3,
+   756.2,
+   708.3,
+   677.6,
+   618.5,
+   628.6,
+   530.7
+  ],
+  "A:t10m.txt": [
+   776.6,
+   816.0,
+   779.6,
+   742.2,
+   796.0,
+   712.1,
+   784.7,
+   848.9
+  ],
+  "B:small.rs": [
+   574.0,
+   552.3,
+   539.1,
+   615.8,
+   595.5,
+   643.5,
+   749.5,
+   512.4
+  ],
+  "B:t10m.txt": [
+   776.2,
+   739.1,
+   706.5,
+   818.3,
+   807.6,
+   765.3,
+   782.0,
+   742.6
+  ]
+ },
+ "compare_after": [
+  {
+   "app": "egui",
+   "workload": "startup cold small.rs",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup cold small.rs",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup cold small.rs",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 3,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 4,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 5,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 6,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 7,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 8,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup empty folder",
+   "run": 9,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 4,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 5,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 6,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 7,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 8,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup small.rs",
+   "run": 9,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup t1m.txt",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup t1m.txt",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup t1m.txt",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup t10m.txt",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup t10m.txt",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup t10m.txt",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup longline.txt",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup longline.txt",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "startup longline.txt",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "idle memory small.rs",
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "idle cpu small.rs",
+   "processes": 1,
+   "threads": 1,
+   "cpu_seconds": 0.0,
+   "window_s": 10.0,
+   "pss_start_kib": {
+    "total": 0,
+    "by_process": {}
+   },
+   "pss_end_kib": {
+    "total": 0,
+    "by_process": {}
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "sustained idle 30s small.rs",
+   "processes": 1,
+   "threads": 1,
+   "cpu_seconds": 0.0,
+   "window_s": 30.0,
+   "pss_start_kib": {
+    "total": 0,
+    "by_process": {}
+   },
+   "pss_end_kib": {
+    "total": 0,
+    "by_process": {}
+   }
+  },
+  {
+   "app": "egui",
+   "workload": "typing r100k.rs",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "typing r100k.rs",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "typing r100k.rs",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "typing r900k.rs",
+   "run": 0,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "typing r900k.rs",
+   "run": 1,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "egui",
+   "workload": "typing r900k.rs",
+   "run": 2,
+   "metric": "none",
+   "error": "no measurement (exit 2)"
+  },
+  {
+   "app": "web",
+   "workload": "startup cold small.rs",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 30.7,
+   "host_setup_ms": 344.4,
+   "bundle_start_ms": 573.4,
+   "script_ms": 606.9,
+   "ready_ms": 825.4,
+   "processes": 5,
+   "rss_kib": 388568,
+   "pss_kib": 249285
+  },
+  {
+   "app": "web",
+   "workload": "startup cold small.rs",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 27.9,
+   "host_setup_ms": 293.1,
+   "bundle_start_ms": 575.0,
+   "script_ms": 615.4,
+   "ready_ms": 862.9,
+   "processes": 5,
+   "rss_kib": 387312,
+   "pss_kib": 247773
+  },
+  {
+   "app": "web",
+   "workload": "startup cold small.rs",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 44.0,
+   "host_setup_ms": 324.9,
+   "bundle_start_ms": 614.5,
+   "script_ms": 647.9,
+   "ready_ms": 889.0,
+   "processes": 5,
+   "rss_kib": 386972,
+   "pss_kib": 247415
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 28.3,
+   "host_setup_ms": 165.9,
+   "bundle_start_ms": 366.5,
+   "script_ms": 386.2,
+   "ready_ms": 449.8,
+   "processes": 5,
+   "rss_kib": 380012,
+   "pss_kib": 236299
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 9.9,
+   "host_setup_ms": 143.2,
+   "bundle_start_ms": 323.2,
+   "script_ms": 340.0,
+   "ready_ms": 425.6,
+   "processes": 5,
+   "rss_kib": 380632,
+   "pss_kib": 236893
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.4,
+   "host_setup_ms": 181.1,
+   "bundle_start_ms": 367.3,
+   "script_ms": 384.2,
+   "ready_ms": 470.8,
+   "processes": 5,
+   "rss_kib": 380516,
+   "pss_kib": 236609
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 3,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.1,
+   "host_setup_ms": 209.3,
+   "bundle_start_ms": 445.7,
+   "script_ms": 473.4,
+   "ready_ms": 575.0,
+   "processes": 5,
+   "rss_kib": 381024,
+   "pss_kib": 236900
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 4,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.1,
+   "host_setup_ms": 179.2,
+   "bundle_start_ms": 356.3,
+   "script_ms": 375.4,
+   "ready_ms": 484.2,
+   "processes": 5,
+   "rss_kib": 381116,
+   "pss_kib": 237060
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 5,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.5,
+   "host_setup_ms": 173.8,
+   "bundle_start_ms": 358.7,
+   "script_ms": 384.6,
+   "ready_ms": 470.6,
+   "processes": 5,
+   "rss_kib": 380972,
+   "pss_kib": 236990
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 6,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.5,
+   "host_setup_ms": 143.1,
+   "bundle_start_ms": 313.4,
+   "script_ms": 337.5,
+   "ready_ms": 434.7,
+   "processes": 5,
+   "rss_kib": 381096,
+   "pss_kib": 237163
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 7,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.4,
+   "host_setup_ms": 152.8,
+   "bundle_start_ms": 424.8,
+   "script_ms": 450.4,
+   "ready_ms": 523.1,
+   "processes": 5,
+   "rss_kib": 381488,
+   "pss_kib": 237372
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 8,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.9,
+   "host_setup_ms": 181.2,
+   "bundle_start_ms": 378.5,
+   "script_ms": 398.1,
+   "ready_ms": 506.0,
+   "processes": 5,
+   "rss_kib": 380808,
+   "pss_kib": 237028
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 9,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.9,
+   "host_setup_ms": 187.4,
+   "bundle_start_ms": 376.1,
+   "script_ms": 393.7,
+   "ready_ms": 464.7,
+   "processes": 5,
+   "rss_kib": 382916,
+   "pss_kib": 238964
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.8,
+   "host_setup_ms": 174.2,
+   "bundle_start_ms": 368.0,
+   "script_ms": 387.5,
+   "ready_ms": 553.9,
+   "processes": 5,
+   "rss_kib": 398356,
+   "pss_kib": 254239
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.3,
+   "host_setup_ms": 159.1,
+   "bundle_start_ms": 370.9,
+   "script_ms": 393.2,
+   "ready_ms": 632.7,
+   "processes": 5,
+   "rss_kib": 396540,
+   "pss_kib": 252327
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.2,
+   "host_setup_ms": 171.4,
+   "bundle_start_ms": 368.3,
+   "script_ms": 392.0,
+   "ready_ms": 617.7,
+   "processes": 5,
+   "rss_kib": 396864,
+   "pss_kib": 252681
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.1,
+   "host_setup_ms": 183.6,
+   "bundle_start_ms": 395.1,
+   "script_ms": 415.3,
+   "ready_ms": 610.5,
+   "processes": 5,
+   "rss_kib": 396980,
+   "pss_kib": 252647
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 4,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.8,
+   "host_setup_ms": 173.3,
+   "bundle_start_ms": 405.8,
+   "script_ms": 432.1,
+   "ready_ms": 646.3,
+   "processes": 5,
+   "rss_kib": 396996,
+   "pss_kib": 252881
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 5,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 15.3,
+   "host_setup_ms": 158.2,
+   "bundle_start_ms": 344.6,
+   "script_ms": 362.1,
+   "ready_ms": 553.4,
+   "processes": 5,
+   "rss_kib": 396508,
+   "pss_kib": 252371
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 6,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.7,
+   "host_setup_ms": 198.6,
+   "bundle_start_ms": 429.0,
+   "script_ms": 455.9,
+   "ready_ms": 674.3,
+   "processes": 5,
+   "rss_kib": 397036,
+   "pss_kib": 252784
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 7,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.5,
+   "host_setup_ms": 175.7,
+   "bundle_start_ms": 370.2,
+   "script_ms": 393.7,
+   "ready_ms": 567.2,
+   "processes": 5,
+   "rss_kib": 397172,
+   "pss_kib": 253327
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 8,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.2,
+   "host_setup_ms": 153.2,
+   "bundle_start_ms": 323.8,
+   "script_ms": 344.1,
+   "ready_ms": 524.3,
+   "processes": 5,
+   "rss_kib": 396772,
+   "pss_kib": 252475
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 9,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.9,
+   "host_setup_ms": 142.8,
+   "bundle_start_ms": 295.1,
+   "script_ms": 311.2,
+   "ready_ms": 461.1,
+   "processes": 5,
+   "rss_kib": 397428,
+   "pss_kib": 253355
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.6,
+   "host_setup_ms": 175.8,
+   "bundle_start_ms": 353.7,
+   "script_ms": 381.7,
+   "ready_ms": 557.0,
+   "processes": 5,
+   "rss_kib": 405660,
+   "pss_kib": 261736
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.7,
+   "host_setup_ms": 140.1,
+   "bundle_start_ms": 298.4,
+   "script_ms": 320.9,
+   "ready_ms": 512.4,
+   "processes": 5,
+   "rss_kib": 404088,
+   "pss_kib": 259953
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.6,
+   "host_setup_ms": 172.8,
+   "bundle_start_ms": 376.6,
+   "script_ms": 395.6,
+   "ready_ms": 584.5,
+   "processes": 5,
+   "rss_kib": 402932,
+   "pss_kib": 258962
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.0,
+   "host_setup_ms": 186.6,
+   "bundle_start_ms": 374.4,
+   "script_ms": 395.7,
+   "ready_ms": 757.6,
+   "processes": 5,
+   "rss_kib": 506252,
+   "pss_kib": 362260
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 10.1,
+   "host_setup_ms": 164.2,
+   "bundle_start_ms": 369.6,
+   "script_ms": 391.6,
+   "ready_ms": 745.0,
+   "processes": 5,
+   "rss_kib": 507412,
+   "pss_kib": 361169
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 15.2,
+   "host_setup_ms": 191.9,
+   "bundle_start_ms": 408.5,
+   "script_ms": 433.1,
+   "ready_ms": 770.7,
+   "processes": 5,
+   "rss_kib": 503272,
+   "pss_kib": 357248
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.0,
+   "host_setup_ms": 201.5,
+   "bundle_start_ms": 409.4,
+   "script_ms": 433.8,
+   "ready_ms": 640.4,
+   "processes": 5,
+   "rss_kib": 396984,
+   "pss_kib": 253180
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.0,
+   "host_setup_ms": 199.1,
+   "bundle_start_ms": 364.1,
+   "script_ms": 388.6,
+   "ready_ms": 558.9,
+   "processes": 5,
+   "rss_kib": 398624,
+   "pss_kib": 254498
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 16.3,
+   "host_setup_ms": 187.7,
+   "bundle_start_ms": 391.2,
+   "script_ms": 416.2,
+   "ready_ms": 606.8,
+   "processes": 5,
+   "rss_kib": 397580,
+   "pss_kib": 253528
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 15464,
+   "name": "sorite-web",
+   "rss_kib": 165368,
+   "pss_kib": 106929
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 15510,
+   "name": "bwrap",
+   "rss_kib": 2164,
+   "pss_kib": 317
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 15512,
+   "name": "bwrap",
+   "rss_kib": 1600,
+   "pss_kib": 303
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 15521,
+   "name": "WebKitWebProces",
+   "rss_kib": 180868,
+   "pss_kib": 124294
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 15482,
+   "name": "WebKitNetworkPr",
+   "rss_kib": 48472,
+   "pss_kib": 21961
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory",
+   "frontend": "web",
+   "after_s": 5,
+   "processes": 5,
+   "rss_kib": 398472,
+   "pss_kib": 253804
+  },
+  {
+   "app": "web",
+   "workload": "idle cpu small.rs",
+   "processes": 5,
+   "threads": 58,
+   "cpu_seconds": 0.26,
+   "window_s": 10.0,
+   "pss_start_kib": {
+    "total": 253887,
+    "by_process": {
+     "sorite-web": 106042,
+     "bwrap": 619,
+     "WebKitWebProces": 125342,
+     "WebKitNetworkPr": 21884
+    }
+   },
+   "pss_end_kib": {
+    "total": 251227,
+    "by_process": {
+     "sorite-web": 106042,
+     "bwrap": 619,
+     "WebKitWebProces": 122631,
+     "WebKitNetworkPr": 21935
+    }
+   }
+  },
+  {
+   "app": "web",
+   "workload": "sustained idle 30s small.rs",
+   "processes": 5,
+   "threads": 50,
+   "cpu_seconds": 0.61,
+   "window_s": 30.0,
+   "pss_start_kib": {
+    "total": 253932,
+    "by_process": {
+     "sorite-web": 106116,
+     "bwrap": 624,
+     "WebKitWebProces": 125290,
+     "WebKitNetworkPr": 21902
+    }
+   },
+   "pss_end_kib": {
+    "total": 249974,
+    "by_process": {
+     "sorite-web": 106111,
+     "bwrap": 624,
+     "WebKitWebProces": 121287,
+     "WebKitNetworkPr": 21952
+    }
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 0,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 603912,
+   "pss_kib": 453884
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 0,
+   "edit_undo_round_trip": {
+    "max_ms": 8,
+    "median_ms": 2,
+    "p95_ms": 4,
+    "p99_ms": 6,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 17
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 6
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 16
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 1
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 218
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 15
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 177,
+    "median_ms": 144,
+    "p95_ms": 174,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 1,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 602812,
+   "pss_kib": 452779
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 1,
+   "edit_undo_round_trip": {
+    "max_ms": 14,
+    "median_ms": 2,
+    "p95_ms": 4,
+    "p99_ms": 7,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 41
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 4
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 21
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 2
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 198
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 21
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 203,
+    "median_ms": 150,
+    "p95_ms": 183,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 2,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 633224,
+   "pss_kib": 483157
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 2,
+   "edit_undo_round_trip": {
+    "max_ms": 8,
+    "median_ms": 3,
+    "p95_ms": 5,
+    "p99_ms": 8,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 26
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 6
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 25
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 1
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 219
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 23
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 204,
+    "median_ms": 149,
+    "p95_ms": 189,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 0,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 1,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 19,
+    "median_ms": 16,
+    "p95_ms": 18,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 10,
+    "median_ms": 1,
+    "p95_ms": 2,
+    "p99_ms": 6,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 14,
+    "median_ms": 2,
+    "p95_ms": 6,
+    "p99_ms": 9,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 52,
+    "median_ms": 19,
+    "p95_ms": 30,
+    "p99_ms": 36,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 1,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 10,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 21,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 15,
+    "median_ms": 1,
+    "p95_ms": 5,
+    "p99_ms": 8,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 15,
+    "median_ms": 2,
+    "p95_ms": 5,
+    "p99_ms": 8,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 41,
+    "median_ms": 18,
+    "p95_ms": 27,
+    "p99_ms": 34,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 2,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 23,
+    "median_ms": 16,
+    "p95_ms": 18,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 6,
+    "median_ms": 1,
+    "p95_ms": 4,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 12,
+    "median_ms": 2,
+    "p95_ms": 5,
+    "p99_ms": 7,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 82,
+    "median_ms": 18,
+    "p95_ms": 27,
+    "p99_ms": 30,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 0,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 6,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 20,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 7,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 4,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 28,
+    "median_ms": 2,
+    "p95_ms": 5,
+    "p99_ms": 11,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 83,
+    "median_ms": 18,
+    "p95_ms": 31,
+    "p99_ms": 37,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 1,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 8,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 21,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 11,
+    "median_ms": 1,
+    "p95_ms": 2,
+    "p99_ms": 10,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 10,
+    "median_ms": 2,
+    "p95_ms": 6,
+    "p99_ms": 8,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 43,
+    "median_ms": 19,
+    "p95_ms": 28,
+    "p99_ms": 32,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 2,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 19,
+    "median_ms": 16,
+    "p95_ms": 18,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 7,
+    "median_ms": 1,
+    "p95_ms": 2,
+    "p99_ms": 6,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 11,
+    "median_ms": 3,
+    "p95_ms": 6,
+    "p99_ms": 7,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 44,
+    "median_ms": 20,
+    "p95_ms": 30,
+    "p99_ms": 34,
+    "samples": 300
+   }
+  }
+ ],
+ "commands": [
+  "python3 scripts/startup_breakdown.py src-tauri/target/release/sorite-web src-tauri/target/release/examples/bare_wry --runs 5|7",
+  "interleaved A/B: web-A (without early open) and web-B (with), 8 pairs, --perf-startup small.rs and t10m.txt, fresh --config each",
+  "python3 scripts/compare.py --app egui=../../target/release/axiom --app web=src-tauri/target/release/sorite-web --cold 3 --sustained 30"
+ ],
+ "startup_breakdown_with_early_open": [
+  {
+   "stage": "tauri-blank",
+   "runs": 7,
+   "bundle_start_ms": 338.2,
+   "host_setup_ms": 168.1,
+   "owner_ready_ms": 10.9,
+   "pss_kib": 238950,
+   "ready_ms": 435.1,
+   "script_ms": 360.8
+  },
+  {
+   "stage": "workbench",
+   "runs": 7,
+   "bundle_start_ms": 322.0,
+   "host_setup_ms": 159.6,
+   "owner_ready_ms": 11.6,
+   "pss_kib": 245429,
+   "ready_ms": 424.6,
+   "script_ms": 339.9
+  },
+  {
+   "stage": "codemirror",
+   "runs": 7,
+   "bundle_start_ms": 337.4,
+   "host_setup_ms": 150.6,
+   "owner_ready_ms": 11.2,
+   "pss_kib": 259294,
+   "ready_ms": 529.1,
+   "script_ms": 358.1
+  },
+  {
+   "stage": "full",
+   "runs": 7,
+   "bundle_start_ms": 331.0,
+   "host_setup_ms": 158.8,
+   "owner_ready_ms": 11.0,
+   "pss_kib": 258693,
+   "ready_ms": 522.1,
+   "script_ms": 351.0
+  }
+ ],
+ "startup_breakdown_mid": [
+  {
+   "stage": "tauri-blank",
+   "bundle_start_ms": 389.1,
+   "host_setup_ms": 180.1,
+   "pss_kib": 239367,
+   "ready_ms": 501.3,
+   "script_ms": 411.5
+  },
+  {
+   "stage": "workbench",
+   "bundle_start_ms": 391.7,
+   "host_setup_ms": 193.9,
+   "pss_kib": 242020,
+   "ready_ms": 504.6,
+   "script_ms": 409.2
+  },
+  {
+   "stage": "codemirror",
+   "bundle_start_ms": 404.4,
+   "host_setup_ms": 191.4,
+   "pss_kib": 258165,
+   "ready_ms": 659.0,
+   "script_ms": 432.3
+  },
+  {
+   "stage": "full",
+   "bundle_start_ms": 370.7,
+   "host_setup_ms": 176.6,
+   "pss_kib": 257100,
+   "ready_ms": 633.7,
+   "script_ms": 398.5
+  }
+ ],
+ "bundle_composition_kib": {
+  "react-dom": 201.8,
+  "@codemirror/view": 180.0,
+  "@codemirror/state": 45.6,
+  "src/workbench/App.tsx": 39.0,
+  "@codemirror/commands": 20.8,
+  "@codemirror/language": 20.6,
+  "@lezer/common": 19.5,
+  "panels (AiPanel, DebugPanel, TasksPanel, TerminalPanel, TaskEditor, SearchView, Review, Extensions)": 33.4,
+  "total_index_js": 671.3
+ }
+}
