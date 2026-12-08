@@ -35,10 +35,11 @@ export function QuickOpen({ source, tick, open, close }: { source: QuickOpenSour
     open(path);
   };
   return (
-    <div className="palette" role="dialog" aria-label="Go to file">
+    <div className="palette" role="dialog" aria-modal="true" aria-label="Go to file">
       <input
         autoFocus
         role="combobox"
+        aria-label="Go to file"
         aria-expanded="true"
         aria-controls="quick-open-list"
         aria-activedescendant={paths[index] !== undefined ? `quick-open-${index}` : undefined}

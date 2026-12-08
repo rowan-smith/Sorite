@@ -164,6 +164,12 @@ export async function runSelftest(host: Host): Promise<void> {
     return;
   }
 
+  await check("workbench controls are accessible (names, dialogs, tabs, ids)", async () => {
+    const { auditAccessibility } = await import("./a11y");
+    const problems = auditAccessibility(document);
+    return problems.length ? problems.slice(0, 5).join("; ") : null;
+  });
+
   await check("workspace is restricted and paths stay inside it", async () => {
     if (host.hello.workspace?.trusted !== false) return "new folder should be restricted";
     return (

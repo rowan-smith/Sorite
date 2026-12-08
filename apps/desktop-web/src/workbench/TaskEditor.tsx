@@ -44,6 +44,7 @@ export function TaskEditor({
     <form
       className="review task-editor"
       role="dialog"
+      aria-modal="true"
       aria-label={draft.id ? "Edit task" : "New command"}
       onSubmit={(e) => {
         e.preventDefault();

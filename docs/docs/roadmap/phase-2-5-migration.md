@@ -539,3 +539,12 @@ Task 011 is complete: the AI orchestration is a UI-free core session used by bot
 - random combinations from a fixed seed, so a failure reproduces.
 
 Every request must be answered within 20 s with a typed refusal or Tauri's own argument error, and arguments that parse with a stale generation must get `staleSession`. Commands outside the contract (a plugin command, an unknown name) are refused. Afterwards `hello` and `list_files` still work. `quit` gets only malformed payloads, since valid ones end the process. Result: 5,515 payloads, all answered, 5,075 refused, in 2.6 s.
+
+### Accessibility audit
+
+`src/perf/a11y.ts` audits the rendered workbench for what assistive technology needs from the DOM: an accessible name for every visible control, named and modal dialogs, `aria-selected` on tabs, unique ids, no positive `tabindex`, hidden or named SVG, named landmarks where there are several of a kind, and editors exposed as multi-line textboxes. It runs in two places:
+
+- In the bridge self-test (`--selftest`), in the engine actually running: WebKitGTK here and in Linux CI, and WebView2 and WKWebView in the macOS and Windows CI jobs. It passes in WebKitGTK.
+- In `scripts/a11y-browser.mjs` (Chromium, Playwright from the machine), which mounts the real workbench on an in-memory host (`a11y/harness.tsx`) and opens the explorer and editor, search, Run and Debug, AI chat and agent, the command palette and the Extensions dialog.
+
+The first run found the command palette and quick open inputs without a name and four dialogs without `aria-modal`; both are fixed, and all seven views now pass. This is a DOM-level check, not a screen reader run.

@@ -46,6 +46,7 @@ export function DiffView({ source, close }: { source: DiffSource; close(): void 
     <section
       className="diff-view"
       role="dialog"
+      aria-modal="true"
       aria-label={source.title}
       onKeyDown={(e) => {
         if (e.key === "Escape") {

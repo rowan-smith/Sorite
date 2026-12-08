@@ -1756,7 +1756,7 @@ const sessionJournal = {
 };
 
 function markReady(h: Host) {
-  requestAnimationFrame(() => requestAnimationFrame(() => void h.perfMark("ready")));
+  requestAnimationFrame(() => requestAnimationFrame(() => void h.perfMark("ready").catch(() => undefined)));
   if (h.hello.engine.renderer.probe) {
     // Off the startup path: once the page is idle.
     const probe = () =>

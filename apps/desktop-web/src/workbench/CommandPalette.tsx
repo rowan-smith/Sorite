@@ -37,10 +37,11 @@ export function CommandPalette({
     run(c.id);
   };
   return (
-    <div className="palette" role="dialog" aria-label={label}>
+    <div className="palette" role="dialog" aria-modal="true" aria-label={label}>
       <input
         autoFocus
         role="combobox"
+        aria-label={label}
         aria-expanded="true"
         aria-controls="palette-list"
         aria-activedescendant={shown[index] ? `palette-${index}` : undefined}
