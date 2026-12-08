@@ -57,6 +57,7 @@ module.exports = {
         'development/testing',
         'development/benchmarking',
         'development/native-benchmarks',
+        'development/web-dev-builds',
         'performance',
         'development/dependencies',
         'development/naming',

@@ -22,14 +22,19 @@ on:
         description: Also run the real-tool tests on macOS and Windows (advisory)
         type: boolean
         default: false
+      dev_builds:
+        description: Also build experimental, unsigned WebView archives for Linux, Windows and macOS
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 # Event name is part of the group so a push never cancels a manual or
-# scheduled run on the same branch.
+# scheduled run on the same branch; a manual run with development builds
+# has its own group too.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -545,6 +550,102 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: '"$(command -v python3 || command -v python)" scripts/a11y_tree_check.py "$SORITE_WEB"'
 
+
+  web-dev-builds:
+    # Phase 2.5H (H09): experimental, unsigned builds of the WebView
+    # workbench for testing on real hardware. Only in a manual run with
+    # dev_builds ticked. The archives are this run's artifacts (14 days):
+    # no release, no tag, no signing credentials, not part of CI result.
+    # See docs/docs/development/web-dev-builds.md.
+    name: WebView dev build (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch' && inputs.dev_builds
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          # Intel Macs: cross-compiled on the Apple Silicon runner. The
+          # smoke test runs only if the runner can execute x86_64 binaries.
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-web
+    env:
+      BIN: src-tauri/target/${{ matrix.target }}/release/sorite-web${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, sandbox helpers and Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb bubblewrap xdg-dbus-proxy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop-web/package-lock.json
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-web/src-tauri
+          key: dev-build-${{ matrix.target }}
+      - run: npm ci
+      - run: npm run build
+      - name: Release build
+        working-directory: apps/desktop-web/src-tauri
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Smoke test (bridge self-test in the real WebView)
+        id: smoke
+        env:
+          SORITE_WEB: ${{ env.BIN }}
+        run: |
+          py="$(command -v python3 || command -v python)"
+          if [ "${{ matrix.target }}" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "result=not-run" >> "$GITHUB_OUTPUT"
+            echo "note=this runner cannot execute x86_64 binaries (no Rosetta)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Same AppArmor profile as the CI checks and the app's own
+            # diagnostics print; the web sandbox stays on.
+            if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+              printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile sorite-web %s flags=(unconfined) {\n  userns,\n}\n' \
+                "$PWD/$BIN" | sudo tee /etc/apparmor.d/sorite-web
+              sudo apparmor_parser -r /etc/apparmor.d/sorite-web
+            fi
+            cmd=(xvfb-run -a -s "-screen 0 1440x900x24" "$py" scripts/selftest.py)
+          else
+            cmd=("$py" scripts/selftest.py)
+          fi
+          if "${cmd[@]}"; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo "note=the bridge self-test failed on the CI runner; see the run log" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package (README, licence, third-party notices, build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" scripts/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
+            --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
+            --smoke-note "${{ steps.smoke.outputs.note }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sorite-web-experimental-${{ matrix.target }}
+          path: ${{ runner.temp }}/dev-build/*
+          retention-days: 14
+          if-no-files-found: error
+      - name: A failed smoke test fails the job (the archive is still uploaded)
+        if: steps.smoke.outputs.result == 'failed'
+        run: exit 1
 
   result:
     name: CI result

@@ -24,7 +24,7 @@ The same workloads as 004G and 004K, on the same commit, on each machine:
 
 ## Building
 
-Use the same commit and release builds everywhere.
+Use the same commit and release builds everywhere. Instead of building, you can use a CI [development build](web-dev-builds.md) of the commit; record its `BUILD-INFO.json`. Build the egui baseline and `bare_wry` yourself, as below.
 
 ```sh
 cd apps/desktop-web
