@@ -2386,7 +2386,11 @@ mod args_tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Args, String> {
-        parse_args(std::iter::once("sorite-web").chain(args.iter().copied()).map(String::from))
+        parse_args(
+            std::iter::once("sorite-web")
+                .chain(args.iter().copied())
+                .map(String::from),
+        )
     }
 
     #[test]
