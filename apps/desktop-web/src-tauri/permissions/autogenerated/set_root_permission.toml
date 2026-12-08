@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-root-permission"
+description = "Enables the set_root_permission command without any pre-configured scope."
+commands.allow = ["set_root_permission"]
+
+[[permission]]
+identifier = "deny-set-root-permission"
+description = "Denies the set_root_permission command without any pre-configured scope."
+commands.deny = ["set_root_permission"]

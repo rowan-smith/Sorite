@@ -259,7 +259,6 @@ impl Owner {
 
     pub fn locations(&self) -> Option<LocationsReply> {
         let list = self.ide.locations()?;
-        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
         Some(LocationsReply {
             title: bounded(&list.title),
             references: list.references,
@@ -270,7 +269,7 @@ impl Owner {
                 .take(MAX_LOCATIONS)
                 .map(|item| WireLocation {
                     path: self.relative_of(&item.path),
-                    outside: root.as_ref().is_none_or(|r| !item.path.starts_with(r)),
+                    outside: self.ide.owner_root(&item.path).is_none(),
                     line: item.position.line,
                     character: item.position.character,
                     preview: item.preview.as_deref().map(bounded),

@@ -4,7 +4,7 @@
 //! handlers are the complete list of what the WebView may ask for; the
 //! capability file grants exactly these and no plugin.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -15,8 +15,8 @@ use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, Runtime, State, WindowEvent};
 
 use crate::contract::{
-    HelloArgs, PerfMarkArgs, PermissionArgs, QuitArgs, RendererReportArgs, SelftestReportArgs,
-    SwitchWorkspaceArgs,
+    HelloArgs, MoveRootArgs, PerfMarkArgs, PermissionArgs, QuitArgs, RendererReportArgs, RootArgs,
+    RootPermissionArgs, SelftestReportArgs, SwitchWorkspaceArgs,
 };
 use crate::documents::{
     Digest, OpenedDocument, RecoverableBuffer, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
@@ -26,6 +26,8 @@ use crate::owner::{
     WorkspaceSwitch,
 };
 use crate::protocol::{BridgeError, Event};
+use crate::roots::RootsReply;
+use ide_core::trust::Permission;
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
     AiAgentActionArgs, AiAgentStartArgs, AiAskArgs, AiAttachArgs, AiCommandArgs, AiEditArgs,
@@ -215,11 +217,26 @@ pub enum DialogRequest {
         /// Label of the accepting button; the default button cancels.
         accept: String,
     },
+    /// Choose an existing file with this extension (no dot).
+    PickFile {
+        title: String,
+        start: Option<PathBuf>,
+        extension: String,
+    },
+    /// Choose where to save a new file (the dialog asks before
+    /// overwriting).
+    SaveFile {
+        title: String,
+        start: Option<PathBuf>,
+        name: String,
+        extension: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogAnswer {
     Folder(Option<PathBuf>),
+    File(Option<PathBuf>),
     Confirmed(bool),
     /// No dialog could be shown (unattended run, no implementation on this
     /// platform yet, another dialog open). The request is refused.
@@ -533,7 +550,7 @@ async fn switch_workspace(
         .await
     {
         DialogAnswer::Folder(Some(folder)) => folder,
-        DialogAnswer::Folder(None) | DialogAnswer::Confirmed(_) => {
+        DialogAnswer::Folder(None) | DialogAnswer::File(_) | DialogAnswer::Confirmed(_) => {
             return Ok(WorkspaceSwitch::Cancelled);
         }
         DialogAnswer::Unavailable(reason) => return Err(BridgeError::Refused(reason)),
@@ -613,7 +630,30 @@ async fn set_workspace_permission(
             o.workspace_root().ok_or(BridgeError::NoWorkspace)
         })
         .await?;
-    if granted {
+    if granted && !confirm_grant(&host, permission, &root).await? {
+        return Ok(PermissionReply::Cancelled);
+    }
+    let workspace = host
+        .owner
+        .call(&generation, move |o| {
+            o.set_workspace_permission(permission, granted, &root)
+        })
+        .await?;
+    log::info!(
+        "permission changed: {permission:?} {}",
+        if granted { "granted" } else { "revoked" }
+    );
+    Ok(PermissionReply::Changed { workspace })
+}
+
+/// Ask natively before granting `permission` for `root`, worded by the
+/// host with the folder's real path.
+async fn confirm_grant(
+    host: &Host,
+    permission: WorkspacePermission,
+    root: &Path,
+) -> Result<bool, BridgeError> {
+    {
         let folder = root.display();
         let (title, message, accept) = match permission {
             WorkspacePermission::Trust => (
@@ -635,32 +675,209 @@ async fn set_workspace_permission(
                 "Allow Sharing",
             ),
         };
-        match host
-            .ask(DialogRequest::Confirm {
-                title: title.into(),
-                message,
-                accept: accept.into(),
+        confirm(host, title, message, accept).await
+    }
+}
+
+/// Add folders to the workspace, chosen in the native folder chooser.
+/// They are resolved in the background; `rootsChanged` follows.
+#[tauri::command]
+async fn add_workspace_folder(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<RootsReply, BridgeError> {
+    let generation = args.generation;
+    let start = host
+        .owner
+        .call(&generation, |o| {
+            Ok(o.ide
+                .workspace()
+                .and_then(|w| w.root().parent().map(PathBuf::from)))
+        })
+        .await?;
+    let Some(folder) = pick_path(
+        &host,
+        DialogRequest::PickFolder {
+            title: "Add Folder to Workspace".into(),
+            start,
+        },
+    )
+    .await?
+    else {
+        return Ok(RootsReply::Cancelled);
+    };
+    host.owner
+        .call(&generation, move |o| o.add_roots(vec![folder]))
+        .await
+}
+
+/// Remove a folder from the workspace (its files stay on disk).
+#[tauri::command]
+async fn remove_workspace_folder(
+    host: State<'_, Host>,
+    args: RootArgs,
+) -> Result<RootsReply, BridgeError> {
+    let RootArgs { generation, root } = args;
+    host.owner
+        .call(&generation, move |o| o.remove_root(&root))
+        .await
+}
+
+#[tauri::command]
+async fn move_workspace_folder(
+    host: State<'_, Host>,
+    args: MoveRootArgs,
+) -> Result<RootsReply, BridgeError> {
+    let MoveRootArgs {
+        generation,
+        root,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.move_root(&root, index as usize))
+        .await
+}
+
+/// Open a saved workspace file, chosen natively. Unsaved documents are
+/// reported before the chooser appears; `force` discards them.
+#[tauri::command]
+async fn open_workspace_file(
+    host: State<'_, Host>,
+    args: SwitchWorkspaceArgs,
+) -> Result<RootsReply, BridgeError> {
+    let SwitchWorkspaceArgs { generation, force } = args;
+    if !force {
+        let paths = host
+            .owner
+            .call(&generation, |o| {
+                Ok(o.ide
+                    .unsaved_paths()
+                    .iter()
+                    .map(|p| o.relative_of(p))
+                    .collect::<Vec<_>>())
             })
-            .await
-        {
-            DialogAnswer::Confirmed(true) => {}
-            DialogAnswer::Confirmed(false) | DialogAnswer::Folder(_) => {
-                return Ok(PermissionReply::Cancelled);
-            }
-            DialogAnswer::Unavailable(reason) => return Err(BridgeError::Refused(reason)),
+            .await?;
+        if !paths.is_empty() {
+            return Ok(RootsReply::Unsaved { paths });
         }
     }
+    let start = host
+        .owner
+        .call(&generation, |o| {
+            Ok(o.ide
+                .workspace()
+                .and_then(|w| w.root().parent().map(PathBuf::from)))
+        })
+        .await?;
+    let Some(file) = pick_path(
+        &host,
+        DialogRequest::PickFile {
+            title: "Open Workspace".into(),
+            start,
+            extension: WORKSPACE_EXTENSION.into(),
+        },
+    )
+    .await?
+    else {
+        return Ok(RootsReply::Cancelled);
+    };
+    host.owner
+        .call(&generation, move |o| o.open_workspace_file(&file, force))
+        .await
+}
+
+/// Save the workspace's folders to a file, chosen natively.
+#[tauri::command]
+async fn save_workspace_file(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<RootsReply, BridgeError> {
+    let generation = args.generation;
+    let (start, name) = host
+        .owner
+        .call(&generation, |o| {
+            let primary = o.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
+            let name = o
+                .ide
+                .workspace_definition()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{}.{WORKSPACE_EXTENSION}", primary.name()));
+            Ok((primary.root().parent().map(PathBuf::from), name))
+        })
+        .await?;
+    let Some(mut file) = pick_path(
+        &host,
+        DialogRequest::SaveFile {
+            title: "Save Workspace As".into(),
+            start,
+            name,
+            extension: WORKSPACE_EXTENSION.into(),
+        },
+    )
+    .await?
+    else {
+        return Ok(RootsReply::Cancelled);
+    };
+    if file.extension().is_none_or(|e| e != WORKSPACE_EXTENSION) {
+        let mut name = file.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{WORKSPACE_EXTENSION}"));
+        file.set_file_name(name);
+    }
+    host.owner
+        .call(&generation, move |o| o.save_workspace_file(&file))
+        .await
+}
+
+/// Grant or revoke trust or sharing for one folder of the workspace, by
+/// its id. As for [`set_workspace_permission`], the host words the
+/// confirmation with that folder's real path.
+#[tauri::command]
+async fn set_root_permission(
+    host: State<'_, Host>,
+    args: RootPermissionArgs,
+) -> Result<PermissionReply, BridgeError> {
+    let RootPermissionArgs {
+        generation,
+        root,
+        permission,
+        granted,
+    } = args;
+    let id = root.clone();
+    let folder = host
+        .owner
+        .call(&generation, move |o| o.root_folder(&id))
+        .await?;
+    if granted && !confirm_grant(&host, permission, &folder).await? {
+        return Ok(PermissionReply::Cancelled);
+    }
+    let core = match permission {
+        WorkspacePermission::Trust => Permission::WorkspaceExecution,
+        WorkspacePermission::Sharing => Permission::ExternalSharing,
+    };
     let workspace = host
         .owner
         .call(&generation, move |o| {
-            o.set_workspace_permission(permission, granted, &root)
+            o.set_root_permission(&root, core, granted, &folder)
         })
         .await?;
     log::info!(
-        "permission changed: {permission:?} {}",
+        "folder permission changed: {permission:?} {}",
         if granted { "granted" } else { "revoked" }
     );
     Ok(PermissionReply::Changed { workspace })
+}
+
+/// File extension of saved workspaces.
+const WORKSPACE_EXTENSION: &str = "sorite-workspace";
+
+/// A folder or file chosen natively; `None` when the user cancelled.
+async fn pick_path(host: &Host, request: DialogRequest) -> Result<Option<PathBuf>, BridgeError> {
+    match host.ask(request).await {
+        DialogAnswer::Folder(path) | DialogAnswer::File(path) => Ok(path),
+        DialogAnswer::Confirmed(_) => Ok(None),
+        DialogAnswer::Unavailable(reason) => Err(BridgeError::Refused(reason)),
+    }
 }
 
 #[tauri::command]
@@ -1939,7 +2156,7 @@ async fn confirm(
         .await
     {
         DialogAnswer::Confirmed(answer) => Ok(answer),
-        DialogAnswer::Folder(_) => Ok(false),
+        DialogAnswer::Folder(_) | DialogAnswer::File(_) => Ok(false),
         DialogAnswer::Unavailable(reason) => Err(BridgeError::Refused(reason)),
     }
 }
@@ -2284,6 +2501,12 @@ pub fn build<R: Runtime>(
             recover_document,
             discard_recovery,
             set_workspace_permission,
+            add_workspace_folder,
+            remove_workspace_folder,
+            move_workspace_folder,
+            open_workspace_file,
+            save_workspace_file,
+            set_root_permission,
             list_commands,
             execute_command,
             workbench_state,

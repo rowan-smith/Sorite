@@ -6,7 +6,7 @@ import type { DiffBlock } from "../editor/reconcile";
 export type Prompt =
   | { kind: "close"; doc: string; path: string }
   | { kind: "reload"; doc: string; path: string }
-  | { kind: "switch"; paths: string[]; recent: number | null }
+  | { kind: "switch"; paths: string[]; recent: number | null; file?: boolean }
   | { kind: "quit"; paths: string[]; unconfirmed: boolean }
   | { kind: "saveAs"; path: string }
   | { kind: "create"; dir: string; folder: boolean }
@@ -77,8 +77,8 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
     case "switch":
       return (
         <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another folder.{" "}
-          <button type="button" onClick={actions.switchDiscarding}>Discard and open another folder</button> {cancelButton}
+          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another {prompt.file ? "workspace" : "folder"}.{" "}
+          <button type="button" onClick={actions.switchDiscarding}>Discard and open another {prompt.file ? "workspace" : "folder"}</button> {cancelButton}
         </div>
       );
     case "quit":

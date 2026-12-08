@@ -73,6 +73,37 @@ pub struct PermissionArgs {
     pub granted: bool,
 }
 
+/// A folder of the workspace, by its id.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RootArgs {
+    pub generation: String,
+    pub root: String,
+}
+
+/// Move a folder of the workspace to `index` (clamped).
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MoveRootArgs {
+    pub generation: String,
+    pub root: String,
+    pub index: u32,
+}
+
+/// Grant or revoke a permission of one folder of the workspace. A grant
+/// is confirmed by the user in a native dialog first.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RootPermissionArgs {
+    pub generation: String,
+    pub root: String,
+    pub permission: crate::owner::WorkspacePermission,
+    pub granted: bool,
+}
+
 /// Declares the command table once: names for the handler check, and (in
 /// tests) the TypeScript `Commands` map.
 macro_rules! commands {
@@ -135,6 +166,12 @@ commands! {
     recover_document: RecoveryArgs => OpenedDocument;
     discard_recovery: RecoveryArgs => ();
     set_workspace_permission: PermissionArgs => crate::app::PermissionReply;
+    add_workspace_folder: GenerationArgs => crate::roots::RootsReply;
+    remove_workspace_folder: RootArgs => crate::roots::RootsReply;
+    move_workspace_folder: MoveRootArgs => crate::roots::RootsReply;
+    open_workspace_file: SwitchWorkspaceArgs => crate::roots::RootsReply;
+    save_workspace_file: GenerationArgs => crate::roots::RootsReply;
+    set_root_permission: RootPermissionArgs => crate::app::PermissionReply;
     list_commands: GenerationArgs => Vec<sorite_session_host::commands::CommandInfo>;
     execute_command: ExecuteArgs => sorite_session_host::commands::CommandRun;
     workbench_state: GenerationArgs => sorite_session_host::workbench::WorkbenchInfo;
@@ -272,6 +309,8 @@ mod tests {
             crate::owner::WorkspaceInfo,
             crate::owner::WorkspaceSwitch,
             crate::owner::WorkspacePermission,
+            crate::roots::RootInfo,
+            crate::roots::RootsReply,
             crate::app::PermissionReply,
             sorite_session_host::commands::CommandInfo,
             sorite_session_host::commands::WireChord,
@@ -414,6 +453,9 @@ mod tests {
             SwitchWorkspaceArgs,
             RecoveryArgs,
             PermissionArgs,
+            RootArgs,
+            MoveRootArgs,
+            RootPermissionArgs,
             ExecuteArgs,
             LayoutArgs,
             RecentArgs,

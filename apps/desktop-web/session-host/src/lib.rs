@@ -22,6 +22,7 @@ pub mod languages;
 pub mod navigation;
 pub mod owner;
 pub mod protocol;
+pub mod roots;
 pub mod search;
 pub mod semantics;
 pub mod tasks;

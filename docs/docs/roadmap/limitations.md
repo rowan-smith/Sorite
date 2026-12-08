@@ -38,7 +38,7 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 - Renaming is no-clobber only on Linux; elsewhere it checks then renames. No move by drag and drop, no copy, and no trash: **Delete** removes for good after confirmation.
 - Find in Files searches files on disk, not unsaved text in open editors. Literal and regular-expression search only; no search index.
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).
-- One folder per window; no multi-root workspaces.
+- Multi-root workspaces: the AI agent's workspace tools and multi-file edit plans work in the first folder only; custom tasks run in the first folder unless they belong to a discovered project. Folder ownership on case-insensitive file systems relies on the platform's canonical paths, verified on Linux only. The egui fallback shows the first folder only.
 - Opening a file from the command line opens its nearest project folder: for a Cargo workspace member that is the member's folder, not the workspace root. Open the workspace folder itself to get workspace-wide tasks.
 - The native file picker on Linux needs an XDG desktop portal; without one, type the path.
 

@@ -37,14 +37,17 @@ export function parentOf(path: string): string {
 export function Explorer({
   source,
   name,
+  badge,
   tick,
   active,
   open,
   menu,
 }: {
   source: ExplorerSource;
-  /** The open folder's name. */
+  /** The open folder's (or saved workspace's) name. */
   name: string;
+  /** A short state shown after a top-level row (a workspace folder's trust). */
+  badge?(path: string): string;
   /** Moves on `explorerChanged`. */
   tick: number;
   /** Path of the active document. */
@@ -180,6 +183,7 @@ export function Explorer({
               </span>
               {entry.name}
               {entry.symlink && <span className="muted"> ↗</span>}
+              {depth === 0 && badge?.(entry.path) && <span className="muted"> ({badge(entry.path)})</span>}
             </button>
           );
         })}

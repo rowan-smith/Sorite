@@ -103,11 +103,21 @@ The core decides about unsaved changes; the workbench flushes first, so the core
 | Reload | `reload_document` | Refused unless `force` (the user chose Discard and reload); the new text reaches every view as `documentChanged` |
 | Close | `close_document` | The last view's close is refused unless `force`; the workbench offers Save and close, Close without saving, Cancel |
 | Open another folder | `switch_workspace` | Unsaved documents are listed before the chooser appears; `force` discards them. Opens still reading answer `cancelled`; the workbench resets on `workspaceChanged` |
+| Open a workspace file | `open_workspace_file` | As for another folder; the file is chosen natively and read in the background, then `workspaceChanged` (a damaged file changes nothing and gives a notice) |
+| Remove a folder | `remove_workspace_folder` | Refused while a document only that folder owns has unsaved changes (`unsaved` lists them); nothing changes |
 | Quit | `quit` | Unsaved documents are listed; `saveAll` saves them first (and quits only if every save succeeds), `force` quits without saving |
 
 **Recovery.** While a document has unsaved changes the core keeps a private copy in the recovery store (`ide_core::recovery`, the same store as the egui app). The next session offers the copies for its folder: `list_recoverable`, then `recover_document` (opens the text as unsaved changes, as one more view; the file on disk is never written, and a file that changed since opens as an untitled buffer for Save As) or `discard_recovery`. The workbench shows them in a banner with Recover and Discard. The debounced copy of the last edits is part of `Ide::next_wakeup`, so a host that only polls when woken still writes it.
 
 Before closing, switching or quitting, the workbench waits up to 5 s for every view's unconfirmed edits. If they are still not confirmed, it does not act: quitting then asks whether to quit without them, since the core cannot list edits it never received.
+
+## Several folders
+
+A workspace can hold several folders ([ADR 0030](../adr/0030-multi-root-workspaces.md)). The core decides which folder owns a path and checks each folder's own trust and sharing; the bridge only names them.
+
+- **Paths.** With one folder, wire paths are relative to it, as before. With several, the first segment is the folder's unique label: `app/src/main.rs`. `list_folder("")` then lists the folders. When the number of folders crosses one, open documents get `documentRenamed`.
+- **Commands.** `add_workspace_folder` and `open_workspace_file` show native choosers, `save_workspace_file` a native save dialog; the page never names a path outside the workspace. `remove_workspace_folder` and `move_workspace_folder` take a folder id from `WorkspaceInfo.roots`. Adding and opening answer `pending`; `rootsChanged` (or `workspaceChanged`) follows.
+- **Permissions.** `set_root_permission` grants or revokes trust or sharing for one folder; a grant is confirmed natively with that folder's real path, and is refused if the id names another folder by then. The status bar shows the active document's folder.
 
 ## Workbench
 

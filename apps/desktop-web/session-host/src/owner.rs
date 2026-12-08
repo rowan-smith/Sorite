@@ -8,7 +8,7 @@
 //! Background work in the core wakes the thread through `IdeOptions::waker`.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
@@ -169,6 +169,7 @@ impl OwnerHandle {
                     known: HashMap::new(),
                     paths: HashMap::new(),
                     tree_seen: 0,
+                    roots_seen: (0, 0),
                     search_seen: 0,
                     tasks_seen: 0,
                     debug_seen: 0,
@@ -198,6 +199,7 @@ impl OwnerHandle {
                 // The page reads the tree when it starts; only later
                 // changes are announced.
                 owner.tree_seen = owner.tree_version();
+                owner.roots_seen = (owner.ide.workspace_epoch(), owner.ide.roots_generation());
                 owner.search_seen = owner.search_fingerprint();
                 owner.tasks_seen = owner.tasks_fingerprint();
                 owner.debug_seen = owner.debug_fingerprint();
@@ -364,6 +366,8 @@ pub struct Owner {
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
     /// Explorer tree version last reported (`explorerChanged`).
     pub(crate) tree_seen: u64,
+    /// Workspace epoch and roots generation last reported.
+    pub(crate) roots_seen: (u64, u64),
     /// Search and quick-open state last reported (`searchChanged`).
     pub(crate) search_seen: u64,
     /// Fingerprint of what the tasks panel shows (`tasksChanged`).
@@ -468,6 +472,7 @@ pub const CAPABILITIES: &[&str] = &[
     "debugger",
     "ai",
     "extensions",
+    "workspaceRoots",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -478,6 +483,14 @@ pub struct WorkspaceInfo {
     pub trusted: bool,
     /// Whether the folder's content may be sent to external services.
     pub sharing: bool,
+    /// Every folder of the workspace, in order; `trusted` and `sharing`
+    /// above are the first one's.
+    pub roots: Vec<crate::roots::RootInfo>,
+    /// File name of the saved workspace file it was opened from or saved
+    /// to.
+    pub definition: Option<String>,
+    /// Folders are being added or a workspace file is loading.
+    pub pending: bool,
 }
 
 impl Owner {
@@ -561,6 +574,7 @@ impl Owner {
             self.emit_notice(&notice);
         }
         self.finish_opens();
+        self.report_root_changes();
         self.report_file_changes();
         self.report_search_changes();
         self.report_disk_changes();
@@ -738,6 +752,19 @@ impl Owner {
     /// Open a folder, or a file's project folder and remember the file
     /// for the frontend to open (as the egui app does).
     fn open_path(&mut self, path: &Path) {
+        // A saved workspace opens in the background; `workspaceChanged`
+        // follows (or a notice if it is damaged).
+        if path.is_file()
+            && path
+                .to_str()
+                .is_some_and(|p| p.ends_with(ide_core::workspace::DEFINITION_SUFFIX))
+        {
+            if let Err(err) = self.ide.open_workspace_definition(path) {
+                self.notices
+                    .push(format!("could not open {}: {err}", path.display()));
+            }
+            return;
+        }
         let (folder, file) = if path.is_file() {
             (self.ide.project_root_for(path), Some(path.to_path_buf()))
         } else {
@@ -770,7 +797,7 @@ impl Owner {
         }
     }
 
-    fn workspace_info(&self) -> Option<WorkspaceInfo> {
+    pub(crate) fn workspace_info(&self) -> Option<WorkspaceInfo> {
         self.ide.workspace().map(|w| WorkspaceInfo {
             name: w.name().to_owned(),
             trusted: w.trust().is_trusted(),
@@ -778,6 +805,13 @@ impl Owner {
                 .ide
                 .workspace_permission(Permission::ExternalSharing)
                 .is_some_and(|r| r.is_granted()),
+            roots: self.root_infos(),
+            definition: self
+                .ide
+                .workspace_definition()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            pending: self.ide.roots_pending(),
         })
     }
 
@@ -813,6 +847,22 @@ impl Owner {
         self.ide
             .open_workspace(folder)
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
+        self.reset_workspace_state();
+        self.roots_seen = (self.ide.workspace_epoch(), self.ide.roots_generation());
+        let workspace = self.workspace_info().expect("just opened");
+        if let Some(root) = self.workspace_root() {
+            self.remember_folder(&root);
+        }
+        self.emit(Event::WorkspaceChanged {
+            workspace: workspace.clone(),
+        });
+        Ok(WorkspaceSwitch::Opened { workspace })
+    }
+
+    /// Forget everything of the previous workspace (the core closed its
+    /// documents): opens still reading answer `cancelled`, and the page
+    /// re-reads everything on `workspaceChanged`.
+    pub(crate) fn reset_workspace_state(&mut self) {
         for open in self.pending_opens.drain(..) {
             if let Some(reply) = open.reply {
                 reply(Err(BridgeError::Cancelled));
@@ -823,20 +873,11 @@ impl Owner {
         self.paths.clear();
         self.disk_seen.clear();
         self.language_seen.clear();
-        // The page reads the new tree on `workspaceChanged`.
         self.tree_seen = self.tree_version();
         self.search_seen = self.search_fingerprint();
         self.tasks_seen = self.tasks_fingerprint();
         self.debug_seen = self.debug_fingerprint();
         self.initial_file = None;
-        let workspace = self.workspace_info().expect("just opened");
-        if let Some(root) = self.workspace_root() {
-            self.remember_folder(&root);
-        }
-        self.emit(Event::WorkspaceChanged {
-            workspace: workspace.clone(),
-        });
-        Ok(WorkspaceSwitch::Opened { workspace })
     }
 
     /// The open folder's root, for a confirmation the host shows.
@@ -878,34 +919,23 @@ impl Owner {
     /// A document path as the frontend names it: relative to the workspace,
     /// or the file name for a buffer outside it; `/` on every platform.
     pub fn relative_of(&self, path: &Path) -> String {
-        slash_path(
-            self.ide
-                .workspace()
-                .and_then(|w| path.strip_prefix(w.root()).ok())
-                .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str()))),
-        )
+        self.wire_path_of(path)
     }
 
     /// Resolve a workspace-relative path for a file that does not exist
     /// yet (Save As): its folder must exist inside the workspace.
     pub fn resolve_new(&self, relative: &str) -> Result<PathBuf, BridgeError> {
-        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
-        if relative.is_empty() || relative.len() > 4096 {
+        if relative.is_empty() {
             return Err(BridgeError::invalid("path length"));
         }
-        let path = Path::new(relative);
-        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(BridgeError::invalid("path must be workspace-relative"));
-        }
+        let (root, path) = self.split_wire(relative)?;
         let name = path
             .file_name()
             .ok_or_else(|| BridgeError::invalid("no file name"))?;
-        let parent = workspace
-            .root()
-            .join(path.parent().unwrap_or(Path::new("")));
+        let parent = root.root().join(path.parent().unwrap_or(Path::new("")));
         let parent = ide_core::workspace::canonicalize(&parent)
             .map_err(|e| BridgeError::NotFound(e.to_string()))?;
-        if !parent.starts_with(workspace.root()) {
+        if !parent.starts_with(root.root()) {
             return Err(BridgeError::invalid("path resolves outside the workspace"));
         }
         Ok(parent.join(name))
@@ -942,18 +972,13 @@ impl Owner {
     /// Resolve a workspace-relative path from the frontend. Absolute paths,
     /// `..`, and anything that resolves outside the workspace are refused.
     pub fn resolve_relative(&self, relative: &str) -> Result<PathBuf, BridgeError> {
-        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
-        if relative.is_empty() || relative.len() > 4096 {
+        if relative.is_empty() {
             return Err(BridgeError::invalid("path length"));
         }
-        let path = Path::new(relative);
-        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(BridgeError::invalid("path must be workspace-relative"));
-        }
-        let joined = workspace.root().join(path);
-        let canonical = ide_core::workspace::canonicalize(&joined)
+        let (root, path) = self.split_wire(relative)?;
+        let canonical = ide_core::workspace::canonicalize(&root.root().join(path))
             .map_err(|e| BridgeError::NotFound(e.to_string()))?;
-        if !canonical.starts_with(workspace.root()) {
+        if !canonical.starts_with(root.root()) {
             return Err(BridgeError::invalid("path resolves outside the workspace"));
         }
         Ok(canonical)

@@ -23,7 +23,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import type { AiStart, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
+import type { AiStart, RootInfo, RootsReply, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import type { ConvenienceOptions } from "../editor/conveniences";
 import type { DebugMarks } from "../editor/debugView";
@@ -58,6 +58,7 @@ import { applyAppearance, toggledTheme } from "./theme";
 import { refresher } from "../bridge/refresh";
 import { countRender, meter } from "../bridge/metering";
 import { liveViewLimit, viewLru } from "../editor/lifecycle";
+import { isMultiRoot, isRootRow, rootBadge, rootMenu, rootOfPath, workspaceTitle } from "./roots";
 
 interface Notice {
   level: string;
@@ -105,6 +106,9 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   { id: "view.splitEditor", title: "Split Editor", chord: null, shortcut: null, extension: null, core: false },
   { id: "file.compareWithSaved", title: "Compare with Saved", chord: null, shortcut: null, extension: null, core: false },
   { id: "view.selectTheme", title: "Select Color Theme", chord: null, shortcut: null, extension: null, core: false },
+  { id: "workspace.addFolder", title: "Add Folder to Workspace…", chord: null, shortcut: null, extension: null, core: false },
+  { id: "workspace.openFile", title: "Open Workspace…", chord: null, shortcut: null, extension: null, core: false },
+  { id: "workspace.saveAs", title: "Save Workspace As…", chord: null, shortcut: null, extension: null, core: false },
 ];
 
 /** Notices kept in the Output panel. */
@@ -409,6 +413,11 @@ export function App({ transport }: { transport: Transport }) {
         case "permissionsChanged":
           setWorkspace(event.workspace);
           break;
+        case "rootsChanged":
+          // Folders added, removed or reordered: the top level changed.
+          setWorkspace(event.workspace);
+          setExplorerTick((t) => t + 1);
+          break;
         case "workspaceChanged":
           // Every document of the old folder is closed on the host.
           resetForWorkspace(event.workspace);
@@ -623,6 +632,38 @@ export function App({ transport }: { transport: Transport }) {
     }
   };
 
+  /** Trust or sharing of one folder of a multi-root workspace. */
+  const setRootPermission = async (root: RootInfo, permission: "trust" | "sharing", granted: boolean) => {
+    if (!host) return;
+    try {
+      const reply = await host.setRootPermission(root.id, permission, granted);
+      if (reply.status === "changed") setWorkspace(reply.workspace);
+    } catch (err) {
+      fail(granted ? "Could not grant" : "Could not revoke", err);
+    }
+  };
+
+  /** Add, remove or reorder folders, or open or save a workspace file. */
+  const changeRoots = async (what: "add" | "remove" | "move" | "open" | "save", run: (h: Host) => Promise<RootsReply>, force = false) => {
+    if (!host) return;
+    if (!(await registry.settled(FLUSH_TIMEOUT_MS)) && !force) {
+      say("error", "Some edits are not confirmed by the core yet; try again shortly.");
+      return;
+    }
+    try {
+      const reply = await run(host);
+      if (reply.status === "unsaved") {
+        if (what === "open") setPrompt({ kind: "switch", paths: reply.paths, recent: null, file: true });
+        else say("error", `Save or close ${reply.paths.join(", ")} first: the removed folder's documents close.`);
+        return;
+      }
+      if (reply.status === "changed") setWorkspace(reply.workspace);
+      if (reply.status !== "cancelled") setPrompt(null);
+    } catch (err) {
+      fail(what === "open" ? "Could not open the workspace" : "Could not change the workspace's folders", err);
+    }
+  };
+
   /** Close a tab. Unsaved changes ask first. */
   const closeTab = async (doc: string, force: boolean) => {
     const tab = tabs.find((t) => t.doc === doc);
@@ -776,6 +817,9 @@ export function App({ transport }: { transport: Transport }) {
       Object.entries(AI_REQUESTS).map(([id, command]) => [id, host?.has("ai") ? () => void aiRequest(command) : undefined]),
     ),
     "extensions.manage": host?.has("extensions") ? () => setExtensionsOpen(true) : undefined,
+    "workspace.addFolder": workspace && host?.has("workspaceRoots") ? () => void changeRoots("add", (h) => h.addFolder()) : undefined,
+    "workspace.openFile": host?.has("workspaceRoots") ? () => void changeRoots("open", (h) => h.openWorkspaceFile(false)) : undefined,
+    "workspace.saveAs": workspace && host?.has("workspaceRoots") ? () => void changeRoots("save", (h) => h.saveWorkspaceFile()) : undefined,
     "workspace.trust": workspace && !workspace.trusted ? () => void setPermission("trust", true) : undefined,
     "workspace.restrict": workspace?.trusted ? () => void setPermission("trust", false) : undefined,
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
@@ -1298,6 +1342,24 @@ export function App({ transport }: { transport: Transport }) {
   const fileOps = host?.has("fileOps") ?? false;
   const entryMenu = (entry: WireEntry | null): MenuItem[] => {
     const dir = entry === null ? "" : entry.folder ? entry.path : parentOf(entry.path);
+    const roots = host?.has("workspaceRoots") ?? false;
+    const addFolder: MenuItem = { label: "Add Folder to Workspace…", run: () => void changeRoots("add", (h) => h.addFolder()), disabled: !roots };
+    if (entry === null && isMultiRoot(workspace)) {
+      // The workspace itself has no files of its own.
+      return [addFolder, { label: "Save Workspace As…", run: () => void changeRoots("save", (h) => h.saveWorkspaceFile()), disabled: !roots }];
+    }
+    const root = entry && isRootRow(workspace, entry.path) ? rootOfPath(workspace, entry.path) : null;
+    if (root && workspace) {
+      return [
+        { label: "New File…", run: () => setPrompt({ kind: "create", dir, folder: false }), disabled: !fileOps },
+        { label: "New Folder…", run: () => setPrompt({ kind: "create", dir, folder: true }), disabled: !fileOps },
+        ...rootMenu(workspace, root, {
+          remove: (r) => void changeRoots("remove", (h) => h.removeFolder(r.id)),
+          move: (r, index) => void changeRoots("move", (h) => h.moveFolder(r.id, index)),
+          setPermission: (r, permission, granted) => void setRootPermission(r, permission, granted),
+        }),
+      ];
+    }
     const items: MenuItem[] = [];
     if (entry && !entry.folder) items.push({ label: "Open", run: () => void open(entry.path) });
     items.push(
@@ -1311,6 +1373,7 @@ export function App({ transport }: { transport: Transport }) {
         { label: "Copy Path", run: () => void navigator.clipboard.writeText(entry.path) },
       );
     }
+    if (entry === null) items.push(addFolder);
     return items;
   };
 
@@ -1456,7 +1519,11 @@ export function App({ transport }: { transport: Transport }) {
         ) : host && workspace ? (
           <Explorer
             source={host}
-            name={workspace.name}
+            name={workspaceTitle(workspace)}
+            badge={(path) => {
+              const root = isRootRow(workspace, path) ? rootOfPath(workspace, path) : null;
+              return root ? rootBadge(root) : "";
+            }}
             tick={explorerTick}
             active={tab?.path ?? null}
             open={(path) => void open(path)}
@@ -1552,7 +1619,9 @@ export function App({ transport }: { transport: Transport }) {
               saveAndClose: () => prompt.kind === "close" && void saveAndClose(prompt.doc),
               closeWithoutSaving: () => prompt.kind === "close" && void closeTab(prompt.doc, true),
               reloadDiscarding: () => void reloadDocument(true),
-              switchDiscarding: () => prompt.kind === "switch" && void switchWorkspace(true, prompt.recent),
+              switchDiscarding: () =>
+                prompt.kind === "switch" &&
+                (prompt.file ? void changeRoots("open", (h) => h.openWorkspaceFile(true), true) : void switchWorkspace(true, prompt.recent)),
               saveAllAndQuit: () => void quit(false, true),
               quitWithoutSaving: () => void quit(true),
               saveAs: (path) => void saveAs(path),
@@ -1727,26 +1796,7 @@ export function App({ transport }: { transport: Transport }) {
         )}
       </main>
       <footer className="status">
-        {workspace && (
-          <>
-            <button
-              type="button"
-              className="status-button"
-              title={workspace.trusted ? "Trusted: click to restrict this folder" : "Restricted: click to trust this folder"}
-              onClick={() => void setPermission("trust", !workspace.trusted)}
-            >
-              {workspace.trusted ? "Trusted" : "Restricted"}
-            </button>
-            <button
-              type="button"
-              className="status-button"
-              title={workspace.sharing ? "Sharing with external services is allowed: click to turn it off" : "Sharing with external services is off: click to allow it"}
-              onClick={() => void setPermission("sharing", !workspace.sharing)}
-            >
-              {workspace.sharing ? "Sharing on" : "Sharing off"}
-            </button>
-          </>
-        )}
+        {workspace && <PermissionButtons root={isMultiRoot(workspace) ? (rootOfPath(workspace, tab?.path ?? "") ?? workspace.roots[0] ?? null) : null} workspace={workspace} set={(root, permission, granted) => void (root ? setRootPermission(root, permission, granted) : setPermission(permission, granted))} />}
         {profile && <span title="Active profile">Profile: {profile}</span>}
         {tab && (
           <>
@@ -1974,4 +2024,41 @@ function markReady(h: Host) {
     if ("requestIdleCallback" in window) window.requestIdleCallback(probe, { timeout: 5000 });
     else setTimeout(probe, 2000);
   }
+}
+
+/** Trust and sharing in the status bar: the folder's own decisions, or
+ * with several folders those of the active document's folder (else the
+ * first). Each folder decides for itself. */
+function PermissionButtons({
+  workspace,
+  root,
+  set,
+}: {
+  workspace: WorkspaceInfo;
+  root: RootInfo | null;
+  set(root: RootInfo | null, permission: "trust" | "sharing", granted: boolean): void;
+}) {
+  const state = root ?? workspace;
+  const which = root ? ` ${root.label}` : " this folder";
+  return (
+    <>
+      <button
+        type="button"
+        className="status-button"
+        title={state.trusted ? `Trusted: click to restrict${which}` : `Restricted: click to trust${which}`}
+        onClick={() => set(root, "trust", !state.trusted)}
+      >
+        {root ? `${root.label}: ` : ""}
+        {state.trusted ? "Trusted" : "Restricted"}
+      </button>
+      <button
+        type="button"
+        className="status-button"
+        title={state.sharing ? `Sharing${which} with external services is allowed: click to turn it off` : `Sharing${which} with external services is off: click to allow it`}
+        onClick={() => set(root, "sharing", !state.sharing)}
+      >
+        {state.sharing ? "Sharing on" : "Sharing off"}
+      </button>
+    </>
+  );
 }

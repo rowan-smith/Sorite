@@ -32,9 +32,19 @@ Each folder has two independent permissions:
 - A grant is saved before it takes effect: if saving fails, nothing is trusted. A revocation takes effect at once even if saving fails, and the error says it will not survive a restart.
 - An unreadable, corrupt or newer-format trust file means every folder is restricted and sharing is off. Grants are refused and the file is left untouched for the user to inspect. Version 1 files (`trusted = [...]`) are read and upgraded on the next change.
 
+### Several folders in one workspace
+
+A workspace can hold several folders (*roots*). Each root keeps its own decisions; one root's grant never covers another. See [ADR 0030](../adr/0030-multi-root-workspaces.md).
+
+- A path belongs to the **deepest root** that contains it, after links and `..` are resolved. Its language server, tasks, terminal, debugger and AI sharing are checked against that root.
+- Every root has its own **epoch**. A decision bumps the epochs of the roots it can affect (that folder, its ancestors and descendants), so revoking one root stops only that root's work.
+- A root nested in, or containing, an explicitly restricted folder stays restricted there: the scope rules above apply across roots.
+- Removing a root stops its services, tasks, terminals and debugger and closes the documents only it owned. Other roots keep running.
+- Saved workspace files (`*.sorite-workspace`) list folders only, never trust or sharing.
+
 ### Authorisation and revocation
 
-Work that needs a permission asks the core for an authorisation when it starts and checks it again before applying results. Any permission change or workspace switch increases a *permission epoch*, which invalidates every earlier authorisation.
+Work that needs a permission asks the core for an authorisation when it starts and checks it again before applying results. Any permission change or workspace switch increases a *permission epoch*, which invalidates every earlier authorisation. Authorisations name their owning root and carry that root's epoch, so a change to another root leaves them valid.
 
 ```mermaid
 sequenceDiagram
