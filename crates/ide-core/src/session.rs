@@ -70,6 +70,9 @@ pub mod watch;
 #[path = "symbols.rs"]
 pub mod symbols;
 
+#[path = "history.rs"]
+pub mod history;
+
 #[path = "semantics.rs"]
 pub mod semantics;
 
@@ -335,6 +338,10 @@ enum PendingJob {
         call: u64,
         epoch: u64,
     },
+    /// A local history job; reads name the entry they read.
+    History {
+        read: Option<String>,
+    },
 }
 
 impl PendingJob {
@@ -350,7 +357,8 @@ impl PendingJob {
             | PendingJob::FileOp { .. }
             | PendingJob::Recovery { .. }
             | PendingJob::Search { .. }
-            | PendingJob::AgentScan { .. } => None,
+            | PendingJob::AgentScan { .. }
+            | PendingJob::History { .. } => None,
         }
     }
 }
@@ -419,6 +427,8 @@ pub struct Ide {
     watch: watch::WatchState,
     /// The workspace symbol query.
     symbols: symbols::SymbolState,
+    /// Local history (off until turned on per root).
+    history: history::HistoryState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -557,6 +567,7 @@ impl Ide {
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
+            history: history::HistoryState::default(),
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
@@ -1065,8 +1076,13 @@ impl Ide {
             )));
         }
         let grammar = language.grammar;
+        let from_disk = document.fingerprint.is_some();
         self.documents.insert(id, document);
         self.reconcile_watches();
+        if from_disk {
+            // A restore point for what was on disk before any edit.
+            self.history_capture_document(id, "Opened");
+        }
         self.start_syntax(id, grammar);
         self.attach_service(id);
         id
@@ -1389,6 +1405,9 @@ impl Ide {
                 if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
                     self.services.save_document(key, uri);
                 }
+                if !self.documents[&id].is_dirty() {
+                    self.history_capture_document(id, "Saved");
+                }
                 Ok(())
             }
             Err(crate::fsio::WriteError::Conflict(external)) => {
@@ -1648,6 +1667,14 @@ impl Ide {
         fresh: ide_text::Document,
         fingerprint: Fingerprint,
     ) {
+        if let Some(doc) = self.documents.get(&id) {
+            let label = if doc.is_dirty() {
+                "Unsaved changes replaced by reload"
+            } else {
+                "Before reload"
+            };
+            self.history_capture_document(id, label);
+        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -2426,6 +2453,9 @@ impl Ide {
                 (PendingJob::Recovery { key, write }, Outcome::FileOpDone(result)) => {
                     self.finish_recovery_job(key, write, result);
                 }
+                (PendingJob::History { read }, Outcome::History(outcome)) => {
+                    self.finish_history(read, outcome, events);
+                }
 
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),
             }
@@ -2459,6 +2489,9 @@ impl Ide {
                     self.services.save_document(key, uri);
                 }
                 events.push(IdeEvent::Saved(id));
+                if !self.documents[&id].is_dirty() {
+                    self.history_capture_document(id, "Saved");
+                }
                 if self.resave.remove(&id)
                     && self.documents.get(&id).is_some_and(OpenDocument::is_dirty)
                     && let Err(err) = self.save_async(id)

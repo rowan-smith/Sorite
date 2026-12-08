@@ -451,6 +451,9 @@ pub struct Settings {
     pub keybindings: BTreeMap<String, String>,
     /// Predictive debugging (`[prediction]`).
     pub prediction: crate::prediction::PredictionSettings,
+    /// Local history bounds and exclusions (`[history]`); turning it on
+    /// is per workspace folder.
+    pub history: crate::history::HistorySettings,
 }
 
 /// Typing conveniences; both default to on.
@@ -505,6 +508,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             keybindings: BTreeMap::new(),
             prediction: crate::prediction::PredictionSettings::default(),
+            history: crate::history::HistorySettings::default(),
         }
     }
 }

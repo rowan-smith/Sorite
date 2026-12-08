@@ -333,9 +333,16 @@ impl Ide {
         // From here on nothing can fail: every check is done.
         let mut documents = Vec::new();
         let mut opened = Vec::new();
+        let label = format!("Before: {}", proposal.title);
         for change in plan {
             let id = match change.resolved {
-                Resolved::Open(id) => id,
+                Resolved::Open(id) => {
+                    if !change.edits.is_empty() {
+                        // A restore point for the text this change replaces.
+                        self.history_capture_document(id, &label);
+                    }
+                    id
+                }
                 Resolved::Load {
                     path,
                     text,

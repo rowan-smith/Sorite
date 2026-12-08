@@ -206,7 +206,24 @@ impl Ide {
         {
             return Err(FileOpError::Unsaved(doc.file_name()));
         }
-        self.submit_file_op(FileOp::Delete(target))
+        match self.history_delete_plan(&target) {
+            // Local history copies the files just before they go.
+            Some(capture) => {
+                let op = FileOp::Delete(target);
+                let id = self
+                    .background
+                    .submit(Job::DeleteWithHistory(op.clone(), capture))?;
+                self.jobs.insert(
+                    id,
+                    PendingJob::FileOp {
+                        epoch: self.workspace_epoch,
+                        op,
+                    },
+                );
+                Ok(())
+            }
+            None => self.submit_file_op(FileOp::Delete(target)),
+        }
     }
 
     /// A save in flight would write the old path after the move or
@@ -266,6 +283,7 @@ impl Ide {
             }
             FileOp::CreateFolder(_) => {}
             FileOp::Rename { from, to } => {
+                self.history_moved(from, to);
                 let moved: Vec<_> = self
                     .documents
                     .values()
@@ -285,6 +303,7 @@ impl Ide {
                 }
             }
             FileOp::Delete(path) => {
+                self.history_deleted();
                 let gone: Vec<_> = self
                     .documents
                     .values()
