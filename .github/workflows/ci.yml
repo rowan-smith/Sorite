@@ -485,6 +485,8 @@ jobs:
           # The accessibility tree screen readers read (AT-SPI), on a
           # session bus with the accessibility bus it activates.
           dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" /usr/bin/python3 scripts/a11y_tree_check.py "$BIN"
+          # Shutdown: clean exit and no WebKit/bwrap process left behind.
+          xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/cleanup_check.py "$BIN"
       - name: Window check screenshots
         if: failure()
         uses: actions/upload-artifact@v4
@@ -528,13 +530,15 @@ jobs:
       - run: npm run build
       - name: Rust tests
         working-directory: apps/desktop-web/src-tauri
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
       - name: Bridge self-test in the real WebView
         run: |
           (cd src-tauri && cargo build --locked)
           "$(command -v python3 || command -v python)" scripts/selftest.py
       - name: In-page engine checks (clipboard, IME events, bidi, fonts, CSP)
         run: '"$(command -v python3 || command -v python)" scripts/compat.py "$SORITE_WEB"'
+      - name: Shutdown and process cleanup
+        run: '"$(command -v python3 || command -v python)" scripts/cleanup_check.py "$SORITE_WEB"'
       - name: UI Automation tree (Windows; macOS needs an accessibility grant)
         if: matrix.os == 'windows-latest'
         run: '"$(command -v python3 || command -v python)" scripts/a11y_tree_check.py "$SORITE_WEB"'
