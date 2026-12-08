@@ -6,6 +6,7 @@
 // context menu.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FolderReply, WireEntry } from "../bridge/protocol";
+import { countRender } from "../bridge/metering";
 
 export interface ExplorerSource {
   listFolder(path: string): Promise<FolderReply>;
@@ -52,6 +53,7 @@ export function Explorer({
   /** Context menu for an entry (null: the folder itself). */
   menu(event: React.MouseEvent | React.KeyboardEvent, entry: WireEntry | null): void;
 }) {
+  countRender("Explorer");
   const [folders, setFolders] = useState<ReadonlyMap<string, FolderReply>>(new Map());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const expandedRef = useRef(expanded);

@@ -7,7 +7,7 @@
 import { type EditorState, Prec, type Range, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { getIndentUnit } from "@codemirror/language";
-import { setSpans, spansField } from "./highlight";
+import { mergeSpans, setSpans, spansField } from "./highlight";
 
 /** Columns of leading whitespace (tabs to `tabSize`), or null for a blank line. */
 export function indentColumns(text: string, tabSize: number): number | null {
@@ -198,7 +198,7 @@ export const rainbow = Prec.highest(ViewPlugin.fromClass(
       this.decorations = rainbowDecorations(view);
     }
     update(u: ViewUpdate) {
-      const spans = u.transactions.some((tr) => tr.effects.some((e) => e.is(setSpans)));
+      const spans = u.transactions.some((tr) => tr.effects.some((e) => e.is(setSpans) || e.is(mergeSpans)));
       if (u.docChanged || u.viewportChanged || spans) this.decorations = rainbowDecorations(u.view);
     }
   },

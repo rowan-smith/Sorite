@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Host } from "../bridge/host";
 import type { WireScreen, WireTermInput, WireTerminal } from "../bridge/protocol";
 import { fitCells, terminalInput } from "./terminalKeys";
+import { countRender } from "../bridge/metering";
 
 type Source = Pick<
   Host,
@@ -30,6 +31,7 @@ export function TerminalPanel({
   setActive(id: string | null): void;
   fail(what: string, error: unknown): void;
 }) {
+  countRender("TerminalPanel");
   const [list, setList] = useState<WireTerminal[]>([]);
   const [screen, setScreen] = useState<WireScreen | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -201,7 +201,11 @@ const WORKLOADS: Record<string, Workload> = {
     for (let i = 0; i < 100; i++) {
       line = Math.min(view.state.doc.lines, line + 40);
       const pos = view.state.doc.line(line).from;
-      await steps.time("page", async () => caretTo(view, pos));
+      await steps.time("page", async () => {
+        const d0 = performance.now();
+        caretTo(view, pos);
+        steps.add("page_dispatch", performance.now() - d0);
+      });
     }
     await mark(d, "end");
   },
@@ -576,6 +580,8 @@ export async function runWorkload(driver: WorkloadDriver, name: string): Promise
       by_command: meter.byCommand,
       by_event: meter.byEvent,
     },
+    renders: meter.renders,
+    render_ms: Math.round(meter.renderMs),
     ...extra,
   });
 }

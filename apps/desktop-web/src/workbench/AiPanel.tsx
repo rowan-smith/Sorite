@@ -7,6 +7,7 @@ import { useState } from "react";
 import type { AiStart, AiStateReply, WireAgent, WirePurpose } from "../bridge/protocol";
 import type { Host } from "../bridge/host";
 import { ATTACH_KINDS, roleLabel, stepText } from "./aiModel";
+import { countRender } from "../bridge/metering";
 
 type Source = Pick<
   Host,
@@ -45,6 +46,7 @@ export function AiPanel({
   started(start: AiStart): void;
   fail(what: string, error: unknown): void;
 }) {
+  countRender("AiPanel");
   if (!state) return <div className="ai-view muted">Loading…</div>;
   const setup = state.setup;
   return (

@@ -3,6 +3,7 @@
 // again on `searchChanged`. A result opens its file at the match.
 import { useEffect, useRef, useState } from "react";
 import type { WireHit, WireQuery, WireSearch } from "../bridge/protocol";
+import { countRender } from "../bridge/metering";
 
 export interface SearchSource {
   searchWorkspace(query: WireQuery): Promise<void>;
@@ -39,6 +40,7 @@ export function SearchView({
   focusKey: number;
   initial: string;
 }) {
+  countRender("SearchView");
   const [query, setQuery] = useState<WireQuery>({ pattern: initial, regex: false, caseSensitive: false, wholeWord: false });
   const [state, setState] = useState<WireSearch>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RunResultsReply, TaskListReply, ToolchainReply, WireRun, WireStream } from "../bridge/protocol";
 import type { Host } from "../bridge/host";
 import { appendChunk, EMPTY_OUTPUT, isActive, runStateText, type OutputBuffer } from "./tasksModel";
+import { countRender } from "../bridge/metering";
 
 type Tab = "output" | "errors" | "problems" | "tests";
 type Source = Pick<
@@ -37,6 +38,7 @@ export function TasksPanel({
   edit(task: string | null): void;
   fail(what: string, error: unknown): void;
 }) {
+  countRender("TasksPanel");
   const [list, setList] = useState<TaskListReply | null>(null);
   const [tab, setTab] = useState<Tab>("output");
   const [results, setResults] = useState<RunResultsReply | null>(null);

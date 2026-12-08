@@ -1,6 +1,7 @@
 // The Problems panel: the folder's diagnostics from the core, most severe
 // files first. Choosing a problem opens its file at the position.
 import type { ProblemsReply, WireSeverity } from "../bridge/generated/contract";
+import { countRender } from "../bridge/metering";
 
 const LABEL: Record<WireSeverity, string> = { error: "Error", warning: "Warning", information: "Info", hint: "Hint" };
 
@@ -13,6 +14,7 @@ export function ProblemsView({
   trusted: boolean;
   reveal(path: string, line: number, character: number): void;
 }) {
+  countRender("ProblemsView");
   const count = problems?.files.reduce((n, f) => n + f.problems.length, 0) ?? 0;
   if (count === 0) {
     return (

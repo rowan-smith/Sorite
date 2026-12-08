@@ -22,7 +22,7 @@ import { bindInline, type InlineSource } from "./inline";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
 import { indentGuides, rainbow } from "./guides";
-import { setSpans, spanDecorations, spansField } from "./highlight";
+import { mergeSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
 import { createFollower, hasFollower, leaderMirror } from "./split";
@@ -164,6 +164,8 @@ export function Editor({
     syncRef.current = sync;
     const unregister = registry?.add(sync);
     let spanTimer: ReturnType<typeof setTimeout> | null = null;
+    // Lines (0-based, end exclusive) whose spans are current for a revision.
+    let covered: { revision: string; from: number; to: number } | null = null;
     let disposed = false;
     const requestSpans = () => {
       if (spanTimer || disposed || diag.includes("no-spans")) return;
@@ -180,12 +182,28 @@ export function Editor({
           return;
         }
         const { from, to } = view.viewport;
-        const fromLine = view.state.doc.lineAt(from).number - 1;
-        const toLine = Math.min(view.state.doc.lineAt(to).number + 1, fromLine + 1000);
+        const doc = view.state.doc;
+        const viewFrom = doc.lineAt(from).number - 1;
+        const viewTo = doc.lineAt(to).number + 1;
+        const revision = sync.confirmedRevision;
+        // Lines already coloured for this revision: nothing to ask (H05).
+        if (covered && covered.revision === revision && viewFrom >= covered.from && viewTo <= covered.to) return;
+        // Scrolling asks one viewport ahead on each side, so the next page
+        // is coloured when it is first drawn; an edit asks for the visible
+        // lines only (a keystroke stays as cheap as before).
+        const edit = covered !== null && covered.revision !== revision && viewFrom >= covered.from && viewTo <= covered.to;
+        const margin = edit ? 0 : viewTo - viewFrom;
+        const fromLine = Math.max(0, viewFrom - margin);
+        const toLine = Math.min(doc.lines, viewTo + margin, fromLine + 1000);
         void transport.spans(opened.doc, fromLine, toLine).then((reply) => {
           if (disposed || reply.revision !== sync.confirmedRevision) return;
           const set = spanDecorations(target.state, reply.spans, sync.confirmedLen);
-          if (set) target.dispatch({ effects: setSpans.of(set) });
+          if (!set) return;
+          const now = target.state.doc;
+          const a = now.line(Math.min(fromLine + 1, now.lines)).from;
+          const b = now.line(Math.min(Math.max(toLine, 1), now.lines)).to;
+          target.dispatch({ effects: mergeSpans.of({ set, from: a, to: b }) });
+          covered = { revision: reply.revision, from: fromLine, to: toLine };
         }, () => undefined);
         const fetchDecorations = callbacks.current.decorations;
         void fetchDecorations?.(opened.doc, fromLine, toLine).then((reply) => {

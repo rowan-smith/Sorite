@@ -18,7 +18,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | H02 | Diagnostics and event scheduling | Done |
 | H03 | Editor lifecycle and memory | Done |
 | H04 | Long lines and large files | Done |
-| H05 | React and DOM rendering | Not started |
+| H05 | React and DOM rendering | Done |
 | H06 | IPC and shared-core costs | Not started |
 | H07 | WebView runtime, startup and bundle | Not started |
 | H08 | Idle CPU, background work and reclamation | Not started |
@@ -285,3 +285,40 @@ WebView typing is now at the two-frame measurement floor plus a bridge round tri
 - egui took 1.5 s to open the Unicode file and showed a 99 ms p95 when typing in the log. These are egui findings, recorded for comparison and not addressed here.
 
 :::
+
+## H05 — React and DOM rendering
+
+### Measurements added
+
+Workload reports now carry `renders` (render counts of the workbench, the editor slots and the panels) and `render_ms` (time from the workbench's render to its layout effects, which covers the whole tree's render and commit). Scrolling reports `page_dispatch`, the synchronous part of a page move.
+
+### Where the time goes
+
+| Action | Workbench renders | Render and commit time |
+|---|---|---|
+| Keystroke (multiselect, large, longline) | 1.0–1.3 | 1.1–1.4 ms |
+| Scrolled page | 1.0 | 1.1–1.3 ms |
+| Tab switch (50 documents) | 3.9 | 31–33 ms, mostly rebuilding a parked view (H03) |
+| AI answer streamed (2000 chunks) | 9 in total | 33 ms in total |
+| Terminal flood | 35 in total | 62 ms in total |
+
+The memoised editor slots (H03) mean a workbench render touches only the slots whose props changed. On this VM, React costs about 1 ms per keystroke or page and is not worth restructuring. Narrower state subscriptions for the status bar and caret would save at most that 1 ms, so they were not done: no new state framework, and no change without a measurable benefit.
+
+The real cost of scrolling was syntax colouring. A page move took 73 ms with spans against 44 ms with `--diag no-spans`, and the synchronous update was only 2 ms. Every viewport change asked the core for spans of exactly the visible lines and replaced the whole set. So each new page was drawn twice, plain and then coloured, and text scrolled back to was coloured again from scratch.
+
+### Change
+
+- `highlight.ts`: a `mergeSpans` effect replaces spans only in the requested range and keeps (maps) the rest. Unit tests cover keep, replace, mapping through edits and empty answers (`tests/highlight.test.ts`).
+- `Editor.tsx`: the editor remembers which lines are coloured for which core revision. A viewport inside them asks nothing. Scrolling outside them asks for one viewport ahead on each side (at most 1000 lines, as before). An edit asks for the visible lines only, so a keystroke costs the same as before. Spans outside the visible lines after an edit are mapped and may be briefly stale until those lines are asked for again; they are never wrong for long, because a viewport change outside the covered lines always asks again.
+- Rainbow brackets recompute on `mergeSpans` as on `setSpans`.
+
+### Results (release, two runs)
+
+| Workload | Before | After |
+|---|---|---|
+| scroll: page median / p95 | 73 / 95 ms (H01 52 / 84) | 54 / 96 ms |
+| scroll: bridge calls, CPU | 210, 9.8 s | 84, 7.8 s |
+| tabs: switch median / p95 | 81 / 107 ms | 70 / 98 ms |
+| tabs: bridge KiB | 2341 | 1658 |
+
+Typing, split, large file, long line, lifecycle, language, AI and terminal workloads are unchanged within noise, and the selftest and 41 compatibility checks pass. Raw data: [phase-2-5h-h05.json](data/phase-2-5h-h05.json).

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import type { ChildrenReply, DebugStateReply, WireDebugAction, WireTargetOption, WireVariable } from "../bridge/protocol";
 import type { Host } from "../bridge/host";
 import { predictionText, sessionText, watchText } from "./debugModel";
+import { countRender } from "../bridge/metering";
 
 type Source = Pick<
   Host,
@@ -46,6 +47,7 @@ export function DebugPanel({
   start(target: WireTargetOption): void;
   fail(what: string, error: unknown): void;
 }) {
+  countRender("DebugPanel");
   const [targets, setTargets] = useState<WireTargetOption[]>([]);
   const [watch, setWatch] = useState("");
   const session = state?.session ?? null;

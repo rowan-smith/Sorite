@@ -3,16 +3,30 @@
 // only when that is the replica's confirmed revision, then mapped through
 // any unconfirmed local edits. CodeMirror maps them through later edits.
 import { sendableUpdates } from "@codemirror/collab";
-import { type ChangeDesc, type EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { type ChangeDesc, type EditorState, type Range, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 
 export const setSpans = StateEffect.define<DecorationSet>();
+
+/** Spans for the document range `[from, to)` (H05): replaces what was
+ * there and keeps the spans outside it, so text scrolled back to, or
+ * fetched ahead, is drawn coloured at once. */
+export const mergeSpans = StateEffect.define<{ set: DecorationSet; from: number; to: number }>({
+  map: (v, changes) => ({ set: v.set.map(changes), from: changes.mapPos(v.from, 1), to: changes.mapPos(v.to, -1) }),
+});
 
 export const spansField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
     let next = value.map(tr.changes);
-    for (const e of tr.effects) if (e.is(setSpans)) next = e.value;
+    for (const e of tr.effects) {
+      if (e.is(setSpans)) next = e.value;
+      else if (e.is(mergeSpans)) {
+        const add: Range<Decoration>[] = [];
+        e.value.set.between(0, tr.state.doc.length, (from, to, deco) => void add.push(deco.range(from, to)));
+        next = next.update({ filterFrom: e.value.from, filterTo: e.value.to, filter: () => false, add });
+      }
+    }
     return next;
   },
   provide: (f) => EditorView.decorations.from(f),

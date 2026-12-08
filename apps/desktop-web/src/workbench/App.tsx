@@ -3,7 +3,7 @@
 // and shortcuts come from the core's registry; the layout and recent folders
 // are kept by the host (`workbench.toml`). React holds presentation state
 // only: document text lives in the core and in each editor's replica.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { selectAll } from "@codemirror/commands";
 import { Host } from "../bridge/host";
@@ -56,6 +56,7 @@ import { ExtensionsDialog } from "./Extensions";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 import { refresher } from "../bridge/refresh";
+import { countRender, meter } from "../bridge/metering";
 import { liveViewLimit, viewLru } from "../editor/lifecycle";
 
 interface Notice {
@@ -99,6 +100,11 @@ const DEFAULT_LAYOUT: WireLayout = {
 
 /** `transport` reaches the session host; main.tsx picks the adapter. */
 export function App({ transport }: { transport: Transport }) {
+  countRender("App");
+  const renderStart = performance.now();
+  useLayoutEffect(() => {
+    meter.renderMs += performance.now() - renderStart;
+  });
   const [host, setHost] = useState<Host | null>(null);
   // Moves on explorerChanged: the explorer re-reads the folders it shows.
   const [explorerTick, setExplorerTick] = useState(0);
@@ -1866,6 +1872,7 @@ const EditorSlot = memo(function EditorSlot({
   env: { readonly current: SlotEnv };
 }) {
   const e = env.current;
+  countRender("EditorSlot");
   return (
     <div data-doc={t.doc} className={split ? "editor-slot split" : "editor-slot"} hidden={!visible}>
       <Editor

@@ -17,6 +17,11 @@ export interface Meter {
   /** Arrival times (performance.now) per event type, while `sizes` is on;
    * the workloads split latency into host and presentation with them. */
   arrivals: Record<string, number[]>;
+  /** React renders per component (H05), counted always (one increment). */
+  renders: Record<string, number>;
+  /** Time from the workbench's render start to its layout effects (render
+   * and commit of the whole tree, H05), in ms. */
+  renderMs: number;
 }
 
 export const meter: Meter = {
@@ -29,7 +34,14 @@ export const meter: Meter = {
   byCommand: {},
   byEvent: {},
   arrivals: {},
+  renders: {},
+  renderMs: 0,
 };
+
+/** Count one render of `component` (benchmark reports only read it). */
+export function countRender(component: string): void {
+  meter.renders[component] = (meter.renders[component] ?? 0) + 1;
+}
 
 /** Most arrival times kept per event type (bounds a long workload). */
 const MAX_ARRIVALS = 10_000;
@@ -40,7 +52,7 @@ export function arrivalAfter(type: string, since: number): number | null {
 }
 
 export function resetMeter(sizes: boolean): void {
-  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, byEvent: {}, arrivals: {} });
+  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, byEvent: {}, arrivals: {}, renders: {}, renderMs: 0 });
 }
 
 function size(v: unknown): number {
