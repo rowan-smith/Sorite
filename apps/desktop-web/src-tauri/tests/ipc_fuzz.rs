@@ -338,3 +338,101 @@ fn every_command_answers_malformed_and_hostile_payloads() {
     );
     assert!(files.is_ok(), "{files:?}");
 }
+
+/// Phase 3 001: requests over their command's size limit are refused with
+/// a typed error before the command runs (so their arguments never wait in
+/// the owner's queue), while a large edit under its own limit still works.
+#[test]
+fn oversized_requests_are_refused_before_their_command_runs() {
+    use sorite_web::app::{MAX_REQUEST_BYTES, request_limit};
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let app = build(
+        mock_builder(),
+        Args {
+            path: Some(ws.clone()),
+            config: Some(dir.path().join("config")),
+            ..Args::default()
+        },
+        Instant::now(),
+        |_| Ok(()),
+    );
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let hello = invoke(&webview, "hello", json!({"args": {}})).expect("hello");
+    let generation = hello["generation"].as_str().unwrap().to_owned();
+    let opened = invoke(
+        &webview,
+        "open_document",
+        json!({"args": {"generation": generation, "path": "a.txt", "request": null}}),
+    )
+    .expect("open");
+    let doc = opened["doc"].as_str().unwrap().to_owned();
+    let revision = opened["state"]["revision"].as_str().unwrap().to_owned();
+
+    // An ordinary command with a 2 MiB string: refused as too large.
+    assert_eq!(request_limit("find_in_document"), MAX_REQUEST_BYTES);
+    let huge = "x".repeat(2 * MAX_REQUEST_BYTES);
+    let refused = invoke(
+        &webview,
+        "close_document",
+        json!({"args": {"generation": generation, "doc": huge}}),
+    )
+    .unwrap_err();
+    assert_eq!(refused["kind"], json!("invalid"), "{refused}");
+    assert_eq!(refused["detail"], json!("request too large"));
+
+    // A 2 MiB paste is a normal edit: accepted and applied.
+    let paste = "p".repeat(2 * MAX_REQUEST_BYTES);
+    let synced = invoke(
+        &webview,
+        "sync_document",
+        json!({"args": {
+            "generation": generation,
+            "doc": doc,
+            "base": revision,
+            "txn": "t1",
+            "updates": [{
+                "changes": [{"from": 0, "to": 0, "insert": paste}],
+                "hint": "standalone",
+                "seal": true,
+                "selection": null,
+            }],
+        }}),
+    )
+    .expect("a large edit under the sync limit is applied");
+    assert_eq!(
+        synced["status"],
+        json!("applied"),
+        "{}",
+        &synced.to_string()[..200]
+    );
+
+    // Over the sync limit: refused before it is queued.
+    let too_big = "q".repeat(request_limit("sync_document") + 1);
+    let refused = invoke(
+        &webview,
+        "sync_document",
+        json!({"args": {
+            "generation": generation,
+            "doc": doc,
+            "base": "0",
+            "txn": "t2",
+            "updates": [{
+                "changes": [{"from": 0, "to": 0, "insert": too_big}],
+                "hint": "standalone",
+                "seal": true,
+                "selection": null,
+            }],
+        }}),
+    )
+    .unwrap_err();
+    assert_eq!(refused["detail"], json!("request too large"));
+
+    // The session still answers.
+    assert!(invoke(&webview, "hello", json!({"args": {}})).is_ok());
+}

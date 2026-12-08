@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -47,6 +49,18 @@ pub(crate) struct PendingOpen {
     pub(crate) prefetch: bool,
 }
 
+/// Bytes of request payload (document edits) that may wait for the owner
+/// at once, across every queued request. The per-request limit of the core
+/// ([`ide_core::replica::ReplicaLimits`]) bounds one request; this bounds
+/// their sum, so a flood of large requests from the page cannot hold the
+/// whole queue's worth of payloads in memory. Beyond it, requests answer
+/// [`BridgeError::Busy`] and the frontend retries with backoff.
+pub const MAX_QUEUED_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
+
+/// Shown when the owner thread stops after an internal error.
+pub const SESSION_FAILED_NOTICE: &str = "Sorite stopped this session after an internal error. \
+Unsaved changes are kept for recovery: restart Sorite to restore them.";
+
 /// Longest client request id accepted.
 pub const MAX_REQUEST_ID: usize = 64;
 
@@ -70,6 +84,26 @@ pub type EventSink = Box<dyn Fn(Event) + Send>;
 pub struct OwnerHandle {
     tx: SyncSender<Message>,
     generation: String,
+    /// Payload bytes reserved by queued and running requests.
+    payload: Arc<AtomicUsize>,
+    payload_limit: usize,
+}
+
+/// A reservation of queued payload bytes ([`OwnerHandle::reserve_payload`]).
+/// Released exactly once, when dropped: move it into the job so that it is
+/// released when the job has run, or when the job is dropped unrun (queue
+/// full, session ended).
+#[derive(Debug)]
+#[must_use = "the reservation is released when dropped"]
+pub struct PayloadPermit {
+    bytes: usize,
+    pool: Arc<AtomicUsize>,
+}
+
+impl Drop for PayloadPermit {
+    fn drop(&mut self) {
+        self.pool.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
 }
 
 impl std::fmt::Debug for OwnerHandle {
@@ -86,6 +120,8 @@ pub struct OwnerOptions {
     pub config: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub capacity: Option<usize>,
+    /// Queued payload budget instead of [`MAX_QUEUED_PAYLOAD_BYTES`] (tests).
+    pub payload_limit: Option<usize>,
     /// Language server per language instead of the built-in choice (tests
     /// use the deterministic fake server).
     pub server_overrides: Vec<(
@@ -99,6 +135,7 @@ impl OwnerHandle {
     /// first request never races construction.
     pub fn start(options: OwnerOptions) -> Self {
         let capacity = options.capacity.unwrap_or(CHANNEL_CAPACITY);
+        let payload_limit = options.payload_limit.unwrap_or(MAX_QUEUED_PAYLOAD_BYTES);
         let (tx, rx) = mpsc::sync_channel::<Message>(capacity);
         let generation = new_generation();
         let waker_tx = tx.clone();
@@ -169,11 +206,51 @@ impl OwnerHandle {
             })
             .expect("spawn session owner thread");
         let _ = ready_rx.recv();
-        Self { tx, generation }
+        Self {
+            tx,
+            generation,
+            payload: Arc::new(AtomicUsize::new(0)),
+            payload_limit,
+        }
     }
 
     pub fn generation(&self) -> &str {
         &self.generation
+    }
+
+    /// Reserve `bytes` of the queued payload budget for one request.
+    /// [`BridgeError::Busy`] when other requests hold too much of it (the
+    /// caller retries); [`BridgeError::Invalid`] when the request alone is
+    /// larger than the whole budget (retrying would never help).
+    pub fn reserve_payload(&self, bytes: usize) -> Result<PayloadPermit, BridgeError> {
+        if bytes > self.payload_limit {
+            return Err(BridgeError::invalid("request too large"));
+        }
+        let mut current = self.payload.load(Ordering::Acquire);
+        loop {
+            if current + bytes > self.payload_limit {
+                return Err(BridgeError::Busy);
+            }
+            match self.payload.compare_exchange_weak(
+                current,
+                current + bytes,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Ok(PayloadPermit {
+                        bytes,
+                        pool: self.payload.clone(),
+                    });
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// Payload bytes currently reserved (tests and diagnostics).
+    pub fn queued_payload_bytes(&self) -> usize {
+        self.payload.load(Ordering::Acquire)
     }
 
     /// Run `f` on the owner thread and wait for its result. Checks the
@@ -414,18 +491,51 @@ impl Owner {
             let timeout = next.map_or(Duration::from_secs(3600), |t| {
                 t.saturating_duration_since(now)
             });
-            match rx.recv_timeout(timeout) {
-                Ok(Message::Job(job)) => job(self),
-                Ok(Message::Wake) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+            let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                match rx.recv_timeout(timeout) {
+                    Ok(Message::Job(job)) => job(self),
+                    Ok(Message::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return false,
+                }
+                self.pump();
+                true
+            }));
+            match turn {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(_) => {
+                    // An internal error: the session's state can no longer
+                    // be trusted, so it is not used again. Say so (the page
+                    // would otherwise only see requests fail) and stop.
+                    // Unsaved changes stay in the recovery store, which a
+                    // stopping session never removes.
+                    self.stop_after_panic();
+                    return;
+                }
             }
-            self.pump();
             self.flush_events();
             if self.quit {
                 break;
             }
         }
         self.shutdown_now();
+    }
+
+    /// The owner thread is about to end after a panic: tell the frontend
+    /// and stop child processes. The session is not polled again; a panic
+    /// while stopping is contained, and dropping the session afterwards
+    /// still kills its process trees.
+    fn stop_after_panic(&mut self) {
+        eprintln!("sorite: session owner stopped after an internal error");
+        self.outbox.clear();
+        let _ = self.emit(Event::Notice {
+            level: NoticeLevel::Error,
+            text: SESSION_FAILED_NOTICE.into(),
+        });
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.flush_events()));
+        self.shut_down = true;
+        self.quit = true;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ide.shutdown()));
     }
 
     /// Poll the core and forward what the frontend needs.
