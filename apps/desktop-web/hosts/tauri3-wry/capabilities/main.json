@@ -40,6 +40,8 @@
     "allow-document-decorations",
     "allow-breakpoints",
     "allow-toggle-breakpoint",
+    "allow-extensions-state",
+    "allow-set-extension-enabled",
     "allow-ai-state",
     "allow-ai-set-enabled",
     "allow-ai-ask",

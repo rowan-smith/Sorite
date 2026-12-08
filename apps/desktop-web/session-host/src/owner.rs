@@ -386,6 +386,7 @@ pub const CAPABILITIES: &[&str] = &[
     "terminal",
     "debugger",
     "ai",
+    "extensions",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

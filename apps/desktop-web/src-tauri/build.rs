@@ -47,6 +47,8 @@ fn sorite_commands() -> &'static [&'static str] {
         "document_decorations",
         "breakpoints",
         "toggle_breakpoint",
+        "extensions_state",
+        "set_extension_enabled",
         "ai_state",
         "ai_set_enabled",
         "ai_ask",

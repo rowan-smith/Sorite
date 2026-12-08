@@ -12,7 +12,8 @@ export type Prompt =
   | { kind: "create"; dir: string; folder: boolean }
   | { kind: "rename"; path: string; name: string }
   | { kind: "delete"; path: string; unsaved: string | null }
-  | { kind: "goToLine" };
+  | { kind: "goToLine" }
+  | { kind: "aiInstruction"; doc: string };
 
 export interface PromptActions {
   saveAndClose(): void;
@@ -23,6 +24,7 @@ export interface PromptActions {
   quitWithoutSaving(): void;
   saveAs(path: string): void;
   goToLine(text: string): void;
+  editSelection(instruction: string): void;
   create(name: string): void;
   rename(name: string): void;
   delete(discard: boolean): void;
@@ -95,6 +97,8 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
       );
     case "goToLine":
       return <NameForm label="Go to line (line or line:column)" initial="" submit={actions.goToLine} button="Go" cancel={cancelButton} />;
+    case "aiInstruction":
+      return <NameForm label="Change the selection with AI (instruction)" initial="" submit={actions.editSelection} button="Preview…" cancel={cancelButton} />;
     case "create":
       return (
         <NameForm

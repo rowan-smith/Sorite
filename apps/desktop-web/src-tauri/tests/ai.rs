@@ -19,12 +19,16 @@ use sorite_web::protocol::{BridgeError, Event};
 
 /// Builds a reply's chunks from the request body.
 type EchoFn = Box<dyn Fn(&str) -> Vec<String> + Send>;
+/// Builds a tool call (name, arguments) from the request body.
+type ToolFn = Box<dyn Fn(&str) -> (String, serde_json::Value) + Send>;
 
 enum Reply {
     /// Stream these chunks, waiting `pause` before the end.
     Stream(Vec<String>, Duration),
     /// Build the chunks from the request body.
     Echo(EchoFn),
+    /// Call a tool.
+    Tool(ToolFn),
 }
 
 struct FakeAi {
@@ -69,8 +73,22 @@ fn fake_ai(replies: Vec<Reply>) -> FakeAi {
             std::thread::spawn(move || {
                 let body = read_http(&mut stream);
                 seen.lock().unwrap().push(body.clone());
-                let (chunks, pause) = match replies.lock().unwrap().pop_front() {
+                let reply = replies.lock().unwrap().pop_front();
+                let (chunks, pause) = match reply {
                     Some(Reply::Stream(chunks, pause)) => (chunks, pause),
+                    Some(Reply::Tool(f)) => {
+                        let (name, args) = f(&body);
+                        let call = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+                            "index": 0, "id": "call1", "type": "function",
+                            "function": {"name": name, "arguments": args.to_string()}}]}}]});
+                        let end = serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+                        let text = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {call}\n\ndata: {end}\n\ndata: [DONE]\n\n"
+                        );
+                        let _ = stream.write_all(text.as_bytes());
+                        let _ = stream.shutdown(Shutdown::Write);
+                        return;
+                    }
                     Some(Reply::Echo(f)) => (f(&body), Duration::ZERO),
                     None => (vec!["(no scripted reply)".into()], Duration::ZERO),
                 };
@@ -458,4 +476,107 @@ fn inline_suggestions_need_the_opt_in_and_insert_as_one_change() {
     })
     .unwrap();
     assert!(!s.state().inline_allowed);
+}
+
+fn agent_settings(url: &str) -> String {
+    format!(
+        "[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n"
+    )
+}
+
+#[test]
+fn the_agent_plans_waits_for_approval_and_its_proposal_is_reviewed() {
+    let ai = fake_ai(vec![
+        Reply::Stream(
+            vec!["1. Read main.rs\n2. Rename old".into()],
+            Duration::ZERO,
+        ),
+        Reply::Tool(Box::new(|_| {
+            (
+                "axiom__read_range__v1".into(),
+                serde_json::json!({"path": "main.rs", "start_line": 1, "end_line": 5}),
+            )
+        })),
+        Reply::Tool(Box::new(|body| {
+            let revision = body
+                .split("(revision ")
+                .nth(1)
+                .and_then(|r| r.split(',').next())
+                .unwrap()
+                .to_owned();
+            (
+                "axiom__propose_edit__v1".into(),
+                serde_json::json!({"explanation": "rename", "changes": [{"path": "main.rs",
+                    "revision": revision, "edits": [{"start_line": 2, "end_line": 2,
+                    "old_text": "    old();\n", "new_text": "    renamed();\n"}]}]}),
+            )
+        })),
+        Reply::Stream(vec!["Renamed the call.".into()], Duration::ZERO),
+    ]);
+    let s = session(Some(agent_settings(&ai.url)));
+    let doc = s.open("main.rs");
+    assert_eq!(s.state().agent_cost_known, Some(false));
+
+    // Unknown cost must be accepted explicitly.
+    let err = s
+        .call(|o| o.ai_agent_start("Rename old", false))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    s.call(|o| o.ai_agent_start("Rename old", true)).unwrap();
+    let state = s.until("the plan", |st| {
+        st.agent
+            .as_ref()
+            .is_some_and(|a| matches!(a.step, sorite_web::ai::WireAgentStep::PlanReady { .. }))
+    });
+    assert!(state.agent.unwrap().destination.contains(&ai.url));
+    let first = ai.requests.lock().unwrap()[0].clone();
+    assert!(
+        !first.contains("fn old"),
+        "no workspace content before approval"
+    );
+    // What the native dialog says.
+    let (title, message) = s.call(|o| o.ai_agent_approval()).unwrap();
+    assert!(
+        title.contains("plan") && message.contains(&ai.url),
+        "{title}: {message}"
+    );
+
+    s.call(|o| o.ai_agent_approve_approved()).unwrap();
+    s.until("the proposal", |st| {
+        st.agent
+            .as_ref()
+            .is_some_and(|a| matches!(a.step, sorite_web::ai::WireAgentStep::ReviewingProposal))
+    });
+    // Nothing else waits for approval now.
+    let err = s.call(|o| o.ai_agent_approve_approved()).unwrap_err();
+    assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    s.call(|o| o.ai_agent_action(sorite_web::ai::WireAgentAction::Review))
+        .unwrap();
+    let review = s.call(|o| Ok(o.review_state())).unwrap().expect("a review");
+    assert_eq!(review.files.len(), 1);
+    assert_eq!(s.text(&doc), MAIN, "nothing changes before applying");
+    let outcome = s.call(|o| o.review_answer(true, &[])).unwrap();
+    assert!(matches!(outcome, ReviewOutcome::Applied), "{outcome:?}");
+    assert!(s.text(&doc).contains("    renamed();"));
+    let state = s.until("the end", |st| {
+        st.agent
+            .as_ref()
+            .is_some_and(|a| matches!(a.step, sorite_web::ai::WireAgentStep::Finished { .. }))
+    });
+    let agent = state.agent.unwrap();
+    assert!(
+        agent.terminal && agent.files.iter().any(|f| f == "main.rs"),
+        "{agent:?}"
+    );
+    assert!(
+        ai.requests
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("The user applied the proposal")
+    );
+    s.call(|o| o.ai_agent_action(sorite_web::ai::WireAgentAction::New))
+        .unwrap();
+    assert!(s.state().agent.is_none());
 }

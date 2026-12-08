@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-extensions-state"
+description = "Enables the extensions_state command without any pre-configured scope."
+commands.allow = ["extensions_state"]
+
+[[permission]]
+identifier = "deny-extensions-state"
+description = "Denies the extensions_state command without any pre-configured scope."
+commands.deny = ["extensions_state"]

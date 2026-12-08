@@ -30,13 +30,13 @@ use sorite_session_host::contract::{
     AiAgentActionArgs, AiAgentStartArgs, AiAskArgs, AiAttachArgs, AiCommandArgs, AiEditArgs,
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
-    DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
-    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs,
-    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
-    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
+    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs,
+    PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs,
+    RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs,
+    SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
+    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
+    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1860,6 +1860,32 @@ async fn ai_agent_action(
 }
 
 #[tauri::command]
+async fn extensions_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::extensions::ExtensionsReply, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.extensions_state()))
+        .await
+}
+
+#[tauri::command]
+async fn set_extension_enabled(
+    host: State<'_, Host>,
+    args: ExtensionToggleArgs,
+) -> Result<(), BridgeError> {
+    let ExtensionToggleArgs {
+        generation,
+        id,
+        enabled,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.set_extension_enabled(&id, enabled))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -2159,6 +2185,8 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            extensions_state,
+            set_extension_enabled,
             ai_state,
             ai_set_enabled,
             ai_ask,

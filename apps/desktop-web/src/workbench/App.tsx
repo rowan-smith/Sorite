@@ -23,7 +23,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import type { DebugStateReply, WireDebugAction, WireTargetOption } from "../bridge/protocol";
+import type { AiStart, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
 import { SyncRegistry } from "../editor/registry";
@@ -47,6 +47,10 @@ import { TasksPanel } from "./TasksPanel";
 import { DebugPanel } from "./DebugPanel";
 import { debugMarks, startOrContinue, stopKey } from "./debugModel";
 import { TerminalPanel } from "./TerminalPanel";
+import { AiPanel } from "./AiPanel";
+import { AiPreviewDialog } from "./AiPreview";
+import { AI_REQUESTS, nextAfterStart } from "./aiModel";
+import { ExtensionsDialog } from "./Extensions";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 
@@ -103,6 +107,12 @@ export function App({ transport }: { transport: Transport }) {
   const debugStateRef = useRef<DebugStateReply | null>(null);
   const [debugTarget, setDebugTarget] = useState(0);
   const lastStop = useRef<string | null>(null);
+  // Moves on aiChanged; the chat, preview and agent the AI view shows.
+  const [aiTick, setAiTick] = useState(0);
+  const [aiState, setAiState] = useState<AiStateReply | null>(null);
+  const [aiTab, setAiTab] = useState<"chat" | "agent">("chat");
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [profile, setProfile] = useState<string | null>(null);
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
   const [taskSelected, setTaskSelected] = useState<string | null>(null);
@@ -149,6 +159,7 @@ export function App({ transport }: { transport: Transport }) {
   const [themePicker, setThemePicker] = useState(false);
   const breakpointEvents = useRef(new SemanticEvents()).current;
   const debugEvents = useRef(new SemanticEvents()).current;
+  const inlineEvents = useRef(new SemanticEvents()).current;
   const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
@@ -320,6 +331,10 @@ export function App({ transport }: { transport: Transport }) {
         case "debugChanged":
           setDebugTick((t) => t + 1);
           break;
+        case "aiChanged":
+          setAiTick((t) => t + 1);
+          for (const t of tabsRef.current) inlineEvents.emit(t.doc);
+          break;
         case "languageChanged":
           setLanguageTick((t) => t + 1);
           break;
@@ -390,6 +405,7 @@ export function App({ transport }: { transport: Transport }) {
             () => undefined,
           );
         }
+        if (h.has("extensions")) void h.extensionsState().then((x) => setProfile(x.profile), () => undefined);
         if (h.has("recovery")) void h.listRecoverable().then(setRecoverable, () => undefined);
         // Diagnostic, self-test and benchmark modes load their code only
         // when asked for, so normal startup never parses it.
@@ -679,6 +695,18 @@ export function App({ transport }: { transport: Transport }) {
     "view.focusEditor": active ? () => editor.current?.view.focus() : undefined,
     "app.nextTab": tabs.length > 1 ? () => cycleTab(1) : undefined,
     "app.previousTab": tabs.length > 1 ? () => cycleTab(-1) : undefined,
+    "ai.toggleChat": host?.has("ai") ? () => showAi("chat") : undefined,
+    "ai.toggleAgent": host?.has("ai") ? () => showAi("agent") : undefined,
+    "ai.editSelection": active && host?.has("ai") ? () => setPrompt({ kind: "aiInstruction", doc: active }) : undefined,
+    "ai.inlineSuggest": active && host?.has("ai") ? () => void inlineSuggest(active) : undefined,
+    "ai.allowInline": host?.has("ai") && !aiState?.inlineAllowed ? () => void allowInline() : undefined,
+    "ai.stopInline": host?.has("ai") && aiState?.inlineAllowed ? () => void host.aiStopInline().catch((e) => fail("AI", e)) : undefined,
+    "ai.allowDebuggerSharing": host?.has("ai") && !aiState?.debuggerShared ? () => void allowDebugger() : undefined,
+    "ai.stopDebuggerSharing": host?.has("ai") && aiState?.debuggerShared ? () => void host.aiStopDebugger().catch((e) => fail("AI", e)) : undefined,
+    ...Object.fromEntries(
+      Object.entries(AI_REQUESTS).map(([id, command]) => [id, host?.has("ai") ? () => void aiRequest(command) : undefined]),
+    ),
+    "extensions.manage": host?.has("extensions") ? () => setExtensionsOpen(true) : undefined,
     "workspace.trust": workspace && !workspace.trusted ? () => void setPermission("trust", true) : undefined,
     "workspace.restrict": workspace?.trusted ? () => void setPermission("trust", false) : undefined,
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
@@ -706,6 +734,102 @@ export function App({ transport }: { transport: Transport }) {
     // reveal reads current tabs through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, workspace, debugTick]);
+
+  // ---- AI -----------------------------------------------------------------
+
+  // The AI state: read on each aiChanged (it never holds provider settings).
+  useEffect(() => {
+    if (!host?.has("ai")) return;
+    let current = true;
+    host.aiState().then((state) => current && setAiState(state), () => undefined);
+    return () => {
+      current = false;
+    };
+  }, [host, workspace, aiTick]);
+
+  function showAi(tab: "chat" | "agent") {
+    const shown = layout.sidebarVisible && layout.activity === "ai" && aiTab === tab;
+    setAiTab(tab);
+    changeLayout({ activity: "ai", sidebarVisible: !shown });
+  }
+
+  /** Lets the core see the active editor's edits and selection first. */
+  async function aiDocument(): Promise<string | null> {
+    const doc = activeRef.current;
+    const handle = doc ? handles.get(doc) : undefined;
+    if (handle) await handle.sync.settled();
+    return doc;
+  }
+
+  /** A prepared request: its preview arrives with the state; debugger
+   * requests may need the native consent first, then run again. */
+  async function aiStarted(start: AiStart, again?: () => Promise<AiStart>) {
+    setAiTick((t) => t + 1);
+    const next = nextAfterStart(start);
+    if ("refused" in next) say("warning", next.refused);
+    else if ("consent" in next && again && host && (await host.aiAllowDebugger())) await aiStarted(await again());
+  }
+
+  async function aiRequest(command: WireAiCommand) {
+    if (!host) return;
+    try {
+      const doc = await aiDocument();
+      const run = () => host.aiCommand(command, doc);
+      await aiStarted(await run(), run);
+    } catch (e) {
+      fail("AI", e);
+    }
+  }
+
+  async function editSelection(doc: string, instruction: string) {
+    setPrompt(null);
+    if (!host) return;
+    try {
+      await aiDocument();
+      await aiStarted(await host.aiEditSelection(instruction, doc));
+    } catch (e) {
+      fail("AI", e);
+    }
+  }
+
+  async function allowInline() {
+    try {
+      if (host && (await host.aiAllowInline())) say("info", "Inline suggestions are allowed in this folder");
+    } catch (e) {
+      fail("AI", e);
+    }
+  }
+
+  async function inlineSuggest(doc: string) {
+    if (!host) return;
+    try {
+      await aiDocument();
+      let reply = await host.aiInlineRequest(doc);
+      if (reply.kind === "needsOptIn" && (await host.aiAllowInline())) reply = await host.aiInlineRequest(doc);
+      if (reply.kind === "refused") say("info", reply.message);
+    } catch (e) {
+      fail("AI", e);
+    }
+    // A native dialog took the focus: Tab and Escape answer the suggestion.
+    handles.get(doc)?.view.focus();
+  }
+
+  async function allowDebugger() {
+    try {
+      await host?.aiAllowDebugger();
+    } catch (e) {
+      fail("AI", e);
+    }
+  }
+
+  async function sendPreview(id: string) {
+    try {
+      await host?.aiSend(id);
+    } catch (e) {
+      fail("AI", e);
+    }
+    setAiTick((t) => t + 1);
+  }
 
   function showDebug(visible = true) {
     changeLayout({ activity: "debug", sidebarVisible: visible });
@@ -1122,13 +1246,38 @@ export function App({ transport }: { transport: Transport }) {
             </svg>
           </button>
         )}
+        {host?.has("ai") && (
+          <button
+            type="button"
+            aria-label="AI"
+            title="AI"
+            aria-pressed={layout.sidebarVisible && layout.activity === "ai"}
+            onClick={() =>
+              layout.activity === "ai" ? changeLayout({ sidebarVisible: !layout.sidebarVisible }) : changeLayout({ activity: "ai", sidebarVisible: true })
+            }
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
       </nav>
       <aside
         className="sidebar"
-        aria-label={layout.activity === "search" ? "Search" : layout.activity === "debug" ? "Run and Debug" : "Explorer"}
+        aria-label={layout.activity === "search" ? "Search" : layout.activity === "debug" ? "Run and Debug" : layout.activity === "ai" ? "AI" : "Explorer"}
         hidden={!layout.sidebarVisible}
       >
-        {host && workspace && layout.activity === "debug" && host.has("debugger") ? (
+        {host && layout.activity === "ai" && host.has("ai") ? (
+          <AiPanel
+            source={host}
+            state={aiState}
+            tab={aiTab}
+            setTab={setAiTab}
+            active={aiDocument}
+            started={(start) => void aiStarted(start)}
+            fail={fail}
+          />
+        ) : host && workspace && layout.activity === "debug" && host.has("debugger") ? (
           <DebugPanel
             source={host}
             state={debugState}
@@ -1251,6 +1400,7 @@ export function App({ transport }: { transport: Transport }) {
               quitWithoutSaving: () => void quit(true),
               saveAs: (path) => void saveAs(path),
               goToLine: (text) => goToLine(text),
+              editSelection: (instruction) => prompt.kind === "aiInstruction" && void editSelection(prompt.doc, instruction),
               create: (name) => prompt.kind === "create" && void fileOp((h) => h.createEntry(prompt.dir, name, prompt.folder)),
               rename: (name) => prompt.kind === "rename" && void fileOp((h) => h.renameEntry(prompt.path, name)),
               delete: (discard) =>
@@ -1370,6 +1520,18 @@ export function App({ transport }: { transport: Transport }) {
                       : undefined
                   }
                   debug={host.has("debugger") ? { marks: (d) => debugMarks(debugStateRef.current, d), events: debugEvents } : undefined}
+                  inline={
+                    host.has("ai")
+                      ? {
+                          source: {
+                            ghost: (d) => host.aiGhost(d),
+                            accept: (d) => host.aiAcceptGhost(d),
+                            dismiss: () => void host.aiDismissGhost().catch(() => undefined),
+                          },
+                          events: inlineEvents,
+                        }
+                      : undefined
+                  }
                   display={displaySettings}
                 />
                 {splits.has(t.doc) && <SplitPane leader={() => handles.get(t.doc)} transport={host} settings={typingSettings} />}
@@ -1456,6 +1618,7 @@ export function App({ transport }: { transport: Transport }) {
             </button>
           </>
         )}
+        {profile && <span title="Active profile">Profile: {profile}</span>}
         {tab && (
           <>
             <span>
@@ -1525,6 +1688,24 @@ export function App({ transport }: { transport: Transport }) {
       )}
       {menu && <ContextMenu menu={menu} close={() => setMenu(null)} />}
       {review && <ReviewDialog review={review} answer={answerReview} />}
+      {!review && aiState?.preview && host && (
+        <AiPreviewDialog
+          preview={aiState.preview}
+          send={(id) => void sendPreview(id)}
+          dismiss={(id) => void host.aiDismiss(id).then(() => setAiTick((t) => t + 1), (e) => fail("AI", e))}
+        />
+      )}
+      {extensionsOpen && host && (
+        <ExtensionsDialog
+          source={host}
+          close={() => setExtensionsOpen(false)}
+          changed={() => {
+            void host.listCommands().then((c) => setCommands([...c, ...LOCAL_COMMANDS]), () => undefined);
+            void host.extensionsState().then((x) => setProfile(x.profile), () => undefined);
+          }}
+          fail={fail}
+        />
+      )}
     </div>
   );
 }

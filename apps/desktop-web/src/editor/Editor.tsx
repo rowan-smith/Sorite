@@ -18,6 +18,7 @@ import { type ConvenienceOptions, conveniences } from "./conveniences";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
 import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
 import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
+import { bindInline, type InlineSource } from "./inline";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
 import { indentGuides, rainbow } from "./guides";
@@ -78,6 +79,8 @@ interface Props {
     | undefined;
   /** The debugger's marks for a document; `events` says when they change. */
   debug?: { marks(doc: string): DebugMarks | null; events: Pick<SemanticEvents, "on"> } | undefined;
+  /** Inline AI suggestions; `events` says when the core's suggestion changed. */
+  inline?: { source: InlineSource; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Drawing settings, read when the editor is created. */
   display?: () => DisplayOptions;
 }
@@ -107,6 +110,7 @@ export function Editor({
   decorations,
   breakpoints,
   debug,
+  inline,
   display,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -201,6 +205,8 @@ export function Editor({
       if (!disposed && dbg) view.dispatch({ effects: setDebugMarks.of(dbg.marks(opened.doc)) });
     };
     const unsubscribeDebug = dbg?.events.on(opened.doc, loadDebug);
+    const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, () => currentView) : null;
+    const unsubscribeInline = ghost && inline ? inline.events.on(opened.doc, ghost.refresh) : null;
     const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
     semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
@@ -220,6 +226,7 @@ export function Editor({
         extensions: [
           sync.extensions(),
           leaderMirror,
+          ghost ? ghost.extensions : [],
           semantic ? semantic.extensions : [],
           coreKeys,
           // Multi-cursor: the core keeps every range (selections of record)
@@ -280,6 +287,8 @@ export function Editor({
       unsubscribeSemantic?.();
       unsubscribeBreakpoints?.();
       unsubscribeDebug?.();
+      unsubscribeInline?.();
+      ghost?.dispose();
       semantic?.dispose();
       sync.close();
       syncRef.current = null;

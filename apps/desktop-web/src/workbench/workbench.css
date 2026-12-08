@@ -331,3 +331,26 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .cm-debug-note { margin-left: 2em; font-style: italic; color: var(--muted); font-size: 0.9em; }
 .cm-debug-note-failure { color: var(--error); }
 .sidebar button[aria-current="true"] .muted { color: inherit; opacity: 0.8; }
+
+/* AI chat, agent and extensions (task 011) */
+.ai-view { padding: 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.ai-view .small { font-size: 11px; }
+.ai-view .strong { font-weight: 600; }
+.ai-view .warn, .extensions .warn { color: var(--warning); }
+.ai-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.sidebar .ai-tabs button { width: auto; padding: 3px 10px; }
+.sidebar .ai-tabs button[aria-selected="true"] { border-bottom: 2px solid var(--accent); }
+.ai-chat, .ai-agent, .ai-setup { display: flex; flex-direction: column; gap: 6px; }
+.ai-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.sidebar .ai-view button { display: inline-block; width: auto; padding: 2px 6px; border: 1px solid var(--border); border-radius: 3px; }
+.sidebar .ai-view button.link { border: 0; text-decoration: underline; padding: 0; }
+.sidebar .ai-view button:disabled { opacity: 0.5; cursor: default; }
+.ai-view textarea, .ai-view input:not([type]) { background: var(--bg); color: var(--fg); border: 1px solid var(--border); font: inherit; padding: 3px 5px; min-width: 0; }
+.ai-view input:not([type]) { flex: 1; }
+.ai-turns, .ai-activity { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
+.ai-turn { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.ai-note .ai-text { color: var(--muted); }
+.ai-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; }
+.ai-preview-text { flex: 1; overflow: auto; margin: 6px 0; padding: 6px; background: var(--bg); white-space: pre-wrap; font: 12px var(--font-mono, monospace); }
+.extension-list { list-style: none; margin: 6px 0; padding: 0; overflow-y: auto; }
+.extension-list li { padding: 3px 0; }

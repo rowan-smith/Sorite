@@ -579,3 +579,12 @@ pub struct AiAgentActionArgs {
     pub generation: String,
     pub action: crate::ai::WireAgentAction,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionToggleArgs {
+    pub generation: String,
+    pub id: String,
+    pub enabled: bool,
+}

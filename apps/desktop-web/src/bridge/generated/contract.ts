@@ -165,6 +165,16 @@ background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
 
+export type ExtensionsReply = { 
+/**
+ * Where user extensions are read from.
+ */
+folder: string, profile: string, items: Array<WireExtension>, };
+
+export type WireExtension = { id: string, name: string, version: string, bundled: boolean, state: WireExtensionState, };
+
+export type WireExtensionState = { "state": "enabled" } | { "state": "disabled" } | { "state": "waiting", reason: string, } | { "state": "broken", reason: string, };
+
 export type AiStateReply = { setup: WireSetup, chat: WireChat, preview: WirePreview | null, 
 /**
  * Inline suggestions are allowed in this folder.
@@ -895,6 +905,8 @@ export type AiAgentStartArgs = { generation: string, objective: string, acceptUn
 
 export type AiAgentActionArgs = { generation: string, action: WireAgentAction, };
 
+export type ExtensionToggleArgs = { generation: string, id: string, enabled: boolean, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -958,6 +970,8 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  extensions_state: { args: GenerationArgs; reply: ExtensionsReply };
+  set_extension_enabled: { args: ExtensionToggleArgs; reply: null };
   ai_state: { args: GenerationArgs; reply: AiStateReply };
   ai_set_enabled: { args: AiEnabledArgs; reply: null };
   ai_ask: { args: AiAskArgs; reply: AiStart };

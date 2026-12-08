@@ -21,7 +21,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 008 | Appearance and decorations | Done |
 | 009 | Workspace and languages | Done |
 | 010 | Tasks, terminal and debugging | Done |
-| 011 | AI and extensions | Not started |
+| 011 | AI and extensions | In progress |
 | 012 | Platforms, accessibility and security | Not started |
 | 013 | Performance and parity | Not started |
 
@@ -490,3 +490,33 @@ Task 010 is complete. Its parts:
 Extended CI run 47986406059 on `60325b0` passed. That includes the session-host acceptance for C#, Python and Rust (3 passed in 24.8 s), so debugging with netcoredbg and debugpy is verified there.
 
 Shutdown is the core's: closing or switching the folder, or losing trust, ends tasks, terminals and the debug session. The egui app is unchanged.
+
+## 011 — AI and extensions
+
+### One AI session for both apps
+
+`ide_core::ai_session` now holds the AI orchestration that lived in the egui panels: the chat and its history, previews held by id with their sealed request, inline suggestions and their opt-in, debugger sharing, and the agent with its tools. It has no UI types. The egui app uses it unchanged in behaviour: its AI and agent UI tests and the desktop acceptance test pass.
+
+### AI over the bridge
+
+- **Owner.** The session host (`session-host/src/ai.rs`) owns the session. The page reads a bounded state (`ai_state`): setup, turns, attachments, status, usage, the open preview, the inline and debugger permissions, and the agent's step, progress and activity. It never holds provider settings, keys or URLs beyond the destination text. `aiChanged` announces changes; the owner's run loop wakes for streamed answers and the inline typing pause.
+- **Approvals are native.** The page asks the host to prepare a request and shows the exact preview (destination, history, redactions, body). `ai_send` then shows a native confirmation naming the destination and the files, and sends the sealed request under that id; the page never sends text of its own and never contacts a provider. The inline opt-in, debugger sharing, and the agent's plan and task approvals are native confirmations too. Unattended runs refuse them.
+- **Edits are reviewed.** Edit answers and agent proposals open the existing review dialog; nothing changes until it is applied, and the agent learns the outcome.
+- **Inline suggestions** are asked by the core after a typing pause, only where the folder opted in, or with AI: Inline Suggestion. The editor draws the suggestion as ghost text while it still matches the replica's revision and caret (`src/editor/inline.ts`). Tab inserts it through the core as one undoable change, and Escape drops it.
+- **Views.** An AI view in the activity bar has Chat (ask or propose edits, attachments, Cancel, Retry, Clear, turning AI off and on) and Agent tabs. The core's `ai.*` commands run from the palette, including the debugger commands, which ask for the debugger-sharing consent first.
+
+### Extensions and profile
+
+`extensions_state` lists installed extensions with their state and the active profile; `set_extension_enabled` persists the choice and rebuilds the contributions, as the egui Extensions dialog does. Manage Extensions opens the same list with switches. The profile name is in the status bar.
+
+### Tests
+
+- `src-tauri/tests/ai.rs` uses a loopback OpenAI-compatible fake provider:
+  - without a provider the state explains the setup;
+  - chat sends nothing before approval, only the open preview's id sends, the answer streams, cancel stops it, attaching is refused while folder sharing is denied, and the state holds no provider settings;
+  - an edit answer opens a review and changes the file only when applied;
+  - inline suggestions need the opt-in and insert as one change;
+  - the agent sends no workspace content before plan approval, its proposal is reviewed and applied, and it finishes.
+- `src-tauri/tests/extensions.rs`: listing, toggling, persistence, command changes, and refusal of unknown or oversized ids.
+- Vitest covers ghost placement against unconfirmed edits and caret moves, and the command mapping.
+- By hand in the app with a fake provider: AI: Explain Selection showed the preview, the native dialog named the destination and `main.rs`, and the answer streamed in; nothing was sent before. The inline opt-in dialog, then the ghost text, then Tab inserted it with the caret after it. Manage Extensions listed the built-in and user extensions.

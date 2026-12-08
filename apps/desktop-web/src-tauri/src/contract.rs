@@ -113,13 +113,13 @@ use sorite_session_host::contract::{
     AiAgentActionArgs, AiAgentStartArgs, AiAskArgs, AiAttachArgs, AiCommandArgs, AiEditArgs,
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
-    DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
-    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs,
-    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
-    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
+    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs,
+    PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs,
+    RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs,
+    SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
+    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
+    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 
 commands! {
@@ -164,6 +164,8 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    extensions_state: GenerationArgs => sorite_session_host::extensions::ExtensionsReply;
+    set_extension_enabled: ExtensionToggleArgs => ();
     ai_state: GenerationArgs => sorite_session_host::ai::AiStateReply;
     ai_set_enabled: AiEnabledArgs => ();
     ai_ask: AiAskArgs => sorite_session_host::ai::AiStart;
@@ -295,6 +297,9 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::extensions::ExtensionsReply,
+            sorite_session_host::extensions::WireExtension,
+            sorite_session_host::extensions::WireExtensionState,
             sorite_session_host::ai::AiStateReply,
             sorite_session_host::ai::WireSetup,
             sorite_session_host::ai::WireRole,
@@ -461,6 +466,7 @@ mod tests {
             AiIndexArgs,
             AiAgentStartArgs,
             AiAgentActionArgs,
+            ExtensionToggleArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

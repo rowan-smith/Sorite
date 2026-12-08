@@ -1,6 +1,15 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  ExtensionsReply,
+  AiStateReply,
+  AiStart,
+  InlineReply,
+  WireAgentAction,
+  WireAiCommand,
+  WireAttachKind,
+  WireGhost,
+  WirePurpose,
   WireDebugTarget,
   WireTargetOption,
   WireDebugAction,
@@ -255,6 +264,121 @@ export class Host implements DocumentTransport {
 
   async closeTerminal(id: string): Promise<void> {
     await this.transport.call("close_terminal", { generation: this.generation, id });
+  }
+
+  /** Installed extensions and the active profile. */
+  extensionsState(): Promise<ExtensionsReply> {
+    return this.transport.call("extensions_state", { generation: this.generation });
+  }
+
+  /** Persists; contributions (commands, languages, themes) are rebuilt. */
+  async setExtensionEnabled(id: string, enabled: boolean): Promise<void> {
+    await this.transport.call("set_extension_enabled", { generation: this.generation, id, enabled });
+  }
+
+  /** Chat, preview, inline and agent state (`aiChanged` announces changes).
+   *  It never holds provider settings or secrets. */
+  aiState(): Promise<AiStateReply> {
+    return this.transport.call("ai_state", { generation: this.generation });
+  }
+
+  async aiSetEnabled(enabled: boolean): Promise<void> {
+    await this.transport.call("ai_set_enabled", { generation: this.generation, enabled });
+  }
+
+  /** Prepare a request; nothing is sent until the preview is approved. */
+  aiAsk(purpose: WirePurpose, text: string, doc: string | null): Promise<AiStart> {
+    return this.transport.call("ai_ask", { generation: this.generation, purpose, text, doc });
+  }
+
+  aiCommand(command: WireAiCommand, doc: string | null): Promise<AiStart> {
+    return this.transport.call("ai_command", { generation: this.generation, command, doc });
+  }
+
+  aiEditSelection(instruction: string, doc: string | null): Promise<AiStart> {
+    return this.transport.call("ai_edit_selection", { generation: this.generation, instruction, doc });
+  }
+
+  /** The host confirms natively before sending; false: the user declined. */
+  aiSend(id: string): Promise<boolean> {
+    return this.transport.call("ai_send", { generation: this.generation, id });
+  }
+
+  async aiDismiss(id: string): Promise<void> {
+    await this.transport.call("ai_dismiss", { generation: this.generation, id });
+  }
+
+  async aiCancel(): Promise<void> {
+    await this.transport.call("ai_cancel", { generation: this.generation });
+  }
+
+  aiRetry(): Promise<AiStart> {
+    return this.transport.call("ai_retry", { generation: this.generation });
+  }
+
+  async aiClear(): Promise<void> {
+    await this.transport.call("ai_clear", { generation: this.generation });
+  }
+
+  async aiAttach(kind: WireAttachKind, doc: string | null): Promise<void> {
+    await this.transport.call("ai_attach", { generation: this.generation, kind, doc });
+  }
+
+  async aiAttachFile(path: string): Promise<void> {
+    await this.transport.call("ai_attach_file", { generation: this.generation, path });
+  }
+
+  async aiRemoveAttachment(index: number): Promise<void> {
+    await this.transport.call("ai_remove_attachment", { generation: this.generation, index });
+  }
+
+  aiInlineRequest(doc: string): Promise<InlineReply> {
+    return this.transport.call("ai_inline_request", { generation: this.generation, doc });
+  }
+
+  /** Native opt-in for this folder; false: declined. */
+  aiAllowInline(): Promise<boolean> {
+    return this.transport.call("ai_allow_inline", { generation: this.generation });
+  }
+
+  async aiStopInline(): Promise<void> {
+    await this.transport.call("ai_stop_inline", { generation: this.generation });
+  }
+
+  /** The suggestion for `doc` (UTF-16 offset at `revision`), if any. */
+  aiGhost(doc: string): Promise<WireGhost | null> {
+    return this.transport.call("ai_ghost", { generation: this.generation, doc });
+  }
+
+  /** Insert the suggestion as one change; false: it no longer applies. */
+  aiAcceptGhost(doc: string): Promise<boolean> {
+    return this.transport.call("ai_accept_ghost", { generation: this.generation, doc });
+  }
+
+  async aiDismissGhost(): Promise<void> {
+    await this.transport.call("ai_dismiss_ghost", { generation: this.generation });
+  }
+
+  /** Native consent to share debugger state; false: declined. */
+  aiAllowDebugger(): Promise<boolean> {
+    return this.transport.call("ai_allow_debugger", { generation: this.generation });
+  }
+
+  async aiStopDebugger(): Promise<void> {
+    await this.transport.call("ai_stop_debugger", { generation: this.generation });
+  }
+
+  async aiAgentStart(objective: string, acceptUnknownCost: boolean): Promise<void> {
+    await this.transport.call("ai_agent_start", { generation: this.generation, objective, acceptUnknownCost });
+  }
+
+  /** Approve the plan or the pending task in a native dialog; false: declined. */
+  aiAgentApprove(): Promise<boolean> {
+    return this.transport.call("ai_agent_approve", { generation: this.generation });
+  }
+
+  async aiAgentAction(action: WireAgentAction): Promise<void> {
+    await this.transport.call("ai_agent_action", { generation: this.generation, action });
   }
 
   /** What can be debugged: programs of the project that owns `doc`, and
