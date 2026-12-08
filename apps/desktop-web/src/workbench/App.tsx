@@ -111,6 +111,10 @@ export function App({ transport }: { transport: Transport }) {
   // Moves on searchChanged (find in files, quick-open list).
   const [searchTick, setSearchTick] = useState(0);
   const [languageTick, setLanguageTick] = useState(0);
+  const languageCache = useRef(new Map<string, WireLanguageStatus>()).current;
+  // Moves per document on languageChanged, so an answer asked before the
+  // change is not cached.
+  const languageEpoch = useRef(new Map<string, number>()).current;
   // Moves on tasksChanged; the run the Tasks panel shows.
   const [tasksTick, setTasksTick] = useState(0);
   // Moves on debugChanged; the state the Debug view and editors show.
@@ -249,6 +253,7 @@ export function App({ transport }: { transport: Transport }) {
 
   const dropTab = (doc: string) => {
     handles.delete(doc);
+    languageCache.delete(doc);
     setSplits((s) => (s.has(doc) ? new Set([...s].filter((d) => d !== doc)) : s));
     setTabs((t) => {
       const i = t.findIndex((x) => x.doc === doc);
@@ -299,6 +304,7 @@ export function App({ transport }: { transport: Transport }) {
     setDocUi({});
     setPrompt(null);
     setProblems(null);
+    languageCache.clear();
     problemsStale.current = true;
     if (problemsShown.current) problemsRefresh.request();
     setLocations(null);
@@ -369,7 +375,10 @@ export function App({ transport }: { transport: Transport }) {
           for (const t of tabsRef.current) inlineEvents.emit(t.doc);
           break;
         case "languageChanged":
-          setLanguageTick((t) => t + 1);
+          // Per document (H06): only the shown one is asked again now.
+          languageCache.delete(event.doc);
+          languageEpoch.set(event.doc, (languageEpoch.get(event.doc) ?? 0) + 1);
+          if (event.doc === activeRef.current) setLanguageTick((t) => t + 1);
           break;
         case "searchChanged":
           setSearchTick((t) => t + 1);
@@ -1221,12 +1230,23 @@ export function App({ transport }: { transport: Transport }) {
   // ---- render -------------------------------------------------------------
 
   // The active document's language server state, for the status bar.
+  // Cached per document until its languageChanged (H06): switching tabs
+  // asks nothing when the status is known.
   useEffect(() => {
     if (!host || !active) return;
+    const known = languageCache.get(active);
+    if (known) {
+      setLanguage({ doc: active, status: known });
+      return;
+    }
     let live = true;
+    const epoch = languageEpoch.get(active) ?? 0;
     host
       .languageStatus(active)
-      .then((status) => live && setLanguage({ doc: active, status }))
+      .then((status) => {
+        if ((languageEpoch.get(active) ?? 0) === epoch) languageCache.set(active, status);
+        if (live) setLanguage({ doc: active, status });
+      })
       .catch(() => undefined);
     return () => {
       live = false;

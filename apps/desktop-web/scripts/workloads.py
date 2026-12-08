@@ -38,10 +38,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll", "large", "longline", "files",
-       "split", "multiselect", "lifecycle", "terminal", "ai", "language", "windows"]
+       "split", "multiselect", "lifecycle", "ipc", "terminal", "ai", "language", "windows"]
 # Workloads only the WebView app can run (egui has one view per document
 # and one caret, and no view lifecycle to check).
-WEB_ONLY = {"split", "multiselect", "lifecycle"}
+WEB_ONLY = {"split", "multiselect", "lifecycle", "ipc"}
 TRUSTED = {"terminal", "language"}
 TICK = os.sysconf("SC_CLK_TCK")
 

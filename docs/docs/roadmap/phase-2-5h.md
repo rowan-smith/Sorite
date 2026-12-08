@@ -19,7 +19,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | H03 | Editor lifecycle and memory | Done |
 | H04 | Long lines and large files | Done |
 | H05 | React and DOM rendering | Done |
-| H06 | IPC and shared-core costs | Not started |
+| H06 | IPC and shared-core costs | Done |
 | H07 | WebView runtime, startup and bundle | Not started |
 | H08 | Idle CPU, background work and reclamation | Not started |
 | H09 | Experimental development builds | Not started |
@@ -322,3 +322,36 @@ The real cost of scrolling was syntax colouring. A page move took 73 ms with spa
 | tabs: bridge KiB | 2341 | 1658 |
 
 Typing, split, large file, long line, lifecycle, language, AI and terminal workloads are unchanged within noise, and the selftest and 41 compatibility checks pass. Raw data: [phase-2-5h-h05.json](data/phase-2-5h-h05.json).
+
+## H06 — IPC and shared-core costs
+
+### The bridge itself is fast
+
+A new `ipc` workload (WebView only) measures round trips with the page otherwise idle:
+
+| Round trip | Median / p95 |
+|---|---|
+| Trivial owner command (`debug_state`) | 1 / 3 ms |
+| Syntax spans for 60 lines of a 900 KB Rust file | 2 / 3 ms |
+| 10 concurrent trivial commands | 2 / 5 ms |
+| Trivial command timed to the second frame | 17 / 33 ms (the frame floor) |
+
+Reports now also carry the total round-trip time per command (`ms_by_command`). Inside the busy workloads a cheap command often takes 20–40 ms. That is not the bridge: the reply waits for the page's main thread, which is busy drawing. So the lever is fewer calls per action, not a faster transport. Document text is now counted by length rather than stringified, which had added time to the measured open of large files.
+
+### Duplicate requests removed
+
+The status bar asked the core for the language status on every tab switch, and every document's `languageChanged` made the shown document ask again. The status is now cached per document. A document's own `languageChanged` drops its entry and asks again only if it is shown, and a per-document epoch keeps an answer that arrived after a change from being cached. Entries go when the tab closes or the folder changes. The `language` workload checks that the status bar shows the running server, also after switching away and back.
+
+| Workload | `language_status` calls before | after |
+|---|---|---|
+| tabs (50 documents, 100 switches) | 157 | 51 |
+| cycles (31 opens) | 62 | 32 |
+| open50 | 56 | 51 |
+
+The remaining calls per action are needed. An open makes one each of open, spans, decorations, breakpoints and language status, plus diagnostics on mount and after the core's change. A keystroke makes one sync, one spans and one decorations call. A tab switch catches up on diagnostics if they changed while the tab was hidden. Raw data: [phase-2-5h-h06.json](data/phase-2-5h-h06.json).
+
+### Not done: large documents as JSON
+
+Opening a document sends its whole text inside the JSON reply. For a 10 MB file the open round trip is 216–239 ms, against 80 ms for egui's whole open. For 50 MB the open takes 1.5 s and moves 77 MB, against 0.28 s in egui. A raw-bytes transfer for documents above about 1 MiB would avoid JSON escaping, parsing and several copies, for example a `document_text` command answered with Tauri's binary IPC response.
+
+It was not done because it adds a command and a non-JSON reply type to the protocol, which this stage is to leave unchanged. It also helps only files above about 1 MiB, where typing is already at the frame floor (H04). It is listed as a proposal for review in H10.

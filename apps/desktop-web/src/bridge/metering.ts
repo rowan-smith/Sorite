@@ -13,6 +13,8 @@ export interface Meter {
   replyBytes: number;
   eventBytes: number;
   byCommand: Record<string, number>;
+  /** Total round-trip time per command while `sizes` is on (H06), ms. */
+  commandMs: Record<string, number>;
   byEvent: Record<string, number>;
   /** Arrival times (performance.now) per event type, while `sizes` is on;
    * the workloads split latency into host and presentation with them. */
@@ -32,6 +34,7 @@ export const meter: Meter = {
   replyBytes: 0,
   eventBytes: 0,
   byCommand: {},
+  commandMs: {},
   byEvent: {},
   arrivals: {},
   renders: {},
@@ -52,11 +55,17 @@ export function arrivalAfter(type: string, since: number): number | null {
 }
 
 export function resetMeter(sizes: boolean): void {
-  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, byEvent: {}, arrivals: {}, renders: {}, renderMs: 0 });
+  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, commandMs: {}, byEvent: {}, arrivals: {}, renders: {}, renderMs: 0 });
 }
 
 function size(v: unknown): number {
   try {
+    // A document's text (opens, attaches, resyncs) is counted by length:
+    // stringifying megabytes here would add to the measured step (H06).
+    if (v && typeof v === "object" && typeof (v as { text?: unknown }).text === "string") {
+      const text = (v as { text: string }).text;
+      return text.length + JSON.stringify({ ...v, text: "" }).length;
+    }
     return JSON.stringify(v ?? null).length;
   } catch {
     return 0;
@@ -68,9 +77,12 @@ export function metered(inner: Transport): Transport {
     async call<C extends Command>(command: C, args: Commands[C]["args"]): Promise<Commands[C]["reply"]> {
       meter.calls++;
       meter.byCommand[command] = (meter.byCommand[command] ?? 0) + 1;
-      if (meter.sizes) meter.argBytes += size(args);
+      if (!meter.sizes) return inner.call(command, args);
+      meter.argBytes += size(args);
+      const t0 = performance.now();
       const reply = await inner.call(command, args);
-      if (meter.sizes) meter.replyBytes += size(reply);
+      meter.commandMs[command] = (meter.commandMs[command] ?? 0) + (performance.now() - t0);
+      meter.replyBytes += size(reply);
       return reply;
     },
     subscribe(generation: string, onEvent: (event: BridgeEvent) => void): Promise<void> {

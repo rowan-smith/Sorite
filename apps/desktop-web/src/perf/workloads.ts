@@ -230,6 +230,33 @@ const WORKLOADS: Record<string, Workload> = {
     await mark(d, "end");
   },
 
+  // Bridge round trips (H06): a trivial command, one viewport of syntax
+  // spans, and a burst of concurrent calls, with the page otherwise idle.
+  async ipc(d, steps) {
+    const handle = await d.open("big.rs");
+    const doc = handle.sync.doc;
+    await painted();
+    await mark(d, "start");
+    for (let i = 0; i < 200; i++) await steps.time("debug_state", async () => void (await d.host.debugState()));
+    // Without waiting for frames: the bridge alone.
+    for (let i = 0; i < 200; i++) {
+      const t0 = performance.now();
+      await d.host.debugState();
+      steps.add("debug_state_no_frame", performance.now() - t0);
+    }
+    for (let i = 0; i < 100; i++) {
+      const t0 = performance.now();
+      await d.host.spans(doc, i * 10, i * 10 + 60);
+      steps.add("spans_60_lines", performance.now() - t0);
+    }
+    for (let i = 0; i < 20; i++) {
+      const t0 = performance.now();
+      await Promise.all(Array.from({ length: 10 }, () => d.host.debugState()));
+      steps.add("burst_10", performance.now() - t0);
+    }
+    await mark(d, "end");
+  },
+
   // Kinds of large and long-line files (H04): open, go to the end, type.
   async files(d, steps) {
     await mark(d, "start");
@@ -475,11 +502,22 @@ const WORKLOADS: Record<string, Workload> = {
     });
     extra.problem_rows = problemRows();
     await d.command("view.toggleProblems");
+    // The status bar shows the server's state, also after a tab switch
+    // answered from the per-document cache (H06).
+    const badge = () => document.body.innerText.includes("rust-analyzer: running");
+    await until("status bar shows the server running", badge, 10_000);
+    const langDoc = d.active()!.sync.doc;
+    await d.open("main.rs");
+    d.activate(langDoc);
+    await until("status bar after switching back", () => d.active()?.sync.doc === langDoc && badge(), 10_000);
     const doc = view.state.doc.length;
     extra.document_utf16 = doc;
     const status = await d.host.languageStatus(d.active()!.sync.doc);
     extra.server_state_open = status;
     await mark(d, "before_close");
+    await d.closeActive();
+    // main.rs (opened for the switch) needs the same server: close it too.
+    await until("main.rs shown", () => d.active() !== null && d.active()!.sync.doc !== langDoc, 10_000);
     await d.closeActive();
     // The profile's idle grace (set by the driver) stops the server.
     await new Promise((r) => setTimeout(r, 12_000));
@@ -578,6 +616,7 @@ export async function runWorkload(driver: WorkloadDriver, name: string): Promise
       reply_kib: Math.round(meter.replyBytes / 1024),
       event_kib: Math.round(meter.eventBytes / 1024),
       by_command: meter.byCommand,
+      ms_by_command: Object.fromEntries(Object.entries(meter.commandMs).map(([k, v]) => [k, Math.round(v)])),
       by_event: meter.byEvent,
     },
     renders: meter.renders,
