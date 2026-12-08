@@ -1,6 +1,7 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  WireDiskState,
   QuickOpenReply,
   WireSearch,
   FileOpReply,
@@ -195,6 +196,22 @@ export class Host implements DocumentTransport {
   /** Delete permanently; documents inside close (`documentClosed`). */
   deleteEntry(path: string, discard: boolean): Promise<FileOpReply> {
     return this.transport.call("delete_entry", { generation: this.generation, path, discard });
+  }
+
+  /** Check open files for changes by other programs (the host also does
+   * this whenever the window regains focus); clean documents reload,
+   * dirty ones get `diskChanged`. */
+  async checkExternalChanges(): Promise<void> {
+    await this.transport.call("check_external_changes", { generation: this.generation });
+  }
+
+  diskState(doc: string): Promise<WireDiskState> {
+    return this.transport.call("disk_state", { generation: this.generation, doc });
+  }
+
+  /** Keep the buffer over the version on disk the core reported. */
+  async keepBuffer(doc: string): Promise<void> {
+    await this.transport.call("keep_buffer", { generation: this.generation, doc });
   }
 
   /** Files for Go to File, best match first (`ready: false` until the

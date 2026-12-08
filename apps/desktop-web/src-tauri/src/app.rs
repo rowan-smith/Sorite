@@ -1082,6 +1082,39 @@ async fn search_results(
 }
 
 #[tauri::command]
+async fn check_external_changes(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.check_external_changes();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn disk_state(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::disk::WireDiskState, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.disk_state(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn keep_buffer(host: State<'_, Host>, args: DocArgs) -> Result<(), BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.keep_buffer(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1381,6 +1414,9 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            check_external_changes,
+            disk_state,
+            keep_buffer,
             quick_open,
             search_workspace,
             cancel_search,
@@ -1419,6 +1455,21 @@ pub fn run_with<R: Runtime>(
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(true) = event {
+                // As in the egui app: files changed by other programs are
+                // checked when the window regains focus (in the background;
+                // results arrive as events).
+                let owner = window.state::<Host>().owner.clone();
+                tauri::async_runtime::spawn(async move {
+                    let generation = owner.generation().to_owned();
+                    let _ = owner
+                        .call(&generation, |o| {
+                            o.check_external_changes();
+                            Ok(())
+                        })
+                        .await;
+                });
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 // The frontend flushes pending edits, asks about unsaved
                 // documents and then calls `quit`.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keep-buffer"
+description = "Enables the keep_buffer command without any pre-configured scope."
+commands.allow = ["keep_buffer"]
+
+[[permission]]
+identifier = "deny-keep-buffer"
+description = "Denies the keep_buffer command without any pre-configured scope."
+commands.deny = ["keep_buffer"]

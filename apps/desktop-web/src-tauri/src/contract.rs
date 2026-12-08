@@ -159,6 +159,9 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    check_external_changes: GenerationArgs => ();
+    disk_state: DocArgs => sorite_session_host::disk::WireDiskState;
+    keep_buffer: DocArgs => ();
     quick_open: QuickOpenArgs => sorite_session_host::search::QuickOpenReply;
     search_workspace: SearchArgs => ();
     cancel_search: GenerationArgs => ();
@@ -231,6 +234,7 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::disk::WireDiskState,
             sorite_session_host::search::QuickOpenReply,
             sorite_session_host::search::WireHit,
             sorite_session_host::search::WireSearch,

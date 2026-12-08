@@ -12,6 +12,7 @@ import {
   type Appearance,
   type BridgeEvent,
   type FileOpReply,
+  type WireDiskState,
   type WireEntry,
   type OpenedDocument,
   type RecoverableBuffer,
@@ -86,6 +87,8 @@ export function App({ transport }: { transport: Transport }) {
   const [searchTick, setSearchTick] = useState(0);
   const [quickOpen, setQuickOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState({ key: 0, initial: "" });
+  // Documents whose file changed, vanished or was replaced on disk.
+  const [disk, setDisk] = useState<Readonly<Record<string, WireDiskState>>>({});
   const [tabs, setTabs] = useState<OpenedDocument[]>([]);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -262,6 +265,15 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "explorerChanged":
           setExplorerTick((t) => t + 1);
+          break;
+        case "diskChanged":
+          // The core's notice about it (just shown, kept in Output) gives
+          // way to the banner with the choices.
+          if (event.state !== "inSync") setNotice((n) => (n && Date.now() - n.at < 2000 ? null : n));
+          setDisk((d) => {
+            const { [event.doc]: _old, ...rest } = d;
+            return event.state === "inSync" ? rest : { ...rest, [event.doc]: event.state };
+          });
           break;
         case "searchChanged":
           setSearchTick((t) => t + 1);
@@ -790,6 +802,7 @@ export function App({ transport }: { transport: Transport }) {
   const isDirty = (doc: string) => (ui(doc).core?.dirty ?? false) || ui(doc).status.kind === "pending";
   const dirty = active ? isDirty(active) : false;
   const conflict = shown.conflict;
+  const diskState = active ? disk[active] : undefined;
   const tabMenu = (doc: OpenedDocument): MenuItem[] => [
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
@@ -1018,6 +1031,33 @@ export function App({ transport }: { transport: Transport }) {
                 ),
             }}
           />
+        )}
+        {active && tab && diskState && (
+          <div className="banner" role="alert" aria-label="Changed on disk">
+            {diskState === "modifiedOnDisk" && (
+              <>
+                {tab.path} changed on disk and has unsaved changes here.{" "}
+                <button type="button" onClick={() => setPrompt({ kind: "reload", doc: active, path: tab.path })}>Reload</button>{" "}
+                {host?.has("compare") && (
+                  <>
+                    <button type="button" onClick={() => void compareWithSaved(active)}>Compare</button>{" "}
+                  </>
+                )}
+                <button type="button" onClick={() => void host?.keepBuffer(active).catch((e: unknown) => fail("Could not keep your version", e))}>
+                  Keep mine
+                </button>
+              </>
+            )}
+            {diskState === "deletedOnDisk" && (
+              <>
+                {tab.path} was deleted on disk; saving will create it again.{" "}
+                <button type="button" onClick={() => void host?.keepBuffer(active).catch(() => undefined)}>Keep editing</button>{" "}
+                <button type="button" onClick={() => void closeTab(active, false)}>Close</button>
+              </>
+            )}
+            {diskState === "replacedOnDisk" && <>{tab.path} was replaced by a link, folder or special file; saving there is refused. Use Save As.</>}
+            {diskState === "inaccessible" && <>{tab.path} cannot be read on disk any more.</>}
+          </div>
         )}
         {conflict && (
           <div className="banner error" role="alert">

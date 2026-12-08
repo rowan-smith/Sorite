@@ -79,6 +79,12 @@ pub enum Event {
     },
     /// The explorer tree changed: re-read the folders shown.
     ExplorerChanged,
+    /// A document's file changed, vanished or was replaced on disk, or
+    /// that was resolved.
+    DiskChanged {
+        doc: String,
+        state: crate::disk::WireDiskState,
+    },
     /// Find-in-files results or the quick-open file list changed.
     SearchChanged,
     /// Trust or sharing of the open folder changed.

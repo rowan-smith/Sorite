@@ -193,6 +193,7 @@ impl Owner {
         if let Some(doc) = self.ide.document(id) {
             self.known.insert(id, doc.revision().0);
             self.paths.insert(id, doc.path.clone());
+            self.disk_seen.entry(id).or_insert(None);
         }
     }
 

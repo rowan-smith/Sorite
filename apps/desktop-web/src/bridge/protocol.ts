@@ -15,6 +15,7 @@ import type {
 } from "./generated/contract";
 
 export type {
+  WireDiskState,
   QuickOpenReply,
   WireHit,
   WireSearch,

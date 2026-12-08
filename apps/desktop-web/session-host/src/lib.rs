@@ -11,6 +11,7 @@ pub mod appearance;
 pub mod commands;
 pub mod contract;
 pub mod diagnostics;
+pub mod disk;
 pub mod documents;
 pub mod editing;
 pub mod files;

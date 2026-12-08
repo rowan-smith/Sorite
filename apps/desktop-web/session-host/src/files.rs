@@ -226,5 +226,6 @@ impl Owner {
         self.known.remove(&id);
         self.views.remove(&id);
         self.paths.remove(&id);
+        self.disk_seen.remove(&id);
     }
 }
