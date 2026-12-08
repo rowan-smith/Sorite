@@ -145,12 +145,13 @@ use sorite_session_host::contract::{
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
-    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs,
-    PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs,
-    RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs,
-    SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
-    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
-    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs,
+    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
+    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs,
 };
 
 commands! {
@@ -266,6 +267,10 @@ commands! {
     search_workspace: SearchArgs => ();
     cancel_search: GenerationArgs => ();
     search_results: GenerationArgs => sorite_session_host::search::WireSearch;
+    symbol_search: SymbolQueryArgs => u32;
+    cancel_symbol_search: GenerationArgs => ();
+    symbol_results: GenerationArgs => Option<sorite_session_host::search::WireSymbols>;
+    open_symbol: OpenSymbolArgs => ();
     list_folder: PathArgs => sorite_session_host::files::FolderReply;
     create_entry: CreateArgs => sorite_session_host::files::FileOpReply;
     rename_entry: RenameArgs => sorite_session_host::files::FileOpReply;
@@ -404,6 +409,8 @@ mod tests {
             sorite_session_host::search::QuickOpenReply,
             sorite_session_host::search::WireHit,
             sorite_session_host::search::WireSearch,
+            sorite_session_host::search::WireSymbol,
+            sorite_session_host::search::WireSymbols,
             sorite_session_host::files::WireEntry,
             sorite_session_host::files::FolderReply,
             sorite_session_host::files::FileOpReply,
@@ -479,6 +486,8 @@ mod tests {
             DeleteArgs,
             QuickOpenArgs,
             SearchArgs,
+            SymbolQueryArgs,
+            OpenSymbolArgs,
             TaskArgs,
             TaskActionArgs,
             RunArgs,

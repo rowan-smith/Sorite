@@ -548,3 +548,92 @@ fn tool_locations_answer_the_caller_without_moving_the_caret_and_go_stale_on_edi
     f.ide.poll(Instant::now());
     assert!(f.ide.take_tool_locations(43).is_none());
 }
+
+#[test]
+fn workspace_symbols_stream_from_running_servers_and_go_stale() {
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            ("src/main.rs", MAIN),
+            ("src/util.rs", "fn util_helper() {}\nfn other() {}\n"),
+        ],
+    );
+    // Nothing runs yet: the query starts nothing and says why.
+    f.ide.request_workspace_symbols("help").unwrap();
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!((search.servers, search.pending), (0, 0));
+    assert!(search.errors[0].contains("No running language server"));
+    assert_eq!(f.ide.services_spawned(), 0, "symbol search starts nothing");
+
+    open(&mut f, "src/main.rs");
+    open(&mut f, "src/util.rs");
+    let generation = f.ide.request_workspace_symbols("help").unwrap();
+    poll_until(&mut f.ide, "symbols", |ide, _| {
+        ide.workspace_symbols().unwrap().pending == 0
+    });
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!(search.generation, generation);
+    let names: Vec<_> = search.items.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["helper", "util_helper"]);
+    let helper = &search.items[0];
+    assert_eq!(helper.path, f.root.join("src/main.rs"));
+    assert_eq!(helper.kind, "function");
+    assert_eq!(
+        helper.position,
+        Some(Utf16Position {
+            line: 0,
+            character: 3
+        })
+    );
+    assert!(!helper.external);
+    let util = search
+        .items
+        .iter()
+        .position(|s| s.name == "util_helper")
+        .unwrap();
+    let opened = f.ide.open_workspace_symbol(generation, util).unwrap();
+    let util_doc = match opened.as_slice() {
+        [IdeEvent::Navigate(id)] => *id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(f.ide.document(util_doc).unwrap().selection.head, 3);
+    assert!(
+        f.ide.open_workspace_symbol(generation + 1, 0).is_err(),
+        "stale list"
+    );
+
+    // Dependencies are kept and marked; non-file results are left out.
+    f.ide.request_workspace_symbols("dep").unwrap();
+    poll_until(&mut f.ide, "dependency symbols", |ide, _| {
+        ide.workspace_symbols().unwrap().pending == 0
+    });
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!(search.skipped, 1);
+    let dep = search.items.iter().find(|s| s.name == "dep_fn").unwrap();
+    assert!(dep.external);
+    assert_eq!(
+        search.items.last().unwrap().name,
+        "dep_fn",
+        "workspace first"
+    );
+
+    // A newer query replaces an outstanding one: only its answer shows.
+    f.ide.request_workspace_symbols("util").unwrap();
+    let newer = f.ide.request_workspace_symbols("other").unwrap();
+    poll_until(&mut f.ide, "the newer query", |ide, _| {
+        ide.workspace_symbols().unwrap().pending == 0
+    });
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!(search.generation, newer);
+    let names: Vec<_> = search.items.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["other"]);
+
+    // A permission change drops outstanding answers.
+    f.ide.request_workspace_symbols("help").unwrap();
+    f.ide.set_workspace_trust(false).unwrap();
+    assert!(f.ide.workspace_symbols().is_none());
+    poll_until(&mut f.ide, "quiet", |_, _| true);
+    std::thread::sleep(Duration::from_millis(50));
+    f.ide.poll(Instant::now());
+    assert!(f.ide.workspace_symbols().is_none(), "nothing stale appears");
+}

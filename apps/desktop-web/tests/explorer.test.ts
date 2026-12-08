@@ -54,3 +54,35 @@ describe("search results", () => {
     ]);
   });
 });
+
+import { modeOf, symbolStatus } from "../src/workbench/QuickOpen";
+
+describe("go to symbol", () => {
+  const reply = (over: Partial<import("../src/bridge/protocol").WireSymbols>) => ({
+    query: "help",
+    queryGeneration: 1,
+    symbols: [],
+    pending: 0,
+    servers: 1,
+    truncated: false,
+    errors: [],
+    ...over,
+  });
+
+  it("starts with #", () => {
+    expect(modeOf("#  help ")).toEqual({ symbols: true, text: "help" });
+    expect(modeOf("main.rs")).toEqual({ symbols: false, text: "main.rs" });
+  });
+
+  it("says what is happening when nothing is listed", () => {
+    expect(symbolStatus(null, "")).toBe("Type a symbol name");
+    expect(symbolStatus(null, "help")).toBe("Searching symbols…");
+    // An answer to an older query is not shown as this one's.
+    expect(symbolStatus(reply({ query: "hel" }), "help")).toBe("Searching symbols…");
+    expect(symbolStatus(reply({ pending: 1 }), "help")).toBe("Searching symbols…");
+    expect(symbolStatus(reply({}), "help")).toBe("No matching symbols");
+    expect(symbolStatus(reply({ servers: 0, errors: ["No running language server"] }), "help")).toBe("No running language server");
+    const one = { name: "helper", kind: "function", container: null, path: "a.rs", external: false, line: 0, server: "fake" };
+    expect(symbolStatus(reply({ symbols: [one] }), "help")).toBeNull();
+  });
+});

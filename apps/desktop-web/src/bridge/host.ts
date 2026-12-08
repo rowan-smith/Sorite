@@ -30,6 +30,7 @@ import type {
   WireLanguageStatus,
   QuickOpenReply,
   WireSearch,
+  WireSymbols,
   FileOpReply,
   FolderReply,
   Appearance,
@@ -539,6 +540,25 @@ export class Host implements DocumentTransport {
    * core has listed the folder; `searchChanged` follows). */
   quickOpen(query: string, limit: number): Promise<QuickOpenReply> {
     return this.transport.call("quick_open", { generation: this.generation, query, limit });
+  }
+
+  /** Ask the running language servers for workspace symbols (replaces the
+   * previous query); results stream in on `searchChanged`. */
+  symbolSearch(query: string): Promise<number> {
+    return this.transport.call("symbol_search", { generation: this.generation, query });
+  }
+
+  symbolResults(): Promise<WireSymbols | null> {
+    return this.transport.call("symbol_results", { generation: this.generation });
+  }
+
+  async cancelSymbolSearch(): Promise<void> {
+    await this.transport.call("cancel_symbol_search", { generation: this.generation });
+  }
+
+  /** Go to a result of the query numbered `queryGeneration`. */
+  async openSymbol(queryGeneration: number, index: number): Promise<void> {
+    await this.transport.call("open_symbol", { generation: this.generation, queryGeneration, index });
   }
 
   /** Search the folder in the background; results on `searchChanged`. */

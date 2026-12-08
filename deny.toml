@@ -37,6 +37,9 @@ private = { ignore = true }
 exceptions = [
     # File-level weak copyleft, used unmodified (via `dirs`).
     { allow = ["MPL-2.0"], crate = "option-ext" },
+    # File system notifications (Phase 3 003): public-domain dedication,
+    # used unmodified (see dependencies.md).
+    { allow = ["CC0-1.0"], crate = "notify" },
     # WebView app (apps/desktop-web, checked with --manifest-path): Servo's
     # CSS parsing via tauri-utils, file-level weak copyleft used unmodified
     # (see dependencies.md).

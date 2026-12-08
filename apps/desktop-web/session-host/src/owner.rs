@@ -464,6 +464,7 @@ pub const CAPABILITIES: &[&str] = &[
     "explorer",
     "fileOps",
     "quickOpen",
+    "workspaceSymbols",
     "searchFiles",
     "externalChanges",
     "languageStatus",

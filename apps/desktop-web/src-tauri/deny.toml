@@ -47,6 +47,9 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser-macros" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
     { allow = ["MPL-2.0"], crate = "selectors" },
+    # File system notifications (Phase 3 003, via ide-core): public-domain
+    # dedication, used unmodified.
+    { allow = ["CC0-1.0"], crate = "notify" },
 ]
 
 [bans]

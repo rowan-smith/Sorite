@@ -33,8 +33,8 @@ pub use session::{
     LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
 };
 pub use session::{
-    debug, fileops, prediction, recovery, replica, roots, search, semantics, tasks, terminals,
-    transaction,
+    debug, fileops, prediction, recovery, replica, roots, search, semantics, symbols, tasks,
+    terminals, transaction, watch,
 };
 
 pub use ide_ai as ai;

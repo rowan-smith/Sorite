@@ -572,6 +572,30 @@ total: number, filesSearched: number,
  */
 truncated: string | null, } | { "status": "failed", message: string, };
 
+export type WireSymbol = { name: string, kind: string, container: string | null, 
+/**
+ * Workspace path, or the file name outside the workspace.
+ */
+path: string, 
+/**
+ * The file is outside every root (a dependency).
+ */
+external: boolean, 
+/**
+ * Zero-based line, when the server said where.
+ */
+line: number | null, server: string, };
+
+export type WireSymbols = { query: string, 
+/**
+ * Pass back to `open_symbol`.
+ */
+queryGeneration: number, symbols: Array<WireSymbol>, 
+/**
+ * Servers still answering (results stream in with `searchChanged`).
+ */
+pending: number, servers: number, truncated: boolean, errors: Array<string>, };
+
 export type WireEntry = { name: string, 
 /**
  * Workspace-relative, `/`-separated.
@@ -889,6 +913,10 @@ export type QuickOpenArgs = { generation: string, query: string, limit: number, 
 
 export type SearchArgs = { generation: string, query: WireQuery, };
 
+export type SymbolQueryArgs = { generation: string, query: string, };
+
+export type OpenSymbolArgs = { generation: string, queryGeneration: number, index: number, };
+
 export type TaskArgs = { generation: string, task: string, };
 
 export type TaskActionArgs = { generation: string, action: WireTaskAction, doc: string | null, };
@@ -1089,6 +1117,10 @@ export interface Commands {
   search_workspace: { args: SearchArgs; reply: null };
   cancel_search: { args: GenerationArgs; reply: null };
   search_results: { args: GenerationArgs; reply: WireSearch };
+  symbol_search: { args: SymbolQueryArgs; reply: number };
+  cancel_symbol_search: { args: GenerationArgs; reply: null };
+  symbol_results: { args: GenerationArgs; reply: WireSymbols | null };
+  open_symbol: { args: OpenSymbolArgs; reply: null };
   list_folder: { args: PathArgs; reply: FolderReply };
   create_entry: { args: CreateArgs; reply: FileOpReply };
   rename_entry: { args: RenameArgs; reply: FileOpReply };

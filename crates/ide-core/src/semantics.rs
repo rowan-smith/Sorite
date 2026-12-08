@@ -416,6 +416,7 @@ impl Ide {
     /// Cancel everything outstanding and close every popup (folder, trust
     /// or server changes).
     pub(crate) fn reset_semantics(&mut self) {
+        self.clear_workspace_symbols();
         let ops: Vec<SemanticOp> = self.semantic.pending.keys().copied().collect();
         for op in ops {
             self.cancel_semantic(op);
@@ -1578,6 +1579,10 @@ impl Ide {
         result: Result<SemanticResponse, String>,
         events: &mut Vec<IdeEvent>,
     ) {
+        if op == SemanticOp::WorkspaceSymbols {
+            self.finish_symbols(tag, generation, result, events);
+            return;
+        }
         let Some(pending) = self.semantic.pending.get(&op) else {
             return; // cancelled or superseded
         };
@@ -1892,6 +1897,8 @@ impl Ide {
                 self.semantic.code_actions = None;
                 self.propose_code_action(&pending.key, *action, events);
             }
+            // Routed to `finish_symbols` before any document lookup.
+            SemanticResponse::Symbols { .. } => {}
         }
         events.push(IdeEvent::Changed);
     }

@@ -17,6 +17,7 @@ Current exceptions and notes:
 | Crate | Licence | Why it is acceptable |
 |---|---|---|
 | `option-ext` (via `dirs`) | MPL-2.0 | File-level copyleft, used unmodified. |
+| `notify` (`ide-core`) | CC0-1.0 | Public-domain dedication, used unmodified; also an exception in the WebView app's `deny.toml`. |
 | `epaint_default_fonts` | OFL-1.1, Ubuntu-font-1.0 | Fonts may be bundled; their notices must ship with binary releases (packaging ticket). |
 | `self_cell` | Apache-2.0 OR GPL-2.0-only | Used under Apache-2.0. |
 | `r-efi` | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Used under MIT/Apache-2.0. |
@@ -33,6 +34,8 @@ Direct dependencies with a security or platform role:
 | `portable-pty` (`ide-terminal`) | MIT | Pseudo-terminals on Unix and Windows (ConPTY) from the WezTerm project, so the terminal is a real one without `unsafe` in this repository. Pulls in `nix`, `filedescriptor`, `serial2` (BSD-2-Clause OR Apache-2.0), `shared_library` and `winapi`/`winreg` on Windows. |
 | `vt100` (`ide-terminal`) | MIT | Terminal emulator (screen, scrollback, modes) on top of `vte`; small and maintained. |
 | `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |
+| `notify` (`ide-core`) | CC0-1.0 | The platform file watchers (inotify, FSEvents, ReadDirectoryChangesW) behind one API; used with non-recursive watches only ([ADR 0031](../adr/0031-shared-watcher-and-ignore-service.md)). Pulls in `notify-types`, `inotify` (ISC), `fsevent-sys` (MIT) on macOS. |
+| `ignore`, `globset` (`ide-core`) | MIT OR Unlicense | Git's ignore rules and glob matching from ripgrep; used for the shared exclusion service and search scopes rather than a new matcher. |
 | `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
 
 ### WebView candidate (`apps/desktop-web`)

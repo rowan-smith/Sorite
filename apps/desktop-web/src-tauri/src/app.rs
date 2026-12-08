@@ -34,12 +34,13 @@ use sorite_session_host::contract::{
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
-    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs,
-    PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs,
-    RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs,
-    SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
-    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
-    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs,
+    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
+    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1389,6 +1390,51 @@ async fn cancel_search(host: State<'_, Host>, args: GenerationArgs) -> Result<()
 }
 
 #[tauri::command]
+async fn symbol_search(host: State<'_, Host>, args: SymbolQueryArgs) -> Result<u32, BridgeError> {
+    let SymbolQueryArgs { generation, query } = args;
+    host.owner
+        .call(&generation, move |o| o.symbol_search(&query))
+        .await
+}
+
+#[tauri::command]
+async fn cancel_symbol_search(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.cancel_symbol_search();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn symbol_results(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Option<sorite_session_host::search::WireSymbols>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.symbol_results()))
+        .await
+}
+
+#[tauri::command]
+async fn open_symbol(host: State<'_, Host>, args: OpenSymbolArgs) -> Result<(), BridgeError> {
+    let OpenSymbolArgs {
+        generation,
+        query_generation,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.open_symbol(query_generation, index))
+        .await
+}
+
+#[tauri::command]
 async fn search_results(
     host: State<'_, Host>,
     args: GenerationArgs,
@@ -2593,6 +2639,10 @@ pub fn build<R: Runtime>(
             search_workspace,
             cancel_search,
             search_results,
+            symbol_search,
+            cancel_symbol_search,
+            symbol_results,
+            open_symbol,
             list_folder,
             create_entry,
             rename_entry,

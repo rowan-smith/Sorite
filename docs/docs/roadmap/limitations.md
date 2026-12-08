@@ -32,11 +32,12 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 ## Workspace and files
 
-- No file watcher: external changes are detected when the window regains focus or on save. Saves compare content, so same-size edits are caught at save time.
+- The [watcher](../architecture/files-and-search.md#watching) covers folders that are open or loaded; folders beyond its budgets (2048 watched, 256 polled), and polled folders between checks (5 s), are caught when the window regains focus. A change made while a file is being opened is caught by that focus check, not by the watcher. Saves still compare content.
 - Saving replaces the file: hard links are split and ACLs or extended attributes are not copied. See [safe saving](../architecture/lifecycle.md#safe-saving).
 - **Save As** never replaces an existing file.
 - Renaming is no-clobber only on Linux; elsewhere it checks then renames. No move by drag and drop, no copy, and no trash: **Delete** removes for good after confirmation.
-- Find in Files searches files on disk, not unsaved text in open editors. Literal and regular-expression search only; no search index.
+- Find in Files: literal and regular-expression search, no search index. Workspace symbols come only from language servers that are already running (open a file of the language first).
+- Ignore rules come from Git files only (`.gitignore`, `info/exclude`, global excludes); there is no editor-specific ignore file yet. Ignore decisions are not a security boundary.
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).
 - Multi-root workspaces: the AI agent's workspace tools and multi-file edit plans work in the first folder only; custom tasks run in the first folder unless they belong to a discovered project. Folder ownership on case-insensitive file systems relies on the platform's canonical paths, verified on Linux only. The egui fallback shows the first folder only.
 - Opening a file from the command line opens its nearest project folder: for a Cargo workspace member that is the member's folder, not the workspace root. Open the workspace folder itself to get workspace-wide tasks.

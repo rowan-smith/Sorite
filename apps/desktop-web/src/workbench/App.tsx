@@ -106,6 +106,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   { id: "view.splitEditor", title: "Split Editor", chord: null, shortcut: null, extension: null, core: false },
   { id: "file.compareWithSaved", title: "Compare with Saved", chord: null, shortcut: null, extension: null, core: false },
   { id: "view.selectTheme", title: "Select Color Theme", chord: null, shortcut: null, extension: null, core: false },
+  { id: "go.workspaceSymbol", title: "Go to Symbol in Workspace…", chord: null, shortcut: null, extension: null, core: false },
   { id: "workspace.addFolder", title: "Add Folder to Workspace…", chord: null, shortcut: null, extension: null, core: false },
   { id: "workspace.openFile", title: "Open Workspace…", chord: null, shortcut: null, extension: null, core: false },
   { id: "workspace.saveAs", title: "Save Workspace As…", chord: null, shortcut: null, extension: null, core: false },
@@ -163,6 +164,8 @@ export function App({ transport }: { transport: Transport }) {
   const [taskEditor, setTaskEditor] = useState<WireTaskDraft | null>(null);
   const [language, setLanguage] = useState<{ doc: string; status: WireLanguageStatus } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  /** What Go to File starts with (`#` for workspace symbols). */
+  const [quickOpenInitial, setQuickOpenInitial] = useState("");
   const [searchFocus, setSearchFocus] = useState({ key: 0, initial: "" });
   // Documents whose file changed, vanished or was replaced on disk.
   const [disk, setDisk] = useState<Readonly<Record<string, WireDiskState>>>({});
@@ -764,7 +767,20 @@ export function App({ transport }: { transport: Transport }) {
     "edit.find": active ? () => openFind(false) : undefined,
     "edit.replace": active ? () => openFind(true) : undefined,
     "view.commandPalette": () => setPalette(true),
-    "go.quickOpen": workspace && host?.has("quickOpen") ? () => setQuickOpen(true) : undefined,
+    "go.quickOpen":
+      workspace && host?.has("quickOpen")
+        ? () => {
+            setQuickOpenInitial("");
+            setQuickOpen(true);
+          }
+        : undefined,
+    "go.workspaceSymbol":
+      workspace && host?.has("workspaceSymbols")
+        ? () => {
+            setQuickOpenInitial("#");
+            setQuickOpen(true);
+          }
+        : undefined,
     "search.findInFiles": workspace && host?.has("searchFiles") ? () => openSearch() : undefined,
     "go.toLine": active ? () => setPrompt({ kind: "goToLine" }) : undefined,
     "view.toggleTheme": appearance && host?.has("appearance") ? () => void chooseTheme(toggledTheme(appearance)) : undefined,
@@ -1816,7 +1832,7 @@ export function App({ transport }: { transport: Transport }) {
         )}
       </footer>
       {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
-      {quickOpen && host && <QuickOpen source={host} tick={searchTick} open={(p) => void open(p)} close={() => setQuickOpen(false)} />}
+      {quickOpen && host && <QuickOpen source={host} tick={searchTick} initial={quickOpenInitial} open={(p) => void open(p)} close={() => setQuickOpen(false)} />}
       {taskEditor && host && (
         <TaskEditor
           initial={taskEditor}

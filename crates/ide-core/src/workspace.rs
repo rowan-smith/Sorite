@@ -61,6 +61,8 @@ pub struct FileTree {
     excluded: BTreeSet<String>,
     /// The shared ignore service; without one nothing is marked ignored.
     exclusions: Option<crate::exclusions::Exclusions>,
+    /// Nodes taken out of the tree by refreshes (left in the arena).
+    detached: usize,
     /// Bumped by [`FileTree::reload`], so listings started before are
     /// recognised and dropped.
     epoch: u64,
@@ -79,6 +81,9 @@ pub struct ExpandJob {
     depth: usize,
     excluded: BTreeSet<String>,
     exclusions: Option<crate::exclusions::Exclusions>,
+    /// Re-read a loaded folder (the watcher saw a change): children that
+    /// are still there keep their ids and loaded folders.
+    refresh: bool,
 }
 
 /// Result of [`ExpandJob::run`].
@@ -116,6 +121,7 @@ impl FileTree {
             }],
             excluded,
             exclusions: None,
+            detached: 0,
             epoch: 0,
             version: 0,
         }
@@ -200,7 +206,103 @@ impl FileTree {
             depth: node.depth + 1,
             excluded: self.excluded.clone(),
             exclusions: self.exclusions.clone(),
+            refresh: false,
         })
+    }
+
+    /// Describe a re-read of a loaded folder. `None` if it is not loaded
+    /// (it is read when expanded) or no longer part of the tree.
+    pub fn begin_refresh(&mut self, id: NodeId) -> Option<ExpandJob> {
+        let node = self.nodes.get(id.0)?;
+        if node.kind != NodeKind::Directory
+            || node.children.is_none()
+            || node.path.as_os_str().is_empty()
+        {
+            return None;
+        }
+        Some(ExpandJob {
+            node: id,
+            epoch: self.epoch,
+            path: node.path.clone(),
+            depth: node.depth + 1,
+            excluded: self.excluded.clone(),
+            exclusions: self.exclusions.clone(),
+            refresh: true,
+        })
+    }
+
+    /// Loaded or loading folders still in the tree (the watcher's
+    /// subscriptions).
+    pub fn loaded_folders(&self) -> impl Iterator<Item = (NodeId, &FileNode)> {
+        self.nodes.iter().enumerate().filter_map(|(i, n)| {
+            (n.kind == NodeKind::Directory
+                && (n.children.is_some() || n.loading)
+                && !n.path.as_os_str().is_empty())
+            .then_some((NodeId(i), n))
+        })
+    }
+
+    fn store_refresh(&mut self, id: NodeId, result: Listing) {
+        self.version += 1;
+        let old = self.nodes[id.0].children.take().unwrap_or_default();
+        let mut by_name: std::collections::HashMap<String, NodeId> = old
+            .iter()
+            .map(|c| (self.nodes[c.0].name.clone(), *c))
+            .collect();
+        match result {
+            Ok((children, omitted)) => {
+                let mut ids = Vec::with_capacity(children.len());
+                for child in children {
+                    match by_name.remove(&child.name) {
+                        Some(existing)
+                            if self.nodes[existing.0].kind == child.kind
+                                && self.nodes[existing.0].is_symlink == child.is_symlink =>
+                        {
+                            self.nodes[existing.0].ignored = child.ignored;
+                            ids.push(existing);
+                        }
+                        other => {
+                            if let Some(replaced) = other {
+                                self.detach(replaced);
+                            }
+                            ids.push(NodeId(self.nodes.len()));
+                            self.nodes.push(child);
+                        }
+                    }
+                }
+                let node = &mut self.nodes[id.0];
+                node.children = Some(ids);
+                node.omitted = omitted;
+                node.error = None;
+            }
+            Err(message) => {
+                let node = &mut self.nodes[id.0];
+                node.children = Some(Vec::new());
+                node.error = Some(message);
+            }
+        }
+        for (_, gone) in by_name {
+            self.detach(gone);
+        }
+        // Detached nodes stay in the arena (ids must not move); start
+        // afresh if they come to dominate it.
+        if self.detached > 4096 && self.detached * 2 > self.nodes.len() {
+            self.reset();
+        }
+    }
+
+    /// Take a node and everything loaded below it out of the tree.
+    fn detach(&mut self, id: NodeId) {
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            let node = &mut self.nodes[id.0];
+            node.path = PathBuf::new();
+            node.loading = false;
+            if let Some(children) = node.children.take() {
+                stack.extend(children);
+            }
+            self.detached += 1;
+        }
     }
 
     /// Store a listing produced by [`ExpandJob::run`]. Returns `false` if
@@ -209,7 +311,18 @@ impl FileTree {
         if job.epoch != self.epoch || job.node.0 >= self.nodes.len() {
             return false;
         }
-        self.nodes[job.node.0].loading = false;
+        if !job.refresh {
+            self.nodes[job.node.0].loading = false;
+        }
+        if job.refresh {
+            if self.nodes[job.node.0].children.is_none()
+                || self.nodes[job.node.0].path.as_os_str().is_empty()
+            {
+                return false;
+            }
+            self.store_refresh(job.node, listing);
+            return true;
+        }
         if self.nodes[job.node.0].children.is_some() {
             return false;
         }
@@ -231,6 +344,7 @@ impl FileTree {
     pub fn reset(&mut self) {
         self.epoch += 1;
         self.version += 1;
+        self.detached = 0;
         self.nodes.truncate(1);
         let root = &mut self.nodes[0];
         root.children = None;
@@ -267,8 +381,11 @@ impl FileTree {
         self.expand(NodeId(0))
     }
 
-    /// Find a loaded node by path.
+    /// Find a loaded node by path (detached nodes have no path).
     pub fn find(&self, path: &Path) -> Option<NodeId> {
+        if path.as_os_str().is_empty() {
+            return None;
+        }
         self.nodes.iter().position(|n| n.path == path).map(NodeId)
     }
 }
