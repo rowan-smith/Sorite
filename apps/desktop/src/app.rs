@@ -169,6 +169,7 @@ struct Perf {
     frames: u64,
     first_ui_done: Option<Duration>,
     reported: bool,
+    workload: Option<perf_workloads::Workload>,
 }
 
 pub struct AxiomApp {
@@ -254,6 +255,10 @@ impl AxiomApp {
                 frames: 0,
                 first_ui_done: None,
                 reported: false,
+                workload: args
+                    .perf_workload
+                    .as_deref()
+                    .map(perf_workloads::Workload::new),
             },
         };
         if let Some(path) = args.path {
@@ -2305,6 +2310,7 @@ impl AxiomApp {
                     )
                 });
                 let mut send = false;
+                let mut send_at = None;
                 if let Some((destination, redactions, history, title, text)) = shown {
                     modal.show(ctx, |ui| {
                     ui.set_width(620.0);
@@ -2325,7 +2331,9 @@ impl AxiomApp {
                         ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).selectable(true).wrap());
                     });
                     ui.horizontal(|ui| {
-                        send = ui.button("Send").clicked();
+                        let button = ui.button("Send");
+                        send = button.clicked();
+                        send_at = Some(button.rect.center() * ui.ctx().pixels_per_point());
                         if ui.button("Cancel").clicked() {
                             keep_open = false;
                         }
@@ -2333,6 +2341,10 @@ impl AxiomApp {
                 });
                 } else {
                     keep_open = false;
+                }
+                if let (Some(at), Some(w)) = (send_at, self.perf.workload.as_mut()) {
+                    // Where a benchmark driver clicks, as a person would.
+                    w.send_button = Some(at);
                 }
                 if send {
                     self.send_prepared(id);
@@ -2543,6 +2555,7 @@ impl AxiomApp {
     fn perf_before_frame(&mut self) {
         self.perf.frame_started = Some(Instant::now());
         self.perf.synthetic_input = false;
+        self.workload_before_frame();
         if let (Some(remaining), Some(doc)) = (self.perf.typing, self.active)
             && remaining > 0
             && self.perf.frames >= 3
@@ -2557,6 +2570,10 @@ impl AxiomApp {
 
     fn perf_hooks(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.perf.frames += 1;
+        if self.perf.workload.is_some() {
+            self.workload_after_frame(ctx);
+            return;
+        }
         if self.perf.reported {
             return;
         }
@@ -2909,6 +2926,9 @@ mod ai_ui;
 
 #[path = "agent_ui.rs"]
 mod agent_ui;
+
+#[path = "perf_workloads.rs"]
+mod perf_workloads;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

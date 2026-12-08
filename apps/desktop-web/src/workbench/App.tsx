@@ -427,6 +427,11 @@ export function App({ transport }: { transport: Transport }) {
           void import("../perf/bridge").then(({ runPerfBridge }) => runPerfBridge(h));
           return;
         }
+        if (h.hello.perfWorkload) {
+          const name = h.hello.perfWorkload;
+          void import("../perf/workloads").then(({ runWorkload }) => runWorkload(workloadDriver(h), name));
+          return;
+        }
 
         // `--diag no-editor` / `blank` (004K): workbench without CodeMirror,
         // or an empty page, for the startup and idle CPU breakdowns.
@@ -1060,6 +1065,47 @@ export function App({ transport }: { transport: Transport }) {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
     lifecycle: editorLifecycle,
+  });
+
+  // `--perf-workload` (task 013): the workbench as the workloads drive it.
+  const showDocRef = useRef(showDoc);
+  showDocRef.current = showDoc;
+  const closeTabRef = useRef(closeTab);
+  closeTabRef.current = closeTab;
+  const workloadDriver = (h: Host) => ({
+    host: h,
+    open: async (path: string) => {
+      const doc = await h.open(path);
+      showDocRef.current(doc);
+      const end = performance.now() + 120_000;
+      while (!handles.has(doc.doc) || activeRef.current !== doc.doc) {
+        if (performance.now() > end) throw new Error(`editor for ${path} never mounted`);
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      return handles.get(doc.doc)!;
+    },
+    command: async (id: string) => {
+      // Commands become available as the workbench state arrives.
+      const end = performance.now() + 30_000;
+      while (!availableRef.current.some((c) => c.id === id)) {
+        if (performance.now() > end) throw new Error(`command ${id} never became available`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await runRef.current(id);
+    },
+    active: () => editor.current,
+    toggleSplit,
+    splitView: (doc: string) => {
+      const slot = [...document.querySelectorAll(".editor-slot.split")].find((el) => !(el as HTMLElement).hidden);
+      const views = slot ? [...slot.querySelectorAll(".cm-editor")] : [];
+      const follower = views[1] as HTMLElement | undefined;
+      const view = follower ? EditorView.findFromDOM(follower) : null;
+      return view && handles.get(doc)?.view !== view ? view : null;
+    },
+    closeActive: async () => {
+      const doc = activeRef.current;
+      if (doc) await closeTabRef.current(doc, true);
+    },
   });
 
   const firstReady = useRef(true);

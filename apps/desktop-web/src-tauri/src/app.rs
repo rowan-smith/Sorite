@@ -52,6 +52,9 @@ pub struct Args {
     pub compat: bool,
     pub perf_bridge: bool,
     pub perf_cycles: Option<usize>,
+    /// Task 013: run one named workload (see `src/perf/workloads.ts`) and
+    /// print its report. Not unattended: a driver answers native dialogs.
+    pub perf_workload: Option<String>,
     /// Diagnostic switches for measurements (`--diag a,b`), passed to the
     /// frontend unchanged. Never needed in normal use.
     pub diag: Vec<String>,
@@ -112,6 +115,7 @@ Options:
   --compat                  Run the in-page engine compatibility checks, print them, exit
   --perf-bridge             Measure open latency, edit+undo and open/close cycles in FOLDER, exit
   --perf-cycles <N>         Open and close the largest file in FOLDER N times, announcing memory checkpoints, exit
+  --perf-workload <NAME>    Run one benchmark workload in FOLDER (scripts/workloads.py), print its report, exit
   --renderer <R>            Linux: auto (default; software compositing without a GPU), gpu, software
   --diag <A,B,...>          Measurement switches: no-blink, no-focus, no-active-line, no-gutter, no-spans,
                             no-scrollbar, no-overflow, no-editor, blank
@@ -140,6 +144,18 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = iter.next().ok_or("--perf-cycles needs a value")?;
                 out.perf_cycles = Some(v.parse().map_err(|_| "a positive number expected")?);
                 out.perf_bridge = true;
+            }
+            "--perf-workload" => {
+                let v = iter.next().ok_or("--perf-workload needs a value")?;
+                if v.is_empty()
+                    || v.len() > 32
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                {
+                    return Err("--perf-workload expects a workload name".into());
+                }
+                out.perf_workload = Some(v);
             }
             "--renderer" => {
                 out.renderer = iter.next().ok_or("--renderer needs a value")?.parse()?;
@@ -275,6 +291,7 @@ pub struct HelloReply {
     pub compat: bool,
     pub perf_bridge: bool,
     pub perf_cycles: Option<usize>,
+    pub perf_workload: Option<String>,
     pub diag: Vec<String>,
     pub engine: EngineReport,
 }
@@ -301,6 +318,7 @@ async fn hello(host: State<'_, Host>, args: HelloArgs) -> Result<HelloReply, Bri
         compat: host.args.compat,
         perf_bridge: host.args.perf_bridge,
         perf_cycles: host.args.perf_cycles,
+        perf_workload: host.args.perf_workload.clone(),
         diag: host.args.diag.clone(),
         engine: host.args.engine.clone(),
     })
@@ -1988,7 +2006,7 @@ async fn perf_mark<R: Runtime>(
         return Err(BridgeError::invalid("mark name too long"));
     }
     let ms = host.process_start.elapsed().as_secs_f64() * 1000.0;
-    if host.args.selftest || host.args.perf_bridge {
+    if host.args.selftest || host.args.perf_bridge || host.args.perf_workload.is_some() {
         // Progress of the self-test (so a hang shows where it stopped) and
         // perf-bridge checkpoints (an external driver samples memory).
         println!(
@@ -2044,7 +2062,8 @@ async fn selftest_report<R: Runtime>(
     if !(host.args.selftest
         || host.args.compat
         || host.args.perf_bridge
-        || host.args.perf_typing.is_some())
+        || host.args.perf_typing.is_some()
+        || host.args.perf_workload.is_some())
     {
         return Err(BridgeError::Refused("not in a test mode".into()));
     }
@@ -2359,5 +2378,25 @@ fn report_idle_memory(seconds: u64) {
             tree.total_pss_kib()
                 .map_or_else(|| "null".into(), |v| v.to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod args_tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args, String> {
+        parse_args(std::iter::once("sorite-web").chain(args.iter().copied()).map(String::from))
+    }
+
+    #[test]
+    fn a_workload_run_is_named_and_still_shows_dialogs() {
+        let args = parse(&["--perf-workload", "open50", "ws"]).unwrap();
+        assert_eq!(args.perf_workload.as_deref(), Some("open50"));
+        // A driver answers the AI confirmation as a person would.
+        assert!(!args.unattended());
+        for bad in ["", "Open", "a/b", "x".repeat(33).as_str()] {
+            assert!(parse(&["--perf-workload", bad]).is_err(), "{bad:?}");
+        }
     }
 }

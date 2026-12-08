@@ -29,6 +29,8 @@ pub struct Args {
     /// Type N characters (one per frame) into the opened file, print frame
     /// timings and exit. The file is not saved.
     pub perf_typing: Option<usize>,
+    /// Run one benchmark workload (Phase 2.5 task 013) and print its report.
+    pub perf_workload: Option<String>,
     /// Configuration directory; `None` uses `AXIOM_CONFIG_DIR` or the
     /// platform default (tests pass a temporary one).
     pub config: Option<PathBuf>,
@@ -50,6 +52,7 @@ Options:
   --perf-startup            Print startup timing as JSON after the first frame, then exit
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print frame timings, exit (no save)
+  --perf-workload <NAME>    Run one benchmark workload in FOLDER (apps/desktop-web/scripts/workloads.py), exit
   -h, --help                Show this help
   -V, --version             Show the version
 
@@ -92,6 +95,19 @@ fn parse_args() -> Result<Args, String> {
                     .filter(|n: &usize| *n > 0)
                     .ok_or("--perf-typing expects a positive number")?;
                 args.perf_typing = Some(count);
+            }
+            Some("--perf-workload") => {
+                let value = iter.next().ok_or("--perf-workload needs a value")?;
+                let name = value
+                    .to_str()
+                    .filter(|v| {
+                        !v.is_empty()
+                            && v.len() <= 32
+                            && v.bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    })
+                    .ok_or("--perf-workload expects a workload name")?;
+                args.perf_workload = Some(name.to_owned());
             }
             Some(flag) if flag.starts_with('-') => {
                 return Err(format!("unknown option {flag}\n\n{USAGE}"));

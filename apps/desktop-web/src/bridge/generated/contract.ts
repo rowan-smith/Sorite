@@ -640,7 +640,7 @@ export type WireReview = { title: string, explanation: string, evidence: Array<s
 
 export type ReviewOutcome = { "status": "applied" } | { "status": "cancelled" } | { "status": "conflicts", messages: Array<string>, };
 
-export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, diag: Array<string>, engine: EngineReport, 
+export type HelloReply = { perfStartup: boolean, perfTyping: number | null, selftest: boolean, compat: boolean, perfBridge: boolean, perfCycles: number | null, perfWorkload: string | null, diag: Array<string>, engine: EngineReport, 
 /**
  * Wire protocol version; a client refuses a version it does not know.
  */

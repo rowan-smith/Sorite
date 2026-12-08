@@ -29,6 +29,7 @@ const handlers = {
     compat: false,
     perfBridge: false,
     perfCycles: null,
+    perfWorkload: null,
     diag: [],
     engine: { sandbox: "notApplicable", renderer: { software: false, reason: "", probe: false } },
   }),

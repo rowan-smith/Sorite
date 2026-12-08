@@ -1,0 +1,313 @@
+// --perf-workload NAME (task 013): one workload of the frontend comparison,
+// driven by scripts/workloads.py, which generates the folder, samples
+// process-tree memory and CPU at each "progress" mark and answers native
+// dialogs. The egui app runs the same workloads (apps/desktop/src/
+// perf_workloads.rs).
+//
+// A step's time runs from the action to the second animation frame after
+// its result is in the view (the result's frame has been produced): the
+// same rule as the `ready` mark. It is not input-to-photon latency.
+import { EditorView } from "@codemirror/view";
+import type { Host } from "../bridge/host";
+import type { EditorHandle } from "../editor/Editor";
+import { diagnosticsField } from "../editor/diagnostics";
+import { nextFrame, stats, type Stats } from "./stats";
+
+/** What the workbench exposes to the workloads. */
+export interface WorkloadDriver {
+  host: Host;
+  /** Open a workspace file in a tab; resolves when its editor exists. */
+  open(path: string): Promise<EditorHandle>;
+  /** Run a command as the palette would. */
+  command(id: string): Promise<void>;
+  active(): EditorHandle | null;
+  toggleSplit(doc: string): void;
+  /** The follower view of a split document, once mounted. */
+  splitView(doc: string): EditorView | null;
+  closeActive(): Promise<void>;
+}
+
+const TIMEOUT_MS = 120_000;
+
+async function painted(): Promise<void> {
+  await nextFrame();
+  await nextFrame();
+}
+
+async function until(what: string, ok: () => boolean, timeout = TIMEOUT_MS): Promise<void> {
+  const start = performance.now();
+  while (!ok()) {
+    const now = performance.now();
+    if (now - start > timeout) throw new Error(`timed out waiting for ${what}`);
+    // Fine-grained at first (step timing), then gentler for long waits.
+    await new Promise((r) => setTimeout(r, now - start < 200 ? 2 : 10));
+  }
+}
+
+class Steps {
+  readonly samples: Record<string, number[]> = {};
+  async time(label: string, step: () => Promise<void>): Promise<number> {
+    const t0 = performance.now();
+    await step();
+    await painted();
+    const ms = performance.now() - t0;
+    (this.samples[label] ??= []).push(ms);
+    return ms;
+  }
+  async timeAndGet<T>(label: string, step: () => Promise<T>): Promise<T> {
+    let out: T | undefined;
+    await this.time(label, async () => {
+      out = await step();
+    });
+    return out as T;
+  }
+  report(): Record<string, Stats | null> {
+    return Object.fromEntries(Object.entries(this.samples).map(([k, v]) => [k, stats(v)]));
+  }
+}
+
+/** Frame intervals while `during` runs (long frames show jank). */
+async function frameIntervals<T>(during: () => Promise<T>): Promise<{ result: T; frames: Stats | null }> {
+  const intervals: number[] = [];
+  let running = true;
+  let last = performance.now();
+  const tick = (t: number) => {
+    intervals.push(t - last);
+    last = t;
+    if (running) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame((t) => {
+    last = t;
+    requestAnimationFrame(tick);
+  });
+  try {
+    return { result: await during(), frames: stats(intervals) };
+  } finally {
+    running = false;
+  }
+}
+
+function type(view: EditorView, text: string) {
+  const at = view.state.selection.main.head;
+  view.dispatch({
+    changes: { from: at, insert: text },
+    selection: { anchor: at + text.length },
+    userEvent: "input.type",
+    scrollIntoView: true,
+  });
+}
+
+function caretTo(view: EditorView, pos: number) {
+  view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+}
+
+function chars(n: number): string[] {
+  return Array.from({ length: n }, (_, i) => (i % 6 === 5 ? " " : "x"));
+}
+
+type Workload = (d: WorkloadDriver, steps: Steps, extra: Record<string, unknown>) => Promise<void>;
+
+const MANY = Array.from({ length: 50 }, (_, i) => `many/f${String(i).padStart(2, "0")}.rs`);
+
+const WORKLOADS: Record<string, Workload> = {
+  // 50 documents opened one after another.
+  async open50(d, steps) {
+    await mark(d, "start");
+    for (const path of MANY) await steps.time("open", async () => void (await d.open(path)));
+    await mark(d, "end");
+  },
+
+  // Tab switching across 50 open documents.
+  async tabs(d, steps) {
+    for (const path of MANY) await d.open(path);
+    await painted();
+    await mark(d, "start");
+    for (let i = 0; i < 100; i++) {
+      const before = d.active()?.sync.doc;
+      await steps.time("switch", async () => {
+        await d.command("app.nextTab");
+        await until("next tab", () => d.active()?.sync.doc !== before);
+      });
+    }
+    await mark(d, "end");
+  },
+
+  // Scrolling a 900 KB Rust file with indent guides and rainbow brackets.
+  async scroll(d, steps) {
+    const { view } = await steps.timeAndGet("open", () => d.open("big.rs"));
+    await mark(d, "start");
+    let line = 1;
+    for (let i = 0; i < 100; i++) {
+      line = Math.min(view.state.doc.lines, line + 40);
+      const pos = view.state.doc.line(line).from;
+      await steps.time("page", async () => caretTo(view, pos));
+    }
+    await mark(d, "end");
+  },
+
+  // A 10 MB file: open, go to the end, type there.
+  async large(d, steps) {
+    await mark(d, "start");
+    const { view } = await steps.timeAndGet("open", () => d.open("huge.txt"));
+    await steps.time("to_end", async () => caretTo(view, view.state.doc.length));
+    for (const c of chars(50)) await steps.time("type", async () => type(view, c));
+    await mark(d, "end");
+  },
+
+  // One 1 MB line: open, caret to its end, type there.
+  async longline(d, steps) {
+    await mark(d, "start");
+    const { view } = await steps.timeAndGet("open", () => d.open("line.txt"));
+    await steps.time("to_end", async () => caretTo(view, view.state.doc.length));
+    for (const c of chars(50)) await steps.time("type", async () => type(view, c));
+    await mark(d, "end");
+  },
+
+  // Two views of the 900 KB file; typing in one shows in both.
+  async split(d, steps) {
+    const handle = await d.open("big.rs");
+    const doc = handle.sync.doc;
+    await mark(d, "start");
+    await steps.time("split", async () => {
+      d.toggleSplit(doc);
+      await until("split view", () => d.splitView(doc) !== null);
+    });
+    const follower = d.splitView(doc)!;
+    caretTo(handle.view, handle.view.state.doc.line(Math.min(2000, handle.view.state.doc.lines)).from);
+    await painted();
+    for (const c of chars(100)) {
+      await steps.time("type_both", async () => {
+        const want = handle.view.state.doc.length + 1;
+        type(handle.view, c);
+        await until("follower", () => follower.state.doc.length === want);
+      });
+    }
+    await mark(d, "end");
+  },
+
+  // A terminal printing 200,000 lines.
+  async terminal(d, steps, extra) {
+    await d.command("terminal.new");
+    await until("terminal", () => document.querySelector(".terminal-input") !== null);
+    const [term] = await waitFor(() => d.host.terminalList(), (l) => l.length > 0);
+    const rows = () => document.querySelector(".terminal-rows")?.textContent ?? "";
+    await d.host.terminalInput(term!.id, { kind: "text", text: "echo rea''dy\r" });
+    await until("shell", () => rows().includes("ready"), 30_000);
+    await painted();
+    await mark(d, "start");
+    const { frames } = await frameIntervals(() =>
+      steps.time("flood", async () => {
+        await d.host.terminalInput(term!.id, { kind: "text", text: "seq 1 200000; echo flood-$((40+2))\r" });
+        await until("flood output", () => rows().includes("flood-42"));
+      }),
+    );
+    extra.frame_interval = frames;
+    await mark(d, "end");
+  },
+
+  // AI chat: a streamed answer of about 2,000 chunks from a local fake
+  // provider. The request goes out only after the native confirmation,
+  // which the driver answers.
+  async ai(d, steps, extra) {
+    const { view } = await d.open("main.rs");
+    await d.command("ai.toggleChat");
+    await until("chat panel", () => document.querySelector(".ai-view") !== null, 30_000);
+    view.dispatch({ selection: { anchor: view.state.doc.line(2).from, head: view.state.doc.line(2).to } });
+    await d.command("ai.explainSelection");
+    await until("preview", () => findButton("Send…") !== null, 30_000);
+    await mark(d, "start");
+    findButton("Send…")!.click();
+    await mark(d, "approve");
+    const answer = () => document.querySelector(".ai-turns")?.textContent ?? "";
+    await until("first chunk", () => answer().includes("chunk-0 "), 60_000);
+    const { frames } = await frameIntervals(() =>
+      steps.time("stream", async () => {
+        await until("end of stream", () => answer().includes("END-OF-STREAM"), 120_000);
+      }),
+    );
+    extra.frame_interval = frames;
+    extra.answer_chars = answer().length;
+    await mark(d, "end");
+  },
+
+  // Language services: diagnostics from a language server after each
+  // edit, then the server's idle shutdown once its file is closed.
+  async language(d, steps, extra) {
+    await mark(d, "start");
+    const { view } = await steps.timeAndGet("open_to_diagnostics", async () => {
+      const h = await d.open("lang.rs");
+      await until("first diagnostic", () => count(h.view) >= 1, 60_000);
+      return h;
+    });
+    for (let i = 0; i < 20; i++) {
+      const want = count(view) + 1;
+      caretTo(view, view.state.doc.length);
+      await steps.time("edit_to_diagnostics", async () => {
+        type(view, "\nERROR");
+        await until("diagnostic", () => count(view) >= want, 30_000);
+      });
+    }
+    const doc = view.state.doc.length;
+    extra.document_utf16 = doc;
+    const status = await d.host.languageStatus(d.active()!.sync.doc);
+    extra.server_state_open = status;
+    await mark(d, "before_close");
+    await d.closeActive();
+    // The profile's idle grace (set by the driver) stops the server.
+    await new Promise((r) => setTimeout(r, 12_000));
+    await mark(d, "after_idle");
+  },
+};
+
+/** A progress mark; the pause lets the driver sample the process tree
+ * while it is in this state. */
+async function mark(d: WorkloadDriver, name: string): Promise<void> {
+  await d.host.perfMark(name);
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+function count(view: EditorView): number {
+  return view.state.field(diagnosticsField, false)?.items.length ?? 0;
+}
+
+function findButton(text: string): HTMLButtonElement | null {
+  return [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === text) ?? null;
+}
+
+async function waitFor<T>(get: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
+  const end = performance.now() + 30_000;
+  for (;;) {
+    const v = await get();
+    if (ok(v)) return v;
+    if (performance.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+export const WORKLOAD_NAMES = Object.keys(WORKLOADS);
+
+export async function runWorkload(driver: WorkloadDriver, name: string): Promise<void> {
+  const steps = new Steps();
+  const extra: Record<string, unknown> = {};
+  const run = WORKLOADS[name];
+  let error: string | null = null;
+  const t0 = performance.now();
+  if (!run) error = `unknown workload ${name}; known: ${WORKLOAD_NAMES.join(", ")}`;
+  else {
+    try {
+      await run(driver, steps, extra);
+    } catch (err) {
+      error = err instanceof Error ? err.message : JSON.stringify(err);
+    }
+  }
+  await driver.host.report({
+    metric: "workload",
+    frontend: "web",
+    name,
+    ok: error === null,
+    error,
+    total_ms: Math.round(performance.now() - t0),
+    steps: steps.report(),
+    ...extra,
+  });
+}

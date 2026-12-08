@@ -22,7 +22,7 @@ const hello = (over: Partial<Hello> = {}): Hello => ({
   selftest: false,
   compat: false,
   perfBridge: false,
-  perfCycles: null, diag: [], engine: { sandbox: "notApplicable", renderer: { software: false, reason: "", probe: false } },
+  perfCycles: null, perfWorkload: null, diag: [], engine: { sandbox: "notApplicable", renderer: { software: false, reason: "", probe: false } },
   ...over,
 });
 

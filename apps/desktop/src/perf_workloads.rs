@@ -1,0 +1,621 @@
+//! `--perf-workload NAME` (Phase 2.5 task 013): the egui side of the
+//! frontend comparison. The WebView app runs the same workloads
+//! (`apps/desktop-web/src/perf/workloads.ts`); `apps/desktop-web/scripts/
+//! workloads.py` generates the folder, samples process-tree memory and CPU
+//! at each `progress` line and answers dialogs as a person would.
+//!
+//! A step's time runs from the frame in which its action was applied to
+//! the start of the frame after the one that drew its result, so that the
+//! result's frame has been produced. It is not input-to-photon latency.
+//! No step bypasses a confirmation: the AI request is sent only through
+//! the preview's Send button.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use ide_ai::commands::AiCommand;
+use ide_core::text::{EditCommand, Selection};
+
+use super::{AxiomApp, Dialog};
+
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What a step waits for before its result counts as shown.
+#[derive(Debug, Clone)]
+enum Until {
+    /// The tab for this workspace-relative path is active.
+    Active(&'static str),
+    /// The active tab changed from the one at the start of the step.
+    OtherTab,
+    /// Nothing beyond the frame itself (caret moves, typing).
+    Drawn,
+    TerminalShows(&'static str),
+    AnswerShows(&'static str),
+    PreviewOpen,
+    /// The active document has at least this many more diagnostics than
+    /// when the step started.
+    MoreDiagnostics(usize),
+    Elapsed(Duration),
+}
+
+#[derive(Debug, Clone)]
+enum Action {
+    None,
+    Mark(&'static str),
+    Open(&'static str),
+    NextTab,
+    /// Caret down by this many lines (from the current line).
+    CaretDown(usize),
+    CaretToEnd,
+    Type(&'static str),
+    NewTerminal,
+    TerminalWrite(&'static str),
+    /// Show the chat panel (where the answer streams).
+    ShowChat,
+    /// Select line 2 and ask for an explanation (opens the preview).
+    ExplainLine2,
+    CloseActive,
+    /// Record frame intervals from now on (`true`) or stop.
+    Frames(bool),
+}
+
+#[derive(Debug, Clone)]
+struct Op {
+    action: Action,
+    until: Until,
+    /// Recorded under this label when given.
+    label: Option<&'static str>,
+}
+
+fn op(action: Action, until: Until, label: Option<&'static str>) -> Op {
+    Op {
+        action,
+        until,
+        label,
+    }
+}
+
+/// A progress mark; the pause lets the driver sample the process tree
+/// while it is in this state.
+fn mark(name: &'static str) -> Op {
+    op(
+        Action::Mark(name),
+        Until::Elapsed(Duration::from_millis(500)),
+        None,
+    )
+}
+
+fn typing(ops: &mut VecDeque<Op>, count: usize, label: &'static str) {
+    for i in 0..count {
+        let ch = if i % 6 == 5 { " " } else { "x" };
+        ops.push_back(op(Action::Type(ch), Until::Drawn, Some(label)));
+    }
+}
+
+const MANY: [&str; 50] = [
+    "many/f00.rs",
+    "many/f01.rs",
+    "many/f02.rs",
+    "many/f03.rs",
+    "many/f04.rs",
+    "many/f05.rs",
+    "many/f06.rs",
+    "many/f07.rs",
+    "many/f08.rs",
+    "many/f09.rs",
+    "many/f10.rs",
+    "many/f11.rs",
+    "many/f12.rs",
+    "many/f13.rs",
+    "many/f14.rs",
+    "many/f15.rs",
+    "many/f16.rs",
+    "many/f17.rs",
+    "many/f18.rs",
+    "many/f19.rs",
+    "many/f20.rs",
+    "many/f21.rs",
+    "many/f22.rs",
+    "many/f23.rs",
+    "many/f24.rs",
+    "many/f25.rs",
+    "many/f26.rs",
+    "many/f27.rs",
+    "many/f28.rs",
+    "many/f29.rs",
+    "many/f30.rs",
+    "many/f31.rs",
+    "many/f32.rs",
+    "many/f33.rs",
+    "many/f34.rs",
+    "many/f35.rs",
+    "many/f36.rs",
+    "many/f37.rs",
+    "many/f38.rs",
+    "many/f39.rs",
+    "many/f40.rs",
+    "many/f41.rs",
+    "many/f42.rs",
+    "many/f43.rs",
+    "many/f44.rs",
+    "many/f45.rs",
+    "many/f46.rs",
+    "many/f47.rs",
+    "many/f48.rs",
+    "many/f49.rs",
+];
+
+/// The script of a workload, or `None` if the name is unknown. `split`
+/// has no egui counterpart (the egui app shows one view per document).
+fn script(name: &str) -> Option<VecDeque<Op>> {
+    let mut ops = VecDeque::new();
+    match name {
+        "open50" => {
+            ops.push_back(mark("start"));
+            for path in MANY {
+                ops.push_back(op(Action::Open(path), Until::Active(path), Some("open")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "tabs" => {
+            for path in MANY {
+                ops.push_back(op(Action::Open(path), Until::Active(path), None));
+            }
+            ops.push_back(mark("start"));
+            for _ in 0..100 {
+                ops.push_back(op(Action::NextTab, Until::OtherTab, Some("switch")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "scroll" => {
+            ops.push_back(op(
+                Action::Open("big.rs"),
+                Until::Active("big.rs"),
+                Some("open"),
+            ));
+            ops.push_back(mark("start"));
+            for _ in 0..100 {
+                ops.push_back(op(Action::CaretDown(40), Until::Drawn, Some("page")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "large" | "longline" => {
+            let file = if name == "large" {
+                "huge.txt"
+            } else {
+                "line.txt"
+            };
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Open(file), Until::Active(file), Some("open")));
+            ops.push_back(op(Action::CaretToEnd, Until::Drawn, Some("to_end")));
+            typing(&mut ops, 50, "type");
+            ops.push_back(mark("end"));
+        }
+        "terminal" => {
+            ops.push_back(op(Action::NewTerminal, Until::Drawn, None));
+            ops.push_back(op(
+                Action::TerminalWrite("echo rea''dy\r"),
+                Until::TerminalShows("ready"),
+                None,
+            ));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            ops.push_back(op(
+                Action::TerminalWrite("seq 1 200000; echo flood-$((40+2))\r"),
+                Until::TerminalShows("flood-42"),
+                Some("flood"),
+            ));
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
+        "ai" => {
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(op(Action::ShowChat, Until::Drawn, None));
+            ops.push_back(op(Action::ExplainLine2, Until::PreviewOpen, None));
+            ops.push_back(mark("start"));
+            // The driver presses Send in the preview.
+            ops.push_back(mark("approve"));
+            ops.push_back(op(Action::None, Until::AnswerShows("chunk-0 "), None));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            ops.push_back(op(
+                Action::None,
+                Until::AnswerShows("END-OF-STREAM"),
+                Some("stream"),
+            ));
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
+        "language" => {
+            ops.push_back(mark("start"));
+            ops.push_back(op(
+                Action::Open("lang.rs"),
+                Until::MoreDiagnostics(1),
+                Some("open_to_diagnostics"),
+            ));
+            for _ in 0..20 {
+                ops.push_back(op(Action::CaretToEnd, Until::Drawn, None));
+                ops.push_back(op(
+                    Action::Type("\nERROR"),
+                    Until::MoreDiagnostics(1),
+                    Some("edit_to_diagnostics"),
+                ));
+            }
+            ops.push_back(mark("before_close"));
+            ops.push_back(op(Action::CloseActive, Until::Drawn, None));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(12)),
+                None,
+            ));
+            ops.push_back(mark("after_idle"));
+        }
+        _ => return None,
+    }
+    Some(ops)
+}
+
+pub(super) struct Workload {
+    name: String,
+    ops: VecDeque<Op>,
+    current: Option<Running>,
+    samples: BTreeMap<&'static str, Vec<f64>>,
+    frames: Option<(Vec<f64>, Option<Instant>)>,
+    frame_intervals: Vec<f64>,
+    started: Instant,
+    error: Option<String>,
+    finished: bool,
+    /// The AI preview's Send button in window pixels, for the driver.
+    pub(super) send_button: Option<egui::Pos2>,
+}
+
+struct Running {
+    op: Op,
+    applied: Instant,
+    /// The frame that drew the result; the step ends when the next starts.
+    drawn: bool,
+    active_before: Option<ide_core::documents::DocumentId>,
+    diagnostics_before: usize,
+}
+
+impl Workload {
+    pub(super) fn new(name: &str) -> Self {
+        let (ops, error) = match script(name) {
+            Some(ops) => (ops, None),
+            None => (
+                VecDeque::new(),
+                Some(format!(
+                    "unknown workload {name} (egui has open50, tabs, scroll, large, longline, terminal, ai, language)"
+                )),
+            ),
+        };
+        Self {
+            name: name.to_owned(),
+            ops,
+            current: None,
+            samples: BTreeMap::new(),
+            frames: None,
+            frame_intervals: Vec::new(),
+            started: Instant::now(),
+            error,
+            finished: false,
+            send_button: None,
+        }
+    }
+}
+
+impl AxiomApp {
+    fn relative(&self, path: &str) -> Option<PathBuf> {
+        self.ide.workspace().map(|w| w.root().join(path))
+    }
+
+    fn diagnostics_of_active(&self) -> usize {
+        self.active
+            .and_then(|d| self.ide.document(d))
+            .map_or(0, |d| d.diagnostics.len())
+    }
+
+    /// Start of a frame: finish the step whose result the previous frame
+    /// drew, then apply the next action.
+    pub(super) fn workload_before_frame(&mut self) {
+        let now = Instant::now();
+        let Some(w) = self.perf.workload.as_mut() else {
+            return;
+        };
+        if let Some((_, last)) = &mut w.frames
+            && let Some(t) = last.replace(now)
+        {
+            w.frame_intervals.push((now - t).as_secs_f64() * 1000.0);
+        }
+        if w.finished || w.error.is_some() {
+            return;
+        }
+        if let Some(running) = &w.current {
+            if !running.drawn {
+                if running.applied.elapsed() > TIMEOUT {
+                    w.error = Some(format!("timed out at {:?}", running.op));
+                }
+                return;
+            }
+            let running = w.current.take().expect("checked");
+            if let Some(label) = running.op.label {
+                w.samples
+                    .entry(label)
+                    .or_default()
+                    .push((now - running.applied).as_secs_f64() * 1000.0);
+            }
+        }
+        // Leave the first frames to startup (the folder opens on frame 0).
+        if self.perf.frames < 3 || self.ide.workspace().is_none() {
+            return;
+        }
+        let Some(op) = w.ops.pop_front() else {
+            w.finished = true;
+            return;
+        };
+        let active_before = self.active;
+        let diagnostics_before = self.diagnostics_of_active();
+        let mut error = None;
+        match &op.action {
+            Action::None => {}
+            Action::Mark(name) => {
+                let button = self
+                    .perf
+                    .workload
+                    .as_ref()
+                    .and_then(|w| w.send_button)
+                    .filter(|_| *name == "approve")
+                    .map_or_else(String::new, |p| {
+                        format!(",\"click\":[{:.0},{:.0}]", p.x, p.y)
+                    });
+                println!(
+                    "{{\"progress\":\"{name}\",\"ms\":{:.0}{button}}}",
+                    self.perf.process_start.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            Action::Open(path) => match self.relative(path) {
+                Some(full) => self.open_file(&full),
+                None => error = Some("no workspace".to_owned()),
+            },
+            Action::NextTab => self.cycle_tab(true),
+            Action::CaretDown(lines) => {
+                if let Some(id) = self.active
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let line = doc.text.char_to_line(doc.selection.head) + lines;
+                    let line = line.min(doc.text.len_lines().saturating_sub(1));
+                    let at = doc.text.line_to_char(line);
+                    self.ide.set_selection(id, Selection::caret(at));
+                    self.views.entry(id).or_default().scroll_to_caret = true;
+                }
+            }
+            Action::CaretToEnd => {
+                if let Some(id) = self.active
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let end = doc.text.len_chars();
+                    self.ide.set_selection(id, Selection::caret(end));
+                    self.views.entry(id).or_default().scroll_to_caret = true;
+                }
+            }
+            Action::Type(text) => {
+                if let Some(id) = self.active {
+                    self.ide.edit(id, EditCommand::Type((*text).into()));
+                    self.views.entry(id).or_default().scroll_to_caret = true;
+                }
+            }
+            Action::NewTerminal => self.new_terminal(),
+            Action::ShowChat => {
+                if !self.chat.open {
+                    self.toggle_chat();
+                }
+            }
+            Action::TerminalWrite(text) => {
+                match self.terminal.active.and_then(|id| self.ide.terminal(id)) {
+                    Some(term) => {
+                        if let Err(err) = term.write(text.as_bytes()) {
+                            error = Some(err.to_string());
+                        }
+                    }
+                    None => error = Some("no terminal".to_owned()),
+                }
+            }
+            Action::ExplainLine2 => {
+                if let Some(id) = self.active
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let from = doc.text.line_to_char(1);
+                    let to = doc.text.line_to_char(2).saturating_sub(1);
+                    self.ide.set_selection(id, Selection::new(from, to));
+                }
+                self.ai_command(AiCommand::ExplainSelection);
+            }
+            Action::CloseActive => {
+                if let Some(id) = self.active {
+                    self.close_document(id, true);
+                }
+            }
+            Action::Frames(on) => {
+                let w = self.perf.workload.as_mut().expect("checked");
+                w.frames = on.then(|| (Vec::new(), Some(now)));
+            }
+        }
+        let w = self.perf.workload.as_mut().expect("checked");
+        if error.is_some() {
+            w.error = error;
+            return;
+        }
+        w.current = Some(Running {
+            op,
+            applied: now,
+            drawn: false,
+            active_before,
+            diagnostics_before,
+        });
+    }
+
+    fn workload_done(&self, running: &Running) -> bool {
+        match &running.op.until {
+            Until::Drawn => true,
+            Until::Elapsed(d) => running.applied.elapsed() >= *d,
+            Until::Active(path) => {
+                let want = self.relative(path);
+                self.active
+                    .and_then(|d| self.ide.document(d))
+                    .is_some_and(|d| Some(&d.path) == want.as_ref())
+            }
+            Until::OtherTab => self.active != running.active_before,
+            Until::TerminalShows(text) => self
+                .terminal
+                .active
+                .and_then(|id| self.ide.terminal(id))
+                .is_some_and(|t| t.contents().contains(text)),
+            Until::AnswerShows(text) => self.ai.chat.turns.iter().any(|t| t.text.contains(text)),
+            Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),
+            Until::MoreDiagnostics(n) => {
+                self.active.is_some()
+                    && self.diagnostics_of_active() >= running.diagnostics_before + n
+            }
+        }
+    }
+
+    /// End of a frame: note whether it drew the current step's result, and
+    /// report once the script has finished.
+    pub(super) fn workload_after_frame(&mut self, ctx: &egui::Context) {
+        let Some(w) = self.perf.workload.as_ref() else {
+            return;
+        };
+        if let Some(running) = &w.current
+            && !running.drawn
+            && self.workload_done(running)
+        {
+            self.perf
+                .workload
+                .as_mut()
+                .expect("checked")
+                .current
+                .as_mut()
+                .expect("checked")
+                .drawn = true;
+        }
+        let w = self.perf.workload.as_ref().expect("checked");
+        if !(w.finished || w.error.is_some()) {
+            // A new frame is needed to apply the next action or to end a
+            // step whose result this frame drew. Waits for a file, server,
+            // terminal or stream are woken by the core like normal use
+            // (with a slow safety net), so the harness adds no busy frames.
+            match &w.current {
+                Some(r) if !r.drawn => match r.op.until {
+                    Until::Elapsed(d) => {
+                        ctx.request_repaint_after(d.saturating_sub(r.applied.elapsed()));
+                    }
+                    Until::Drawn => ctx.request_repaint(),
+                    _ => ctx.request_repaint_after(Duration::from_millis(100)),
+                },
+                _ => ctx.request_repaint(),
+            }
+            return;
+        }
+        if self.perf.reported {
+            return;
+        }
+        let steps: Vec<String> = w
+            .samples
+            .iter()
+            .map(|(label, v)| format!("\"{label}\":{}", stats(v)))
+            .collect();
+        let error = w
+            .error
+            .as_deref()
+            .map_or_else(|| "null".to_owned(), json_string);
+        println!(
+            "{{\"metric\":\"workload\",\"frontend\":\"egui\",\"name\":{},\"ok\":{},\"error\":{error},\"total_ms\":{:.0},\"steps\":{{{}}},\"frame_interval\":{}}}",
+            json_string(&w.name),
+            w.error.is_none(),
+            w.started.elapsed().as_secs_f64() * 1000.0,
+            steps.join(","),
+            stats(&w.frame_intervals),
+        );
+        self.perf.reported = true;
+        self.allow_close = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+fn stats(values: &[f64]) -> String {
+    if values.is_empty() {
+        return "null".to_owned();
+    }
+    let mut v = values.to_vec();
+    v.sort_by(f64::total_cmp);
+    let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
+    format!(
+        "{{\"median_ms\":{:.3},\"p95_ms\":{:.3},\"max_ms\":{:.3},\"samples\":{}}}",
+        q(0.5),
+        q(0.95),
+        v[v.len() - 1],
+        v.len()
+    )
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_workload_has_a_script_and_unknown_names_are_refused() {
+        for name in [
+            "open50", "tabs", "scroll", "large", "longline", "terminal", "ai", "language",
+        ] {
+            let ops = script(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(
+                ops.iter().any(|o| o.label.is_some()),
+                "{name} measures something"
+            );
+        }
+        assert!(script("split").is_none(), "egui has no split view");
+        assert!(Workload::new("nope").error.is_some());
+    }
+
+    #[test]
+    fn the_webview_app_runs_the_same_workloads() {
+        let web = include_str!("../../desktop-web/src/perf/workloads.ts");
+        for name in [
+            "open50", "tabs", "scroll", "large", "longline", "split", "terminal", "ai", "language",
+        ] {
+            assert!(
+                web.contains(&format!("async {name}(")),
+                "{name} missing in workloads.ts"
+            );
+            if name != "split" {
+                assert!(script(name).is_some(), "{name} missing here");
+            }
+        }
+    }
+
+    #[test]
+    fn report_strings_are_json() {
+        assert_eq!(json_string("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
+        assert_eq!(stats(&[]), "null");
+        assert_eq!(
+            stats(&[3.0, 1.0, 2.0]),
+            "{\"median_ms\":2.000,\"p95_ms\":3.000,\"max_ms\":3.000,\"samples\":3}"
+        );
+    }
+}
