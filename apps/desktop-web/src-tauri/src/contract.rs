@@ -484,7 +484,10 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &fresh).unwrap();
         }
-        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        // A Windows checkout may have CRLF line endings.
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         assert!(
             committed == fresh,
             "{GENERATED} is out of date with the Rust wire types. \
