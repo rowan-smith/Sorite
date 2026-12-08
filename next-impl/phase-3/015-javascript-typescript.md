@@ -1,0 +1,15 @@
+# 015 — JavaScript and TypeScript bundled vertical slice
+
+Priority: P1. Depends: 005, 012, 013.
+
+Read parent phase-3 README, AGENTS.md, canonical /docs/docs/roadmap/phase-3.md section 015 and global invariants. Skills: language-intelligence,security,integration-testing. Inspect starting points (not exhaustive): ide-languages JS/TS grammar/provider; ide-extensions; shared task/debug services; WebView.
+
+## Implementation requirements
+
+JS/JSX/TS/TSX, package.json, tsconfig/jsconfig references, monorepo workspaces; Node runtime selection, npm/pnpm/Yarn scripts, development servers, imports/module resolution/dependency declarations; TypeScript language service or adapter evaluated; formatting/lint diagnostics, negotiated semantic features. Build/run/test with Jest/Vitest, structured outputs. Node launch/attach and representative browser debug workflow, source maps and generated output. Recognise React/Angular/Vue and representative run/debug using providers; no bespoke full framework engines. Prediction later must respect coercion/getters/proxies/dynamic dispatch/mutation.
+
+## Acceptance and tests
+
+Real TS monorepo plus representative JS/JSX/TSX; completion and cross-project navigation, build/run/test, npm/pnpm/Yarn invocation fixtures, missing runtime and trust, source-map launch plan; framework workflow acceptance and real debugging 019.
+
+Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.

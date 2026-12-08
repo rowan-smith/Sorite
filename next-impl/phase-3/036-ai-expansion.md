@@ -1,0 +1,15 @@
+# 036 — AI context, tools and workflow expansion
+
+Priority: P1. Depends: 005, 009, 010, 013, 020, 022, 023, 024, 025, 027, 029, 030, 032, 033, 034, 035.
+
+Read parent phase-3 README, AGENTS.md, canonical /docs/docs/roadmap/phase-3.md section 036 and global invariants. Skills: ai-integration,security,concurrency-testing. Inspect starting points (not exhaustive): ide-ai; ide-core ai_host/ai_tools; shared providers; WebView AiPanel/AiPreview.
+
+## Implementation requirements
+
+Authorised bounded Git diff/commit/blame, project/dependency graph, definitions/references, inspections, test/coverage, profiler summary, artifact/disassembly, docs, schema/validation/manifest/lock structure and multi-root context with provenance/revision/owner. Shared ignore rules, default ignored/sensitive exclusion; explicit ignored-file grant never overrides non-grantable security restrictions. Generate commit message, review changes, explain merge/conflict and propose reviewed fixes, diagnostic/schema/package/vulnerability/test coverage/profile/artifact/prediction explanation, evidence-based optimisation and cross-language reviewed edits; distinguish hypothesis from measured/observed/proven. Typed provider-contributed read tools via validated registry; existing host permissions and review transactions, no automatic commit/push/rebase/install/publish/security changes/arbitrary shell. Model/provider picker, secure OS credential store where available, persisted explicit inline opt-in, configurable budgets, symbol links/history/usage/routing, network cancellation, no implicit fallback; evaluate Gemini without mandatory provider implementation. AI disabled all IDE functionality works.
+
+## Acceptance and tests
+
+Mock/local HTTP tests for scope/revision/epoch, ignored and secret files, hostile tool output and provider-contributed schema, reviewed Git/config edits, cost/usage, revoke/cancel, no destructive tools, model selection/credentials and disabled functionality. No paid API CI.
+
+Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.

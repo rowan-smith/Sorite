@@ -1,0 +1,56 @@
+# Phase 3 execution queue — Sorite
+
+Owner requested Phase 3 and both addenda on 2026-12-09. Baseline 77b2f9398066446c4978b8052d33bad625fdb9dc. Canonical requirements: /docs/docs/roadmap/phase-3.md; evidence: /docs/docs/roadmap/phase-3-validation.md.
+
+**Start at 001, then lowest remaining numbered file in THIS directory only.** Existing /next-impl/014-integration-handoff.md and parent Phase 2.5 README are preserved; 014 retains its separate approval gate. 001 verifies the already accepted frontend handoff and flags any actual blocker; do not execute/delete separately gated tasks or reverse ADR 0029. No unrelated queue deletion.
+
+## Worker protocol
+- Read AGENTS.md, .skills/README.md, this README, current numbered task, its corresponding numbered section of canonical spec (and applicable invariants), relevant skills, source/ADRs. Use dependency evidence; avoid loading the entire plan each iteration.
+- Verify dependencies and existing implementation; reuse working functionality. Implement smallest cohesive vertical slice satisfying all assigned requirements. Keep Rust ownership, bridge and sandbox invariants in canonical spec; no new egui UI parity work. Record significant decisions as proposed ADRs, evaluate tooling/licences/maintenance/platforms, no unapproved external installation.
+- Add relevant unit/integration/regression/UI and real-tool tests. Run cargo fmt --all -- --check, cargo clippy --locked -D warnings and cargo test --locked for affected workspace/crates (actual flags per CI); for WebView npm ci, npm run check, npm test, npm run build and applicable locked cargo checks/tests in src-tauri and session-host. Follow tools/ci classification and docs/testing/ci-strategy; deeper cross-platform and real tools at milestones. Docs npm ci && npm run build; no generated output. No hard performance gates.
+- Append ledger entry with task ID, changed files, commit subject, requirements/evidence, exact commands/outcomes/tool versions/OS, fixes, unverified cases and blockers. Never fabricate or claim unsupported feature. Update canonical architecture/guides/limitations, record tests not run.
+- Delete only completed current numbered task in same commit as code/tests/docs/ledger (phase3(NNN): ...). Blocked task stays; record blocker and stop dependent work. P2 deferral requires owner approval. No merges, force pushes, tags, publishing or security setting changes. Push only if authorised by owner. Do not erase other queues.
+- Stop for independent owner review after 005, 010, 018, 025, 030, 035, 036 and 039. At checkpoint record actual extended results, outstanding issues and wait for approval; correct accepted findings before proceeding. 038 separately gated installer/signing/publication decisions per ADR 0029.
+- 039 must independently trace all requirements including supporting files and application shell. Remove Phase 3 README only with final approval, leave canonical spec and ledger and Phase 2.5 files intact.
+
+## Order
+
+- 001 — Phase 2 and 2.5 handoff review (depends baseline)
+- 002 — Multi-root workspace ownership and trust (depends 001)
+- 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
+- 004 — Local history and extended document transactions (depends 002, 003)
+- 005 — Versioned capability, schema and command contracts (depends 001, 002)
+- 006 — Git repository discovery, status and ignore integration (depends 002, 003, 005)
+- 007 — Git diffs, editor decorations and granular staging (depends 004, 006)
+- 008 — Git repository and branch operations (depends 006, 007)
+- 009 — Git tree viewer, commit history and blame (depends 006, 007, 008)
+- 010 — Submodules, worktrees and three-way merge (depends 004, 006, 007, 008, 009)
+- 011 — Desktop shell, shared commands, editor groups and docking (depends 002, 004, 005)
+- 012 — Advanced semantic intelligence, refactoring and inspections (depends 004, 005, 011)
+- 013 — Supporting files, shared schemas and EditorConfig (depends 003, 005, 012)
+- 014 — Java bundled vertical slice (depends 005, 012, 013)
+- 015 — JavaScript and TypeScript bundled vertical slice (depends 005, 012, 013)
+- 016 — C and C++ bundled vertical slice (depends 005, 012, 013)
+- 017 — Rust, .NET and Python integration improvements (depends 005, 012, 013, 014, 015, 016)
+- 018 — Persistent run/debug profiles and global execution toolbar (depends 005, 011, 014, 015, 016, 017)
+- 019 — Advanced shared debugger (depends 005, 014, 015, 016, 017, 018)
+- 020 — Predictive debugging across six ecosystems (depends 017, 019)
+- 021 — Shared compiled artifact inspection and virtual documents (depends 005, 012, 014, 015, 016, 017)
+- 022 — .NET IL viewer and C# decompiler (depends 017, 021)
+- 023 — Java bytecode viewer and Java decompiler (depends 014, 021)
+- 024 — Rust and C/C++ assembly, disassembly and IR (depends 016, 017, 021)
+- 025 — Python bytecode and generated JavaScript viewers (depends 015, 017, 021)
+- 026 — Shared test discovery and explorer (depends 005, 014, 015, 016, 017, 018, 019)
+- 027 — Coverage and opt-in continuous testing (depends 003, 026)
+- 028 — Dependency discovery, manifest/lockfile navigation and graphs (depends 005, 013, 014, 015, 016, 017)
+- 029 — Package management, version browsing and vulnerability information (depends 028)
+- 030 — IDE resource monitor and service controls (depends 003, 006, 019, 021, 026, 028)
+- 031 — Shared profiling, flame graphs and benchmark infrastructure (depends 005, 018, 019, 030)
+- 032 — .NET and JVM profiling (depends 014, 017, 031)
+- 033 — Rust, C/C++, Python and JS/TS profiling (depends 015, 016, 017, 031)
+- 034 — HTTP development client and documentation viewer (depends 005, 013, 028)
+- 035 — Welcome, recent projects, context menus and desktop maturity (depends 011, 013, 018, 019, 026, 028, 030, 034)
+- 036 — AI context, tools and workflow expansion (depends 005, 009, 010, 013, 020, 022, 023, 024, 025, 027, 029, 030, 032, 033, 034, 035)
+- 037 — Hosted Git integration and outstanding advanced features (depends 008, 009, 010, 019, 027, 031, 035, 036)
+- 038 — Distribution, branded splash and first launch (depends 001, 018, 035, 036, 037)
+- 039 — Independent final acceptance and advisory performance assessment (depends 001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038)

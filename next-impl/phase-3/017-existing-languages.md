@@ -1,0 +1,15 @@
+# 017 — Rust, .NET and Python integration improvements
+
+Priority: P1. Depends: 005, 012, 013, 014, 015, 016.
+
+Read parent phase-3 README, AGENTS.md, canonical /docs/docs/roadmap/phase-3.md section 017 and global invariants. Skills: language-intelligence,security,integration-testing. Inspect starting points (not exhaustive): ide-languages provider/rust.rs,dotnet.rs,python.rs; ide-core tasks; debugger contracts.
+
+## Implementation requirements
+
+Rust richer Cargo discovery/targets/features, explicit trusted cargo metadata where justified, dependency/source nav, build target/coverage hooks, assembly/LLVM IR/MIR. .NET solution/project selection, trusted MSBuild model and conditional/computed props, SDK/framework/global.json configuration, VSTest and representative Microsoft.Testing.Platform, NuGet, Source Link/PDB navigation where available; evaluate C# provider without gratuitous replacement. Python interpreter discovery venv/uv/conda/pyenv/Poetry where discoverable, project/package metadata, unittest/pytest, coverage and version-aware bytecode. No automatic env creation, installation or project evaluation. Maintain existing 3 real slices; later tasks complete shared capabilities.
+
+## Acceptance and tests
+
+Real Cargo multi-target/features, .NET multi-solution/conditional project and test runner, Python env variants and tests; static discovery executes nothing, explicit richer evaluation gated, missing tools clear. Run existing real fixtures and regressions.
+
+Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.

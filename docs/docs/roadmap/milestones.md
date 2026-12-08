@@ -35,3 +35,7 @@ These are shared services that language modules and extensions build on:
 ## M4: Intelligence and ecosystem
 
 Additional language modules (TypeScript server, Python, .NET) through the same capability contract, refactoring with previews, AI workflows with reviewable diffs, extension distribution.
+
+## Phase 3: Daily-driver development platform
+
+The requested [Phase 3 specification](./phase-3.md) extends the shared core and primary WebView frontend across six ecosystems, version control, supporting-file intelligence, application shell and advanced developer tooling. Follow the [validation ledger](./phase-3-validation.md) for actual delivery and limitations; this is planned scope, not a feature-completion claim.

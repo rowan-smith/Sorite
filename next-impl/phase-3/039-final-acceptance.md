@@ -1,0 +1,15 @@
+# 039 — Independent final acceptance and advisory performance assessment
+
+Priority: P0/P1. Depends: 001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038.
+
+Read parent phase-3 README, AGENTS.md, canonical /docs/docs/roadmap/phase-3.md section 039 and global invariants. Skills: code-review,end-to-end-testing,cross-platform-testing,accessibility-testing,performance,security,documentation. Inspect starting points (not exhaustive): All affected subsystems, CI, docs validation; desktop-web primary and egui fallback checks.
+
+## Implementation requirements
+
+Independent requirement-by-requirement audit, no placeholder acceptance. Mixed multi-root fixture Rust Cargo, .NET multi-project, Python venv, Java Maven/Gradle, JS/TS, native C/C++, multiple Git repos including nested/submodule/worktree, YAML/TOML/JSON/JSONC/Markdown/lockfiles/nested ignore/EditorConfig/local+built-in schema. Per ecosystem real discovery/lazy service/edit completion diagnostics nav/advanced features/build-run-test/test explorer coverage/debug and prediction/artifact/dependency and controlled package operation/real profiling/authorised AI and AI-off/cleanup. Shared Git stage/commit/graph/blame/submodule update/worktree/merge, multi-root trust, transaction undo/history, watchers overflow, compound concurrent debug, resource monitor, welcome/history/toolbar/profile/context menus/rails/layout/splash, supporting schema/lock nav/EditorConfig/offline, approved packaged launch. Native runtime/IME/DPI/accessibility checks, fallback builds and security tests. Mandatory functional/build/security checks pass. Compare advisory metrics against Phase 2/2.5H: cold/warm startup first frame/useful, idle/process-tree PSS/RSS/CPU, six-language activation, typing/presentation/large lines/tab switch, watchers/search/Git/graph, schema/lockfile cache, artifacts/debug prediction, test/package/AI cancellation, profiler/monitor overhead/cache cleanup. Reproducible workload/environment, separate tool/inference/network/shared/peak metrics; no invented results or hard performance gates. Record per-language/supporting-format capability matrix (implemented/unsupported/deferred/unverified), approved P2 deferrals, known limits, platform and security evidence, release-readiness recommendation. No publication. Independent owner review required before final deletion.
+
+## Acceptance and tests
+
+Run applicable fast/deep/extended real tools and native workflows; record commands, exact outcomes, environmental limits and open blockers; no deleting task until acceptance and independent approval. Preserve permanent spec/ledger and unrelated Phase 2.5 queue.
+
+Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.

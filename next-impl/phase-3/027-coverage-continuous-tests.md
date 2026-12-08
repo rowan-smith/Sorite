@@ -1,0 +1,15 @@
+# 027 — Coverage and opt-in continuous testing
+
+Priority: P1/P2. Depends: 003, 026.
+
+Read parent phase-3 README, AGENTS.md, canonical /docs/docs/roadmap/phase-3.md section 027 and global invariants. Skills: language-intelligence,performance,integration-testing. Inspect starting points (not exhaustive): testing service; provider adapters; WebView coverage panel/editor decorations.
+
+## Implementation requirements
+
+Shared line/branch/function coverage when reported, covered/uncovered editor markers, project/file summary, run comparison, stale source indicator and standard report import, use existing ecosystem tools. P2 continuous testing opt-in only, relevant file events/debounce/dependency selection/bounded scheduling/cancel, no default background execution.
+
+## Acceptance and tests
+
+Real coverage workflow for six ecosystems with known hit/miss and stale revisions, malformed/large report, no background run without opt-in; continuous test cancellation/debounce and explicit P2 status.
+
+Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.

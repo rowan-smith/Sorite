@@ -1,0 +1,15 @@
+# 038 — Distribution, branded splash and first launch
+
+Priority: P1/P2. Depends: 001, 018, 035, 036, 037.
+
+Read parent phase-3 README, AGENTS.md, canonical /docs/docs/roadmap/phase-3.md section 038 and global invariants. Skills: release-engineering,security,cross-platform-testing,performance. Inspect starting points (not exhaustive): apps/desktop-web src-tauri/app.rs and packaging; docs getting-started/downloads; ADR 0029; CI.
+
+## Implementation requirements
+
+Sorite branded splash/logo/version/channel/high-DPI/theme, actual startup stages only, disable option, transition to welcome/restored workspace, skip if ready, no artificial delay or eager services; measure first visible frame and usable interaction separately. First launch setup/toolchain detection/guidance and config migration. Proposed 0.1.0-alpha.1 subject to owner decision; Windows/Linux/macOS installable preview artifacts, architecture labels, SHA-256, third-party notices, licensing, reproducible instructions, release notes/limitations/install-uninstall, downloadable release artifacts. ADR 0029 separately gates installers, signing/notarisation and public releases: prepare packaging plan and nonpublishing build evidence, obtain explicit owner decision before installer/signing/release actions; never publish/tag automatically. WebView default; keep fallback buildable. Verify redistribution for tools, grammar/schema; no silent installation. P2 update notifications, channels, settings import, explicit opt-in crash reporting, no auto update/telemetry default.
+
+## Acceptance and tests
+
+Splash skip/disable/startup restore/CLI precedence, no eager services, DPI/native launch, packaging smoke on actual supported OS and checksum/license validation when approved; unsigned/unverified status honest. Do not delete package on unresolved mandatory approval.
+
+Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
