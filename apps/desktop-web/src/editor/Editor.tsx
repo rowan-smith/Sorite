@@ -13,11 +13,13 @@ import {
   rectangularSelection,
 } from "@codemirror/view";
 import { useEffect, useRef } from "react";
-import type { DiagnosticsReply, DocumentTransport, OpenedDocument } from "../bridge/protocol";
+import type { DecorationsReply, DiagnosticsReply, DocumentTransport, OpenedDocument } from "../bridge/protocol";
 import { type ConvenienceOptions, conveniences } from "./conveniences";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
+import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
+import { indentGuides, rainbow } from "./guides";
 import { setSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
@@ -63,6 +65,23 @@ interface Props {
   diagnosticsTick?: number;
   /** Completion, hover and signature help from the core. */
   semantics?: { source: SemanticSource; events: SemanticEvents; unavailable?: (message: string) => void } | undefined;
+  /** Decorations from the core's providers for visible lines. */
+  decorations?: ((doc: string, fromLine: number, toLine: number) => Promise<DecorationsReply>) | undefined;
+  /** Breakpoints of the core (1-based lines); `events` says when they change. */
+  breakpoints?:
+    | {
+        list(doc: string): Promise<number[]>;
+        toggle(doc: string, line: number): Promise<boolean>;
+        events: Pick<SemanticEvents, "on">;
+      }
+    | undefined;
+  /** Drawing settings, read when the editor is created. */
+  display?: () => DisplayOptions;
+}
+
+export interface DisplayOptions {
+  indentGuides: boolean;
+  rainbowBrackets: boolean;
 }
 
 const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
@@ -82,11 +101,14 @@ export function Editor({
   diagnostics,
   diagnosticsTick = 0,
   semantics,
+  decorations,
+  breakpoints,
+  display,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady, settings, diagnostics });
-  callbacks.current = { onCaret, onReady, settings, diagnostics };
+  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints });
+  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints };
   const requestDiagnosticsRef = useRef<() => void>(() => undefined);
   const syncRef = useRef<DocumentSync | null>(null);
   const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
@@ -128,6 +150,12 @@ export function Editor({
           const set = spanDecorations(view.state, reply.spans, sync.confirmedLen);
           if (set) view.dispatch({ effects: setSpans.of(set) });
         }, () => undefined);
+        const fetchDecorations = callbacks.current.decorations;
+        void fetchDecorations?.(opened.doc, fromLine, toLine).then((reply) => {
+          if (disposed || reply.revision !== sync.confirmedRevision) return;
+          const set = providerDecorations(view.state, reply.items, sync.confirmedLen);
+          if (set) view.dispatch({ effects: setProviderDecorations.of(set) });
+        }, () => undefined);
       }, 30);
     };
     // Diagnostics: asked when told they changed; an answer for another
@@ -152,6 +180,19 @@ export function Editor({
       }, () => undefined);
     };
     requestDiagnosticsRef.current = requestDiagnostics;
+    // Breakpoints: the core's lines, asked on mount and when they change.
+    const bp = readOnly ? undefined : callbacks.current.breakpoints;
+    const loadBreakpoints = () => {
+      void bp?.list(opened.doc).then((lines) => {
+        if (!disposed) view.dispatch({ effects: setBreakpoints.of(lines) });
+      }, () => undefined);
+    };
+    const toggleBreakpoint = (line: number) => {
+      // Line numbers are the core's: let it see every edit first.
+      void sync.settled().then(() => bp?.toggle(opened.doc, line)).catch(() => undefined);
+    };
+    const unsubscribeBreakpoints = bp?.events.on(opened.doc, loadBreakpoints);
+    const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
     semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
     const coreKeys = Prec.highest(
@@ -181,6 +222,7 @@ export function Editor({
           conveniences(() => callbacks.current.settings?.() ?? PLAIN),
           // No history(): the core owns undo.
           keymap.of([...defaultKeymap, ...foldKeymap]),
+          bp && !diag.includes("no-gutter") ? breakpointGutter(toggleBreakpoint) : [],
           diag.includes("no-gutter") ? [] : lineNumbers(),
           diag.includes("no-gutter") ? [] : foldGutter(),
           indentFolding,
@@ -188,6 +230,10 @@ export function Editor({
           drawSelection(diag.includes("no-blink") ? { cursorBlinkRate: 0 } : {}),
           diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
+          providerField,
+          ghostField,
+          shown.indentGuides ? indentGuides : [],
+          shown.rainbowBrackets ? rainbow : [],
           matchesField,
           diagnosticsField,
           diagnosticsTooltip,
@@ -213,6 +259,7 @@ export function Editor({
     sync.attach(view);
     requestSpans();
     requestDiagnostics();
+    loadBreakpoints();
     if (!diag.includes("no-focus")) view.focus();
     callbacks.current.onReady?.({ view, sync, semantic });
     return () => {
@@ -220,6 +267,7 @@ export function Editor({
       if (spanTimer) clearTimeout(spanTimer);
       unregister?.();
       unsubscribeSemantic?.();
+      unsubscribeBreakpoints?.();
       semantic?.dispose();
       sync.close();
       syncRef.current = null;

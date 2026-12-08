@@ -27,10 +27,10 @@ use crate::owner::{
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs,
-    LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
-    SyncArgs,
+    BreakpointArgs, CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs,
+    SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -925,6 +925,68 @@ async fn review_answer(
 }
 
 #[tauri::command]
+async fn appearance(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::appearance::Appearance, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.appearance()))
+        .await
+}
+
+#[tauri::command]
+async fn set_theme(
+    host: State<'_, Host>,
+    args: ThemeArgs,
+) -> Result<sorite_session_host::appearance::Appearance, BridgeError> {
+    let ThemeArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.set_theme(&id))
+        .await
+}
+
+#[tauri::command]
+async fn document_decorations(
+    host: State<'_, Host>,
+    args: LinesArgs,
+) -> Result<sorite_session_host::appearance::DecorationsReply, BridgeError> {
+    let LinesArgs {
+        generation,
+        doc,
+        from_line,
+        to_line,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.document_decorations(&doc, from_line, to_line)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn breakpoints(host: State<'_, Host>, args: DocArgs) -> Result<Vec<u32>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.breakpoints(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn toggle_breakpoint(
+    host: State<'_, Host>,
+    args: BreakpointArgs,
+) -> Result<bool, BridgeError> {
+    let BreakpointArgs {
+        generation,
+        doc,
+        line,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.toggle_breakpoint(&doc, line))
+        .await
+}
+
+#[tauri::command]
 async fn compare_with_disk(
     host: State<'_, Host>,
     args: DocArgs,
@@ -1204,6 +1266,11 @@ pub fn run_with<R: Runtime>(
             find_in_document,
             replace_in_document,
             compare_with_disk,
+            appearance,
+            set_theme,
+            document_decorations,
+            breakpoints,
+            toggle_breakpoint,
             semantic_request,
             semantic_action,
             semantic_state,

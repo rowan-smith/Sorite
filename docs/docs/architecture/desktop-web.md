@@ -115,6 +115,7 @@ The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sideba
 - **Definition, references and code actions** are core requests too. Navigation arrives as `navigate` (a document the core opened is shown through `attach_document`); location lists through `locations`; a code action's edit is reviewed in a dialog and applied with `Ide::apply_reviewed`, never directly.
 - **Split view** shares one replica: the second view mirrors the first, which alone syncs with the core. **Compare with Saved** shows the file and the buffer with `@codemirror/merge`, loaded on demand.
 - **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
+- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides and rainbow brackets are drawn locally for visible lines.
 
 ## Transports
 

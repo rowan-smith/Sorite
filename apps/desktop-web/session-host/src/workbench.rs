@@ -81,6 +81,8 @@ pub struct WireEditorSettings {
     pub auto_completion: bool,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub completion_delay_ms: u64,
+    pub indent_guides: bool,
+    pub rainbow_brackets: bool,
 }
 
 impl Owner {
@@ -106,6 +108,8 @@ impl Owner {
                     auto_close: e.auto_close_brackets,
                     auto_completion: e.auto_completion,
                     completion_delay_ms: e.completion_delay_ms.min(2000),
+                    indent_guides: e.indent_guides,
+                    rainbow_brackets: e.rainbow_brackets,
                 }
             },
         }

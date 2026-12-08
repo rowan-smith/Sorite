@@ -110,10 +110,10 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs,
-    LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs, ReloadArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
-    SyncArgs,
+    BreakpointArgs, CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs,
+    SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
 };
 
 commands! {
@@ -145,6 +145,11 @@ commands! {
     find_in_document: FindArgs => sorite_session_host::editing::FindReply;
     replace_in_document: ReplaceArgs => sorite_session_host::editing::ReplaceReply;
     compare_with_disk: DocArgs => sorite_session_host::editing::CompareReply;
+    appearance: GenerationArgs => sorite_session_host::appearance::Appearance;
+    set_theme: ThemeArgs => sorite_session_host::appearance::Appearance;
+    document_decorations: LinesArgs => sorite_session_host::appearance::DecorationsReply;
+    breakpoints: DocArgs => Vec<u32>;
+    toggle_breakpoint: BreakpointArgs => bool;
     semantic_request: SemanticArgs => sorite_session_host::semantics::SemanticReply;
     semantic_action: SemanticActionArgs => ();
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
@@ -210,6 +215,13 @@ mod tests {
             sorite_session_host::editing::FindReply,
             sorite_session_host::editing::ReplaceReply,
             sorite_session_host::editing::CompareReply,
+            sorite_session_host::appearance::WireThemeInfo,
+            sorite_session_host::appearance::WireAppColors,
+            sorite_session_host::appearance::WireEditorColors,
+            sorite_session_host::appearance::Appearance,
+            sorite_session_host::appearance::WireDecorationStyle,
+            sorite_session_host::appearance::WireDecoration,
+            sorite_session_host::appearance::DecorationsReply,
             sorite_session_host::semantics::WireSemanticRequest,
             sorite_session_host::semantics::SemanticReply,
             sorite_session_host::semantics::WireSemanticAction,
@@ -270,6 +282,9 @@ mod tests {
             SemanticActionArgs,
             LocationActionArgs,
             ReviewAnswerArgs,
+            ThemeArgs,
+            LinesArgs,
+            BreakpointArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

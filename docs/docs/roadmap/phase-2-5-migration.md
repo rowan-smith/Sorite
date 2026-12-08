@@ -18,7 +18,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 005 | Production bridge | Done |
 | 006 | Workbench | Done |
 | 007 | Editor features | Done |
-| 008 | Appearance and decorations | Not started |
+| 008 | Appearance and decorations | Done |
 | 009 | Workspace and languages | Not started |
 | 010 | Tasks, terminal and debugging | Not started |
 | 011 | AI and extensions | Not started |
@@ -299,3 +299,20 @@ Task 007 lands in slices, one commit each.
 ### 007 done
 
 Task 007 is complete: typing conveniences, multi-cursor, folding and brackets, find and replace, diagnostics and problems, completion, hover and signature help, definition, references and code actions with review, splits, read-only and diff. Every language feature goes through the core's existing requests, so the egui and WebView editors behave alike.
+
+## 008 — Appearance and decorations
+
+- **Themes as CSS variables.** The host sends the core's theme as colours (`appearance`): application colours and editor colours separately, plus one colour per syntax class. The page writes them as custom properties on the root (`src/workbench/theme.ts`); every rule in `workbench.css` uses them. Only `#rrggbbaa` values formatted by the host from parsed colours and known names are written, so no theme file reaches the page as CSS text. Extension themes change editor colours only, as in the egui app.
+- **Switching without reopening.** Toggle Theme and Select Color Theme call `set_theme` (saved in the user's settings); the host sends `appearanceChanged` and the page swaps variables. Open editors keep their views, selections and unconfirmed edits.
+- **Decoration adapter.** `document_decorations` returns the core's decoration providers (`Ide::decorations`, for example the bundled TODO highlights) for the visible lines in UTF-16, tagged with the core revision. Like spans and diagnostics they are used only at the replica's confirmed revision and mapped through unconfirmed edits (`src/editor/decorations.ts`). Diagnostics stay on their own command, with messages.
+- **Breakpoints.** `breakpoints` and `toggle_breakpoint` use the core's breakpoints (1-based lines of the file, the same set the debugger sends), with `breakpointsChanged`. A gutter click toggles the line after the replica has settled. As in the core, breakpoints stay on their line number when text is edited.
+- **Ghost text.** A widget primitive (`setGhost`) draws dimmed text after a position and clears on any edit or caret move. Inline AI suggestions will use it in task 011.
+- **Indentation guides and rainbow brackets** are drawn by the editor for visible lines only, from its own text. New `[editor]` settings `indent_guides` (default on) and `rainbow_brackets` (default off). Rainbow brackets skip strings and comments from the core's syntax spans and count depth from at most 20,000 characters above the viewport, so a very long block may start at the wrong colour.
+- **Not in this slice.** Icon themes (the workbench has no file icons yet), rainbow indentation, and guides or rainbow brackets in the egui editor. Settings changes apply to editors opened afterwards.
+- **Tests.**
+  - `src-tauri/tests/appearance.rs`: built-in themes have well-formed colours and dashed syntax keys; switching changes the editor background, sends `appearanceChanged`, refuses an unknown theme and persists across a restart; the TODO decoration is returned in UTF-16 after an astral character at the document's revision; an oversized range is refused; breakpoints toggle on and off with `breakpointsChanged`, and line 0 is refused.
+  - Vitest (`tests/appearance.test.ts`): variable mapping and rejection of non-colour values and odd names; removal of variables a new theme lacks; toggle target; provider decorations mapped through an unconfirmed edit and refused for other text; breakpoint markers by line; ghost text clearing and bound; guide levels through blank lines; rainbow depth with skipped strings.
+  - WebView self-test: "themes repaint through CSS variables; provider decorations carry the revision" (computed editor background follows a theme switch in the same view).
+  - By hand in the app: the TODO highlight, a breakpoint set by a gutter click, guides through a blank line, rainbow brackets that skip `"("`, and Toggle Theme from the palette repainting the open editor in the light theme.
+- **Bundle.** Main bundle 614 kB (195 kB gzip), up from 606 kB. Advisory only.
+

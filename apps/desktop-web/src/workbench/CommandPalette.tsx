@@ -18,10 +18,15 @@ export function CommandPalette({
   commands,
   run,
   close,
+  label = "Command palette",
+  placeholder = "Type a command",
 }: {
   commands: readonly CommandInfo[];
   run(id: string): void;
   close(): void;
+  /** For other pickers built on the palette (themes). */
+  label?: string;
+  placeholder?: string;
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -32,14 +37,14 @@ export function CommandPalette({
     run(c.id);
   };
   return (
-    <div className="palette" role="dialog" aria-label="Command palette">
+    <div className="palette" role="dialog" aria-label={label}>
       <input
         autoFocus
         role="combobox"
         aria-expanded="true"
         aria-controls="palette-list"
         aria-activedescendant={shown[index] ? `palette-${index}` : undefined}
-        placeholder="Type a command"
+        placeholder={placeholder}
         spellCheck={false}
         value={query}
         onChange={(e) => {

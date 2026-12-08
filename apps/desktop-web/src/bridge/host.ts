@@ -1,6 +1,8 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  Appearance,
+  DecorationsReply,
   BridgeEvent,
   CommandInfo,
   CommandRun,
@@ -168,6 +170,31 @@ export class Host implements DocumentTransport {
   /** The file on disk and the buffer, for a read-only comparison. */
   compareWithDisk(doc: string): Promise<CompareReply> {
     return this.transport.call("compare_with_disk", { generation: this.generation, doc });
+  }
+
+  /** Theme colours (application and editor) and the themes to pick from. */
+  appearance(): Promise<Appearance> {
+    return this.transport.call("appearance", { generation: this.generation });
+  }
+
+  /** Switch theme (saved); every window repaints on `appearanceChanged`. */
+  setTheme(id: string): Promise<Appearance> {
+    return this.transport.call("set_theme", { generation: this.generation, id });
+  }
+
+  /** Decorations from the core's providers for zero-based lines `[fromLine, toLine)`. */
+  decorations(doc: string, fromLine: number, toLine: number): Promise<DecorationsReply> {
+    return this.transport.call("document_decorations", { generation: this.generation, doc, fromLine, toLine });
+  }
+
+  /** Breakpoint lines (1-based) of a document's file. */
+  breakpoints(doc: string): Promise<number[]> {
+    return this.transport.call("breakpoints", { generation: this.generation, doc });
+  }
+
+  /** Set or clear a breakpoint (1-based); `breakpointsChanged` follows. */
+  toggleBreakpoint(doc: string, line: number): Promise<boolean> {
+    return this.transport.call("toggle_breakpoint", { generation: this.generation, doc, line });
   }
 
   /** A document's diagnostics, for the core revision named in the reply. */

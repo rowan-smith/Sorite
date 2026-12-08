@@ -330,6 +330,9 @@ pub const CAPABILITIES: &[&str] = &[
     "semantics",
     "navigation",
     "compare",
+    "appearance",
+    "decorations",
+    "breakpoints",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -463,7 +466,11 @@ impl Owner {
             // One `changed` per turn says everything.
             Event::Changed if self.outbox.contains(&Event::Changed) => {}
             Event::DiagnosticsChanged if self.outbox.contains(&Event::DiagnosticsChanged) => {}
-            Event::LocationsChanged | Event::ReviewRequested if self.outbox.contains(&event) => {}
+            Event::LocationsChanged
+            | Event::ReviewRequested
+            | Event::AppearanceChanged
+            | Event::BreakpointsChanged { .. }
+                if self.outbox.contains(&event) => {}
             Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}
             // Only the latest revision of a document matters: the frontend
             // pulls every change since its own revision anyway.

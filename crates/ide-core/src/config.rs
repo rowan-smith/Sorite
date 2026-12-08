@@ -465,6 +465,11 @@ pub struct EditorSettings {
     pub auto_completion: bool,
     /// Typing pause before automatic completion, 0–2000 ms.
     pub completion_delay_ms: u64,
+    /// Vertical guides at each indentation level (drawn by the WebView
+    /// editor; the egui editor does not draw them yet).
+    pub indent_guides: bool,
+    /// Brackets coloured by nesting depth (WebView editor only, as above).
+    pub rainbow_brackets: bool,
 }
 
 impl Default for EditorSettings {
@@ -474,6 +479,8 @@ impl Default for EditorSettings {
             auto_close_brackets: true,
             auto_completion: true,
             completion_delay_ms: 150,
+            indent_guides: true,
+            rainbow_brackets: false,
         }
     }
 }

@@ -9,6 +9,7 @@ import { selectAll } from "@codemirror/commands";
 import { Host } from "../bridge/host";
 import {
   isBridgeError,
+  type Appearance,
   type BridgeEvent,
   type OpenedDocument,
   type RecoverableBuffer,
@@ -32,6 +33,7 @@ import { type DiffSource, DiffView } from "./DiffView";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Splitter } from "./Splitter";
+import { applyAppearance, toggledTheme } from "./theme";
 
 interface Notice {
   level: string;
@@ -56,6 +58,7 @@ const FLUSH_TIMEOUT_MS = 5000;
 const LOCAL_COMMANDS: CommandInfo[] = [
   { id: "view.splitEditor", title: "Split Editor", chord: null, shortcut: null, extension: null, core: false },
   { id: "file.compareWithSaved", title: "Compare with Saved", chord: null, shortcut: null, extension: null, core: false },
+  { id: "view.selectTheme", title: "Select Color Theme", chord: null, shortcut: null, extension: null, core: false },
 ];
 
 /** Notices kept in the Output panel. */
@@ -97,6 +100,14 @@ export function App({ transport }: { transport: Transport }) {
     const e = editorSettings.current;
     return { autoIndent: e?.autoIndent ?? true, autoClose: e?.autoClose ?? true };
   }, []);
+  const displaySettings = useCallback(() => {
+    const e = editorSettings.current;
+    return { indentGuides: e?.indentGuides ?? true, rainbowBrackets: e?.rainbowBrackets ?? false };
+  }, []);
+  // The core's theme (CSS variables on the root) and the theme picker.
+  const [appearance, setAppearance] = useState<Appearance | null>(null);
+  const [themePicker, setThemePicker] = useState(false);
+  const breakpointEvents = useRef(new SemanticEvents()).current;
   const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
@@ -268,6 +279,12 @@ export function App({ transport }: { transport: Transport }) {
             }
           }, () => undefined);
           break;
+        case "appearanceChanged":
+          void hostRef.current?.appearance().then(showAppearance, () => undefined);
+          break;
+        case "breakpointsChanged":
+          breakpointEvents.emit(event.doc);
+          break;
         case "reviewRequested":
           void hostRef.current?.reviewState().then(setReview, () => undefined);
           break;
@@ -282,6 +299,7 @@ export function App({ transport }: { transport: Transport }) {
         setHost(h);
         setWorkspace(h.hello.workspace);
         for (const n of h.hello.notices) say("warning", n);
+        if (h.has("appearance")) void h.appearance().then(showAppearance, () => undefined);
         if (h.has("commands")) void h.listCommands().then((c) => setCommands([...c, ...LOCAL_COMMANDS]), () => undefined);
         if (h.has("workbenchState")) {
           void h.workbenchState().then(
@@ -540,6 +558,8 @@ export function App({ transport }: { transport: Transport }) {
     "edit.find": active ? () => openFind(false) : undefined,
     "edit.replace": active ? () => openFind(true) : undefined,
     "view.commandPalette": () => setPalette(true),
+    "view.toggleTheme": appearance && host?.has("appearance") ? () => void chooseTheme(toggledTheme(appearance)) : undefined,
+    "view.selectTheme": appearance && host?.has("appearance") ? () => setThemePicker(true) : undefined,
     "view.splitEditor": active ? () => toggleSplit(active) : undefined,
     "file.compareWithSaved": active && host?.has("compare") ? () => void compareWithSaved(active) : undefined,
     // Language features: the editor asks the core at a confirmed revision.
@@ -560,6 +580,21 @@ export function App({ transport }: { transport: Transport }) {
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
     "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
   };
+
+  function showAppearance(a: Appearance) {
+    applyAppearance(a);
+    setAppearance(a);
+  }
+
+  async function chooseTheme(id: string | null) {
+    if (!host || !id) return;
+    try {
+      // Every window repaints on appearanceChanged.
+      showAppearance(await host.setTheme(id));
+    } catch (err) {
+      fail("Could not change the theme", err);
+    }
+  }
 
   function toggleSplit(doc: string) {
     setSplits((s) => {
@@ -615,7 +650,7 @@ export function App({ transport }: { transport: Transport }) {
     () => commands.filter((c) => c.core || workbenchCommands[c.id]),
     // workbenchCommands changes with the state it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [commands, active, tabs.length, workspace],
+    [commands, active, tabs.length, workspace, appearance],
   );
   const availableRef = useRef(available);
   availableRef.current = available;
@@ -955,6 +990,13 @@ export function App({ transport }: { transport: Transport }) {
                   diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
                   diagnosticsTick={diagnosticsTick}
                   semantics={host.has("semantics") ? { source: host, events: semanticEvents, unavailable: (m) => say("info", m) } : undefined}
+                  decorations={host.has("decorations") ? (d, from, to) => host.decorations(d, from, to) : undefined}
+                  breakpoints={
+                    host.has("breakpoints")
+                      ? { list: (d) => host.breakpoints(d), toggle: (d, line) => host.toggleBreakpoint(d, line), events: breakpointEvents }
+                      : undefined
+                  }
+                  display={displaySettings}
                 />
                 {splits.has(t.doc) && <SplitPane leader={() => handles.get(t.doc)} transport={host} settings={typingSettings} />}
               </div>
@@ -1049,6 +1091,22 @@ export function App({ transport }: { transport: Transport }) {
         )}
       </footer>
       {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
+      {themePicker && appearance && (
+        <CommandPalette
+          label="Color theme"
+          placeholder="Select a color theme"
+          commands={appearance.themes.map((t) => ({
+            id: t.id,
+            title: t.id === appearance.theme.id ? `${t.label} (current)` : t.label,
+            chord: null,
+            shortcut: null,
+            extension: null,
+            core: false,
+          }))}
+          run={(id) => void chooseTheme(id)}
+          close={() => setThemePicker(false)}
+        />
+      )}
       {menu && <ContextMenu menu={menu} close={() => setMenu(null)} />}
       {review && <ReviewDialog review={review} answer={answerReview} />}
     </div>

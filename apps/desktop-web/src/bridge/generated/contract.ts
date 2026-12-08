@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -77,7 +77,7 @@ recent: Array<RecentFolder>,
  */
 editor: WireEditorSettings, };
 
-export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, };
+export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, indentGuides: boolean, rainbowBrackets: boolean, };
 
 export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, };
 
@@ -138,6 +138,32 @@ disk: string, buffer: string,
  * The buffer's revision.
  */
 revision: string, };
+
+export type WireThemeInfo = { id: string, label: string, dark: boolean, };
+
+export type WireAppColors = { surface: string, panel: string, border: string, text: string, textMuted: string, accent: string, tabActive: string, tabInactive: string, statusBar: string, statusText: string, warningBanner: string, error: string, };
+
+export type WireEditorColors = { background: string, foreground: string, gutterBackground: string, gutterForeground: string, lineHighlight: string, selection: string, caret: string, info: string, warning: string, error: string, highlight: string, syntax: { [key in string]: string }, };
+
+export type Appearance = { theme: WireThemeInfo, themes: Array<WireThemeInfo>, app: WireAppColors, editor: WireEditorColors, };
+
+export type WireDecorationStyle = "info" | "warning" | "error" | "highlight";
+
+export type WireDecoration = { 
+/**
+ * UTF-16 `[from, to)`.
+ */
+from: number, to: number, 
+/**
+ * Paint order: higher layers draw over lower ones.
+ */
+layer: number, 
+/**
+ * A tinted background (`false`: a wavy underline).
+ */
+background: boolean, style: WireDecorationStyle, tooltip: string | null, };
+
+export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
 
 export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" };
 
@@ -398,6 +424,12 @@ export type LocationActionArgs = { generation: string, action: WireLocationActio
 
 export type ReviewAnswerArgs = { generation: string, apply: boolean, rejected: [number, number][], };
 
+export type ThemeArgs = { generation: string, id: string, };
+
+export type LinesArgs = { generation: string, doc: string, fromLine: number, toLine: number, };
+
+export type BreakpointArgs = { generation: string, doc: string, line: number, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -448,6 +480,11 @@ export interface Commands {
   find_in_document: { args: FindArgs; reply: FindReply };
   replace_in_document: { args: ReplaceArgs; reply: ReplaceReply };
   compare_with_disk: { args: DocArgs; reply: CompareReply };
+  appearance: { args: GenerationArgs; reply: Appearance };
+  set_theme: { args: ThemeArgs; reply: Appearance };
+  document_decorations: { args: LinesArgs; reply: DecorationsReply };
+  breakpoints: { args: DocArgs; reply: Array<number> };
+  toggle_breakpoint: { args: BreakpointArgs; reply: boolean };
   semantic_request: { args: SemanticArgs; reply: SemanticReply };
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };

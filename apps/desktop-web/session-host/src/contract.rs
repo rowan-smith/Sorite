@@ -232,3 +232,33 @@ pub struct ReviewAnswerArgs {
     #[cfg_attr(feature = "ts", ts(type = "[number, number][]"))]
     pub rejected: Vec<(usize, usize)>,
 }
+
+/// Switch theme by id.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThemeArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+/// Decorations for zero-based lines `[fromLine, toLine)` (at most 1000).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinesArgs {
+    pub generation: String,
+    pub doc: String,
+    pub from_line: usize,
+    pub to_line: usize,
+}
+
+/// Toggle the breakpoint on a 1-based line.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BreakpointArgs {
+    pub generation: String,
+    pub doc: String,
+    pub line: u32,
+}

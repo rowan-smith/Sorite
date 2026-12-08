@@ -99,6 +99,8 @@ auto_indent = true          # indent after an opener on Enter
 auto_close_brackets = true  # pair (), [], {} and ""
 auto_completion = true      # suggestions while typing (Ctrl+Space always works)
 completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
+indent_guides = true        # indentation guides (WebView editor only for now)
+rainbow_brackets = false    # brackets coloured by depth (WebView editor only)
 
 [prediction]
 enabled = true              # predict the next steps while paused

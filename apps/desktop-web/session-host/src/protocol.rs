@@ -107,6 +107,12 @@ pub enum Event {
     LocationsChanged,
     /// A change waits for review: pull `review_state`.
     ReviewRequested,
+    /// The theme changed: pull `appearance`.
+    AppearanceChanged,
+    /// A document's breakpoints changed: pull `breakpoints`.
+    BreakpointsChanged {
+        doc: String,
+    },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

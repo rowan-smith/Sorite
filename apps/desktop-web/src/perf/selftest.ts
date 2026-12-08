@@ -9,7 +9,9 @@ import { EditorView, keymap } from "@codemirror/view";
 import type { Host } from "../bridge/host";
 import type { DocumentTransport, OpenedDocument, WireUpdate } from "../bridge/protocol";
 import { isBridgeError } from "../bridge/protocol";
+import { providerDecorations, providerField } from "../editor/decorations";
 import { createFollower, leaderMirror } from "../editor/split";
+import { applyAppearance, toggledTheme } from "../workbench/theme";
 import { DocumentSync, MAX_UNCONFIRMED, type JournalStore } from "../editor/sync";
 import { nextFrame } from "./stats";
 
@@ -443,6 +445,37 @@ export async function runSelftest(host: Host): Promise<void> {
     } finally {
       follower.destroy();
       parent.remove();
+      m.destroy();
+    }
+  });
+
+  await check("themes repaint through CSS variables; provider decorations carry the revision", async () => {
+    if (!host.has("appearance") || !host.has("decorations")) return "host lacks appearance or decorations";
+    const m = await mount(host, "deco.txt", memoryJournal(), providerField);
+    const before = await host.appearance();
+    const rgb = (hex: string) => {
+      const n = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      return `rgb(${n.join(", ")})`;
+    };
+    const editorBg = () => getComputedStyle(m.view.dom).backgroundColor;
+    try {
+      applyAppearance(before);
+      if (editorBg() !== rgb(before.editor.background)) return `editor ${editorBg()} vs theme ${before.editor.background}`;
+      const other = toggledTheme(before);
+      if (!other) return "no theme to switch to";
+      const after = await host.setTheme(other);
+      applyAppearance(after);
+      // Same view, no reopen: only the variables changed.
+      if (editorBg() !== rgb(after.editor.background)) return `after switch: ${editorBg()} vs ${after.editor.background}`;
+      if (after.editor.background === before.editor.background) return "themes share a background";
+      const reply = await host.decorations(m.opened.doc, 0, 1);
+      if (reply.revision !== m.sync.confirmedRevision) return `revision ${reply.revision} vs ${m.sync.confirmedRevision}`;
+      const set = providerDecorations(m.view.state, reply.items, m.sync.confirmedLen);
+      let shown = "";
+      set?.between(0, m.view.state.doc.length, (a, b) => void (shown += m.view.state.sliceDoc(a, b)));
+      return shown === "TODO" ? null : `decorated ${JSON.stringify(shown)} from ${JSON.stringify(reply.items)}`;
+    } finally {
+      await host.setTheme(before.theme.id).then(applyAppearance, () => undefined);
       m.destroy();
     }
   });

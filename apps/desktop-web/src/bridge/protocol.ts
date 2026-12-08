@@ -15,6 +15,13 @@ import type {
 } from "./generated/contract";
 
 export type {
+  Appearance,
+  DecorationsReply,
+  WireAppColors,
+  WireDecoration,
+  WireDecorationStyle,
+  WireEditorColors,
+  WireThemeInfo,
   BridgeError,
   CommandInfo,
   DiagnosticsReply,
