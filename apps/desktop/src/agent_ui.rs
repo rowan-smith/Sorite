@@ -3,38 +3,27 @@
 //! The panel shows the objective, the plan to approve, every tool call and
 //! its outcome, the files touched, usage against the limits and the
 //! actual task results; it offers Stop at every state. The run advances
-//! only while the app polls it (`AgentRun::tick`), never in the
-//! background, and it acts only through the core's tool host
-//! (`ide_core::ai_tools`): proposals open the normal review, and tasks
-//! run only after the user approves the exact configuration.
-
-use std::time::{Duration, Instant};
+//! only while the app polls it (`AgentRun::tick`, in the core's
+//! `ide_core::ai_session`), never in the background, and it acts only
+//! through the core's tool host (`ide_core::ai_tools`): proposals open the
+//! normal review, and tasks run only after the user approves the exact
+//! configuration.
 
 use eframe::egui::{self, RichText};
 use ide_ai::agent::{ActivityKind, AgentLimits, AgentRun, AgentState};
 use ide_ai::commands::AiCommand;
-use ide_ai::host::{AiHost, ContextRequest};
-use ide_ai::permission::{Operation, PathScope};
-use ide_ai::registry::Purpose;
 use ide_core::Notice;
-use ide_core::ai_tools::{AgentTools, ToolSession};
+use ide_core::ai_session::DebuggerGate;
 
 use super::{AxiomApp, Dialog};
 use crate::workflows;
 
-/// How long a debugger sharing permission lasts at most.
-const DEBUGGER_GRANT: Duration = Duration::from_secs(8 * 60 * 60);
-
-/// The agent panel's state.
+/// The agent panel's own state (the run is the core's).
 #[derive(Default)]
 pub(super) struct AgentPanel {
     pub open: bool,
     pub objective: String,
     pub accept_unknown_cost: bool,
-    pub run: Option<AgentRun>,
-    pub tools: AgentTools,
-    /// The proposal call the open review belongs to.
-    pub reviewing: Option<u64>,
 }
 
 enum AgentAction {
@@ -52,6 +41,7 @@ enum AgentAction {
 fn panel(
     ui: &mut egui::Ui,
     agent: &mut AgentPanel,
+    run: Option<&AgentRun>,
     cost_known: Option<bool>,
 ) -> Option<AgentAction> {
     let mut action = None;
@@ -63,7 +53,7 @@ fn panel(
             }
         });
     });
-    let Some(run) = &agent.run else {
+    let Some(run) = run else {
         ui.label("Describe what the agent should do. It first proposes a plan; nothing from your workspace is sent until you approve it. Changes are proposals you review, and build or test tasks run only when you approve each one.");
         let field = ui.add(
             egui::TextEdit::multiline(&mut agent.objective)
@@ -224,307 +214,100 @@ fn panel(
         });
     action
 }
-
 impl AxiomApp {
     pub(super) fn toggle_agent(&mut self) {
         self.agent.open = !self.agent.open;
     }
 
     pub(super) fn agent_panel(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let cost_known = self
-            .ensure_ai_service(&ctx)
-            .ok()
-            .and(self.ai_service.as_ref())
-            .and_then(|s| AgentRun::cost_known(s).ok());
-        let Some(action) = panel(ui, &mut self.agent, cost_known) else {
+        let cost_known = self.ai.agent_cost_known(&self.ide);
+        let Some(action) = panel(ui, &mut self.agent, self.ai.agent.run.as_ref(), cost_known)
+        else {
             return;
         };
-        self.agent_action(action, &ctx);
+        self.agent_action(action);
     }
 
-    fn agent_action(&mut self, action: AgentAction, ctx: &egui::Context) {
-        let now = Instant::now();
-        match action {
+    fn agent_action(&mut self, action: AgentAction) {
+        let result = match action {
             AgentAction::Close => {
                 self.stop_agent("closed by you");
                 self.agent.open = false;
+                Ok(())
             }
             AgentAction::New => {
-                self.agent.run = None;
-                self.agent.tools = AgentTools::default();
+                self.ai.agent_new();
+                Ok(())
             }
             AgentAction::Start => {
-                if let Err(message) = self.ensure_ai_service(ctx) {
-                    self.notify(Notice::Info(format!("AI is not set up. {message}")));
-                    return;
-                }
-                let Some(service) = self.ai_service.as_mut() else {
-                    return;
-                };
-                let model = service
-                    .registry()
-                    .route(Purpose::Agent)
-                    .map(|r| r.route.to_string())
-                    .unwrap_or_default();
-                match AgentRun::start(
-                    service,
-                    &self.ide,
-                    &self.agent.objective,
-                    AgentLimits::default(),
-                    self.agent.accept_unknown_cost,
-                    now,
-                ) {
-                    Ok(run) => {
-                        self.agent.tools = AgentTools::new(&model);
-                        self.agent.run = Some(run);
-                    }
-                    Err(err) => self.notify(Notice::Info(format!("The agent cannot start: {err}"))),
-                }
+                let objective = self.agent.objective.clone();
+                self.ai
+                    .agent_start(&self.ide, &objective, self.agent.accept_unknown_cost)
             }
-            AgentAction::ApprovePlan => self.with_agent(|run, service, host, now| {
-                run.approve_plan(service, host, now)
-                    .map_err(|e| e.to_string())
-            }),
-            AgentAction::ApproveTask => self.with_agent(|run, service, host, now| {
-                run.approve_execution(service, host, now)
-                    .map_err(|e| e.to_string())
-            }),
-            AgentAction::DeclineTask => self.with_agent(|run, service, host, now| {
-                run.decline_execution(service, host, now);
+            AgentAction::ApprovePlan => self.ai.agent_approve_plan(&mut self.ide),
+            AgentAction::ApproveTask => self.ai.agent_approve_task(&mut self.ide),
+            AgentAction::DeclineTask => self.ai.agent_decline_task(&mut self.ide),
+            AgentAction::Stop => {
+                self.stop_agent("stopped by you");
                 Ok(())
-            }),
-            AgentAction::Stop => self.stop_agent("stopped by you"),
+            }
             AgentAction::Revoke => {
-                if let Some(service) = self.ai_service.as_mut() {
-                    service.revoke_operation(Operation::AgentRun);
-                }
-                self.tick_agent(ctx);
+                self.ai.agent_revoke(&mut self.ide);
+                Ok(())
             }
             AgentAction::Review => {
-                let Some((call, proposal)) = self
-                    .agent
-                    .tools
-                    .proposal_for_review()
-                    .map(|(c, p)| (c, p.clone()))
-                else {
-                    return;
-                };
-                match self.ide.preview_proposal(&proposal) {
-                    Ok(preview) => {
-                        self.agent.reviewing = Some(call);
-                        self.dialog = Some(Dialog::Review(Box::new(workflows::Review::new(
-                            proposal, preview,
-                        ))));
-                    }
-                    Err(conflicts) => {
-                        let why = conflicts
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("; ");
-                        self.agent
-                            .tools
-                            .resolve_proposal(call, Err(format!("it cannot be applied: {why}")));
-                    }
+                if let Some((proposal, preview)) = self.ai.agent_review(&self.ide) {
+                    self.dialog = Some(Dialog::Review(Box::new(workflows::Review::new(
+                        proposal, preview,
+                    ))));
                 }
+                Ok(())
             }
-        }
-    }
-
-    /// Run `f` with the run, the service and the core as tool host.
-    fn with_agent(
-        &mut self,
-        f: impl FnOnce(
-            &mut AgentRun,
-            &mut ide_ai::service::AiService,
-            &mut ToolSession<'_>,
-            Instant,
-        ) -> Result<(), String>,
-    ) {
-        let (Some(run), Some(service)) = (self.agent.run.as_mut(), self.ai_service.as_mut()) else {
-            return;
         };
-        let mut host = ToolSession {
-            ide: &mut self.ide,
-            tools: &mut self.agent.tools,
-        };
-        if let Err(err) = f(run, service, &mut host, Instant::now()) {
-            self.notify(Notice::Info(format!("Agent: {err}")));
+        if let Err(message) = result {
+            self.notify(Notice::Info(message));
         }
     }
 
     pub(super) fn stop_agent(&mut self, reason: &str) {
-        self.with_agent(|run, service, host, now| {
-            run.stop(service, host, reason, now);
-            Ok(())
-        });
+        self.ai.agent_stop(&mut self.ide, reason);
     }
 
     /// The user finished reviewing an agent proposal.
     pub(super) fn agent_review_done(&mut self, applied: Option<Vec<String>>) {
-        let Some(call) = self.agent.reviewing.take() else {
-            return;
-        };
-        self.agent.tools.resolve_proposal(
-            call,
-            applied.ok_or_else(|| "the user closed the review without applying it".to_owned()),
-        );
-    }
-
-    /// Deliver an AI event to the agent, if it is the agent's.
-    pub(super) fn agent_event(
-        &mut self,
-        job: ide_ai::service::AiJobId,
-        event: &ide_ai::AiEvent,
-    ) -> bool {
-        match self.agent.run.as_mut() {
-            Some(run) if run.job() == Some(job) => {
-                run.on_event(job, event);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Advance the agent (limits, permissions, tool results, next step).
-    pub(super) fn tick_agent(&mut self, ctx: &egui::Context) {
-        if self
-            .agent
-            .run
-            .as_ref()
-            .is_none_or(|r| r.state().is_terminal())
-        {
-            return;
-        }
-        self.with_agent(|run, service, host, now| {
-            run.tick(service, host, now);
-            Ok(())
-        });
-        if let Some(deadline) = self.agent.run.as_ref().and_then(AgentRun::next_deadline) {
-            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
-        }
-        // Tool work (language server, tasks) finishes between frames.
-        if self
-            .agent
-            .run
-            .as_ref()
-            .is_some_and(|r| matches!(r.state(), AgentState::RunningTool { .. }))
-        {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        }
+        self.ai.agent_review_done(applied);
     }
 
     // ---- debugger sharing ------------------------------------------------------
 
-    /// Routes that may receive debugger state once allowed.
-    fn debugger_routes(&self) -> Vec<ide_ai::registry::ResolvedRoute> {
-        let Some(service) = self.ai_service.as_ref() else {
-            return Vec::new();
-        };
-        [Purpose::Chat, Purpose::Edit, Purpose::Agent]
-            .into_iter()
-            .filter_map(|p| service.registry().route(p).ok())
-            .collect()
-    }
-
-    pub(super) fn debugger_shared(&self) -> bool {
-        let (Some(service), Some(scope)) = (self.ai_service.as_ref(), self.ide.ai_scope()) else {
-            return false;
-        };
-        self.debugger_routes().iter().any(|r| {
-            service.grants().has(
-                &scope,
-                &r.route,
-                r.endpoint.as_str(),
-                Operation::ShareDebuggerState,
-                Instant::now(),
-            )
-        })
-    }
-
     /// Ask before any debugger state is shared; `then` runs afterwards.
-    pub(super) fn offer_debugger_sharing(&mut self, then: Option<AiCommand>, ctx: &egui::Context) {
-        if let Err(message) = self.ensure_ai_service(ctx) {
-            self.notify(Notice::Info(format!("AI is not set up. {message}")));
-            return;
+    pub(super) fn offer_debugger_sharing(&mut self, then: Option<AiCommand>) {
+        match self.ai.debugger_destinations(&self.ide) {
+            Ok(destinations) => self.dialog = Some(Dialog::AllowDebugger { destinations, then }),
+            Err(message) => self.notify(Notice::Info(message)),
         }
-        let destinations: Vec<String> = self
-            .debugger_routes()
-            .iter()
-            .map(|r| {
-                format!(
-                    "{} at {}, model {}",
-                    r.kind.label(),
-                    r.endpoint,
-                    r.route.model
-                )
-            })
-            .collect();
-        if destinations.is_empty() || self.ide.ai_scope().is_none() {
-            self.notify(Notice::Info(
-                "Open a folder and configure an AI route first".into(),
-            ));
-            return;
-        }
-        self.dialog = Some(Dialog::AllowDebugger { destinations, then });
     }
 
     pub(super) fn allow_debugger_sharing(&mut self) {
-        let Some(scope) = self.ide.ai_scope() else {
-            return;
-        };
-        let routes = self.debugger_routes();
-        let Some(service) = self.ai_service.as_mut() else {
-            return;
-        };
-        for route in routes {
-            if let Err(err) = service.grant(
-                scope.clone(),
-                &route,
-                Operation::ShareDebuggerState,
-                PathScope::Files(Vec::new()),
-                Instant::now() + DEBUGGER_GRANT,
-            ) {
-                self.notify(Notice::Warning(err.to_string()));
-                return;
-            }
+        match self.ai.allow_debugger(&self.ide) {
+            Ok(message) => self.notify(Notice::Info(message)),
+            Err(message) => self.notify(Notice::Warning(message)),
         }
-        self.notify(Notice::Info(
-            "Debugger state may be shared with AI when you ask, until you close Sorite, switch folders, change permissions or choose AI: Stop Sharing Debugger State.".into(),
-        ));
     }
 
     pub(super) fn stop_debugger_sharing(&mut self) {
-        if let Some(service) = self.ai_service.as_mut() {
-            service.revoke_operation(Operation::ShareDebuggerState);
-        }
+        self.ai.stop_debugger();
         self.notify(Notice::Info(
             "Debugger state is no longer shared with AI".into(),
         ));
     }
 
     /// A debugger command: ask for the separate permission first.
-    pub(super) fn debugger_command(&mut self, command: AiCommand, ctx: &egui::Context) {
-        if self.ide.debug_snapshot().is_none() {
-            self.notify(Notice::Info(format!(
-                "{}: the debugger is not paused",
-                command.title()
-            )));
-            return;
+    pub(super) fn debugger_command(&mut self, command: AiCommand) {
+        match self.ai.debugger_gate(&self.ide, command) {
+            DebuggerGate::NotPaused(message) => self.notify(Notice::Info(message)),
+            DebuggerGate::NeedsConsent => self.offer_debugger_sharing(Some(command)),
+            DebuggerGate::Ready => self.ai_command(command),
         }
-        if self.ensure_ai_service(ctx).is_ok() && !self.debugger_shared() {
-            self.offer_debugger_sharing(Some(command), ctx);
-            return;
-        }
-        self.ai_command(command, ctx);
-    }
-
-    /// The paused state an answer was based on, to mark it out of date.
-    pub(super) fn debugger_revision(&self) -> Option<u64> {
-        self.ide
-            .ai_context(&ContextRequest::DebugSnapshot)
-            .ok()
-            .map(|item| item.revision)
     }
 }

@@ -1,0 +1,1466 @@
+//! AI orchestration shared by every front end: the chat conversation,
+//! previews awaiting approval, inline (ghost text) suggestions, the agent
+//! run and debugger sharing.
+//!
+//! Front ends only draw this state and forward the user's choices. Every
+//! request is prepared through `ide_ai::service::AiService` with the core
+//! as `AiHost` and kept here, sealed, under a preview id: a front end
+//! approves a preview by id and never holds or rebuilds the request. Edit
+//! answers become proposals the front end opens for review; nothing is
+//! applied or saved without the user. Provider settings and secrets stay
+//! in the service.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ide_ai::agent::{AgentLimits, AgentRun, AgentState};
+use ide_ai::commands::{AiCommand, CommandSite};
+use ide_ai::context::ContextBudget;
+use ide_ai::conversation::Conversation;
+use ide_ai::edit::parse_edit_plan;
+use ide_ai::host::{AiHost, ContextRequest};
+use ide_ai::inline::{GhostKey, InlineLimits, clean_suggestion};
+use ide_ai::permission::{Operation, PathScope};
+use ide_ai::registry::{AiRegistry, Purpose, ResolvedRoute, default_factory};
+use ide_ai::service::{AiJobId, AiService, Answer, Instruction, Prepared, SchedulerLimits};
+use ide_ai::{AiError, AiEvent, ChatMessage};
+
+use crate::ai_tools::{AgentTools, ToolSession};
+use crate::config::{AI_HISTORY_BYTES, AI_HISTORY_TURNS, AiInlineSettings};
+use crate::documents::DocumentId;
+use crate::languages::provider::TaskAction;
+use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
+use crate::{Ide, Notice};
+
+/// How long an inline opt-in lasts.
+pub const INLINE_GRANT: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long a debugger sharing permission lasts at most.
+pub const DEBUGGER_GRANT: Duration = Duration::from_secs(8 * 60 * 60);
+/// While an agent tool runs (language server, tasks), poll this often.
+const TOOL_POLL: Duration = Duration::from_millis(100);
+
+/// A request the user started, kept so it can be retried (prepared again,
+/// with fresh context, and previewed again).
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub instruction: Instruction,
+    pub requests: Vec<ContextRequest>,
+    pub purpose: Purpose,
+    /// Send earlier turns of the conversation with it.
+    pub with_history: bool,
+    /// What the conversation shows for the user's turn.
+    pub shown: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+    Note,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatTurn {
+    pub role: Role,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Attachment {
+    pub label: String,
+    pub request: ContextRequest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachKind {
+    Selection,
+    Symbol,
+    Diagnostics,
+    Search,
+}
+
+/// Why AI cannot be used right now, if it cannot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Setup {
+    Ready,
+    NotConfigured(String),
+    Disabled,
+}
+
+/// The conversation and the request being answered.
+#[derive(Debug)]
+pub struct Chat {
+    pub attachments: Vec<Attachment>,
+    pub turns: Vec<ChatTurn>,
+    /// Earlier questions and answers sent as history; bounded.
+    pub history: Conversation,
+    pub history_loaded: bool,
+    pub job: Option<AiJobId>,
+    /// The request being answered (and retried on demand).
+    pub pending: Option<Pending>,
+    pub answer: Answer,
+    /// Files shared with the running request, with their revisions.
+    pub shared: Vec<(PathBuf, u64)>,
+    pub model: String,
+    pub sent_to: String,
+    pub status: String,
+    pub usage: Option<ide_ai::Usage>,
+    pub pricing: Option<ide_ai::Pricing>,
+    pub can_retry: bool,
+    /// The paused debugger state the last answer was based on.
+    pub debugger_revision: Option<u64>,
+    /// Shown when that state is no longer current.
+    pub debugger_note: Option<String>,
+}
+
+impl Default for Chat {
+    fn default() -> Self {
+        Self {
+            attachments: Vec::new(),
+            turns: Vec::new(),
+            history: Conversation::new(AI_HISTORY_TURNS, AI_HISTORY_BYTES),
+            history_loaded: false,
+            job: None,
+            pending: None,
+            answer: Answer::Prose,
+            shared: Vec::new(),
+            model: String::new(),
+            sent_to: String::new(),
+            status: String::new(),
+            usage: None,
+            pricing: None,
+            can_retry: false,
+            debugger_revision: None,
+            debugger_note: None,
+        }
+    }
+}
+
+/// A prepared request waiting for the user's approval. Only one is open;
+/// preparing another replaces it.
+#[derive(Debug)]
+pub struct Preview {
+    pub id: u64,
+    pub prepared: Prepared,
+    pub pending: Pending,
+}
+
+#[derive(Debug)]
+pub struct Ghost {
+    pub key: GhostKey,
+    pub job: Option<AiJobId>,
+    pub raw: String,
+    /// Shown text, once complete and cleaned.
+    pub text: Option<String>,
+}
+
+/// Inline suggestion state for the active editor.
+#[derive(Debug, Default)]
+pub struct InlineState {
+    pub ghost: Option<Ghost>,
+    /// An automatic request due after the typing pause, for this state.
+    pub due: Option<(Instant, GhostKey)>,
+}
+
+/// Why a manual inline request did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InlineRefused {
+    /// The folder's opt-in is needed first.
+    NeedsOptIn,
+    /// Not set up, nothing open, or refused; the message says why.
+    Unavailable(String),
+}
+
+/// What the inline opt-in asks the user to allow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineOffer {
+    pub destination: String,
+    pub remote: bool,
+}
+
+/// What a debugger command needs before it can be prepared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebuggerGate {
+    Ready,
+    /// The separate debugger sharing permission is needed first.
+    NeedsConsent,
+    NotPaused(String),
+}
+
+/// The agent run and the tools it acts through.
+#[derive(Debug, Default)]
+pub struct Agent {
+    pub run: Option<AgentRun>,
+    pub tools: AgentTools,
+    /// The proposal call the open review belongs to.
+    pub reviewing: Option<u64>,
+}
+
+/// Something the front end shows after [`AiSession::poll`].
+#[derive(Debug)]
+pub enum AiOutput {
+    Notice(Notice),
+    /// An edit answer became a proposal: open it for review.
+    Review(EditProposal),
+}
+
+pub struct AiSession {
+    service: Option<AiService>,
+    /// Called from the service's worker threads when there is news.
+    wake: Arc<dyn Fn() + Send + Sync>,
+    pub chat: Chat,
+    preview: Option<Preview>,
+    next_preview: u64,
+    pub inline: InlineState,
+    pub agent: Agent,
+    /// Moves whenever the state above may have changed.
+    version: u64,
+}
+
+impl std::fmt::Debug for AiSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiSession")
+            .field("configured", &self.service.is_some())
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+fn site_line(ide: &Ide, doc: DocumentId) -> Option<u32> {
+    ide.document(doc)
+        .map(|d| u32::try_from(d.text.char_to_line(d.selection.head) + 1).unwrap_or(u32::MAX))
+}
+
+fn destination(route: &ResolvedRoute) -> String {
+    format!(
+        "{} at {}, model {}",
+        route.kind.label(),
+        route.endpoint,
+        route.route.model
+    )
+}
+
+impl AiSession {
+    pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            service: None,
+            wake,
+            chat: Chat::default(),
+            preview: None,
+            next_preview: 0,
+            inline: InlineState::default(),
+            agent: Agent::default(),
+            version: 0,
+        }
+    }
+
+    /// Moves whenever the visible state may have changed.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn changed(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+
+    pub fn service(&self) -> Option<&AiService> {
+        self.service.as_ref()
+    }
+
+    pub fn service_mut(&mut self) -> Option<&mut AiService> {
+        self.service.as_mut()
+    }
+
+    /// The AI service, created from the global settings the first time it
+    /// is needed. No provider is contacted here.
+    pub fn ensure_service(&mut self, ide: &Ide) -> Result<(), String> {
+        if self.service.is_none() {
+            let Some(settings) = ide.settings().ai.clone() else {
+                return Err(format!(
+                    "Add an [ai] section to {} (see the AI documentation).",
+                    ide.config_paths().settings().display()
+                ));
+            };
+            let config = settings.to_config().map_err(|e| e.to_string())?;
+            let registry =
+                AiRegistry::new(config, default_factory(), Arc::new(ide_ai::process_env))
+                    .map_err(|e| e.to_string())?;
+            let wake = self.wake.clone();
+            self.service = Some(AiService::new(
+                registry,
+                SchedulerLimits::default(),
+                Arc::new(move || wake()),
+            ));
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn setup(&mut self, ide: &Ide) -> Setup {
+        match self.ensure_service(ide) {
+            Err(message) => Setup::NotConfigured(message),
+            Ok(()) if self.service.as_ref().is_some_and(AiService::is_enabled) => Setup::Ready,
+            Ok(()) => Setup::Disabled,
+        }
+    }
+
+    /// The global AI switch: off cancels running requests and drops
+    /// suggestions at once.
+    pub fn set_enabled(&mut self, ide: &mut Ide, enabled: bool) {
+        ide.set_ai_enabled(enabled);
+        if let Some(service) = &mut self.service {
+            service.set_enabled(enabled);
+        }
+        if !enabled {
+            self.drop_ghost();
+            self.preview = None;
+        }
+        self.changed();
+    }
+
+    // ---- conversation -----------------------------------------------------
+
+    pub fn load_history(&mut self, ide: &Ide) {
+        if self.chat.history_loaded {
+            return;
+        }
+        self.chat.history_loaded = true;
+        if ide.settings().ai.as_ref().is_some_and(|a| a.keep_history) {
+            self.chat.history = crate::config::load_ai_history(ide.config_paths());
+            for turn in self.chat.history.turns() {
+                self.chat.turns.push(ChatTurn {
+                    role: Role::User,
+                    text: turn.question.clone(),
+                });
+                self.chat.turns.push(ChatTurn {
+                    role: Role::Assistant,
+                    text: turn.answer.clone(),
+                });
+            }
+        }
+        self.changed();
+    }
+
+    /// Where the user is, for contextual commands.
+    pub fn command_site(
+        ide: &Ide,
+        active: Option<DocumentId>,
+        action: Option<TaskAction>,
+    ) -> CommandSite {
+        let doc = active.and_then(|id| ide.document(id));
+        let last_run = action.and_then(|action| {
+            ide.task_runs()
+                .into_iter()
+                .filter(|r| r.action == action && r.state.is_finished())
+                .max_by_key(|r| r.id.0)
+                .map(|r| r.id.0)
+        });
+        CommandSite {
+            document: doc.map(|d| d.id.as_u64()),
+            line: doc.map(|d| {
+                u32::try_from(d.text.char_to_line(d.selection.head) + 1).unwrap_or(u32::MAX)
+            }),
+            has_selection: doc.is_some_and(|d| !d.selection.is_empty()),
+            last_run,
+        }
+    }
+
+    /// A contextual command: build its context and prepare the preview.
+    pub fn command(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        command: AiCommand,
+    ) -> Result<u64, String> {
+        let action = match command {
+            AiCommand::ExplainBuildFailure => Some(TaskAction::Build),
+            AiCommand::ExplainTestFailure => Some(TaskAction::Test),
+            _ => None,
+        };
+        let site = Self::command_site(ide, active, action);
+        let requests = command
+            .context(&site)
+            .map_err(|reason| format!("{}: {reason}", command.title()))?;
+        self.prepare(
+            ide,
+            Pending {
+                instruction: Instruction::Command(command),
+                requests,
+                purpose: command.purpose(),
+                with_history: false,
+                shown: command.title().to_owned(),
+            },
+        )
+    }
+
+    /// Inline edit of the selection, from an instruction.
+    pub fn edit_selection(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        instruction: String,
+    ) -> Result<u64, String> {
+        let Some(doc) = active else {
+            return Err("Open a document and select code first".into());
+        };
+        let site = Self::command_site(ide, Some(doc), None);
+        let mut requests = Vec::new();
+        if site.has_selection {
+            requests.push(ContextRequest::Selection {
+                document: doc.as_u64(),
+            });
+        }
+        requests.push(ContextRequest::Document {
+            document: doc.as_u64(),
+            around_line: site.line,
+        });
+        self.prepare(
+            ide,
+            Pending {
+                shown: format!("Edit: {instruction}"),
+                instruction: Instruction::Edit(instruction),
+                requests,
+                purpose: Purpose::Edit,
+                with_history: false,
+            },
+        )
+    }
+
+    /// A message from the chat, with the attachments: asked (Chat) or as
+    /// an edit proposal (Edit).
+    pub fn ask(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        purpose: Purpose,
+        text: &str,
+    ) -> Result<u64, String> {
+        let text = text.trim().to_owned();
+        let mut requests: Vec<ContextRequest> = self
+            .chat
+            .attachments
+            .iter()
+            .map(|a| a.request.clone())
+            .collect();
+        let instruction = match purpose {
+            Purpose::Edit => {
+                if requests.is_empty()
+                    && let Some(doc) = active
+                {
+                    requests.push(ContextRequest::Document {
+                        document: doc.as_u64(),
+                        around_line: site_line(ide, doc),
+                    });
+                }
+                Instruction::Edit(text.clone())
+            }
+            _ => Instruction::Ask(text.clone()),
+        };
+        if text.is_empty() {
+            return Err("Type a message first".into());
+        }
+        let labels: Vec<String> = self
+            .chat
+            .attachments
+            .iter()
+            .map(|a| a.label.clone())
+            .collect();
+        let shown = if labels.is_empty() {
+            text
+        } else {
+            format!("{text}\n[attached: {}]", labels.join(", "))
+        };
+        self.prepare(
+            ide,
+            Pending {
+                instruction,
+                requests,
+                purpose,
+                with_history: purpose == Purpose::Chat,
+                shown,
+            },
+        )
+    }
+
+    /// Prepare `pending` and keep its exact preview; returns its id.
+    pub fn prepare(&mut self, ide: &Ide, pending: Pending) -> Result<u64, String> {
+        if let Setup::NotConfigured(message) = self.setup(ide) {
+            return Err(format!("AI is not set up. {message}"));
+        }
+        self.load_history(ide);
+        let history: Vec<ChatMessage> = if pending.with_history {
+            self.chat.history.messages()
+        } else {
+            Vec::new()
+        };
+        let Some(service) = self.service.as_ref() else {
+            return Err("AI is not set up".into());
+        };
+        let result = service.prepare_with(
+            ide,
+            pending.purpose,
+            pending.instruction.clone(),
+            &pending.requests,
+            &history,
+            ContextBudget::default(),
+        );
+        match result {
+            Ok(prepared) => {
+                self.next_preview += 1;
+                let id = self.next_preview;
+                self.preview = Some(Preview {
+                    id,
+                    prepared,
+                    pending,
+                });
+                self.changed();
+                Ok(id)
+            }
+            Err(AiError::Disabled) => {
+                Err("AI is turned off. Turn it on in View > AI Enabled.".into())
+            }
+            Err(AiError::NoContext(why)) => Err(format!("Nothing to send: {why}")),
+            Err(err) => Err(format!("AI is unavailable here: {err}")),
+        }
+    }
+
+    /// The open preview, if any.
+    pub fn preview(&self) -> Option<&Preview> {
+        self.preview.as_ref()
+    }
+
+    /// Close the preview without sending (only the one named).
+    pub fn dismiss_preview(&mut self, id: u64) {
+        if self.preview.as_ref().is_some_and(|p| p.id == id) {
+            self.preview = None;
+            self.changed();
+        }
+    }
+
+    /// The user approved preview `id`: send exactly that request. The
+    /// service checks its seal, the folder's permissions and the shared
+    /// sources again.
+    pub fn send(&mut self, ide: &Ide, id: u64) -> Result<(), String> {
+        let Some(Preview {
+            prepared, pending, ..
+        }) = self.preview.take_if(|p| p.id == id)
+        else {
+            return Err("Not sent: the preview was closed or replaced".into());
+        };
+        self.changed();
+        let destination = prepared.destination();
+        let shared = prepared.shared_files();
+        let answer = prepared.answer;
+        let pricing = prepared.route.pricing.clone();
+        let model = prepared.route.route.model.to_string();
+        let debugger = prepared
+            .operations
+            .contains(&Operation::ShareDebuggerState)
+            .then(|| Self::debugger_revision(ide))
+            .flatten();
+        let result = match &mut self.service {
+            Some(service) => service.send(ide, prepared, Instant::now()),
+            None => Err(AiError::Disabled),
+        };
+        // Sharing turned off, workspace switched, settings changed, a
+        // source edited or AI switched off while the preview was open.
+        let job = result.map_err(|err| format!("Not sent: {err}"))?;
+        let chat = &mut self.chat;
+        chat.turns.push(ChatTurn {
+            role: Role::User,
+            text: pending.shown.clone(),
+        });
+        chat.turns.push(ChatTurn {
+            role: Role::Assistant,
+            text: String::new(),
+        });
+        chat.job = Some(job);
+        chat.pending = Some(pending);
+        chat.answer = answer;
+        chat.shared = shared;
+        chat.model = model;
+        chat.sent_to = format!("Sent to {destination}");
+        chat.status = if answer == Answer::EditPlan {
+            "Preparing a proposal…".into()
+        } else {
+            "Receiving…".into()
+        };
+        chat.usage = None;
+        chat.pricing = pricing;
+        chat.can_retry = false;
+        chat.debugger_revision = debugger;
+        chat.debugger_note = debugger.map(|_| {
+            "Debugger answer: observed values come from the paused program, predictions from Sorite; anything else is the AI's hypothesis.".to_owned()
+        });
+        Ok(())
+    }
+
+    /// Stop the answer being received.
+    pub fn cancel(&mut self) {
+        if let (Some(job), Some(service)) = (self.chat.job, &mut self.service) {
+            service.cancel(job);
+        }
+        self.changed();
+    }
+
+    /// Prepare the last request again (fresh context, new preview).
+    pub fn retry(&mut self, ide: &Ide) -> Result<Option<u64>, String> {
+        match self.chat.pending.clone() {
+            Some(pending) => self.prepare(ide, pending).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Clear the conversation and its saved history.
+    pub fn clear(&mut self, ide: &Ide) -> Result<(), String> {
+        self.cancel();
+        self.chat.turns.clear();
+        self.chat.history.clear();
+        self.chat.pending = None;
+        self.chat.can_retry = false;
+        self.chat.status.clear();
+        self.chat.usage = None;
+        crate::config::clear_ai_history(ide.config_paths())
+            .map_err(|err| format!("History not cleared: {err}"))
+    }
+
+    /// Attach a kind of context at the caret; checked now so a refusal is
+    /// explained at once (and again when prepared and sent).
+    pub fn attach(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        kind: AttachKind,
+    ) -> Result<(), String> {
+        let site = Self::command_site(ide, active, None);
+        let (label, request) = match (kind, site.document) {
+            (AttachKind::Search, _) => ("search results".to_owned(), ContextRequest::SearchResults),
+            (_, None) => return Err("Open a document first".into()),
+            (AttachKind::Selection, Some(document)) => (
+                "selection".to_owned(),
+                ContextRequest::Selection { document },
+            ),
+            (AttachKind::Symbol, Some(document)) => {
+                let line = site.line.unwrap_or(1);
+                (
+                    format!("symbol at line {line}"),
+                    ContextRequest::SymbolAt { document, line },
+                )
+            }
+            (AttachKind::Diagnostics, Some(document)) => (
+                "diagnostics".to_owned(),
+                ContextRequest::Diagnostics {
+                    document: Some(document),
+                },
+            ),
+        };
+        AiHost::ai_context(ide, &request).map_err(|err| format!("Cannot attach {label}: {err}"))?;
+        if !self.chat.attachments.iter().any(|a| a.request == request) {
+            self.chat.attachments.push(Attachment { label, request });
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Attach a workspace file by its path in the folder.
+    pub fn attach_file(&mut self, ide: &Ide, input: &str) -> Result<(), String> {
+        let input = input.trim();
+        if input.is_empty() {
+            return Ok(());
+        }
+        let request = ContextRequest::File {
+            path: PathBuf::from(input),
+        };
+        AiHost::ai_context(ide, &request).map_err(|err| format!("Cannot attach {input}: {err}"))?;
+        self.chat.attachments.push(Attachment {
+            label: input.to_owned(),
+            request,
+        });
+        self.changed();
+        Ok(())
+    }
+
+    pub fn remove_attachment(&mut self, index: usize) {
+        if index < self.chat.attachments.len() {
+            self.chat.attachments.remove(index);
+            self.changed();
+        }
+    }
+
+    // ---- events -----------------------------------------------------------
+
+    /// Deliver AI events to the conversation, the inline suggestion and the
+    /// agent, and advance the agent.
+    pub fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
+        let mut out = Vec::new();
+        let Some(service) = &mut self.service else {
+            return out;
+        };
+        let events = service.poll(ide, now);
+        if !events.is_empty() {
+            self.changed();
+        }
+        for (job, event) in events {
+            if let Some(run) = self.agent.run.as_mut()
+                && run.job() == Some(job)
+            {
+                run.on_event(job, &event);
+                continue;
+            }
+            if self.chat.job == Some(job) {
+                self.chat_event(ide, event, &mut out);
+            } else if self.inline.ghost.as_ref().and_then(|g| g.job) == Some(job) {
+                self.ghost_event(ide, event);
+            }
+        }
+        self.agent_tick(ide, now, &mut out);
+        out
+    }
+
+    /// When [`AiSession::poll`] should run again without news.
+    pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        let mut next = self.service.as_ref().and_then(AiService::next_deadline);
+        let mut consider = |t: Option<Instant>| {
+            if let Some(t) = t {
+                next = Some(next.map_or(t, |n| n.min(t)));
+            }
+        };
+        if let Some(run) = &self.agent.run
+            && !run.state().is_terminal()
+        {
+            consider(run.next_deadline());
+            // Tool work (language server, tasks) finishes between polls.
+            if matches!(run.state(), AgentState::RunningTool { .. }) {
+                consider(Some(now + TOOL_POLL));
+            }
+        }
+        consider(self.inline.due.as_ref().map(|(t, _)| *t));
+        next
+    }
+
+    fn chat_event(&mut self, ide: &mut Ide, event: AiEvent, out: &mut Vec<AiOutput>) {
+        let chat = &mut self.chat;
+        fn reply(chat: &mut Chat) -> Option<&mut String> {
+            chat.turns
+                .last_mut()
+                .filter(|t| t.role == Role::Assistant)
+                .map(|t| &mut t.text)
+        }
+        match event {
+            AiEvent::Chunk(text) => {
+                if let Some(reply) = reply(chat) {
+                    reply.push_str(&text);
+                }
+            }
+            AiEvent::Usage(usage) => chat.usage = Some(usage),
+            // No tools are offered in chat; the adapter validated it.
+            AiEvent::ToolCall(_) => {}
+            AiEvent::Stopped(ide_ai::StopReason::EndTurn) => {}
+            AiEvent::Stopped(reason) => {
+                chat.turns.push(ChatTurn {
+                    role: Role::Note,
+                    text: format!("The answer stopped early: {}", reason.label()),
+                });
+            }
+            AiEvent::Finished => {
+                chat.job = None;
+                chat.status = "Done".into();
+                chat.can_retry = true;
+                self.finish_answer(ide, out);
+            }
+            AiEvent::Cancelled => {
+                chat.job = None;
+                chat.status = "Cancelled".into();
+                chat.can_retry = true;
+            }
+            AiEvent::Failed(message) => {
+                chat.job = None;
+                chat.status = format!("Failed: {message}");
+                chat.can_retry = true;
+            }
+        }
+    }
+
+    /// A complete answer: remembered (prose) or reviewed (edit proposal).
+    fn finish_answer(&mut self, ide: &mut Ide, out: &mut Vec<AiOutput>) {
+        let answer_text = self
+            .chat
+            .turns
+            .iter()
+            .rev()
+            .find(|t| t.role == Role::Assistant)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        let Some(pending) = self.chat.pending.clone() else {
+            return;
+        };
+        match self.chat.answer {
+            Answer::Prose | Answer::Inline => {
+                if pending.with_history {
+                    self.chat.history.push(&pending.shown, &answer_text);
+                    if ide.settings().ai.as_ref().is_some_and(|a| a.keep_history)
+                        && let Err(err) =
+                            crate::config::save_ai_history(ide.config_paths(), &self.chat.history)
+                    {
+                        out.push(AiOutput::Notice(Notice::Warning(format!(
+                            "History not saved: {err}"
+                        ))));
+                    }
+                }
+            }
+            Answer::EditPlan => {
+                let plan = match parse_edit_plan(&answer_text) {
+                    Ok(plan) => plan,
+                    Err(err) => {
+                        self.chat.turns.push(ChatTurn {
+                            role: Role::Note,
+                            text: format!("Nothing to review: {err}. Nothing was changed."),
+                        });
+                        return;
+                    }
+                };
+                let title = format!("AI: {}", pending.instruction.title());
+                match ide.proposal_from_plan(&title, &self.chat.model, &plan, &self.chat.shared) {
+                    Ok(proposal) => {
+                        self.chat.turns.push(ChatTurn {
+                            role: Role::Note,
+                            text: "Proposal opened for review.".into(),
+                        });
+                        out.push(AiOutput::Review(proposal));
+                    }
+                    Err(problems) => self.chat.turns.push(ChatTurn {
+                        role: Role::Note,
+                        text: format!(
+                            "The proposal was refused and nothing was changed:\n- {}",
+                            problems.join("\n- ")
+                        ),
+                    }),
+                }
+            }
+        }
+    }
+
+    // ---- inline suggestions ----------------------------------------------
+
+    pub fn inline_settings(ide: &Ide) -> AiInlineSettings {
+        ide.settings()
+            .ai
+            .as_ref()
+            .map(|a| a.inline.clone())
+            .unwrap_or_default()
+    }
+
+    /// The key a suggestion for `active` would have now.
+    pub fn ghost_key(&self, ide: &Ide, active: Option<DocumentId>) -> Option<GhostKey> {
+        let doc = ide.document(active?)?;
+        let service = self.service.as_ref()?;
+        let range = doc.selection.range();
+        Some(GhostKey {
+            document: doc.id.as_u64(),
+            revision: doc.revision().0,
+            caret: doc.selection.head,
+            selection: (range.start, range.end),
+            generation: service.registry().generation(),
+            epoch: ide.permission_epoch(),
+        })
+    }
+
+    pub fn drop_ghost(&mut self) {
+        if let Some(ghost) = self.inline.ghost.take() {
+            if let (Some(job), Some(service)) = (ghost.job, &mut self.service) {
+                service.cancel(job);
+            }
+            self.changed();
+        }
+        self.inline.due = None;
+    }
+
+    /// The suggestion for `active` (caret, text), if it is current; a
+    /// stale one is dropped (edited, moved, closed, switched, settings or
+    /// permission changed).
+    pub fn current_ghost(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+    ) -> Option<(usize, String)> {
+        let current = self.ghost_key(ide, active);
+        let stale = self
+            .inline
+            .ghost
+            .as_ref()
+            .is_some_and(|g| Some(&g.key) != current.as_ref());
+        if stale || !ide.ai_enabled() {
+            self.drop_ghost();
+        }
+        let ghost = self.inline.ghost.as_ref()?;
+        Some((ghost.key.caret, ghost.text.clone()?))
+    }
+
+    /// After the editor ran: schedule an automatic request after a typing
+    /// pause, or send it once the pause is over. Returns when to look
+    /// again.
+    pub fn after_typing(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        typed: bool,
+        now: Instant,
+    ) -> Option<Instant> {
+        if typed
+            && self.inline_auto_allowed(ide)
+            && let Some(key) = self.ghost_key(ide, active)
+        {
+            let delay = Self::inline_settings(ide).debounce();
+            self.inline.due = Some((now + delay, key));
+            return Some(now + delay);
+        }
+        let (due, key) = self.inline.due.clone()?;
+        if Some(&key) != self.ghost_key(ide, active).as_ref() {
+            // Typing or moving goes on: wait for the next pause.
+            if !typed {
+                self.inline.due = None;
+            }
+            None
+        } else if now >= due {
+            self.inline.due = None;
+            if let Err(err) = self.request_inline(ide, active, false) {
+                log::debug!("inline suggestion not requested: {err:?}");
+            }
+            None
+        } else {
+            Some(due)
+        }
+    }
+
+    pub fn inline_route(&self) -> Option<ResolvedRoute> {
+        self.service
+            .as_ref()?
+            .registry()
+            .route(Purpose::Inline)
+            .ok()
+    }
+
+    pub fn inline_granted(&self, ide: &Ide) -> bool {
+        let (Some(service), Some(route), Some(scope)) =
+            (self.service.as_ref(), self.inline_route(), ide.ai_scope())
+        else {
+            return false;
+        };
+        service.grants().has(
+            &scope,
+            &route.route,
+            route.endpoint.as_str(),
+            Operation::AutomaticCompletion,
+            Instant::now(),
+        )
+    }
+
+    pub fn inline_auto_allowed(&self, ide: &Ide) -> bool {
+        let settings = Self::inline_settings(ide);
+        if !settings.auto || !self.inline_granted(ide) {
+            return false;
+        }
+        let local = self
+            .inline_route()
+            .is_some_and(|r| r.endpoint.is_loopback());
+        local || settings.auto_remote
+    }
+
+    /// Ask for a suggestion at the caret. `manual` is the user's explicit
+    /// trigger; it still needs the folder's inline opt-in.
+    pub fn request_inline(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        manual: bool,
+    ) -> Result<(), InlineRefused> {
+        if self.service.is_none() {
+            return Err(InlineRefused::Unavailable("AI is not set up".into()));
+        }
+        if !self.inline_granted(ide) {
+            return Err(if manual {
+                InlineRefused::NeedsOptIn
+            } else {
+                InlineRefused::Unavailable("not allowed in this folder".into())
+            });
+        }
+        let (Some(key), Some(doc)) = (self.ghost_key(ide, active), active) else {
+            return Err(InlineRefused::Unavailable("no document".into()));
+        };
+        if self.inline.ghost.as_ref().is_some_and(|g| g.key == key) {
+            return Ok(()); // already asked for exactly this state
+        }
+        self.drop_ghost();
+        let Some(service) = self.service.as_mut() else {
+            return Err(InlineRefused::Unavailable("AI is not set up".into()));
+        };
+        let budget = ContextBudget {
+            max_items: 1,
+            max_bytes: 16 * 1024,
+            ..ContextBudget::default()
+        };
+        let prepared = service.prepare_with(
+            ide,
+            Purpose::Inline,
+            Instruction::Complete,
+            &[ContextRequest::Caret {
+                document: doc.as_u64(),
+                offset: key.caret,
+            }],
+            &[],
+            budget,
+        );
+        let job = prepared
+            .and_then(|p| service.send_granted(ide, p, Instant::now()))
+            .map_err(|err| InlineRefused::Unavailable(format!("No inline suggestion: {err}")))?;
+        self.inline.ghost = Some(Ghost {
+            key,
+            job: Some(job),
+            raw: String::new(),
+            text: None,
+        });
+        self.changed();
+        Ok(())
+    }
+
+    fn ghost_event(&mut self, ide: &Ide, event: AiEvent) {
+        let limits = InlineLimits {
+            max_lines: Self::inline_settings(ide).max_lines.clamp(1, 50),
+            ..InlineLimits::default()
+        };
+        let Some(ghost) = &mut self.inline.ghost else {
+            return;
+        };
+        match event {
+            AiEvent::Chunk(text) => {
+                // Bounded while streaming: a runaway answer is cut off.
+                if ghost.raw.len() + text.len() > limits.max_bytes * 4 {
+                    if let (Some(job), Some(service)) = (ghost.job, &mut self.service) {
+                        service.cancel(job);
+                    }
+                } else {
+                    ghost.raw.push_str(&text);
+                }
+            }
+            AiEvent::Finished => {
+                ghost.job = None;
+                ghost.text = clean_suggestion(&ghost.raw, limits);
+                if ghost.text.is_none() {
+                    self.inline.ghost = None;
+                }
+            }
+            AiEvent::Cancelled | AiEvent::Failed(_) => {
+                self.inline.ghost = None;
+            }
+            AiEvent::Usage(_) | AiEvent::ToolCall(_) | AiEvent::Stopped(_) => {}
+        }
+    }
+
+    /// Insert the suggestion as one undoable change through the common
+    /// transaction flow, checked against the revision it was made for, and
+    /// put the caret after it. Nothing is saved. Returns the document and
+    /// caret on success.
+    pub fn accept_ghost(
+        &mut self,
+        ide: &mut Ide,
+        active: Option<DocumentId>,
+    ) -> Result<Option<(DocumentId, usize)>, String> {
+        let Some(ghost) = self.inline.ghost.take() else {
+            return Ok(None);
+        };
+        self.inline.due = None;
+        self.changed();
+        let (Some(text), Some(doc)) = (ghost.text, active) else {
+            return Ok(None);
+        };
+        if ghost.key.document != doc.as_u64() {
+            return Ok(None);
+        }
+        let model = self
+            .inline_route()
+            .map(|r| r.route.to_string())
+            .unwrap_or_default();
+        let proposal = EditProposal {
+            title: "Accept inline suggestion".into(),
+            source: ProposalSource::Ai(model),
+            explanation: String::new(),
+            evidence: Vec::new(),
+            changes: vec![FileChange {
+                target: ChangeTarget::Document {
+                    id: doc,
+                    revision: crate::text::Revision(ghost.key.revision),
+                },
+                edits: vec![
+                    TextChange::chars(ghost.key.caret..ghost.key.caret, text.clone()).expecting(""),
+                ],
+            }],
+        };
+        match ide.apply_proposal(&proposal, &|_, _| true) {
+            Ok(_) => {
+                let caret = ghost.key.caret + text.chars().count();
+                ide.set_selection(doc, crate::text::Selection::caret(caret));
+                Ok(Some((doc, caret)))
+            }
+            Err(conflicts) => Err(format!(
+                "The suggestion no longer applies: {}",
+                conflicts
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )),
+        }
+    }
+
+    /// What the folder's inline opt-in would allow (shown before asking).
+    pub fn inline_offer(&mut self, ide: &Ide) -> Result<InlineOffer, String> {
+        self.ensure_service(ide)
+            .map_err(|message| format!("AI is not set up. {message}"))?;
+        let Some(route) = self.inline_route() else {
+            return Err("Inline suggestions need an `inline` route in the [ai] settings.".into());
+        };
+        if ide.ai_scope().is_none() {
+            return Err("Open a folder first".into());
+        }
+        Ok(InlineOffer {
+            destination: destination(&route),
+            remote: !route.endpoint.is_loopback(),
+        })
+    }
+
+    /// Record the folder's inline opt-in (until the session ends, at most
+    /// [`INLINE_GRANT`]); returns the message to show.
+    pub fn allow_inline(&mut self, ide: &Ide) -> Result<String, String> {
+        let (Some(route), Some(scope)) = (self.inline_route(), ide.ai_scope()) else {
+            return Err("Inline suggestions are not available here".into());
+        };
+        let root = scope.root.clone();
+        let Some(service) = self.service.as_mut() else {
+            return Err("AI is not set up".into());
+        };
+        service
+            .grant(
+                scope,
+                &route,
+                Operation::AutomaticCompletion,
+                PathScope::Under(root),
+                Instant::now() + INLINE_GRANT,
+            )
+            .map_err(|err| err.to_string())?;
+        self.changed();
+        Ok(format!(
+            "Inline suggestions allowed in this folder. Trigger one with {}.",
+            ide.keymap()
+                .chord_for(crate::commands::ids::AI_INLINE_SUGGEST)
+                .map_or_else(
+                    || "the AI: Inline Suggestion command".into(),
+                    |c| c.to_string()
+                )
+        ))
+    }
+
+    /// Stop inline suggestions: drop the opt-in and any suggestion.
+    pub fn stop_inline(&mut self) {
+        self.drop_ghost();
+        if let Some(service) = &mut self.service {
+            service.revoke_operation(Operation::AutomaticCompletion);
+        }
+        self.changed();
+    }
+
+    // ---- debugger sharing ---------------------------------------------------
+
+    /// Routes that may receive debugger state once allowed.
+    pub fn debugger_routes(&self) -> Vec<ResolvedRoute> {
+        let Some(service) = self.service.as_ref() else {
+            return Vec::new();
+        };
+        [Purpose::Chat, Purpose::Edit, Purpose::Agent]
+            .into_iter()
+            .filter_map(|p| service.registry().route(p).ok())
+            .collect()
+    }
+
+    pub fn debugger_shared(&self, ide: &Ide) -> bool {
+        let (Some(service), Some(scope)) = (self.service.as_ref(), ide.ai_scope()) else {
+            return false;
+        };
+        self.debugger_routes().iter().any(|r| {
+            service.grants().has(
+                &scope,
+                &r.route,
+                r.endpoint.as_str(),
+                Operation::ShareDebuggerState,
+                Instant::now(),
+            )
+        })
+    }
+
+    /// Where debugger state may go once allowed (shown before asking).
+    pub fn debugger_destinations(&mut self, ide: &Ide) -> Result<Vec<String>, String> {
+        self.ensure_service(ide)
+            .map_err(|message| format!("AI is not set up. {message}"))?;
+        let destinations: Vec<String> = self.debugger_routes().iter().map(destination).collect();
+        if destinations.is_empty() || ide.ai_scope().is_none() {
+            return Err("Open a folder and configure an AI route first".into());
+        }
+        Ok(destinations)
+    }
+
+    pub fn allow_debugger(&mut self, ide: &Ide) -> Result<String, String> {
+        let Some(scope) = ide.ai_scope() else {
+            return Err("Open a folder first".into());
+        };
+        let routes = self.debugger_routes();
+        let Some(service) = self.service.as_mut() else {
+            return Err("AI is not set up".into());
+        };
+        for route in routes {
+            service
+                .grant(
+                    scope.clone(),
+                    &route,
+                    Operation::ShareDebuggerState,
+                    PathScope::Files(Vec::new()),
+                    Instant::now() + DEBUGGER_GRANT,
+                )
+                .map_err(|err| err.to_string())?;
+        }
+        self.changed();
+        Ok("Debugger state may be shared with AI when you ask, until you close Sorite, switch folders, change permissions or choose AI: Stop Sharing Debugger State.".into())
+    }
+
+    pub fn stop_debugger(&mut self) {
+        if let Some(service) = self.service.as_mut() {
+            service.revoke_operation(Operation::ShareDebuggerState);
+        }
+        self.changed();
+    }
+
+    /// What a debugger command needs first.
+    pub fn debugger_gate(&mut self, ide: &Ide, command: AiCommand) -> DebuggerGate {
+        if ide.debug_snapshot().is_none() {
+            return DebuggerGate::NotPaused(format!(
+                "{}: the debugger is not paused",
+                command.title()
+            ));
+        }
+        if self.ensure_service(ide).is_ok() && !self.debugger_shared(ide) {
+            return DebuggerGate::NeedsConsent;
+        }
+        DebuggerGate::Ready
+    }
+
+    /// The paused state an answer was based on, to mark it out of date.
+    pub fn debugger_revision(ide: &Ide) -> Option<u64> {
+        ide.ai_context(&ContextRequest::DebugSnapshot)
+            .ok()
+            .map(|item| item.revision)
+    }
+
+    /// Mark a debugger answer out of date once the program moved on.
+    pub fn refresh_debugger_note(&mut self, ide: &Ide) {
+        if let Some(revision) = self.chat.debugger_revision
+            && Self::debugger_revision(ide) != Some(revision)
+            && !self
+                .chat
+                .debugger_note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("Out of date"))
+        {
+            self.chat.debugger_note = Some(
+                "Out of date: the debugger resumed, stopped or changed frame after this answer was requested.".into(),
+            );
+            self.changed();
+        }
+    }
+
+    // ---- agent ------------------------------------------------------------
+
+    /// Whether the agent route's cost can be calculated (None: no agent
+    /// route).
+    pub fn agent_cost_known(&mut self, ide: &Ide) -> Option<bool> {
+        self.ensure_service(ide).ok()?;
+        AgentRun::cost_known(self.service.as_ref()?).ok()
+    }
+
+    pub fn agent_start(
+        &mut self,
+        ide: &Ide,
+        objective: &str,
+        accept_unknown_cost: bool,
+    ) -> Result<(), String> {
+        self.ensure_service(ide)
+            .map_err(|message| format!("AI is not set up. {message}"))?;
+        let Some(service) = self.service.as_mut() else {
+            return Err("AI is not set up".into());
+        };
+        let model = service
+            .registry()
+            .route(Purpose::Agent)
+            .map(|r| r.route.to_string())
+            .unwrap_or_default();
+        let run = AgentRun::start(
+            service,
+            ide,
+            objective,
+            AgentLimits::default(),
+            accept_unknown_cost,
+            Instant::now(),
+        )
+        .map_err(|err| format!("The agent cannot start: {err}"))?;
+        self.agent.tools = AgentTools::new(&model);
+        self.agent.run = Some(run);
+        self.changed();
+        Ok(())
+    }
+
+    /// Run `f` with the run, the service and the core as tool host.
+    fn with_agent(
+        &mut self,
+        ide: &mut Ide,
+        f: impl FnOnce(
+            &mut AgentRun,
+            &mut AiService,
+            &mut ToolSession<'_>,
+            Instant,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (Some(run), Some(service)) = (self.agent.run.as_mut(), self.service.as_mut()) else {
+            return Ok(());
+        };
+        let mut host = ToolSession {
+            ide,
+            tools: &mut self.agent.tools,
+        };
+        let result = f(run, service, &mut host, Instant::now());
+        self.changed();
+        result.map_err(|err| format!("Agent: {err}"))
+    }
+
+    pub fn agent_approve_plan(&mut self, ide: &mut Ide) -> Result<(), String> {
+        self.with_agent(ide, |run, service, host, now| {
+            run.approve_plan(service, host, now)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    pub fn agent_approve_task(&mut self, ide: &mut Ide) -> Result<(), String> {
+        self.with_agent(ide, |run, service, host, now| {
+            run.approve_execution(service, host, now)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    pub fn agent_decline_task(&mut self, ide: &mut Ide) -> Result<(), String> {
+        self.with_agent(ide, |run, service, host, now| {
+            run.decline_execution(service, host, now);
+            Ok(())
+        })
+    }
+
+    pub fn agent_stop(&mut self, ide: &mut Ide, reason: &str) {
+        let _ = self.with_agent(ide, |run, service, host, now| {
+            run.stop(service, host, reason, now);
+            Ok(())
+        });
+    }
+
+    /// Withdraw the run's permission; it stops on the next tick.
+    pub fn agent_revoke(&mut self, ide: &mut Ide) {
+        if let Some(service) = self.service.as_mut() {
+            service.revoke_operation(Operation::AgentRun);
+        }
+        let mut out = Vec::new();
+        self.agent_tick(ide, Instant::now(), &mut out);
+    }
+
+    /// Forget a finished run (New run).
+    pub fn agent_new(&mut self) {
+        self.agent.run = None;
+        self.agent.tools = AgentTools::default();
+        self.agent.reviewing = None;
+        self.changed();
+    }
+
+    /// The agent's proposal to review, with its preview; a proposal that
+    /// cannot be applied is answered to the agent at once (None).
+    pub fn agent_review(
+        &mut self,
+        ide: &Ide,
+    ) -> Option<(EditProposal, Vec<crate::transaction::FilePreview>)> {
+        let (call, proposal) = self
+            .agent
+            .tools
+            .proposal_for_review()
+            .map(|(c, p)| (c, p.clone()))?;
+        self.changed();
+        match ide.preview_proposal(&proposal) {
+            Ok(preview) => {
+                self.agent.reviewing = Some(call);
+                Some((proposal, preview))
+            }
+            Err(conflicts) => {
+                let why = conflicts
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.agent
+                    .tools
+                    .resolve_proposal(call, Err(format!("it cannot be applied: {why}")));
+                None
+            }
+        }
+    }
+
+    /// The user finished reviewing the agent's proposal (`applied`: the
+    /// files changed, or None when closed without applying).
+    pub fn agent_review_done(&mut self, applied: Option<Vec<String>>) -> bool {
+        let Some(call) = self.agent.reviewing.take() else {
+            return false;
+        };
+        self.agent.tools.resolve_proposal(
+            call,
+            applied.ok_or_else(|| "the user closed the review without applying it".to_owned()),
+        );
+        self.changed();
+        true
+    }
+
+    /// Advance the agent (limits, permissions, tool results, next step).
+    fn agent_tick(&mut self, ide: &mut Ide, _now: Instant, out: &mut Vec<AiOutput>) {
+        if self
+            .agent
+            .run
+            .as_ref()
+            .is_none_or(|r| r.state().is_terminal())
+        {
+            return;
+        }
+        let before = self.agent_signature();
+        let version = self.version;
+        if let Err(err) = self.with_agent(ide, |run, service, host, now| {
+            run.tick(service, host, now);
+            Ok(())
+        }) {
+            out.push(AiOutput::Notice(Notice::Info(err)));
+        }
+        // A tick that changed nothing visible is not news.
+        if self.agent_signature() == before {
+            self.version = version;
+        }
+    }
+
+    /// What the agent panel shows, cheaply compared.
+    fn agent_signature(&self) -> Option<(String, usize, String, usize)> {
+        let run = self.agent.run.as_ref()?;
+        Some((
+            run.state().label(),
+            run.activity().len(),
+            format!("{}/{}", run.iterations(), run.tool_calls()),
+            run.files().count(),
+        ))
+    }
+}
