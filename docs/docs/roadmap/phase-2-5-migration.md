@@ -21,7 +21,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 008 | Appearance and decorations | Done |
 | 009 | Workspace and languages | Done |
 | 010 | Tasks, terminal and debugging | Done |
-| 011 | AI and extensions | In progress |
+| 011 | AI and extensions | Done |
 | 012 | Platforms, accessibility and security | Not started |
 | 013 | Performance and parity | Not started |
 
@@ -520,3 +520,7 @@ Shutdown is the core's: closing or switching the folder, or losing trust, ends t
 - `src-tauri/tests/extensions.rs`: listing, toggling, persistence, command changes, and refusal of unknown or oversized ids.
 - Vitest covers ghost placement against unconfirmed edits and caret moves, and the command mapping.
 - By hand in the app with a fake provider: AI: Explain Selection showed the preview, the native dialog named the destination and `main.rs`, and the answer streamed in; nothing was sent before. The inline opt-in dialog, then the ghost text, then Tab inserted it with the caret after it. Manage Extensions listed the built-in and user extensions.
+
+### 011 done
+
+Task 011 is complete: the AI orchestration is a UI-free core session used by both apps; chat, edits, inline suggestions, debugger sharing and the agent work over the bridge with native approvals and sealed requests sent by id; extension management and the profile match the egui app. Deep CI run 47991632794 on `52f1a31` passed, including the WebView window checks on Linux. The egui app's AI tests pass unchanged.

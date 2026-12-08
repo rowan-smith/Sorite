@@ -1,2 +1,0 @@
-# 011 — AI and extensions (requires approval)
-Depends: 009. Move AI orchestration that lives in apps/desktop (ai_ui.rs, agent_ui.rs use ide_ai directly) behind core or host commands first; approvals reference sealed backend requests by id; WebView never sees provider secrets or contacts providers; preview, streaming, cancel, reviewable edits, agent, AI-disabled operation; extension and profile management unchanged in semantics.
