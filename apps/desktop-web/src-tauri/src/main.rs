@@ -113,6 +113,40 @@ mod system_dialogs {
                     accept != "Cancel" && result == rfd::MessageDialogResult::Custom(accept),
                 )
             }
+            DialogRequest::PickFile {
+                title,
+                start,
+                extension,
+            } => {
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(title)
+                    .add_filter("Sorite workspace", &[extension.as_str()]);
+                if let Some(start) = start {
+                    dialog = dialog.set_directory(start);
+                }
+                if let Some(window) = window {
+                    dialog = dialog.set_parent(window);
+                }
+                DialogAnswer::File(dialog.pick_file())
+            }
+            DialogRequest::SaveFile {
+                title,
+                start,
+                name,
+                extension,
+            } => {
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(title)
+                    .set_file_name(name)
+                    .add_filter("Sorite workspace", &[extension.as_str()]);
+                if let Some(start) = start {
+                    dialog = dialog.set_directory(start);
+                }
+                if let Some(window) = window {
+                    dialog = dialog.set_parent(window);
+                }
+                DialogAnswer::File(dialog.save_file())
+            }
         }
     }
 }
@@ -335,6 +369,53 @@ mod linux {
                     });
                     dialog.show_all();
                 }
+                DialogRequest::PickFile {
+                    title,
+                    start,
+                    extension,
+                } => {
+                    let chooser = file_chooser(
+                        &title,
+                        parent.as_ref(),
+                        gtk::FileChooserAction::Open,
+                        "Open",
+                        start.as_deref(),
+                        &extension,
+                    );
+                    chooser.connect_response(move |chooser, response| {
+                        let file = (response == gtk::ResponseType::Accept)
+                            .then(|| chooser.filename())
+                            .flatten();
+                        answer(DialogAnswer::File(file));
+                        chooser.close();
+                    });
+                    chooser.show_all();
+                }
+                DialogRequest::SaveFile {
+                    title,
+                    start,
+                    name,
+                    extension,
+                } => {
+                    let chooser = file_chooser(
+                        &title,
+                        parent.as_ref(),
+                        gtk::FileChooserAction::Save,
+                        "Save",
+                        start.as_deref(),
+                        &extension,
+                    );
+                    chooser.set_current_name(&name);
+                    chooser.set_do_overwrite_confirmation(true);
+                    chooser.connect_response(move |chooser, response| {
+                        let file = (response == gtk::ResponseType::Accept)
+                            .then(|| chooser.filename())
+                            .flatten();
+                        answer(DialogAnswer::File(file));
+                        chooser.close();
+                    });
+                    chooser.show_all();
+                }
             }
         });
         if posted.is_err()
@@ -342,5 +423,36 @@ mod linux {
         {
             done(DialogAnswer::Unavailable("the window is gone".into()));
         }
+    }
+
+    /// A modal file chooser showing only `*.extension` files.
+    fn file_chooser(
+        title: &str,
+        parent: Option<&gtk::ApplicationWindow>,
+        action: gtk::FileChooserAction,
+        accept: &str,
+        start: Option<&Path>,
+        extension: &str,
+    ) -> gtk::FileChooserDialog {
+        use gtk::prelude::*;
+        let chooser = gtk::FileChooserDialog::with_buttons(
+            Some(title),
+            parent,
+            action,
+            &[
+                ("Cancel", gtk::ResponseType::Cancel),
+                (accept, gtk::ResponseType::Accept),
+            ],
+        );
+        chooser.set_modal(true);
+        if let Some(start) = start {
+            chooser.set_current_folder(start);
+        }
+        let filter = gtk::FileFilter::new();
+        filter.add_pattern(&format!("*.{extension}"));
+        filter.set_name(Some(&format!("Sorite workspaces (*.{extension})")));
+        chooser.add_filter(filter);
+        chooser.set_default_response(gtk::ResponseType::Accept);
+        chooser
     }
 }

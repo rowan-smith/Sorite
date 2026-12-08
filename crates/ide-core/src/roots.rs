@@ -242,6 +242,12 @@ impl Ide {
         self.roots_generation
     }
 
+    /// Bumped whenever a different workspace is opened (a folder or a
+    /// saved definition); every document of the old one was closed.
+    pub fn workspace_epoch(&self) -> u64 {
+        self.workspace_epoch
+    }
+
     /// Whether a root change is resolving in the background.
     pub fn roots_pending(&self) -> bool {
         self.root_requests.active.is_some()

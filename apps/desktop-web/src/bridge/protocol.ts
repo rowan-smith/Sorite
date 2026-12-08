@@ -126,6 +126,8 @@ export type {
   NoticeLevel,
   OpenedDocument,
   PermissionReply,
+  RootInfo,
+  RootsReply,
   QuitReply,
   RecentFolder,
   RecoverableBuffer,

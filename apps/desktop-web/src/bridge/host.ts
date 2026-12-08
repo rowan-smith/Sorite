@@ -56,6 +56,7 @@ import type {
   Hello,
   OpenedDocument,
   PermissionReply,
+  RootsReply,
   QuitReply,
   RecoverableBuffer,
   SpansReply,
@@ -159,6 +160,38 @@ export class Host implements DocumentTransport {
    * the user to confirm a grant in a native dialog. */
   setPermission(permission: WorkspacePermission, granted: boolean): Promise<PermissionReply> {
     return this.transport.call("set_workspace_permission", { generation: this.generation, permission, granted });
+  }
+
+  /** Add a folder to the workspace: the host shows its native chooser.
+   * `rootsChanged` follows when it is added. */
+  addFolder(): Promise<RootsReply> {
+    return this.transport.call("add_workspace_folder", { generation: this.generation });
+  }
+
+  /** Remove a folder from the workspace (its files stay on disk). */
+  removeFolder(root: string): Promise<RootsReply> {
+    return this.transport.call("remove_workspace_folder", { generation: this.generation, root });
+  }
+
+  moveFolder(root: string, index: number): Promise<RootsReply> {
+    return this.transport.call("move_workspace_folder", { generation: this.generation, root, index });
+  }
+
+  /** Open a saved workspace file: the host shows its native chooser;
+   * `workspaceChanged` follows. */
+  openWorkspaceFile(force: boolean): Promise<RootsReply> {
+    return this.transport.call("open_workspace_file", { generation: this.generation, force });
+  }
+
+  /** Save the workspace's folders to a file chosen natively. */
+  saveWorkspaceFile(): Promise<RootsReply> {
+    return this.transport.call("save_workspace_file", { generation: this.generation });
+  }
+
+  /** Grant or revoke trust or sharing for one folder of the workspace;
+   * a grant is confirmed natively, naming that folder. */
+  setRootPermission(root: string, permission: WorkspacePermission, granted: boolean): Promise<PermissionReply> {
+    return this.transport.call("set_root_permission", { generation: this.generation, root, permission, granted });
   }
 
   /** Commands from the core registry (titles, shortcuts, owner). */

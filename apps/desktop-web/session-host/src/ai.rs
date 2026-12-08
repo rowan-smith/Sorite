@@ -574,17 +574,10 @@ impl Owner {
     /// Attach a file by its workspace-relative path (the core resolves it
     /// inside the folder and refuses ignored and secret files).
     pub fn ai_attach_file(&mut self, path: &str) -> Result<(), BridgeError> {
+        // Checked like any wire path; the core resolves the label (several
+        // folders) or the primary root (one) itself.
         let path = self.workspace_path(path)?;
-        let root = self
-            .ide
-            .workspace()
-            .map(|w| w.root().to_path_buf())
-            .ok_or(BridgeError::NoWorkspace)?;
-        let relative = path
-            .strip_prefix(&root)
-            .map_err(|_| BridgeError::invalid("path"))?
-            .to_string_lossy()
-            .into_owned();
+        let relative = self.relative_of(&path);
         self.ai
             .attach_file(&self.ide, &relative)
             .map_err(BridgeError::Refused)

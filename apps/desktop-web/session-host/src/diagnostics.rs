@@ -131,19 +131,16 @@ impl Owner {
     }
 
     pub fn problems(&self) -> Result<ProblemsReply, BridgeError> {
-        let root = self
-            .ide
-            .workspace()
-            .ok_or(BridgeError::NoWorkspace)?
-            .root()
-            .to_path_buf();
+        if self.ide.workspace().is_none() {
+            return Err(BridgeError::NoWorkspace);
+        }
         let mut left = MAX_PROBLEMS;
         let mut truncated = false;
         let mut files = Vec::new();
         for file in self.ide.problems() {
-            let Ok(relative) = file.path.strip_prefix(&root) else {
+            if self.ide.owner_root(&file.path).is_none() {
                 continue;
-            };
+            }
             if left == 0 {
                 truncated = true;
                 break;
@@ -152,7 +149,7 @@ impl Owner {
             truncated |= take < file.problems.len();
             left -= take;
             files.push(WireProblemFile {
-                path: relative.to_string_lossy().replace('\\', "/"),
+                path: self.relative_of(&file.path),
                 doc: file.open.map(|id| id.as_u64().to_string()),
                 problems: file
                     .problems

@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -25,11 +25,42 @@ export type WorkspaceInfo = { name: string, trusted: boolean,
 /**
  * Whether the folder's content may be sent to external services.
  */
-sharing: boolean, };
+sharing: boolean, 
+/**
+ * Every folder of the workspace, in order; `trusted` and `sharing`
+ * above are the first one's.
+ */
+roots: Array<RootInfo>, 
+/**
+ * File name of the saved workspace file it was opened from or saved
+ * to.
+ */
+definition: string | null, 
+/**
+ * Folders are being added or a workspace file is loading.
+ */
+pending: boolean, };
 
 export type WorkspaceSwitch = { "status": "unsaved", paths: Array<string>, } | { "status": "cancelled" } | { "status": "opened", workspace: WorkspaceInfo, };
 
 export type WorkspacePermission = "trust" | "sharing";
+
+export type RootInfo = { 
+/**
+ * Stable while the folder stays open (decimal).
+ */
+id: string, 
+/**
+ * Unique in the workspace; the first segment of wire paths when more
+ * than one folder is open.
+ */
+label: string, 
+/**
+ * The folder's own name.
+ */
+name: string, trusted: boolean, sharing: boolean, };
+
+export type RootsReply = { "status": "changed", workspace: WorkspaceInfo, } | { "status": "pending" } | { "status": "unsaved", paths: Array<string>, } | { "status": "cancelled" };
 
 export type PermissionReply = { "status": "changed", workspace: WorkspaceInfo, } | { "status": "cancelled" };
 
@@ -769,6 +800,12 @@ export type RecoveryArgs = { generation: string, key: string, };
 
 export type PermissionArgs = { generation: string, permission: WorkspacePermission, granted: boolean, };
 
+export type RootArgs = { generation: string, root: string, };
+
+export type MoveRootArgs = { generation: string, root: string, index: number, };
+
+export type RootPermissionArgs = { generation: string, root: string, permission: WorkspacePermission, granted: boolean, };
+
 export type ExecuteArgs = { generation: string, id: string, 
 /**
  * The active view's document, for commands that act on one.
@@ -941,6 +978,12 @@ export interface Commands {
   recover_document: { args: RecoveryArgs; reply: OpenedDocument };
   discard_recovery: { args: RecoveryArgs; reply: null };
   set_workspace_permission: { args: PermissionArgs; reply: PermissionReply };
+  add_workspace_folder: { args: GenerationArgs; reply: RootsReply };
+  remove_workspace_folder: { args: RootArgs; reply: RootsReply };
+  move_workspace_folder: { args: MoveRootArgs; reply: RootsReply };
+  open_workspace_file: { args: SwitchWorkspaceArgs; reply: RootsReply };
+  save_workspace_file: { args: GenerationArgs; reply: RootsReply };
+  set_root_permission: { args: RootPermissionArgs; reply: PermissionReply };
   list_commands: { args: GenerationArgs; reply: Array<CommandInfo> };
   execute_command: { args: ExecuteArgs; reply: CommandRun };
   workbench_state: { args: GenerationArgs; reply: WorkbenchInfo };

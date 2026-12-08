@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-pub use sorite_session_host::{documents, owner, protocol};
+pub use sorite_session_host::{documents, owner, protocol, roots};
 
 /// The Tauri 2 candidate's shell, compiled against Tauri 3 (no fork).
 #[path = "../../../src-tauri/src/app.rs"]

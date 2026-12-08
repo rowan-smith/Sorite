@@ -109,6 +109,12 @@ pub enum Event {
     PermissionsChanged {
         workspace: crate::owner::WorkspaceInfo,
     },
+    /// Folders were added to, removed from or reordered in the workspace:
+    /// re-read the explorer's top level. Documents only a removed folder
+    /// owned were closed (`documentClosed`).
+    RootsChanged {
+        workspace: crate::owner::WorkspaceInfo,
+    },
     /// Another folder was opened: every document of the old one is closed.
     WorkspaceChanged {
         workspace: crate::owner::WorkspaceInfo,
