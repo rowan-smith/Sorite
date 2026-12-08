@@ -22,7 +22,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 009 | Workspace and languages | Done |
 | 010 | Tasks, terminal and debugging | Done |
 | 011 | AI and extensions | Done |
-| 012 | Platforms, accessibility and security | In progress |
+| 012 | Platforms, accessibility and security | Done |
 | 013 | Performance and parity | Not started |
 
 ## Review follow-ups
@@ -566,7 +566,7 @@ CI's `web-other-platforms` job (deep and extended tiers) builds and runs the Web
 | Engine checks: clipboard API, IME events, bidi, graphemes, fonts, CSP (41) | 41/41 | 41/41 | 41/41 |
 | Real keyboard input, IME commit path, folder chooser (X11) | Pass | — | — |
 | Platform accessibility tree | AT-SPI, 39 nodes | Not run (needs an accessibility grant) | UI Automation, 67 nodes |
-| Shutdown and process cleanup (descendants seen, all gone) | Pass (WebKit web, network, bwrap) | Pass | Pass (7 msedgewebview2) |
+| Shutdown and process cleanup (descendants seen, all gone) | Pass (WebKit web, network, bwrap) | Pass (WebKit content, networking) | Pass (7 msedgewebview2) |
 
 **Shutdown and process cleanup.** `scripts/cleanup_check.py` runs the app until it exits by itself, records every descendant process it sees (on macOS also every `com.apple.WebKit.*` service that started during the run, since those belong to launchd), and fails on a non-zero exit, on any recorded process still alive 10 s later, or if the listing never showed the app itself.
 
@@ -583,3 +583,7 @@ CI's `web-other-platforms` job (deep and extended tiers) builds and runs the Web
 These need a person with the hardware; the steps are in [manual platform checks](../development/native-benchmarks.md#manual-platform-checks).
 
 :::
+
+### 012 done
+
+Task 012 is complete: the WebView app builds, passes its Rust tests (including IPC fuzzing), the bridge self-test, the 41 engine checks and the shutdown check on Linux, macOS and Windows runners, and its accessibility tree reads correctly through AT-SPI and UI Automation. Dependencies pass `cargo deny` and `npm audit`, and the notices file is generated in CI. Deep CI run 48036796296 on `08d1787` passed. What still needs hardware and a person is listed above.
