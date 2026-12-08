@@ -43,6 +43,10 @@ gtk = "0.19"
 # Direct use only for `wry::set_engine_options` (sandbox, renderer policy).
 wry = { version = "=0.58.2", default-features = false, features = ["os-webview"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# Native confirmations and the folder chooser (the egui app's choice too).
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+
 [dev-dependencies]
 # examples/bare_wry.rs (004K): the same versions Tauri already pulls in.
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }

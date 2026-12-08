@@ -29,6 +29,7 @@ Direct dependencies with a security or platform role:
 | `win32job` (`ide-process`, Windows only) | MIT OR Apache-2.0 | Safe wrapper for job objects (kill-on-close) so whole process trees can be owned on Windows without `unsafe` in this repository. Pulls in the `windows` bindings crate. |
 | `unicode-segmentation` (`ide-text`) | MIT OR Apache-2.0 | Extended grapheme clusters for caret movement and deletion (UAX #29), maintained by the unicode-rs project; no `unsafe` needed here. |
 | `rfd` (desktop) | MIT | Native open-folder and save dialogs. Built with only the `xdg-portal` backend on Linux, so no GTK dependency; Windows and macOS use the system dialogs. |
+| `rfd` (WebView app, macOS and Windows only) | MIT | The same crate for the WebView app's native confirmations and folder chooser where GTK is not used. Linux keeps GTK dialogs, which the app already links through WebKitGTK. |
 | `portable-pty` (`ide-terminal`) | MIT | Pseudo-terminals on Unix and Windows (ConPTY) from the WezTerm project, so the terminal is a real one without `unsafe` in this repository. Pulls in `nix`, `filedescriptor`, `serial2` (BSD-2-Clause OR Apache-2.0), `shared_library` and `winapi`/`winreg` on Windows. |
 | `vt100` (`ide-terminal`) | MIT | Terminal emulator (screen, scrollback, modes) on top of `vte`; small and maintained. |
 | `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |

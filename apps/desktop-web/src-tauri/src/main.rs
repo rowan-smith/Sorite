@@ -26,9 +26,95 @@ fn main() {
 fn setup(app: &mut tauri::App<tauri::Wry>) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     linux::setup(app)?;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    system_dialogs::setup(app);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = app;
     Ok(())
+}
+
+/// Native dialogs on macOS (NSAlert, NSOpenPanel) and Windows (task
+/// dialog, folder picker) through `rfd`, on the main thread and modal to
+/// the main window. As on Linux, the button that grants is never the
+/// default: Cancel comes first, so Return or Enter and Escape cancel, and
+/// only a click on the named button (or its access key) accepts.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod system_dialogs {
+    use std::sync::Mutex;
+
+    use sorite_web::app::{DialogAnswer, DialogRequest, Host};
+    use tauri::Manager;
+
+    pub fn setup(app: &mut tauri::App<tauri::Wry>) {
+        let handle = app.handle().clone();
+        let _ = app
+            .state::<Host>()
+            .dialogs
+            .set(Box::new(move |request, done| show(&handle, request, done)));
+    }
+
+    fn show(
+        app: &tauri::AppHandle<tauri::Wry>,
+        request: DialogRequest,
+        done: Box<dyn FnOnce(DialogAnswer) + Send>,
+    ) {
+        let window = app.get_webview_window("main");
+        let slot = std::sync::Arc::new(Mutex::new(Some(done)));
+        let on_main = slot.clone();
+        let posted = app.run_on_main_thread(move || {
+            let Some(done) = on_main.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                return;
+            };
+            done(answer(window.as_ref(), request));
+        });
+        if posted.is_err()
+            && let Some(done) = slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            done(DialogAnswer::Unavailable("the window is gone".into()));
+        }
+    }
+
+    fn answer(
+        window: Option<&tauri::WebviewWindow<tauri::Wry>>,
+        request: DialogRequest,
+    ) -> DialogAnswer {
+        match request {
+            DialogRequest::PickFolder { title, start } => {
+                let mut dialog = rfd::FileDialog::new().set_title(title);
+                if let Some(start) = start {
+                    dialog = dialog.set_directory(start);
+                }
+                if let Some(window) = window {
+                    dialog = dialog.set_parent(window);
+                }
+                DialogAnswer::Folder(dialog.pick_folder())
+            }
+            DialogRequest::Confirm {
+                title,
+                message,
+                accept,
+            } => {
+                // rfd's first button is the default (Return/Enter) one and
+                // a button titled "Cancel" takes Escape: Cancel goes first.
+                // Escape on Windows answers `Cancel`, never the label.
+                let mut dialog = rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title(title)
+                    .set_description(message)
+                    .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                        "Cancel".into(),
+                        accept.clone(),
+                    ));
+                if let Some(window) = window {
+                    dialog = dialog.set_parent(window);
+                }
+                let result = dialog.show();
+                DialogAnswer::Confirmed(
+                    accept != "Cancel" && result == rfd::MessageDialogResult::Custom(accept),
+                )
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
