@@ -94,6 +94,18 @@ Check that each WebKit pid appeared after the app started (`ps -o lstart -p PID`
 
 **Memory after open/close cycles, any OS:** `sorite-web --config <dir> --perf-cycles 500 <folder with a 10 MB file>` prints a `{"progress":"mem ..."}` line at each checkpoint (start, before, 20, 100 and 500 cycles, 30 s idle) and pauses 2 s there. Take the memory reading above at each line.
 
+## Manual platform checks
+
+CI covers what an unattended runner can (see [platform runs](../roadmap/phase-2-5-migration.md#platform-runs)). These need a person at the machine, on the same build:
+
+- **Dialogs.** Open Folder… shows the system chooser; Cancel changes nothing, choosing a folder opens it. Trust the workspace from the status bar: the native confirmation has Cancel first, and Return or Escape cancels.
+- **DPI.** At 100 %, 150 % and 200 % scale, and moving the window between monitors of different scale: text and the caret stay sharp and aligned, clicks land on the character under the pointer.
+- **IME.** With the system's Japanese, Chinese or Korean input method, compose and commit in the editor; the candidate window sits at the caret and undo removes the committed text in one step.
+- **Screen reader.** With Narrator (Windows), VoiceOver (macOS) or Orca (Linux): the activity bar buttons, editor tabs and dialogs are announced by name, and the editor reads its current line.
+- **Clipboard and shortcuts.** Copy from the editor into another app and back; the shortcuts shown in the command palette work (Cmd on macOS).
+
+`scripts/a11y_tree_check.py` and `scripts/cleanup_check.py` also run on a desktop machine and print what they found.
+
 ## Reporting
 
 Add a section per machine to the feasibility evidence, with:

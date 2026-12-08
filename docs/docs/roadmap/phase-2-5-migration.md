@@ -554,3 +554,32 @@ The first run found the command palette and quick open inputs without a name and
 - **Cargo.** `cargo deny` with the repository policy (`deny.toml`) now also checks the WebView app's two workspaces (`--manifest-path apps/desktop-web/src-tauri/Cargo.toml` and `session-host`), in CI's dependency job. Advisories, bans and sources pass. Licences pass once the four MPL-2.0 crates of Servo's CSS parsing (used unmodified through `tauri-utils`, already recorded in [dependencies](../development/dependencies.md)) are listed as per-crate exceptions, like `option-ext`.
 - **npm.** `npm audit` reports 0 vulnerabilities, with and without dev dependencies; CI runs it at moderate level.
 - **Notices.** `scripts/notices.py` lists every third-party package that ships: 442 crates reachable through normal dependencies on any target, plus 18 bundled npm packages. For each it gives the licence, the source and the licence and notice files the package carries; identical texts are printed once. `--check` fails on an undeclared licence or one outside the policy; today there are none. 38 crates carry no licence file, so their declared SPDX licence applies. CI uploads the generated file (about 800 KiB) as an artifact; shipping it inside the installers belongs to packaging (014).
+
+### Platform runs
+
+CI's `web-other-platforms` job (deep and extended tiers) builds and runs the WebView app on GitHub's macOS and Windows runners; the Linux job runs the same checks plus the X11 window checks as the unprivileged runner user. All of it runs in a real window on a virtual display or a runner desktop, not on owned hardware.
+
+| Check | Linux (WebKitGTK) | macOS (WKWebView) | Windows (WebView2) |
+|---|---|---|---|
+| Rust tests incl. IPC fuzzing | Pass | Pass | Pass |
+| Bridge self-test (startup, documents, a11y audit) | Pass | Pass | Pass |
+| Engine checks: clipboard API, IME events, bidi, graphemes, fonts, CSP (41) | 41/41 | 41/41 | 41/41 |
+| Real keyboard input, IME commit path, folder chooser (X11) | Pass | — | — |
+| Platform accessibility tree | AT-SPI, 39 nodes | Not run (needs an accessibility grant) | UI Automation, 67 nodes |
+| Shutdown and process cleanup (descendants seen, all gone) | Pass (WebKit web, network, bwrap) | Pass | Pass (7 msedgewebview2) |
+
+**Shutdown and process cleanup.** `scripts/cleanup_check.py` runs the app until it exits by itself, records every descendant process it sees (on macOS also every `com.apple.WebKit.*` service that started during the run, since those belong to launchd), and fails on a non-zero exit, on any recorded process still alive 10 s later, or if the listing never showed the app itself.
+
+**Fixed by these runs.** Save As returned `sub\b.rs` on Windows; every document path on the wire now uses `/`. Two drift tests compared CRLF checkouts byte for byte. Windows needed an `.ico` resource. macOS shortcuts now show Cmd. Native confirmations and the folder chooser exist on macOS and Windows (`rfd`), with Cancel first and default, as on Linux.
+
+:::warning[Not verified]
+
+- **Interactive native dialogs on macOS and Windows.** They compile and are wired, but no run clicked them; unattended modes never show them.
+- **DPI scaling.** Every run was at scale 1; no HiDPI or mixed-DPI display was available.
+- **Real input methods.** Composition is tested with synthetic events in every engine and through XIM commit on Linux; no IBus, macOS or Windows IME was driven.
+- **Screen readers.** The trees above are what Orca and Narrator read; no screen reader was run, and macOS VoiceOver was not checked.
+- **Real keyboard input and clipboard on macOS and Windows** beyond the in-page checks.
+
+These need a person with the hardware; the steps are in [manual platform checks](../development/native-benchmarks.md#manual-platform-checks).
+
+:::
