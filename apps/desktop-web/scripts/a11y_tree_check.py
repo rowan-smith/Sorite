@@ -52,6 +52,9 @@ def atspi_tree(pid: int) -> list[tuple[str, str]]:
 
 
 UIA_SCRIPT = r"""
+# Windows PowerShell writes the console code page unless told otherwise;
+# names such as "Commands…" must arrive intact.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $pid0 = [int]$args[0]
@@ -73,7 +76,7 @@ def uia_tree(pid: int) -> list[tuple[str, str]]:
     script.write_text(UIA_SCRIPT)
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), str(pid)],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr)
@@ -96,6 +99,8 @@ def check(tree: list[tuple[str, str]]) -> list[str]:
 
 
 def main() -> int:
+    # Print names as UTF-8 whatever the console code page is.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     binary = sys.argv[1]
     with tempfile.TemporaryDirectory() as tmp:
         ws = Path(tmp) / "ws"
