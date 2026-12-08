@@ -2129,6 +2129,29 @@ pub fn run_with<R: Runtime>(
     process_start: Instant,
     host_setup: SetupHook<R>,
 ) {
+    let app = build(builder, args, process_start, host_setup);
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            let host = handle.state::<Host>();
+            let generation = host.owner.generation().to_owned();
+            // Stop language servers, tasks and terminals before exiting.
+            let _ = host.owner.call_blocking(&generation, |o| {
+                o.shutdown_now();
+                Ok(())
+            });
+        }
+    });
+}
+
+/// The app with its host state, commands and capabilities, not yet
+/// running. Tests build it on Tauri's mock runtime to send the WebView's
+/// IPC requests through the real handlers and permission checks.
+pub fn build<R: Runtime>(
+    builder: tauri::Builder<R>,
+    args: Args,
+    process_start: Instant,
+    host_setup: SetupHook<R>,
+) -> tauri::App<R> {
     let owner = OwnerHandle::start(OwnerOptions {
         config: args.config.clone(),
         workspace: args.path.clone(),
@@ -2148,7 +2171,7 @@ pub fn run_with<R: Runtime>(
         dialog_open: AtomicBool::new(false),
     };
     host.mark("owner_ready");
-    let app = builder
+    builder
         .manage(host)
         .invoke_handler(tauri::generate_handler![
             hello,
@@ -2315,18 +2338,7 @@ pub fn run_with<R: Runtime>(
             }
         })
         .build(tauri::generate_context!())
-        .expect("build Tauri application");
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
-            let host = handle.state::<Host>();
-            let generation = host.owner.generation().to_owned();
-            // Stop language servers, tasks and terminals before exiting.
-            let _ = host.owner.call_blocking(&generation, |o| {
-                o.shutdown_now();
-                Ok(())
-            });
-        }
-    });
+        .expect("build Tauri application")
 }
 
 fn report_idle_memory(seconds: u64) {

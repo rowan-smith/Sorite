@@ -42,6 +42,8 @@ The Phase 2.5 candidate ([ADR 0027](../adr/0027-webview-frontend-candidate.md)) 
 |---|---|---|
 | `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` (via `tauri-utils`) | MPL-2.0 | Servo's HTML/CSS parsing, used to process the bundled `index.html`; file-level weak copyleft, used unmodified. |
 
+Tauri's `test` feature is enabled for `src-tauri` tests only (`tests/ipc_fuzz.rs`). It adds no crate: it compiles Tauri's mock runtime, so IPC requests can be sent through the app's real handlers and permission checks without a window. Shipped builds never enable it.
+
 `ts-rs` (MIT) is a dev-only dependency of `src-tauri`, and an optional feature of `sorite-session-host` that only those tests enable. It renders the wire types as TypeScript for the contract drift test and is never in a shipped build. It is widely used and small (the crate plus its derive macro), and it understands the serde attributes the wire types already use.
 
 `@codemirror/language` (MIT, pinned 6.13.1) is a direct npm dependency since task 007, for bracket matching and the fold gutter. It was already in the tree at that version through `@codemirror/commands`, so the lockfile gained no packages. Its parser framework (Lezer) is not used: highlighting still comes from the core's Tree-sitter.

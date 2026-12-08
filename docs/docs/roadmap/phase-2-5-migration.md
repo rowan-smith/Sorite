@@ -22,7 +22,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 009 | Workspace and languages | Done |
 | 010 | Tasks, terminal and debugging | Done |
 | 011 | AI and extensions | Done |
-| 012 | Platforms, accessibility and security | Not started |
+| 012 | Platforms, accessibility and security | In progress |
 | 013 | Performance and parity | Not started |
 
 ## Review follow-ups
@@ -524,3 +524,18 @@ Shutdown is the core's: closing or switching the folder, or losing trust, ends t
 ### 011 done
 
 Task 011 is complete: the AI orchestration is a UI-free core session used by both apps; chat, edits, inline suggestions, debugger sharing and the agent work over the bridge with native approvals and sealed requests sent by id; extension management and the profile match the egui app. Deep CI run 47991632794 on `52f1a31` passed, including the WebView window checks on Linux. The egui app's AI tests pass unchanged.
+
+## 012 — Platforms, accessibility and security
+
+### IPC fuzzing
+
+`src-tauri/tests/ipc_fuzz.rs` builds the real app (`app::build`, the same handlers, capability and ACL) on Tauri's mock runtime with a folder and an open document, and sends every command in the contract malformed and hostile payloads. The argument fields come from the generated contract, which the drift test keeps equal to the Rust types. Cases:
+
+- wrong shapes for the argument object (missing, null, array, string, number);
+- unknown fields, including an injected one next to valid fields;
+- each field missing in turn;
+- a stale session generation;
+- each field set to hostile values: empty, negative and overflowing decimal ids, exponents, padding, NUL, bidi override and non-characters, URL-encoded `..`, a 2 MiB string, negative, fractional, huge and extreme numbers, booleans, objects, arrays, and arrays nested 200 deep;
+- random combinations from a fixed seed, so a failure reproduces.
+
+Every request must be answered within 20 s with a typed refusal or Tauri's own argument error, and arguments that parse with a stale generation must get `staleSession`. Commands outside the contract (a plugin command, an unknown name) are refused. Afterwards `hello` and `list_files` still work. `quit` gets only malformed payloads, since valid ones end the process. Result: 5,515 payloads, all answered, 5,075 refused, in 2.6 s.
