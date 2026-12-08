@@ -691,11 +691,14 @@ impl Ide {
     /// Queue `task`. Needs workspace execution trust now and again when the
     /// process starts.
     pub fn run_task(&mut self, task: &TaskId) -> Result<RunId, String> {
-        let authorization = self.authorize(Permission::WorkspaceExecution)?;
         let config = self
             .task_config(task)
             .cloned()
             .ok_or_else(|| format!("unknown task `{task}`"))?;
+        // A project's task runs in (and is authorised by) the root that owns
+        // the project; a custom task is relative to the primary root.
+        let home = self.task_home(&config).ok_or("no workspace is open")?;
+        let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         if self.tasks.queue.len() >= self.tasks.limits.max_queued {
             return Err(format!(
                 "{} tasks are already waiting; cancel one or wait",
@@ -772,6 +775,25 @@ impl Ide {
         Ok(id)
     }
 
+    /// The root folder a task belongs to.
+    fn task_home(&self, config: &TaskConfig) -> Option<PathBuf> {
+        let project_root = config
+            .project
+            .as_ref()
+            .and_then(|project| match &self.projects {
+                ProjectsState::Ready(report) => report
+                    .projects
+                    .iter()
+                    .find(|p| &p.id == project)
+                    .map(|p| p.root.clone()),
+                _ => None,
+            });
+        match project_root {
+            Some(root) => self.owner_root(&root).map(|r| r.root().to_path_buf()),
+            None => self.workspace().map(|w| w.root().to_path_buf()),
+        }
+    }
+
     /// Run the first task of `action` (for "Build" and "Test" shortcuts).
     pub fn run_task_action(&mut self, action: TaskAction) -> Result<RunId, String> {
         self.run_task_action_for(action, None)
@@ -830,8 +852,58 @@ impl Ide {
     /// Trust was revoked or the workspace changed: drop the queue and kill
     /// every running task immediately.
     pub(crate) fn cancel_all_tasks(&mut self, reason: &str) {
-        self.tasks.queue.clear();
-        for run in &self.tasks.runs {
+        self.cancel_runs_where(|_| true, reason);
+    }
+
+    /// Kill runs (and drop queued ones) of the root at `root`.
+    pub(crate) fn cancel_tasks_under(
+        &mut self,
+        root: &std::path::Path,
+        _remaining: &[PathBuf],
+        reason: &str,
+    ) {
+        self.cancel_runs_where(|run| run.root == root, reason);
+    }
+
+    /// Kill runs whose folder is no longer allowed to run code (after a
+    /// revocation): runs of other roots continue.
+    pub(crate) fn cancel_unauthorized_tasks(&mut self, reason: &str) {
+        let revoked: Vec<RunId> = self
+            .tasks
+            .runs
+            .iter()
+            .filter(|run| {
+                let scope = lock(&run.inner)
+                    .cwd
+                    .clone()
+                    .unwrap_or_else(|| run.root.clone());
+                self.authorize_scope(Permission::WorkspaceExecution, &scope)
+                    .is_err()
+                    || self
+                        .authorize_in(Permission::WorkspaceExecution, &run.root)
+                        .is_err()
+            })
+            .map(|run| run.id)
+            .collect();
+        self.cancel_runs_where(|run| revoked.contains(&run.id), reason);
+    }
+
+    /// Provider task configurations depend on discovery over every root:
+    /// drop them until discovery runs again. Custom tasks stay.
+    pub(crate) fn reset_task_configs(&mut self) {
+        self.tasks.configs.retain(TaskConfig::is_custom);
+    }
+
+    fn cancel_runs_where(&mut self, matches: impl Fn(&RunShared) -> bool, reason: &str) {
+        let selected: Vec<RunId> = self
+            .tasks
+            .runs
+            .iter()
+            .filter(|r| matches(r))
+            .map(|r| r.id)
+            .collect();
+        self.tasks.queue.retain(|id| !selected.contains(id));
+        for run in self.tasks.runs.iter().filter(|r| selected.contains(&r.id)) {
             run.revoked.store(true, Ordering::SeqCst);
             run.cancel.store(true, Ordering::SeqCst);
             let mut inner = lock(&run.inner);
@@ -869,7 +941,7 @@ impl Ide {
             };
             // Re-check trust at start, not only when queued.
             let authorized = self
-                .authorize(Permission::WorkspaceExecution)
+                .authorize_in(Permission::WorkspaceExecution, &run.root)
                 .ok()
                 .filter(|a| a.root == run.root);
             if authorized.is_none() {
@@ -907,7 +979,8 @@ impl Ide {
             lock(&run.inner).state = RunState::Starting;
             let supervisor = self.tasks.supervisor.clone();
             let path_var = std::env::var_os("PATH");
-            let Some(scope) = self.scope_check(Permission::WorkspaceExecution) else {
+            let Some(scope) = self.scope_check_for(Permission::WorkspaceExecution, &run.root)
+            else {
                 continue;
             };
             let spawned = std::thread::Builder::new()
@@ -1027,7 +1100,11 @@ impl Ide {
         program: &Path,
         args: Vec<String>,
     ) -> Result<LaunchPlan, String> {
-        let authorization = self.authorize(Permission::WorkspaceExecution)?;
+        let owner = crate::workspace::canonicalize(program)
+            .ok()
+            .and_then(|p| self.owner_root(&p).map(|r| r.root().to_path_buf()))
+            .ok_or("the program must be a file inside the open folders")?;
+        let authorization = self.authorize_in(Permission::WorkspaceExecution, &owner)?;
         let program = inside(&authorization.root, &authorization.root, program)
             .filter(|p| p.is_file())
             .ok_or("the program must be a file inside the open folder")?;

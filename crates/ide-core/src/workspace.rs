@@ -326,13 +326,39 @@ pub enum WorkspaceError {
     Unreadable { path: PathBuf, message: String },
 }
 
-/// An opened folder. Identity is the canonical root path; UI state such as
-/// the selected tree node lives in the UI.
+/// A workspace root's identity within one session. Stable while the root
+/// stays in the workspace (reordering keeps it); a root removed and added
+/// again gets a new one. Across sessions a root is identified by its
+/// canonical path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RootId(pub u64);
+
+/// One root folder of the workspace. Identity is the canonical root path;
+/// UI state such as the selected tree node lives in the UI.
 #[derive(Debug)]
 pub struct Workspace {
     root: PathBuf,
     trust: TrustState,
     pub tree: FileTree,
+    id: RootId,
+    /// Unique among the roots: the folder name, or a saved name, with a
+    /// number added when two roots would share it.
+    label: String,
+    /// Bumped whenever a permission decision that applies to this root
+    /// changes; authorisations carry it ([`crate::Authorization`]).
+    epoch: u64,
+}
+
+/// The root that owns `path` among `roots`: the deepest root containing it
+/// (paths and roots canonical). Overlapping roots therefore never share a
+/// file: a file in a nested root belongs to the nested root.
+pub fn owner_index<'a>(roots: impl IntoIterator<Item = &'a Path>, path: &Path) -> Option<usize> {
+    roots
+        .into_iter()
+        .enumerate()
+        .filter(|(_, root)| path.starts_with(root))
+        .max_by_key(|(_, root)| root.components().count())
+        .map(|(i, _)| i)
 }
 
 impl Workspace {
@@ -360,11 +386,39 @@ impl Workspace {
                 path: root.clone(),
                 message,
             })?;
+        let label = tree.node(tree.root()).name.clone();
         Ok(Self {
             trust: trust(&root),
             root,
             tree,
+            id: RootId(0),
+            label,
+            epoch: 0,
         })
+    }
+
+    /// A root whose folder (canonical, checked by the caller) is not read
+    /// yet: its listing is loaded in the background.
+    pub(crate) fn unlisted(
+        canonical: PathBuf,
+        trust: TrustState,
+        extra_excludes: &[String],
+    ) -> Self {
+        let excluded = DEFAULT_EXCLUDED_DIRS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .chain(extra_excludes.iter().cloned())
+            .collect();
+        let tree = FileTree::new(&canonical, excluded);
+        let label = tree.node(tree.root()).name.clone();
+        Self {
+            trust,
+            root: canonical,
+            tree,
+            id: RootId(0),
+            label,
+            epoch: 0,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -373,6 +427,32 @@ impl Workspace {
 
     pub fn name(&self) -> &str {
         &self.tree.node(self.tree.root()).name
+    }
+
+    pub fn id(&self) -> RootId {
+        self.id
+    }
+
+    pub(crate) fn set_id(&mut self, id: RootId) {
+        self.id = id;
+    }
+
+    /// Unique display name among the workspace's roots.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub(crate) fn set_label(&mut self, label: String) {
+        self.label = label;
+    }
+
+    /// Permission epoch of this root.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(crate) fn bump_epoch(&mut self) {
+        self.epoch += 1;
     }
 
     pub fn trust(&self) -> TrustState {
@@ -395,9 +475,277 @@ impl Workspace {
     }
 }
 
+/// File name suffix of saved multi-root workspace definitions.
+pub const DEFINITION_SUFFIX: &str = ".sorite-workspace";
+/// Largest definition file read.
+pub const MAX_DEFINITION_BYTES: u64 = 64 * 1024;
+/// Most roots in one workspace.
+pub const MAX_ROOTS: usize = 64;
+/// Format version written by this build.
+const DEFINITION_VERSION: u32 = 1;
+
+/// A saved multi-root workspace: an ordered list of root folders, stored
+/// in a small TOML file the user chooses (`*.sorite-workspace`). It holds
+/// no trust or sharing decisions: those stay in the user's own settings,
+/// so a definition from a repository can never grant itself anything.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceDefinition {
+    pub version: u32,
+    #[serde(default)]
+    pub roots: Vec<DefinitionRoot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefinitionRoot {
+    /// Relative to the definition file's folder, or absolute.
+    pub path: PathBuf,
+    /// Display name; the folder name when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Why a definition could not be read or written. Nothing is changed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DefinitionError {
+    #[error("cannot read {path}: {message}")]
+    Unreadable { path: PathBuf, message: String },
+    #[error("{path} is not a valid workspace file: {message}")]
+    Invalid { path: PathBuf, message: String },
+    #[error("cannot save {path}: {message}")]
+    Unwritable { path: PathBuf, message: String },
+}
+
+impl WorkspaceDefinition {
+    /// The roots, in order, for folders `folders` (canonical), written
+    /// relative to `file`'s folder where they are inside it.
+    pub fn for_roots<'a>(
+        file: &Path,
+        roots: impl IntoIterator<Item = (&'a Path, Option<&'a str>)>,
+    ) -> Self {
+        let base = file.parent().unwrap_or(Path::new(""));
+        let base = canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+        Self {
+            version: DEFINITION_VERSION,
+            roots: roots
+                .into_iter()
+                .map(|(root, name)| DefinitionRoot {
+                    path: match root.strip_prefix(&base) {
+                        Ok(rel) if rel.as_os_str().is_empty() => PathBuf::from("."),
+                        Ok(rel) => rel.to_path_buf(),
+                        Err(_) => root.to_path_buf(),
+                    },
+                    name: name.map(str::to_owned),
+                })
+                .collect(),
+        }
+    }
+
+    /// Read and check `file` (bounded). Root folders are not opened here.
+    pub fn load(file: &Path) -> Result<Self, DefinitionError> {
+        use std::io::Read;
+        let unreadable = |message: String| DefinitionError::Unreadable {
+            path: file.to_path_buf(),
+            message,
+        };
+        let invalid = |message: String| DefinitionError::Invalid {
+            path: file.to_path_buf(),
+            message,
+        };
+        let handle = fs::File::open(file).map_err(|e| unreadable(describe_io(&e)))?;
+        let meta = handle.metadata().map_err(|e| unreadable(describe_io(&e)))?;
+        if !meta.is_file() {
+            return Err(invalid("not a file".into()));
+        }
+        let mut bytes = Vec::new();
+        handle
+            .take(MAX_DEFINITION_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| unreadable(describe_io(&e)))?;
+        if bytes.len() as u64 > MAX_DEFINITION_BYTES {
+            return Err(invalid(format!(
+                "larger than {} KiB",
+                MAX_DEFINITION_BYTES / 1024
+            )));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| invalid("not UTF-8 text".into()))?;
+        let definition: Self =
+            toml::from_str(&text).map_err(|e| invalid(e.message().to_owned()))?;
+        if definition.version != DEFINITION_VERSION {
+            return Err(invalid(format!(
+                "format version {} is not supported (expected {DEFINITION_VERSION})",
+                definition.version
+            )));
+        }
+        if definition.roots.is_empty() {
+            return Err(invalid("it lists no folders".into()));
+        }
+        if definition.roots.len() > MAX_ROOTS {
+            return Err(invalid(format!("more than {MAX_ROOTS} folders")));
+        }
+        for root in &definition.roots {
+            if root.path.as_os_str().is_empty() {
+                return Err(invalid("a folder path is empty".into()));
+            }
+            if root
+                .name
+                .as_deref()
+                .is_some_and(|n| n.trim().is_empty() || n.len() > 128 || n.contains(['/', '\\']))
+            {
+                return Err(invalid(
+                    "a folder name is empty, too long or has a slash".into(),
+                ));
+            }
+        }
+        Ok(definition)
+    }
+
+    /// The root folders as paths (not canonicalised), relative ones joined
+    /// to `file`'s folder.
+    pub fn resolve(&self, file: &Path) -> Vec<(PathBuf, Option<String>)> {
+        let base = file.parent().unwrap_or(Path::new(""));
+        self.roots
+            .iter()
+            .map(|r| {
+                let path = if r.path.is_absolute() {
+                    r.path.clone()
+                } else {
+                    base.join(&r.path)
+                };
+                (path, r.name.clone())
+            })
+            .collect()
+    }
+
+    /// Write the definition to `file` atomically.
+    pub fn save(&self, file: &Path) -> Result<(), DefinitionError> {
+        let text = toml::to_string_pretty(self).map_err(|e| DefinitionError::Unwritable {
+            path: file.to_path_buf(),
+            message: e.to_string(),
+        })?;
+        let text = format!(
+            "# Sorite workspace: the folders below open together. Trust and sharing\n\
+             # decisions are never stored here.\n{text}"
+        );
+        crate::config::write_config_file(file, &text).map_err(|e| DefinitionError::Unwritable {
+            path: file.to_path_buf(),
+            message: e.to_string(),
+        })
+    }
+}
+
+/// Unique labels for roots named `names`, in order: a repeated name gets
+/// " (2)", " (3)" and so on.
+pub fn unique_labels<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let base = if name.is_empty() { "root" } else { name };
+        let mut label = base.to_owned();
+        let mut n = 2;
+        while out.contains(&label) {
+            label = format!("{base} ({n})");
+            n += 1;
+        }
+        out.push(label);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deepest_root_owns_a_path() {
+        let roots = [
+            PathBuf::from("/w/a"),
+            PathBuf::from("/w/a/nested"),
+            PathBuf::from("/x"),
+        ];
+        let owner = |p: &str| owner_index(roots.iter().map(PathBuf::as_path), Path::new(p));
+        assert_eq!(owner("/w/a/f.rs"), Some(0));
+        assert_eq!(owner("/w/a/nested/f.rs"), Some(1));
+        assert_eq!(owner("/w/a/nested"), Some(1));
+        assert_eq!(owner("/w/a/nestedx/f.rs"), Some(0), "component-wise prefix");
+        assert_eq!(owner("/x/y"), Some(2));
+        assert_eq!(owner("/elsewhere"), None);
+    }
+
+    #[test]
+    fn labels_are_unique() {
+        assert_eq!(
+            unique_labels(["app", "lib", "app", "", "app"]),
+            ["app", "lib", "app (2)", "root", "app (3)"]
+        );
+    }
+
+    #[test]
+    fn definitions_round_trip_and_reject_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(base.join("app")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let other = canonicalize(other.path()).unwrap();
+        let file = base.join("team.sorite-workspace");
+        let definition = WorkspaceDefinition::for_roots(
+            &file,
+            [
+                (base.join("app").as_path(), None),
+                (other.as_path(), Some("shared")),
+            ],
+        );
+        assert_eq!(definition.roots[0].path, PathBuf::from("app"));
+        assert_eq!(definition.roots[1].path, other);
+        definition.save(&file).unwrap();
+        let loaded = WorkspaceDefinition::load(&file).unwrap();
+        assert_eq!(loaded, definition);
+        assert_eq!(
+            loaded.resolve(&file),
+            [
+                (base.join("app"), None),
+                (other.clone(), Some("shared".to_owned()))
+            ]
+        );
+
+        for (text, why) in [
+            ("version = 1\n", "no folders"),
+            ("version = 2\n[[roots]]\npath = \"a\"\n", "version"),
+            (
+                "version = 1\n[[roots]]\npath = \"a\"\ntrusted = true\n",
+                "unknown",
+            ),
+            ("version = 1\n[[roots]]\npath = \"\"\n", "empty"),
+            (
+                "version = 1\n[[roots]]\npath = \"a\"\nname = \"x/y\"\n",
+                "slash",
+            ),
+            ("version = [", "syntax"),
+        ] {
+            fs::write(&file, text).unwrap();
+            assert!(
+                matches!(
+                    WorkspaceDefinition::load(&file),
+                    Err(DefinitionError::Invalid { .. })
+                ),
+                "{why}"
+            );
+        }
+        fs::write(&file, vec![b'#'; MAX_DEFINITION_BYTES as usize + 1]).unwrap();
+        assert!(matches!(
+            WorkspaceDefinition::load(&file),
+            Err(DefinitionError::Invalid { .. })
+        ));
+        let many: String = std::iter::once("version = 1\n".to_owned())
+            .chain((0..=MAX_ROOTS).map(|i| format!("[[roots]]\npath = \"r{i}\"\n")))
+            .collect();
+        fs::write(&file, many).unwrap();
+        assert!(WorkspaceDefinition::load(&file).is_err());
+        assert!(matches!(
+            WorkspaceDefinition::load(&base.join("missing.sorite-workspace")),
+            Err(DefinitionError::Unreadable { .. })
+        ));
+    }
 
     fn names(tree: &FileTree, id: NodeId) -> Vec<String> {
         tree.node(id)

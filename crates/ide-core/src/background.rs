@@ -87,7 +87,9 @@ pub(crate) enum Job {
     /// List the workspace within limits and ask project providers what
     /// they find. Reads names and small manifests only.
     Discover {
-        root: PathBuf,
+        /// Every root with its project id prefix (empty for a single
+        /// root); each root keeps only the projects it owns.
+        roots: Vec<(PathBuf, String)>,
         limits: ide_languages::provider::SnapshotLimits,
         providers: Vec<std::sync::Arc<dyn ide_languages::provider::LanguageProvider>>,
         /// Task provider of each language, asked about its projects.
@@ -97,6 +99,9 @@ pub(crate) enum Job {
         )>,
         cancel: ide_languages::provider::CancelToken,
     },
+    /// Canonicalise and check folders to add as workspace roots, reading
+    /// a saved definition first if given.
+    ResolveRoots(crate::session::roots::ResolveJob),
     /// Create, rename or delete in the workspace (checked by the caller).
     FileOp(crate::session::fileops::FileOp),
     /// Search the workspace or list its files.
@@ -153,6 +158,7 @@ pub(crate) enum Outcome {
         Result<ide_languages::provider::DiscoveryReport, ide_languages::provider::ProviderError>,
     ),
     FileOpDone(Result<(), String>),
+    RootsResolved(crate::session::roots::Resolved),
     Searched(crate::session::search::SearchOutput),
     AgentScanned(Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>),
     /// Cancelled before it started.
@@ -433,21 +439,19 @@ fn run(job: Job) -> Outcome {
         Job::Search(job) => Outcome::Searched(job.run()),
         Job::Recovery(job) => Outcome::FileOpDone(job.run()),
         Job::Discover {
-            root,
+            roots,
             limits,
             providers,
             task_providers,
             cancel,
-        } => Outcome::Discovered(
-            ide_languages::provider::WorkspaceSnapshot::scan(&root, &limits, &cancel)
-                .and_then(|snapshot| {
-                    ide_languages::provider::discover_all(&providers, &snapshot, &cancel)
-                })
-                .and_then(|mut report| {
-                    ide_languages::provider::discover_tasks(&mut report, &task_providers, &cancel)?;
-                    Ok(report)
-                }),
-        ),
+        } => Outcome::Discovered(crate::session::roots::discover_roots(
+            &roots,
+            &limits,
+            &providers,
+            &task_providers,
+            &cancel,
+        )),
+        Job::ResolveRoots(job) => Outcome::RootsResolved(job.run()),
         Job::AgentScan(job) => Outcome::AgentScanned(job.run()),
         Job::Delay(duration) | Job::DelayScan(duration) => {
             thread::sleep(duration);

@@ -117,12 +117,9 @@ impl Ide {
     /// An existing entry inside the open folder, not followed if a link,
     /// and not the folder itself.
     fn existing_in_workspace(&self, path: &Path) -> Result<PathBuf, FileOpError> {
-        let root = self
-            .workspace
-            .as_ref()
-            .ok_or(FileOpError::NoWorkspace)?
-            .root()
-            .to_path_buf();
+        if self.roots().is_empty() {
+            return Err(FileOpError::NoWorkspace);
+        }
         let outside = || FileOpError::Outside(path.display().to_string());
         let name = match path.components().next_back() {
             Some(Component::Normal(name)) => name.to_owned(),
@@ -131,10 +128,12 @@ impl Ide {
         let parent = path.parent().ok_or_else(outside)?;
         let parent = crate::workspace::canonicalize(parent).map_err(|_| outside())?;
         let resolved = parent.join(name);
-        if resolved == root {
+        // A root folder itself is removed from the workspace, never
+        // renamed or deleted here.
+        if self.roots().iter().any(|r| r.root() == resolved) {
             return Err(FileOpError::Root);
         }
-        if !resolved.starts_with(&root) {
+        if self.owner_root(&resolved).is_none() {
             return Err(outside());
         }
         fs::symlink_metadata(&resolved)
@@ -144,15 +143,12 @@ impl Ide {
 
     /// A folder inside (or equal to) the open folder.
     fn folder_in_workspace(&self, dir: &Path) -> Result<PathBuf, FileOpError> {
-        let root = self
-            .workspace
-            .as_ref()
-            .ok_or(FileOpError::NoWorkspace)?
-            .root()
-            .to_path_buf();
+        if self.roots().is_empty() {
+            return Err(FileOpError::NoWorkspace);
+        }
         let resolved = crate::workspace::canonicalize(dir)
             .map_err(|_| FileOpError::Outside(dir.display().to_string()))?;
-        if !resolved.starts_with(&root) || !resolved.is_dir() {
+        if self.owner_root(&resolved).is_none() || !resolved.is_dir() {
             return Err(FileOpError::Outside(dir.display().to_string()));
         }
         Ok(resolved)

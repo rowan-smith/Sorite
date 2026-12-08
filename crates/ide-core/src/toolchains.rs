@@ -133,16 +133,17 @@ impl Ide {
     /// use it from their next run, and only the language service rooted at
     /// this project restarts with the new settings.
     pub fn select_toolchain(&mut self, project: &str, path: Option<&Path>) -> Result<(), String> {
-        let workspace = self
-            .workspace
-            .as_ref()
-            .ok_or("no workspace is open")?
-            .root()
-            .to_path_buf();
         let descriptor = self
             .project_descriptor(project)
             .cloned()
             .ok_or_else(|| format!("unknown project `{project}`"))?;
+        // Saved per (root that owns the project, project id within that
+        // root), so a choice survives opening the root alone or with others.
+        let workspace = self
+            .owner_root(&descriptor.root)
+            .ok_or("the project is outside the open folders")?
+            .root()
+            .to_path_buf();
         let chosen = match path {
             Some(path) => {
                 let provider = self
@@ -156,7 +157,10 @@ impl Ide {
             }
             None => None,
         };
-        let key = (workspace, project.to_owned());
+        let key = (
+            workspace,
+            super::roots::local_project_id(project).to_owned(),
+        );
         match &chosen {
             Some(toolchain) => {
                 self.selections.insert(key, toolchain.clone());
@@ -186,15 +190,25 @@ impl Ide {
 
     /// Fill each discovered project's toolchain from the saved choices.
     pub(crate) fn apply_toolchain_selections(&mut self) {
-        let Some(workspace) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
+        let roots: Vec<PathBuf> = self
+            .roots()
+            .iter()
+            .map(|w| w.root().to_path_buf())
+            .collect();
         if let ProjectsState::Ready(report) = &mut self.projects {
             for project in &mut report.projects {
-                project.toolchain = self
-                    .selections
-                    .get(&(workspace.clone(), project.id.clone()))
-                    .cloned();
+                let owner = crate::workspace::owner_index(
+                    roots.iter().map(PathBuf::as_path),
+                    &project.root,
+                );
+                project.toolchain = owner.and_then(|i| {
+                    self.selections
+                        .get(&(
+                            roots[i].clone(),
+                            super::roots::local_project_id(&project.id).to_owned(),
+                        ))
+                        .cloned()
+                });
             }
         }
     }

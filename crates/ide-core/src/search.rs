@@ -122,7 +122,9 @@ pub enum SearchState {
 
 #[derive(Debug)]
 pub struct SearchJob {
-    root: PathBuf,
+    /// Every root; each file is visited once, through the root that owns
+    /// it (nested roots are skipped while walking their parent).
+    roots: Vec<PathBuf>,
     /// `None` lists file paths only (quick open).
     regex: Option<Regex>,
     excluded: std::collections::BTreeSet<String>,
@@ -141,13 +143,6 @@ impl SearchJob {
         let mut results = SearchResults::default();
         let mut files = Vec::new();
         let cancelled = || self.cancel.load(Ordering::Relaxed);
-        let reader = match WorkspaceFs::open(&self.root) {
-            Ok(reader) => reader,
-            Err(err) => {
-                results.truncated = Some(format!("the folder cannot be read: {err}"));
-                return self.output(files, results);
-            }
-        };
         let budget = WalkBudget {
             // Entries of any kind, so a folder with millions of entries and
             // few files still stops.
@@ -158,69 +153,90 @@ impl SearchJob {
         let mut seen_files = 0usize;
         let mut bytes_read = 0u64;
         let mut limit_reason = None;
-        let stop = reader.walk(
-            &RelPath::default(),
-            &budget,
-            &cancelled,
-            &mut |rel, kind| {
-                let name = rel
-                    .file_name()
-                    .map(|n| n.to_string_lossy())
-                    .unwrap_or_default();
-                if kind == EntryKind::Dir {
-                    return if self.excluded.contains(name.as_ref()) {
-                        Visit::Skip
-                    } else {
-                        Visit::Continue
-                    };
+        for root in &self.roots {
+            // Roots inside this one are walked as themselves.
+            let nested: Vec<&PathBuf> = self
+                .roots
+                .iter()
+                .filter(|r| *r != root && r.starts_with(root))
+                .collect();
+            let reader = match WorkspaceFs::open(root) {
+                Ok(reader) => reader,
+                Err(err) => {
+                    results.truncated = Some(format!("the folder cannot be read: {err}"));
+                    continue;
                 }
-                seen_files += 1;
-                if seen_files > self.limits.max_files {
-                    limit_reason = Some(format!("stopped after {} files", self.limits.max_files));
-                    return Visit::Stop;
-                }
-                match &self.regex {
-                    None => files.push(reader.join(rel)),
-                    Some(regex) => {
-                        if bytes_read >= self.limits.max_total_bytes {
-                            limit_reason = Some(format!(
-                                "stopped after reading {} MiB",
-                                self.limits.max_total_bytes / (1024 * 1024)
-                            ));
-                            return Visit::Stop;
-                        }
-                        let left = self.limits.max_total_bytes - bytes_read;
-                        if self.search_file(
-                            &reader,
-                            rel,
-                            regex,
-                            left,
-                            &mut bytes_read,
-                            &mut results,
-                        ) {
-                            if !results.cancelled {
+            };
+            let stop = reader.walk(
+                &RelPath::default(),
+                &budget,
+                &cancelled,
+                &mut |rel, kind| {
+                    let name = rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy())
+                        .unwrap_or_default();
+                    if kind == EntryKind::Dir {
+                        return if self.excluded.contains(name.as_ref())
+                            || (!nested.is_empty() && nested.contains(&&reader.join(rel)))
+                        {
+                            Visit::Skip
+                        } else {
+                            Visit::Continue
+                        };
+                    }
+                    seen_files += 1;
+                    if seen_files > self.limits.max_files {
+                        limit_reason =
+                            Some(format!("stopped after {} files", self.limits.max_files));
+                        return Visit::Stop;
+                    }
+                    match &self.regex {
+                        None => files.push(reader.join(rel)),
+                        Some(regex) => {
+                            if bytes_read >= self.limits.max_total_bytes {
                                 limit_reason = Some(format!(
-                                    "stopped after {} matches",
-                                    self.limits.max_matches
+                                    "stopped after reading {} MiB",
+                                    self.limits.max_total_bytes / (1024 * 1024)
                                 ));
+                                return Visit::Stop;
                             }
-                            return Visit::Stop;
+                            let left = self.limits.max_total_bytes - bytes_read;
+                            if self.search_file(
+                                &reader,
+                                rel,
+                                regex,
+                                left,
+                                &mut bytes_read,
+                                &mut results,
+                            ) {
+                                if !results.cancelled {
+                                    limit_reason = Some(format!(
+                                        "stopped after {} matches",
+                                        self.limits.max_matches
+                                    ));
+                                }
+                                return Visit::Stop;
+                            }
                         }
                     }
+                    Visit::Continue
+                },
+            );
+            match stop {
+                Ok(Some(WalkStop::Cancelled)) => results.cancelled = true,
+                Ok(Some(WalkStop::Depth)) => {
+                    results.truncated = Some("folders nested too deeply were skipped".into());
                 }
-                Visit::Continue
-            },
-        );
-        match stop {
-            Ok(Some(WalkStop::Cancelled)) => results.cancelled = true,
-            Ok(Some(WalkStop::Depth)) => {
-                results.truncated = Some("folders nested too deeply were skipped".into());
+                Ok(Some(WalkStop::Entries | WalkStop::DirEntries)) => {
+                    results.truncated = Some("stopped after visiting too many entries".into());
+                }
+                Ok(Some(WalkStop::Visitor) | None) => {}
+                Err(err) => results.truncated = Some(format!("the folder cannot be read: {err}")),
             }
-            Ok(Some(WalkStop::Entries | WalkStop::DirEntries)) => {
-                results.truncated = Some("stopped after visiting too many entries".into());
+            if results.cancelled || limit_reason.is_some() {
+                break;
             }
-            Ok(Some(WalkStop::Visitor) | None) => {}
-            Err(err) => results.truncated = Some(format!("the folder cannot be read: {err}")),
         }
         if limit_reason.is_some() {
             results.truncated = limit_reason;
@@ -600,16 +616,23 @@ impl Ide {
         let Some(files) = &self.search.files else {
             return Vec::new();
         };
-        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        // Shown (and scored) as the path inside its root, prefixed with the
+        // root's label when several roots are open.
+        let multi = self.roots().len() > 1;
         let mut scored: Vec<(i64, &PathBuf)> = files
             .iter()
             .filter_map(|p| {
-                let shown = root
-                    .as_ref()
-                    .and_then(|r| p.strip_prefix(r).ok())
-                    .unwrap_or(p)
-                    .to_string_lossy()
-                    .into_owned();
+                let shown = match self.owner_root(p) {
+                    Some(r) => {
+                        let rel = p.strip_prefix(r.root()).unwrap_or(p).to_string_lossy();
+                        if multi {
+                            format!("{}/{rel}", r.label())
+                        } else {
+                            rel.into_owned()
+                        }
+                    }
+                    None => p.to_string_lossy().into_owned(),
+                };
                 fuzzy_score(query, &shown).map(|s| (s, p))
             })
             .collect();
@@ -644,13 +667,17 @@ impl Ide {
     }
 
     fn start_walk(&mut self, regex: Option<Regex>, limits: SearchLimits) -> Result<(), Busy> {
-        let Some(workspace) = &self.workspace else {
+        let Some(workspace) = self.roots().first() else {
             return Ok(());
         };
         let text = regex.is_some();
         let cancel = Arc::new(AtomicBool::new(false));
         let job = SearchJob {
-            root: workspace.root().to_path_buf(),
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
             regex,
             excluded: workspace.tree.excluded().clone(),
             limits,
