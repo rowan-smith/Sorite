@@ -102,6 +102,26 @@ fn typing(ops: &mut VecDeque<Op>, count: usize, label: &'static str) {
     }
 }
 
+/// The `files` workload: path and step labels (open, to end, typing).
+const FILES: [(&str, &str, &str, &str); 6] = [
+    ("files/min.js", "minjs_open", "minjs_to_end", "minjs_type"),
+    (
+        "files/data.min.json",
+        "minjson_open",
+        "minjson_to_end",
+        "minjson_type",
+    ),
+    ("files/Cargo.lock", "lock_open", "lock_to_end", "lock_type"),
+    ("files/app.log", "log_open", "log_to_end", "log_type"),
+    (
+        "files/unicode.txt",
+        "unicode_open",
+        "unicode_to_end",
+        "unicode_type",
+    ),
+    ("files/f50m.txt", "f50m_open", "f50m_to_end", "f50m_type"),
+];
+
 const MANY_100: [&str; 100] = [
     "many/f00.rs",
     "many/f01.rs",
@@ -259,6 +279,17 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
                     Until::Active(MANY[i]),
                     Some("switch"),
                 ));
+            }
+            ops.push_back(mark("end"));
+        }
+        "files" => {
+            // H04: kinds of large and long-line files.
+            ops.push_back(mark("start"));
+            for (file, open_l, end_l, type_l) in FILES {
+                ops.push_back(op(Action::Open(file), Until::Active(file), Some(open_l)));
+                ops.push_back(op(Action::CaretToEnd, Until::Drawn, Some(end_l)));
+                typing(&mut ops, 10, type_l);
+                ops.push_back(op(Action::CloseActive, Until::NotActive(file), None));
             }
             ops.push_back(mark("end"));
         }
@@ -769,6 +800,7 @@ mod tests {
             "scroll",
             "large",
             "longline",
+            "files",
             "terminal",
             "ai",
             "language",
@@ -800,6 +832,7 @@ mod tests {
             "scroll",
             "large",
             "longline",
+            "files",
             "split",
             "multiselect",
             "lifecycle",

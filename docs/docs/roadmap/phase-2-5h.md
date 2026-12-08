@@ -17,7 +17,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | H01 | Reproducible baseline and harness extensions | Done |
 | H02 | Diagnostics and event scheduling | Done |
 | H03 | Editor lifecycle and memory | Done |
-| H04 | Long lines and large files | Not started |
+| H04 | Long lines and large files | Done |
 | H05 | React and DOM rendering | Not started |
 | H06 | IPC and shared-core costs | Not started |
 | H07 | WebView runtime, startup and bundle | Not started |
@@ -231,5 +231,57 @@ Split, multi-selection, language, AI, terminal and two-window workloads pass wit
 :::note[Trade-off]
 
 Bounding live views trades about 15 ms on a switch to a document not among the four most recent for about 1.9 MiB less per open document. The limit is one constant (`DEFAULT_LIVE_VIEWS`) and can be revisited once native-hardware numbers exist. The remaining 1.7 MiB per document over egui's 0.37 MiB is the page's replica state and the WebKit heap, examined in H06 and H08.
+
+:::
+
+## H04 — Long lines and large files
+
+### Bottleneck
+
+Typing on a 1 MB single line cost 133 ms median (228 ms p95), and the core acknowledged at the same moment, so the time was in the page. A new synchronous measure (`type_dispatch`: CodeMirror's update, the extensions and the DOM update, before layout and paint) showed 62 ms per keystroke. Turning syntax spans off (`--diag no-spans`) removed about 50 ms more; gutters and the active-line highlight made no difference.
+
+The cause was in Sorite's own extensions, not in CodeMirror. Rainbow brackets and indentation guides worked from `view.viewport`, which for one long line is the whole line. Rainbow brackets therefore scanned all 1 MB twice per keystroke: once for the edit, once when the spans arrived. The guides copied the whole line to read its indentation. CodeMirror already draws only a window around the caret on long lines (line gaps) and reports it in `view.visibleRanges`.
+
+### Alternatives considered
+
+- A "long-line mode" that turns decorations off past a threshold: works, but is a special mode with different behaviour. Not needed once the scans are bounded.
+- Wrapping long lines: changes the presentation and does not remove the scan.
+- **Scan only what is drawn (chosen).** Rainbow brackets use `visibleRanges`, merging ranges closer than the existing 20 000-character lookback (so folds behave as before) and keeping far-apart ranges, such as a long line's gaps, separate. Indentation guides read at most the indentation prefix of each drawn line, once per line. No upstream change, fork or special mode is needed, and no text is ever truncated: these are decorations only.
+
+### New `files` workload (both apps)
+
+The workload opens each file, goes to its end, types 10 characters (waiting for the core's acknowledgement each time), then closes it. The files are:
+
+- 1 MB minified JavaScript on one line
+- 1 MB minified JSON on one line
+- a 2 MB `Cargo.lock`
+- a 20 MB log
+- 1 MB of mixed Unicode (CJK, emoji sequences, Arabic and Hebrew bidi text, combining marks) ending with an 80 000-character mixed-script line
+- a 50 MB text file
+
+### Results (release, same VM)
+
+| Step | WebView H01 | WebView H04 | egui |
+|---|---|---|---|
+| 1 MB line: type, median / p95 | 133 / 228 ms (this tree before the fix; H01 121 / 207) | 32 / 33 ms | 11 / 16 ms |
+| 1 MB line: synchronous update | 62 ms | 4 ms | |
+| 1 MB line: open | 284 ms | 122–141 ms | 26 ms |
+
+| File | WebView open / type median | egui open / type median |
+|---|---|---|
+| min.js (1 MB line) | 154 / 32 ms | 49 / 13 ms |
+| data.min.json (1 MB line) | 151 / 32 ms | 20 / 11 ms |
+| Cargo.lock (2 MB) | 134 / 32 ms | 24 / 12 ms |
+| app.log (20 MB) | 597 / 32 ms | 167 / 15 ms |
+| unicode.txt | 141 / 49 ms (to end 98 ms) | 1469 / 14 ms |
+| f50m.txt (50 MB) | 1539 / 32 ms, PSS peak 772 MiB | 280 / 14 ms, PSS peak 192 MiB |
+
+WebView typing is now at the two-frame measurement floor plus a bridge round trip in every case. The scroll, split and multi-selection workloads are unchanged within noise. Raw data: [phase-2-5h-h04.json](data/phase-2-5h-h04.json).
+
+:::note[Left for later stages]
+
+- Opening very large files is dominated by sending the whole text to the page as JSON: 50 MB took 1.5 s and moved 77 MB. That is H06 (IPC).
+- Going to the end of the long mixed-script line (98 ms) and typing there (49 ms) is WebKit's bidi layout and paint; the synchronous update is 6 ms. No fix is planned at this stage.
+- egui took 1.5 s to open the Unicode file and showed a 99 ms p95 when typing in the log. These are egui findings, recorded for comparison and not addressed here.
 
 :::

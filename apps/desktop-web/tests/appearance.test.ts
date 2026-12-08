@@ -11,7 +11,7 @@ import {
   setBreakpoints,
   setGhost,
 } from "../src/editor/decorations";
-import { guideLevels, indentColumns, rainbowBrackets } from "../src/editor/guides";
+import { guideLevels, indentColumns, RAINBOW_LOOKBACK, rainbowBrackets, rainbowWindows } from "../src/editor/guides";
 import { applyAppearance, themeVariables, toggledTheme } from "../src/workbench/theme";
 
 function appearance(over: Partial<Appearance["editor"]> = {}, dark = true): Appearance {
@@ -172,6 +172,19 @@ describe("rainbow brackets", () => {
     expect(rainbowBrackets(text, 0, 2, 5, [])).toEqual([
       [3, 1],
       [4, 0],
+    ]);
+  });
+});
+
+describe("rainbow windows (H04)", () => {
+  it("merges drawn ranges split by a short gap, like folds", () => {
+    expect(rainbowWindows([{ from: 0, to: 100 }, { from: 500, to: 900 }])).toEqual([{ from: 0, to: 900 }]);
+  });
+  it("keeps far-apart ranges (a long line's gaps) separate", () => {
+    const far = 100 + RAINBOW_LOOKBACK + 1;
+    expect(rainbowWindows([{ from: 0, to: 100 }, { from: far, to: far + 50 }])).toEqual([
+      { from: 0, to: 100 },
+      { from: far, to: far + 50 },
     ]);
   });
 });

@@ -37,7 +37,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll", "large", "longline",
+ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll", "large", "longline", "files",
        "split", "multiselect", "lifecycle", "terminal", "ai", "language", "windows"]
 # Workloads only the WebView app can run (egui has one view per document
 # and one caret, and no view lifecycle to check).
@@ -82,11 +82,62 @@ def make_folder(root: Path) -> None:
     (root / "line.txt").write_text(("word " * (1024 * 1024 // 5))[: 1024 * 1024])
     (root / "main.rs").write_text("fn main() {\n    greet();\n}\n\nfn greet() {\n    println!(\"hi\");\n}\n")
     (root / "lang.rs").write_text("fn main() {\n    // ERROR here\n}\n")
+    make_files(root / "files")
     # A second folder next to it, for workspace switching and windows.
     second = root.parent / "ws2"
     second.mkdir()
     for i in range(10):
         (second / f"f{i:02}.rs").write_text(rust_file(1000 + i, 150))
+
+
+def make_files(d: Path) -> None:
+    """Kinds of large and long-line files for the `files` workload (H04)."""
+    d.mkdir()
+    js = "function f{0}(a,b){{var c=[a,b,{0}].map(function(x){{return x*2+\"s{0}\"}});return c.join(\",\")}};"
+    with (d / "min.js").open("w") as f:
+        i = 0
+        while f.tell() < 1024 * 1024:
+            f.write(js.format(i))
+            i += 1
+    with (d / "data.min.json").open("w") as f:
+        f.write("[")
+        i = 0
+        while f.tell() < 1024 * 1024:
+            f.write(("," if i else "") + json.dumps({"id": i, "name": f"item {i}", "tags": ["a", "b"], "ok": i % 2 == 0},
+                                                    separators=(",", ":")))
+            i += 1
+        f.write("]")
+    with (d / "Cargo.lock").open("w") as f:
+        f.write("version = 4\n\n")
+        i = 0
+        while f.tell() < 2 * 1024 * 1024:
+            f.write(f'[[package]]\nname = "crate-{i}"\nversion = "1.{i % 50}.{i % 7}"\n'
+                    f'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                    f'checksum = "{(i * 2654435761) % (1 << 64):064x}"\n'
+                    f'dependencies = [\n "crate-{i + 1}",\n "crate-{i + 2}",\n]\n\n')
+            i += 1
+    with (d / "app.log").open("w") as f:
+        i = 0
+        while f.tell() < 20 * 1024 * 1024:
+            f.write(f"2026-12-08T12:{i // 60 % 60:02}:{i % 60:02}.{i % 1000:03}Z INFO  worker-{i % 16} "
+                    f"request id={i:08x} path=/api/items/{i} status=200 took={i % 97}ms\n")
+            i += 1
+    lines = ["Grüße, señor: naïve café", "日本語のテキストと漢字の行", "emoji 👩‍👩‍👧‍👦 🏳️‍🌈 👍🏽 family",
+             "عربي: مرحبا بالعالم 123", "עברית: שלום עולם (mixed) עם English", "combining: e\u0301 a\u0308 o\u0302 n\u0303",
+             "math 𝔸𝔹ℂ ∀x∈ℝ: x² ≥ 0", "Ελληνικά και Кириллица"]
+    with (d / "unicode.txt").open("w", encoding="utf-8") as f:
+        i = 0
+        while f.tell() < 1024 * 1024:
+            f.write(f"{i:06} {lines[i % len(lines)]} {lines[(i * 3) % len(lines)]}\n")
+            i += 1
+        # One long mixed-script line at the end.
+        f.write(" ".join(lines) * 400 + "\n")
+    line = "the quick brown fox jumps over the lazy dog 0123456789 " * 2
+    with (d / "f50m.txt").open("w") as f:
+        chunk = line + "\n"
+        block = chunk * 1000
+        while f.tell() < 50 * 1024 * 1024:
+            f.write(block)
 
 
 # ---- fake AI provider ---------------------------------------------------------

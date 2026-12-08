@@ -60,11 +60,21 @@ function guideDecorations(view: EditorView): DecorationSet {
   const { state } = view;
   const unit = Math.max(1, getIndentUnit(state));
   const builder = new RangeSetBuilder<Decoration>();
+  // Indentation needs only the start of a line: a very long line (H04) is
+  // never copied whole, and a line split by CodeMirror's line gaps into
+  // several visible ranges is decorated once.
+  const prefix = MAX_GUIDE_LEVELS * unit * Math.max(1, state.tabSize);
+  let done = 0;
   for (const { from, to } of view.visibleRanges) {
-    const first = state.doc.lineAt(from).number;
+    const first = Math.max(done + 1, state.doc.lineAt(from).number);
     const last = state.doc.lineAt(to).number;
+    if (first > last) continue;
+    done = last;
     const texts: string[] = [];
-    for (let n = first; n <= last; n++) texts.push(state.doc.line(n).text);
+    for (let n = first; n <= last; n++) {
+      const line = state.doc.line(n);
+      texts.push(state.doc.sliceString(line.from, Math.min(line.to, line.from + prefix)));
+    }
     const levels = guideLevels(texts, state.tabSize, unit);
     for (let n = first; n <= last; n++) {
       const level = Math.min(levels[n - first] ?? 0, MAX_GUIDE_LEVELS);
@@ -128,6 +138,18 @@ export function rainbowBrackets(
   return out;
 }
 
+/** Drawn ranges merged where the gap between them is at most
+ * RAINBOW_LOOKBACK (H04). */
+export function rainbowWindows(ranges: readonly { from: number; to: number }[]): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  for (const r of ranges) {
+    const last = out[out.length - 1];
+    if (last && r.from - last.to <= RAINBOW_LOOKBACK) last.to = Math.max(last.to, r.to);
+    else out.push({ from: r.from, to: r.to });
+  }
+  return out;
+}
+
 const rainbowMarks = Array.from({ length: RAINBOW_COLOURS }, (_, i) => Decoration.mark({ class: `cm-rainbow-${i}` }));
 
 /** String and comment ranges from the core's syntax spans. */
@@ -149,13 +171,20 @@ function quietRanges(state: EditorState, from: number, to: number): [number, num
 function rainbowDecorations(view: EditorView): DecorationSet {
   const { state } = view;
   const ranges: Range<Decoration>[] = [];
-  const { from, to } = view.viewport;
-  const scanFrom = Math.max(0, from - RAINBOW_LOOKBACK);
-  const text = state.sliceDoc(scanFrom, to);
-  const skip = quietRanges(state, scanFrom, to).map(([a, b]) => [a - scanFrom, b - scanFrom] as const);
-  for (const [at, depth] of rainbowBrackets(text, 0, from - scanFrom, to - scanFrom, skip)) {
-    const mark = rainbowMarks[depth];
-    if (mark) ranges.push(mark.range(scanFrom + at, scanFrom + at + 1));
+  // Only what is drawn: on a very long line CodeMirror draws a window
+  // around the caret and leaves gaps, so scanning the whole viewport would
+  // read the whole line on every keystroke (H04). Drawn ranges closer than
+  // RAINBOW_LOOKBACK (split by folds, say) are scanned together, so
+  // nesting carries across them as before; each window counts from at most
+  // RAINBOW_LOOKBACK characters before it.
+  for (const { from, to } of rainbowWindows(view.visibleRanges)) {
+    const scanFrom = Math.max(0, from - RAINBOW_LOOKBACK);
+    const text = state.sliceDoc(scanFrom, to);
+    const skip = quietRanges(state, scanFrom, to).map(([a, b]) => [a - scanFrom, b - scanFrom] as const);
+    for (const [at, depth] of rainbowBrackets(text, 0, from - scanFrom, to - scanFrom, skip)) {
+      const mark = rainbowMarks[depth];
+      if (mark) ranges.push(mark.range(scanFrom + at, scanFrom + at + 1));
+    }
   }
   return Decoration.set(ranges, true);
 }

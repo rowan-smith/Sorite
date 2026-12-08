@@ -122,12 +122,28 @@ type Workload = (d: WorkloadDriver, steps: Steps, extra: Record<string, unknown>
 const MANY_ALL = Array.from({ length: 100 }, (_, i) => `many/f${String(i).padStart(2, "0")}.rs`);
 const MANY = MANY_ALL.slice(0, 50);
 
+/** The `files` workload (H04), as in apps/desktop/src/perf_workloads.rs. */
+const FILES: [string, string][] = [
+  ["files/min.js", "minjs"],
+  ["files/data.min.json", "minjson"],
+  ["files/Cargo.lock", "lock"],
+  ["files/app.log", "log"],
+  ["files/unicode.txt", "unicode"],
+  ["files/f50m.txt", "f50m"],
+];
+
 /** Type `text` and time both the frame and the core's acknowledgement. */
-async function typeAndAck(steps: Steps, handle: EditorHandle, text: string, frameLabel: string): Promise<void> {
+async function typeAndAck(steps: Steps, handle: EditorHandle, text: string, frameLabel: string, ackLabel = "core_ack"): Promise<void> {
   const t0 = performance.now();
-  await steps.time(frameLabel, async () => type(handle.view, text));
+  await steps.time(frameLabel, async () => {
+    // The synchronous part: CodeMirror's update, the extensions' update
+    // listeners and the DOM update (layout and paint follow in the frame).
+    const d0 = performance.now();
+    type(handle.view, text);
+    steps.add(`${frameLabel}_dispatch`, performance.now() - d0);
+  });
   await until("core acknowledgement", () => handle.sync.unconfirmed() === 0, 30_000);
-  steps.add("core_ack", performance.now() - t0);
+  steps.add(ackLabel, performance.now() - t0);
 }
 
 /** Deterministic pseudo-random sequence (xorshift32). */
@@ -207,6 +223,18 @@ const WORKLOADS: Record<string, Workload> = {
     const { view } = handle;
     await steps.time("to_end", async () => caretTo(view, view.state.doc.length));
     for (const c of chars(50)) await typeAndAck(steps, handle, c, "type");
+    await mark(d, "end");
+  },
+
+  // Kinds of large and long-line files (H04): open, go to the end, type.
+  async files(d, steps) {
+    await mark(d, "start");
+    for (const [path, key] of FILES) {
+      const handle = await steps.timeAndGet(`${key}_open`, () => d.open(path));
+      await steps.time(`${key}_to_end`, async () => caretTo(handle.view, handle.view.state.doc.length));
+      for (const c of chars(10)) await typeAndAck(steps, handle, c, `${key}_type`, `${key}_ack`);
+      await d.closeActive();
+    }
     await mark(d, "end");
   },
 
