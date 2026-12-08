@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,32 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type WireTerminal = { id: string, name: string, exit: WireTerminalExit | null, };
+
+export type WireTerminalExit = { code: number, success: boolean, killed: boolean, };
+
+export type WireScreen = { 
+/**
+ * Visible rows as text (no colours, as in the egui app).
+ */
+rows: Array<string>, 
+/**
+ * Row and column of the cursor.
+ */
+cursor: [number, number], cursorVisible: boolean, 
+/**
+ * Rows and columns.
+ */
+size: [number, number], 
+/**
+ * Lines scrolled back from the bottom (0 = live).
+ */
+scrolledBack: number, title: string, exit: WireTerminalExit | null, };
+
+export type WireTermInput = { "kind": "text", text: string, } | { "kind": "key", key: WireTermKey, ctrl: boolean, alt: boolean, shift: boolean, } | { "kind": "chord", ch: string, ctrl: boolean, alt: boolean, } | { "kind": "function", n: number, } | { "kind": "paste", text: string, };
+
+export type WireTermKey = "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "left" | "right" | "home" | "end" | "pageUp" | "pageDown" | "insert" | "delete";
 
 export type WireTaskDraft = { 
 /**
@@ -646,6 +672,16 @@ export type SelectToolchainArgs = { generation: string, project: string, index: 
 
 export type SaveTaskArgs = { generation: string, draft: WireTaskDraft, };
 
+export type TerminalOpenArgs = { generation: string, rows: number, cols: number, };
+
+export type TerminalArgs = { generation: string, id: string, };
+
+export type TerminalInputArgs = { generation: string, id: string, input: WireTermInput, };
+
+export type TerminalResizeArgs = { generation: string, id: string, rows: number, cols: number, };
+
+export type TerminalScrollArgs = { generation: string, id: string, lines: number, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -709,6 +745,13 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  open_terminal: { args: TerminalOpenArgs; reply: WireTerminal };
+  terminal_list: { args: GenerationArgs; reply: Array<WireTerminal> };
+  terminal_screen: { args: TerminalArgs; reply: WireScreen };
+  terminal_input: { args: TerminalInputArgs; reply: null };
+  terminal_resize: { args: TerminalResizeArgs; reply: null };
+  terminal_scroll: { args: TerminalScrollArgs; reply: null };
+  close_terminal: { args: TerminalArgs; reply: null };
   task_draft: { args: TaskArgs; reply: WireTaskDraft };
   save_task: { args: SaveTaskArgs; reply: string };
   remove_task: { args: TaskArgs; reply: null };

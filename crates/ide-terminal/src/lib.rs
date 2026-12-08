@@ -144,6 +144,9 @@ struct Shared {
     reaped: Reaped,
     /// Inputs queued or being written.
     pending: std::sync::atomic::AtomicUsize,
+    /// Moves with every output read (and resize or scroll): what is drawn
+    /// may have changed.
+    version: std::sync::atomic::AtomicU64,
     /// The pseudo-terminal's slave device (Unix), for draining input
     /// nobody will read once the program has exited.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -302,6 +305,7 @@ impl Terminal {
             tree,
             reaped: Reaped::default(),
             pending: std::sync::atomic::AtomicUsize::new(0),
+            version: std::sync::atomic::AtomicU64::new(0),
             tty: tty_name(&*pty.master),
         });
         // From here on, the wait thread owns the child. It is started first,
@@ -377,14 +381,25 @@ impl Terminal {
                 .store(0, std::sync::atomic::Ordering::SeqCst);
         })
         .map_err(|e| fail(spawn_error(e)))?;
-        // Output: parse as it comes, wake at most every 16 ms while busy.
+        // Wakes: at most every 16 ms while output is busy, and always once
+        // after the last output (a burst never ends unannounced).
+        let (wake, wakes) = std::sync::mpsc::sync_channel::<()>(1);
+        {
+            let waker = Arc::clone(&waker);
+            spawn_thread("terminal-wake", move || {
+                for () in wakes {
+                    waker();
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+            })
+            .map_err(|e| fail(spawn_error(e)))?;
+        }
+        // Output: parse as it comes.
         {
             let shared = Arc::clone(&shared);
-            let waker = Arc::clone(&waker);
             let replies = input.clone();
             spawn_thread("terminal-read", move || {
                 let mut buf = vec![0u8; 16 * 1024];
-                let mut last = Instant::now() - Duration::from_secs(1);
                 let mut queries = QueryScanner::default();
                 loop {
                     let n = match reader.read(&mut buf) {
@@ -411,11 +426,13 @@ impl Terminal {
                     }
                     parser.process(&buf[start..n]);
                     drop(parser);
-                    if last.elapsed() >= Duration::from_millis(16) {
-                        last = Instant::now();
-                        waker();
-                    }
+                    shared
+                        .version
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    // A wake already queued covers this output.
+                    let _ = wake.try_send(());
                 }
+                drop(wake);
                 waker();
             })
             .map_err(|e| fail(spawn_error(e)))?;
@@ -484,6 +501,9 @@ impl Terminal {
                 return;
             }
             parser.set_size(rows, cols);
+            self.shared
+                .version
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         if let Err(err) = self.master.resize(PtySize {
             rows: rows.get(),
@@ -502,6 +522,16 @@ impl Terminal {
         let screen = parser.screen_mut();
         let now = screen.scrollback() as isize;
         screen.set_scrollback((now + lines).max(0) as usize);
+        self.shared
+            .version
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Moves whenever the screen may have changed (output, resize, scroll).
+    pub fn version(&self) -> u64 {
+        self.shared
+            .version
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn snapshot(&self) -> ScreenSnapshot {

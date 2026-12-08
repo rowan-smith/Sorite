@@ -92,6 +92,12 @@ pub enum Event {
     /// Project discovery, the task list, a run's state, results or output
     /// changed: re-read what the tasks panel shows.
     TasksChanged,
+    /// A terminal opened, closed or exited.
+    TerminalsChanged,
+    /// A terminal's screen may have changed: re-read it.
+    TerminalChanged {
+        id: String,
+    },
     /// Find-in-files results or the quick-open file list changed.
     SearchChanged,
     /// Trust or sharing of the open folder changed.

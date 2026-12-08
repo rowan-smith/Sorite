@@ -115,7 +115,8 @@ use sorite_session_host::contract::{
     ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
     ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
     SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, ThemeArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 
 commands! {
@@ -160,6 +161,13 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    open_terminal: TerminalOpenArgs => sorite_session_host::terminal::WireTerminal;
+    terminal_list: GenerationArgs => Vec<sorite_session_host::terminal::WireTerminal>;
+    terminal_screen: TerminalArgs => sorite_session_host::terminal::WireScreen;
+    terminal_input: TerminalInputArgs => ();
+    terminal_resize: TerminalResizeArgs => ();
+    terminal_scroll: TerminalScrollArgs => ();
+    close_terminal: TerminalArgs => ();
     task_draft: TaskArgs => sorite_session_host::tasks::WireTaskDraft;
     save_task: SaveTaskArgs => String;
     remove_task: TaskArgs => ();
@@ -248,6 +256,11 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::terminal::WireTerminal,
+            sorite_session_host::terminal::WireTerminalExit,
+            sorite_session_host::terminal::WireScreen,
+            sorite_session_host::terminal::WireTermInput,
+            sorite_session_host::terminal::WireTermKey,
             sorite_session_host::tasks::WireTaskDraft,
             sorite_session_host::tasks::WireEnv,
             sorite_session_host::tasks::TaskListReply,
@@ -352,6 +365,11 @@ mod tests {
             ProjectArgs,
             SelectToolchainArgs,
             SaveTaskArgs,
+            TerminalOpenArgs,
+            TerminalArgs,
+            TerminalInputArgs,
+            TerminalResizeArgs,
+            TerminalScrollArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

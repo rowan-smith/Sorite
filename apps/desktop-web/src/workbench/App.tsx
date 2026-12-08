@@ -43,6 +43,7 @@ import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
 import { languageBadge } from "./languageStatus";
 import { TasksPanel } from "./TasksPanel";
+import { TerminalPanel } from "./TerminalPanel";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 
@@ -96,6 +97,10 @@ export function App({ transport }: { transport: Transport }) {
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
   const [taskSelected, setTaskSelected] = useState<string | null>(null);
+  // Terminals: the list moves on terminalsChanged, each screen on terminalChanged.
+  const [terminalsTick, setTerminalsTick] = useState(0);
+  const [terminalTicks, setTerminalTicks] = useState<Readonly<Record<string, number>>>({});
+  const [terminal, setTerminal] = useState<string | null>(null);
   const [taskEditor, setTaskEditor] = useState<WireTaskDraft | null>(null);
   const [language, setLanguage] = useState<{ doc: string; status: WireLanguageStatus } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -138,7 +143,7 @@ export function App({ transport }: { transport: Transport }) {
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [panelTab, setPanelTab] = useState<"problems" | "locations" | "tasks" | "output">("output");
+  const [panelTab, setPanelTab] = useState<"problems" | "locations" | "tasks" | "terminal" | "output">("output");
   const [locations, setLocations] = useState<LocationsReply | null>(null);
   const [review, setReview] = useState<WireReview | null>(null);
   const [splits, setSplits] = useState<ReadonlySet<string>>(new Set());
@@ -232,6 +237,8 @@ export function App({ transport }: { transport: Transport }) {
 
   const resetForWorkspace = (info: WorkspaceInfo) => {
     setTaskRun(null);
+    setTerminal(null);
+    setTerminalTicks({});
     setTaskSelected(null);
     setTaskEditor(null);
     pendingOpen.current?.abort();
@@ -290,6 +297,12 @@ export function App({ transport }: { transport: Transport }) {
             const { [event.doc]: _old, ...rest } = d;
             return event.state === "inSync" ? rest : { ...rest, [event.doc]: event.state };
           });
+          break;
+        case "terminalsChanged":
+          setTerminalsTick((t) => t + 1);
+          break;
+        case "terminalChanged":
+          setTerminalTicks((t) => ({ ...t, [event.id]: (t[event.id] ?? 0) + 1 }));
           break;
         case "tasksChanged":
           setTasksTick((t) => t + 1);
@@ -628,6 +641,7 @@ export function App({ transport }: { transport: Transport }) {
     "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!(layout.panelVisible && panelTab === "tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
+    "terminal.new": workspace && host?.has("terminal") ? () => void newTerminal() : undefined,
     "tasks.configure": workspace && host?.has("tasks") ? () => void editTask(taskSelected) : undefined,
     "tasks.runTask": workspace && host?.has("tasks") ? () => void pickTask() : undefined,
     "view.toggleProblems": () => {
@@ -661,6 +675,19 @@ export function App({ transport }: { transport: Transport }) {
     } catch (err) {
       fail(`Could not run the ${action} task`, err);
       showTasks();
+    }
+  }
+
+  async function newTerminal() {
+    if (!host) return;
+    setPanelTab("terminal");
+    changeLayout({ panelVisible: true });
+    try {
+      setTerminal((await host.openTerminal(24, 80)).id);
+      // The panel fits it to its size and takes the keyboard.
+      setTimeout(() => document.querySelector<HTMLTextAreaElement>(".terminal-input")?.focus(), 50);
+    } catch (err) {
+      fail("Could not open a terminal", err);
     }
   }
 
@@ -1257,9 +1284,9 @@ export function App({ transport }: { transport: Transport }) {
             />
             <section className="panel" aria-label="Panel">
               <div className="panel-tabs" role="tablist">
-                {(["problems", "locations", ...(host?.has("tasks") && workspace ? (["tasks"] as const) : []), "output"] as const).map((p) => (
+                {(["problems", "locations", ...(host?.has("tasks") && workspace ? (["tasks"] as const) : []), ...(host?.has("terminal") && workspace ? (["terminal"] as const) : []), "output"] as const).map((p) => (
                   <button key={p} type="button" role="tab" aria-selected={panelTab === p} onClick={() => setPanelTab(p)}>
-                    {p === "problems" ? "Problems" : p === "locations" ? "References" : p === "tasks" ? "Tasks" : "Output"}
+                    {p === "problems" ? "Problems" : p === "locations" ? "References" : p === "tasks" ? "Tasks" : p === "terminal" ? "Terminal" : "Output"}
                   </button>
                 ))}
                 <button type="button" className="panel-close" aria-label="Close panel" onClick={() => changeLayout({ panelVisible: false })}>
@@ -1271,6 +1298,8 @@ export function App({ transport }: { transport: Transport }) {
                   <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
                 ) : panelTab === "tasks" && host && workspace ? (
                   <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} task={taskSelected} selectTask={setTaskSelected} edit={(t) => void editTask(t)} fail={fail} />
+                ) : panelTab === "terminal" && host && workspace ? (
+                  <TerminalPanel source={host} listTick={terminalsTick} screenTicks={terminalTicks} active={terminal} setActive={setTerminal} fail={fail} />
                 ) : panelTab === "locations" ? (
                   <LocationsView list={locations} open={(index) => void host?.locationAction({ kind: "open", index })} />
                 ) : output.length === 0 ? (

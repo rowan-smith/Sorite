@@ -414,3 +414,32 @@ Recovery and native trust confirmation came with 005. The egui app is unchanged.
   - A Cargo task keeps its command when the draft claims another program, and stores its extra arguments. It cannot be removed, while the custom command can.
   - Vitest covers argument lines.
   - By hand in the app, Configure Tasks with `echo` and an argument saved the task "say hi (run)" and selected it in the panel.
+
+### Terminal
+
+- **One emulator, in Rust.** The core's `ide-terminal` stays the only emulator: the pseudo-terminal, vt100 parsing, scrollback and input bounds, as in the egui app. The page draws the screen snapshot the core reports (`terminal_screen`: rows, cursor, size, scroll position, title, exit) and sends input. Raw program output never crosses the bridge, and the WebView adds no xterm.js.
+  - Both apps behave the same.
+  - No second parser needs bounding or securing.
+  - No new npm dependency.
+  - Limitation, as in the egui app: no colours or text attributes.
+- **Input** is typed text from a hidden input element, so IME composition works, plus keys the core encodes the xterm way. Named keys and Ctrl/Alt chords are sent by physical letter (Ctrl+C interrupts), along with F1 to F12 and pastes (bracketed when the program asks). Ctrl+Shift chords stay with the workbench: the palette, and Ctrl+Shift+C to copy a selection. The core refuses input that is too large or that the program has not read yet, and the page shows the reason.
+- **Size and scrolling.** The panel measures a character cell and resizes the terminal (`terminal_resize`, bounded to 500×1000 cells) when the panel changes. The wheel scrolls back through the core's scrollback, and typing returns to the live screen.
+- **Events.** `terminalsChanged` covers a terminal that opens, closes or exits. `terminalChanged` (coalesced per terminal) is sent when the core's screen version moves.
+  - `ide-terminal` now counts screen versions (output, resize, scroll).
+  - It wakes through a small per-terminal thread: at most every 16 ms while output is busy, and always once after the last output. Before, a burst that ended within 16 ms of a wake was not announced until the next output. The egui app redraws on its own, so it did not show this.
+- **Trust** is the core's rule. A terminal opens only in a trusted folder. Restricting the folder or opening another closes every terminal, and closing one kills its program and everything that program started.
+- **Tests.**
+  - `src-tauri/tests/terminal.rs` (Unix) covers:
+    - A restricted folder refuses to open a terminal, and bad sizes are refused.
+    - Typed commands run in the folder.
+    - A ten-line burst with 3 ms gaps is fully drawn on the screen read after the last `terminalChanged`.
+    - Ctrl+C interrupts `sleep 30`.
+    - A paste plus Enter runs.
+    - A resize reaches the program (`stty size` prints `10 40`).
+    - Scrolling back hides the cursor, and typing returns to the live screen.
+    - 1 MiB of input is refused.
+    - Closing forgets the terminal.
+    - An exited shell is listed with code 3.
+    - Restricting the folder closes the rest.
+  - Vitest covers key mapping and cell fitting.
+  - By hand in the app: New Terminal fitted the panel (8×110). `echo hello from $((6*7)) && ls` printed `hello from 42`, Ctrl+C stopped `sleep 30`, and Up recalled the last command.

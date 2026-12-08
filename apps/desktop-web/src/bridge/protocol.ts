@@ -15,6 +15,11 @@ import type {
 } from "./generated/contract";
 
 export type {
+  WireTerminal,
+  WireTerminalExit,
+  WireScreen,
+  WireTermInput,
+  WireTermKey,
   TaskListReply,
   WireTask,
   WireRun,

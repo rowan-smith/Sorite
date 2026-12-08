@@ -126,6 +126,7 @@ impl OwnerHandle {
                     tree_seen: 0,
                     search_seen: 0,
                     tasks_seen: 0,
+                    terminals_seen: Default::default(),
                     disk_seen: HashMap::new(),
                     language_seen: HashMap::new(),
                     diagnostics_seen: 0,
@@ -277,6 +278,8 @@ pub struct Owner {
     pub(crate) search_seen: u64,
     /// Fingerprint of what the tasks panel shows (`tasksChanged`).
     pub(crate) tasks_seen: u64,
+    /// Terminals announced, and each screen's version.
+    pub(crate) terminals_seen: (Vec<crate::terminal::WireTerminal>, HashMap<u64, u64>),
     /// Disk state of each open document as last reported (`diskChanged`).
     pub(crate) disk_seen: HashMap<DocumentId, Option<crate::disk::WireDiskState>>,
     /// Last language status announced per open document.
@@ -364,6 +367,7 @@ pub const CAPABILITIES: &[&str] = &[
     "externalChanges",
     "languageStatus",
     "tasks",
+    "terminal",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -427,6 +431,7 @@ impl Owner {
         self.report_disk_changes();
         self.report_language_changes();
         self.report_task_changes();
+        self.report_terminal_changes();
         self.report_backend_changes();
     }
 
@@ -509,6 +514,8 @@ impl Owner {
             | Event::SearchChanged
             | Event::LanguageChanged { .. }
             | Event::TasksChanged
+            | Event::TerminalsChanged
+            | Event::TerminalChanged { .. }
             | Event::BreakpointsChanged { .. }
                 if self.outbox.contains(&event) => {}
             Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}

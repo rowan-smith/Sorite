@@ -32,7 +32,8 @@ use sorite_session_host::contract::{
     ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
     ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
     SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, ThemeArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1265,6 +1266,94 @@ async fn remove_task(host: State<'_, Host>, args: TaskArgs) -> Result<(), Bridge
 }
 
 #[tauri::command]
+async fn open_terminal(
+    host: State<'_, Host>,
+    args: TerminalOpenArgs,
+) -> Result<sorite_session_host::terminal::WireTerminal, BridgeError> {
+    let TerminalOpenArgs {
+        generation,
+        rows,
+        cols,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.open_terminal(rows, cols))
+        .await
+}
+
+#[tauri::command]
+async fn terminal_list(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<sorite_session_host::terminal::WireTerminal>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.terminal_list()))
+        .await
+}
+
+#[tauri::command]
+async fn terminal_screen(
+    host: State<'_, Host>,
+    args: TerminalArgs,
+) -> Result<sorite_session_host::terminal::WireScreen, BridgeError> {
+    let TerminalArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.terminal_screen(&id))
+        .await
+}
+
+#[tauri::command]
+async fn terminal_input(host: State<'_, Host>, args: TerminalInputArgs) -> Result<(), BridgeError> {
+    let TerminalInputArgs {
+        generation,
+        id,
+        input,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.terminal_input(&id, &input))
+        .await
+}
+
+#[tauri::command]
+async fn terminal_resize(
+    host: State<'_, Host>,
+    args: TerminalResizeArgs,
+) -> Result<(), BridgeError> {
+    let TerminalResizeArgs {
+        generation,
+        id,
+        rows,
+        cols,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.terminal_resize(&id, rows, cols))
+        .await
+}
+
+#[tauri::command]
+async fn terminal_scroll(
+    host: State<'_, Host>,
+    args: TerminalScrollArgs,
+) -> Result<(), BridgeError> {
+    let TerminalScrollArgs {
+        generation,
+        id,
+        lines,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.terminal_scroll(&id, lines))
+        .await
+}
+
+#[tauri::command]
+async fn close_terminal(host: State<'_, Host>, args: TerminalArgs) -> Result<(), BridgeError> {
+    let TerminalArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.close_terminal(&id))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1564,6 +1653,13 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            open_terminal,
+            terminal_list,
+            terminal_screen,
+            terminal_input,
+            terminal_resize,
+            terminal_scroll,
+            close_terminal,
             task_draft,
             save_task,
             remove_task,

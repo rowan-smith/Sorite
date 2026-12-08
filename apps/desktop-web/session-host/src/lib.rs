@@ -22,4 +22,5 @@ pub mod protocol;
 pub mod search;
 pub mod semantics;
 pub mod tasks;
+pub mod terminal;
 pub mod workbench;

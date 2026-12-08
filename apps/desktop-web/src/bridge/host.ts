@@ -10,6 +10,9 @@ import type {
   ToolchainReply,
   WireResultKind,
   WireTaskDraft,
+  WireTerminal,
+  WireScreen,
+  WireTermInput,
   WireLanguageStatus,
   QuickOpenReply,
   WireSearch,
@@ -216,6 +219,37 @@ export class Host implements DocumentTransport {
 
   diskState(doc: string): Promise<WireDiskState> {
     return this.transport.call("disk_state", { generation: this.generation, doc });
+  }
+
+  /** Open a terminal (the user's shell in the folder); needs trust. */
+  openTerminal(rows: number, cols: number): Promise<WireTerminal> {
+    return this.transport.call("open_terminal", { generation: this.generation, rows, cols });
+  }
+
+  terminalList(): Promise<WireTerminal[]> {
+    return this.transport.call("terminal_list", { generation: this.generation });
+  }
+
+  /** The screen as the core's emulator has it. */
+  terminalScreen(id: string): Promise<WireScreen> {
+    return this.transport.call("terminal_screen", { generation: this.generation, id });
+  }
+
+  async terminalInput(id: string, input: WireTermInput): Promise<void> {
+    await this.transport.call("terminal_input", { generation: this.generation, id, input });
+  }
+
+  async terminalResize(id: string, rows: number, cols: number): Promise<void> {
+    await this.transport.call("terminal_resize", { generation: this.generation, id, rows, cols });
+  }
+
+  /** Scroll back (positive) or forward (negative) by lines. */
+  async terminalScroll(id: string, lines: number): Promise<void> {
+    await this.transport.call("terminal_scroll", { generation: this.generation, id, lines });
+  }
+
+  async closeTerminal(id: string): Promise<void> {
+    await this.transport.call("close_terminal", { generation: this.generation, id });
   }
 
   /** Tasks, runs and project discovery (started on the first call). */

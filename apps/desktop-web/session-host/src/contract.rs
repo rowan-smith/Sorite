@@ -388,3 +388,48 @@ pub struct SaveTaskArgs {
     pub generation: String,
     pub draft: crate::tasks::WireTaskDraft,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalOpenArgs {
+    pub generation: String,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalInputArgs {
+    pub generation: String,
+    pub id: String,
+    pub input: crate::terminal::WireTermInput,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalResizeArgs {
+    pub generation: String,
+    pub id: String,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalScrollArgs {
+    pub generation: String,
+    pub id: String,
+    pub lines: i32,
+}

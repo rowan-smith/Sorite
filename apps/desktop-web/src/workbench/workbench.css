@@ -289,3 +289,14 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .task-env td { padding: 2px 4px 2px 0; }
 .task-buttons { display: flex; gap: 8px; margin-top: 10px; }
 .task-editor > button { align-self: flex-start; }
+/* Terminal panel */
+.terminal { display: flex; flex-direction: column; height: 100%; gap: 4px; }
+.terminal-tab { display: inline-flex; gap: 2px; }
+.terminal-tab button[aria-selected="true"] { border-bottom: 2px solid var(--accent); }
+.terminal-screen { position: relative; flex: 1; min-height: 40px; overflow: hidden; background: var(--bg); cursor: text; }
+.terminal-rows { margin: 0; padding: 2px 4px; font: 13px/1.25 var(--font-mono, monospace); white-space: pre; user-select: text; }
+.terminal-rows > div { height: 1.25em; }
+.terminal-cursor { background: var(--fg); color: var(--bg); }
+.terminal-probe { position: absolute; visibility: hidden; font: 13px/1.25 var(--font-mono, monospace); white-space: pre; }
+.terminal-input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
+.terminal-screen:focus-within { outline: 1px solid var(--accent); }
