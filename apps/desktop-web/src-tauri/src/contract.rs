@@ -112,8 +112,9 @@ use crate::documents::{
 use sorite_session_host::contract::{
     BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
     GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
-    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
-    SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
+    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
+    RevisionArgs, SaveAsArgs, SearchArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
+    ThemeArgs,
 };
 
 commands! {
@@ -158,6 +159,10 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    quick_open: QuickOpenArgs => sorite_session_host::search::QuickOpenReply;
+    search_workspace: SearchArgs => ();
+    cancel_search: GenerationArgs => ();
+    search_results: GenerationArgs => sorite_session_host::search::WireSearch;
     list_folder: PathArgs => sorite_session_host::files::FolderReply;
     create_entry: CreateArgs => sorite_session_host::files::FileOpReply;
     rename_entry: RenameArgs => sorite_session_host::files::FileOpReply;
@@ -226,6 +231,9 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::search::QuickOpenReply,
+            sorite_session_host::search::WireHit,
+            sorite_session_host::search::WireSearch,
             sorite_session_host::files::WireEntry,
             sorite_session_host::files::FolderReply,
             sorite_session_host::files::FileOpReply,
@@ -296,6 +304,8 @@ mod tests {
             CreateArgs,
             RenameArgs,
             DeleteArgs,
+            QuickOpenArgs,
+            SearchArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

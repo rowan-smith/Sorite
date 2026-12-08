@@ -28,3 +28,16 @@ describe("explorer rows", () => {
     expect(parentOf("src/deep/x.rs")).toBe("src/deep");
   });
 });
+
+import { groupHits } from "../src/workbench/SearchView";
+
+describe("search results", () => {
+  it("group hits by file in the order found", () => {
+    const hit = (path: string, line: number) => ({ path, line, column: 0, preview: "", from: 0, to: 0 });
+    const groups = groupHits([hit("b.rs", 1), hit("a.rs", 0), hit("b.rs", 4)]);
+    expect(groups.map(([p, h]) => [p, h.map((x) => x.line)])).toEqual([
+      ["b.rs", [1, 4]],
+      ["a.rs", [0]],
+    ]);
+  });
+});

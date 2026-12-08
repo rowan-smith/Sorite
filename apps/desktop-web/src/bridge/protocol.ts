@@ -15,6 +15,9 @@ import type {
 } from "./generated/contract";
 
 export type {
+  QuickOpenReply,
+  WireHit,
+  WireSearch,
   FileOpReply,
   FolderReply,
   WireEntry,

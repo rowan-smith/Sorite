@@ -1,6 +1,8 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  QuickOpenReply,
+  WireSearch,
   FileOpReply,
   FolderReply,
   Appearance,
@@ -193,6 +195,25 @@ export class Host implements DocumentTransport {
   /** Delete permanently; documents inside close (`documentClosed`). */
   deleteEntry(path: string, discard: boolean): Promise<FileOpReply> {
     return this.transport.call("delete_entry", { generation: this.generation, path, discard });
+  }
+
+  /** Files for Go to File, best match first (`ready: false` until the
+   * core has listed the folder; `searchChanged` follows). */
+  quickOpen(query: string, limit: number): Promise<QuickOpenReply> {
+    return this.transport.call("quick_open", { generation: this.generation, query, limit });
+  }
+
+  /** Search the folder in the background; results on `searchChanged`. */
+  async searchWorkspace(query: WireQuery): Promise<void> {
+    await this.transport.call("search_workspace", { generation: this.generation, query });
+  }
+
+  async cancelSearch(): Promise<void> {
+    await this.transport.call("cancel_search", { generation: this.generation });
+  }
+
+  searchResults(): Promise<WireSearch> {
+    return this.transport.call("search_results", { generation: this.generation });
   }
 
   /** Theme colours (application and editor) and the themes to pick from. */

@@ -35,6 +35,8 @@ import { type DiffSource, DiffView } from "./DiffView";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Explorer, parentOf } from "./Explorer";
+import { QuickOpen } from "./QuickOpen";
+import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
 import { applyAppearance, toggledTheme } from "./theme";
 
@@ -80,6 +82,10 @@ export function App({ transport }: { transport: Transport }) {
   const [host, setHost] = useState<Host | null>(null);
   // Moves on explorerChanged: the explorer re-reads the folders it shows.
   const [explorerTick, setExplorerTick] = useState(0);
+  // Moves on searchChanged (find in files, quick-open list).
+  const [searchTick, setSearchTick] = useState(0);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [searchFocus, setSearchFocus] = useState({ key: 0, initial: "" });
   const [tabs, setTabs] = useState<OpenedDocument[]>([]);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -96,7 +102,7 @@ export function App({ transport }: { transport: Transport }) {
   const [diagnosticsTick, setDiagnosticsTick] = useState(0);
   const [problems, setProblems] = useState<ProblemsReply | null>(null);
   const diagnosticsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingReveal = useRef<{ path: string; line: number; character: number } | null>(null);
+  const pendingReveal = useRef<{ path: string; line: number; character: number; codePoints?: boolean } | null>(null);
   const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
   // The user's [editor] settings; the editors read them on each key.
   const editorSettings = useRef<WireEditorSettings | null>(null);
@@ -257,6 +263,9 @@ export function App({ transport }: { transport: Transport }) {
         case "explorerChanged":
           setExplorerTick((t) => t + 1);
           break;
+        case "searchChanged":
+          setSearchTick((t) => t + 1);
+          break;
         case "permissionsChanged":
           setWorkspace(event.workspace);
           break;
@@ -395,15 +404,17 @@ export function App({ transport }: { transport: Transport }) {
   };
 
   /** Open `path` with the caret at a zero-based line and UTF-16 column. */
-  const reveal = async (path: string, line: number, character: number) => {
+  /** `character` is UTF-16, or Unicode code points with `codePoints`
+   * (the core's search columns). */
+  const reveal = async (path: string, line: number, character: number, codePoints = false) => {
     const existing = tabs.find((t) => t.path === path);
     const handle = existing ? handles.get(existing.doc) : undefined;
     if (handle) {
       setActive(existing!.doc);
-      revealIn(handle, line, character);
+      revealIn(handle, line, character, codePoints);
       return;
     }
-    pendingReveal.current = { path, line, character };
+    pendingReveal.current = { path, line, character, codePoints };
     await open(path);
   };
 
@@ -567,6 +578,9 @@ export function App({ transport }: { transport: Transport }) {
     "edit.find": active ? () => openFind(false) : undefined,
     "edit.replace": active ? () => openFind(true) : undefined,
     "view.commandPalette": () => setPalette(true),
+    "go.quickOpen": workspace && host?.has("quickOpen") ? () => setQuickOpen(true) : undefined,
+    "search.findInFiles": workspace && host?.has("searchFiles") ? () => openSearch() : undefined,
+    "go.toLine": active ? () => setPrompt({ kind: "goToLine" }) : undefined,
     "view.toggleTheme": appearance && host?.has("appearance") ? () => void chooseTheme(toggledTheme(appearance)) : undefined,
     "view.selectTheme": appearance && host?.has("appearance") ? () => setThemePicker(true) : undefined,
     "view.splitEditor": active ? () => toggleSplit(active) : undefined,
@@ -603,6 +617,23 @@ export function App({ transport }: { transport: Transport }) {
     } catch (err) {
       fail("Could not change the theme", err);
     }
+  }
+
+  function openSearch() {
+    const view = editor.current?.view;
+    const sel = view?.state.selection.main;
+    const picked = view && sel && !sel.empty && sel.to - sel.from <= 200 ? view.state.sliceDoc(sel.from, sel.to) : "";
+    changeLayout({ activity: "search", sidebarVisible: true });
+    setSearchFocus((f) => ({ key: f.key + 1, initial: picked.includes("\n") ? "" : picked }));
+  }
+
+  /** "12" or "12:5" (one-based line and column). */
+  function goToLine(text: string) {
+    const handle = editor.current;
+    const m = /^\s*(\d+)\s*(?::\s*(\d+))?\s*$/.exec(text);
+    if (!handle || !m) return;
+    setPrompt(null);
+    revealIn(handle, Math.max(Number(m[1]) - 1, 0), Math.max(Number(m[2] ?? 1) - 1, 0), true);
   }
 
   function toggleSplit(doc: string) {
@@ -713,7 +744,7 @@ export function App({ transport }: { transport: Transport }) {
     const want = pendingReveal.current;
     if (want && tabsRef.current.find((t) => t.doc === handle.sync.doc)?.path === want.path) {
       pendingReveal.current = null;
-      revealIn(handle, want.line, want.character);
+      revealIn(handle, want.line, want.character, want.codePoints);
     }
     const waiting = mounted.current;
     if (waiting && waiting.doc === handle.sync.doc) {
@@ -845,9 +876,35 @@ export function App({ transport }: { transport: Transport }) {
             <path d="M4 4h7l2 2h7v14H4z" fill="none" stroke="currentColor" strokeWidth="1.6" />
           </svg>
         </button>
+        {host?.has("searchFiles") && (
+          <button
+            type="button"
+            aria-label="Search"
+            title="Search"
+            aria-pressed={layout.sidebarVisible && layout.activity === "search"}
+            onClick={() =>
+              layout.activity === "search"
+                ? changeLayout({ sidebarVisible: !layout.sidebarVisible })
+                : changeLayout({ activity: "search", sidebarVisible: true })
+            }
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M15 15l5 5" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+          </button>
+        )}
       </nav>
-      <aside className="sidebar" aria-label="Explorer" hidden={!layout.sidebarVisible}>
-        {host && workspace ? (
+      <aside className="sidebar" aria-label={layout.activity === "search" ? "Search" : "Explorer"} hidden={!layout.sidebarVisible}>
+        {host && workspace && layout.activity === "search" && host.has("searchFiles") ? (
+          <SearchView
+            source={host}
+            tick={searchTick}
+            reveal={(path, line, column) => void reveal(path, line, column, true)}
+            focusKey={searchFocus.key}
+            initial={searchFocus.initial}
+          />
+        ) : host && workspace ? (
           <Explorer
             source={host}
             name={workspace.name}
@@ -950,6 +1007,7 @@ export function App({ transport }: { transport: Transport }) {
               saveAllAndQuit: () => void quit(false, true),
               quitWithoutSaving: () => void quit(true),
               saveAs: (path) => void saveAs(path),
+              goToLine: (text) => goToLine(text),
               create: (name) => prompt.kind === "create" && void fileOp((h) => h.createEntry(prompt.dir, name, prompt.folder)),
               rename: (name) => prompt.kind === "rename" && void fileOp((h) => h.renameEntry(prompt.path, name)),
               delete: (discard) =>
@@ -1136,6 +1194,7 @@ export function App({ transport }: { transport: Transport }) {
         )}
       </footer>
       {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
+      {quickOpen && host && <QuickOpen source={host} tick={searchTick} open={(p) => void open(p)} close={() => setQuickOpen(false)} />}
       {themePicker && appearance && (
         <CommandPalette
           label="Color theme"
@@ -1159,10 +1218,11 @@ export function App({ transport }: { transport: Transport }) {
 }
 
 /** Put the caret at a zero-based line and UTF-16 column (clamped). */
-function revealIn(handle: EditorHandle, line: number, character: number): void {
+function revealIn(handle: EditorHandle, line: number, character: number, codePoints = false): void {
   const { doc } = handle.view.state;
   const l = doc.line(Math.min(line + 1, doc.lines));
-  const pos = Math.min(l.from + character, l.to);
+  const units = codePoints ? Array.from(l.text).slice(0, character).join("").length : character;
+  const pos = Math.min(l.from + units, l.to);
   handle.view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
   handle.view.focus();
 }

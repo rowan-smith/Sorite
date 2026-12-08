@@ -17,5 +17,6 @@ pub mod files;
 pub mod navigation;
 pub mod owner;
 pub mod protocol;
+pub mod search;
 pub mod semantics;
 pub mod workbench;

@@ -124,6 +124,7 @@ impl OwnerHandle {
                     known: HashMap::new(),
                     paths: HashMap::new(),
                     tree_seen: 0,
+                    search_seen: 0,
                     diagnostics_seen: 0,
                     semantic_seen: 0,
                     semantic_docs: Vec::new(),
@@ -144,6 +145,7 @@ impl OwnerHandle {
                 // The page reads the tree when it starts; only later
                 // changes are announced.
                 owner.tree_seen = owner.tree_version();
+                owner.search_seen = owner.search_fingerprint();
                 let _ = ready_tx.send(());
                 owner.run(rx);
             })
@@ -267,6 +269,8 @@ pub struct Owner {
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
     /// Explorer tree version last reported (`explorerChanged`).
     pub(crate) tree_seen: u64,
+    /// Search and quick-open state last reported (`searchChanged`).
+    pub(crate) search_seen: u64,
     quit: bool,
     shut_down: bool,
     notices: Vec<String>,
@@ -345,6 +349,8 @@ pub const CAPABILITIES: &[&str] = &[
     "breakpoints",
     "explorer",
     "fileOps",
+    "quickOpen",
+    "searchFiles",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -404,6 +410,7 @@ impl Owner {
         }
         self.finish_opens();
         self.report_file_changes();
+        self.report_search_changes();
         self.report_backend_changes();
     }
 
@@ -483,6 +490,7 @@ impl Owner {
             | Event::ReviewRequested
             | Event::AppearanceChanged
             | Event::ExplorerChanged
+            | Event::SearchChanged
             | Event::BreakpointsChanged { .. }
                 if self.outbox.contains(&event) => {}
             Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}
@@ -640,6 +648,7 @@ impl Owner {
         self.paths.clear();
         // The page reads the new tree on `workspaceChanged`.
         self.tree_seen = self.tree_version();
+        self.search_seen = self.search_fingerprint();
         self.initial_file = None;
         let workspace = self.workspace_info().expect("just opened");
         if let Some(root) = self.workspace_root() {

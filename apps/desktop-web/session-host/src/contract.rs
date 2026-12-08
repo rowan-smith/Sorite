@@ -301,3 +301,20 @@ pub struct DeleteArgs {
     /// The user chose to discard unsaved edits of documents inside.
     pub discard: bool,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuickOpenArgs {
+    pub generation: String,
+    pub query: String,
+    pub limit: usize,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchArgs {
+    pub generation: String,
+    pub query: crate::editing::WireQuery,
+}

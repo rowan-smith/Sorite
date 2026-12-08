@@ -11,7 +11,8 @@ export type Prompt =
   | { kind: "saveAs"; path: string }
   | { kind: "create"; dir: string; folder: boolean }
   | { kind: "rename"; path: string; name: string }
-  | { kind: "delete"; path: string; unsaved: string | null };
+  | { kind: "delete"; path: string; unsaved: string | null }
+  | { kind: "goToLine" };
 
 export interface PromptActions {
   saveAndClose(): void;
@@ -21,6 +22,7 @@ export interface PromptActions {
   saveAllAndQuit(): void;
   quitWithoutSaving(): void;
   saveAs(path: string): void;
+  goToLine(text: string): void;
   create(name: string): void;
   rename(name: string): void;
   delete(discard: boolean): void;
@@ -91,6 +93,8 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
           <button type="button" onClick={actions.quitWithoutSaving}>Quit without saving</button> {cancelButton}
         </div>
       );
+    case "goToLine":
+      return <NameForm label="Go to line (line or line:column)" initial="" submit={actions.goToLine} button="Go" cancel={cancelButton} />;
     case "create":
       return (
         <NameForm

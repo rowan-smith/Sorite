@@ -256,3 +256,17 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .sidebar .tree-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .twisty { display: inline-block; width: 12px; color: var(--muted); }
 .tree-note { margin: 4px 12px; font-size: 12px; }
+
+/* Find in files (task 009). */
+.search-form { display: flex; gap: 2px; padding: 0 8px 6px; }
+.search-form input { flex: 1; min-width: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 2px 6px; font: inherit; }
+.search-form input:focus { outline: 1px solid var(--accent); }
+.sidebar .search-form button { display: inline-block; width: auto; padding: 1px 5px; border: 1px solid transparent; border-radius: 3px; font: 12px var(--font-code); }
+.sidebar .search-form button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.search-status { margin: 2px 10px 6px; font-size: 12px; color: var(--muted); }
+.search-status.error { color: var(--error); }
+.search-results, .search-results ul { list-style: none; margin: 0; padding: 0; }
+.search-file { padding: 3px 10px 1px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar .search-results button { padding: 1px 12px 1px 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 12px var(--font-code); }
+.sidebar .search-results button:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.search-results mark { background: color-mix(in srgb, var(--warning) 35%, transparent); color: inherit; }

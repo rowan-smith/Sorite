@@ -29,8 +29,9 @@ use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
     BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
     GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
-    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
-    SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
+    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
+    RevisionArgs, SaveAsArgs, SearchArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
+    ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1036,6 +1037,51 @@ async fn delete_entry(
 }
 
 #[tauri::command]
+async fn quick_open(
+    host: State<'_, Host>,
+    args: QuickOpenArgs,
+) -> Result<sorite_session_host::search::QuickOpenReply, BridgeError> {
+    let QuickOpenArgs {
+        generation,
+        query,
+        limit,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.quick_open(&query, limit))
+        .await
+}
+
+#[tauri::command]
+async fn search_workspace(host: State<'_, Host>, args: SearchArgs) -> Result<(), BridgeError> {
+    let SearchArgs { generation, query } = args;
+    host.owner
+        .call(&generation, move |o| o.search_workspace(&query))
+        .await
+}
+
+#[tauri::command]
+async fn cancel_search(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.cancel_search();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn search_results(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::search::WireSearch, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.search_results()))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1335,6 +1381,10 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            quick_open,
+            search_workspace,
+            cancel_search,
+            search_results,
             list_folder,
             create_entry,
             rename_entry,

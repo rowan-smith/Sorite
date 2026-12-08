@@ -28,7 +28,7 @@ pub struct WireQuery {
 }
 
 impl WireQuery {
-    fn to_core(&self) -> Result<SearchQuery, BridgeError> {
+    pub(crate) fn to_core(&self) -> Result<SearchQuery, BridgeError> {
         if self.pattern.is_empty() || self.pattern.len() > MAX_PATTERN_BYTES {
             return Err(BridgeError::invalid("pattern length"));
         }

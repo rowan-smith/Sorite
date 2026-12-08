@@ -329,3 +329,10 @@ Task 007 is complete: typing conveniences, multi-cursor, folding and brackets, f
   - Vitest: explorer rows for expanded, collapsed and loading folders.
   - By hand in the app: expanding `src`, opening `src/main.rs`, New File from the context menu (opens `new.rs`), renaming `src` to `lib` (the open tab follows), and the delete confirmation.
 
+### Quick open, find in files, go to line
+
+- **Go to File** (Ctrl+P) asks the core's `quick_open` as you type: the core lists the folder once in the background with the explorer's exclusions (`request_file_list`, cached until files change) and ranks with its fuzzy match, so results equal the egui app's. Until the list arrives the reply says `ready: false`, and `searchChanged` follows.
+- **Find in Files** (Ctrl+Shift+F, the Search view in the activity bar) runs the core's `search_workspace` in the background: same matching options, exclusions, size and match limits, cancellation. The host sends at most 2,000 hits, each with a 200-character window of the line and the match in UTF-16; columns are characters, converted to the editor's units from the line text when a result opens.
+- **Go to Line** (Ctrl+G) accepts `line` or `line:column` and is done in the editor.
+- **Tests.** `src-tauri/tests/search.rs`: quick open answers `ready: false`, then fuzzy results after `searchChanged`, skipping excluded folders, and refuses an oversized query; find in files reports both files with the match position in characters after an astral character and the preview highlight in UTF-16; empty and invalid patterns are refused. Unit test for the preview window. Vitest: hits grouped by file. By hand in the app: Ctrl+P with `deepx` opens `src/deep/x.rs`; Ctrl+Shift+F for `needle` lists one match and opening it puts the caret on `needle_😀`.
+

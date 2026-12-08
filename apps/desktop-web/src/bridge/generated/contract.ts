@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,41 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type QuickOpenReply = { 
+/**
+ * The file list has arrived; until then `paths` is empty and
+ * `searchChanged` follows.
+ */
+ready: boolean, 
+/**
+ * Workspace-relative, best match first.
+ */
+paths: Array<string>, };
+
+export type WireHit = { path: string, 
+/**
+ * Zero-based line.
+ */
+line: number, 
+/**
+ * Match start in the line, in characters (Unicode scalar values).
+ */
+column: number, preview: string, 
+/**
+ * The match in `preview`, UTF-16 `[from, to)`.
+ */
+from: number, to: number, };
+
+export type WireSearch = { "status": "idle" } | { "status": "running" } | { "status": "done", hits: Array<WireHit>, 
+/**
+ * Hits the core found (may be more than `hits`).
+ */
+total: number, filesSearched: number, 
+/**
+ * Why the search stopped early.
+ */
+truncated: string | null, } | { "status": "failed", message: string, };
 
 export type WireEntry = { name: string, 
 /**
@@ -468,6 +503,10 @@ export type DeleteArgs = { generation: string, path: string,
  */
 discard: boolean, };
 
+export type QuickOpenArgs = { generation: string, query: string, limit: number, };
+
+export type SearchArgs = { generation: string, query: WireQuery, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -531,6 +570,10 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  quick_open: { args: QuickOpenArgs; reply: QuickOpenReply };
+  search_workspace: { args: SearchArgs; reply: null };
+  cancel_search: { args: GenerationArgs; reply: null };
+  search_results: { args: GenerationArgs; reply: WireSearch };
   list_folder: { args: PathArgs; reply: FolderReply };
   create_entry: { args: CreateArgs; reply: FileOpReply };
   rename_entry: { args: RenameArgs; reply: FileOpReply };

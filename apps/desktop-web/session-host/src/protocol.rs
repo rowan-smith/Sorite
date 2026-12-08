@@ -79,6 +79,8 @@ pub enum Event {
     },
     /// The explorer tree changed: re-read the folders shown.
     ExplorerChanged,
+    /// Find-in-files results or the quick-open file list changed.
+    SearchChanged,
     /// Trust or sharing of the open folder changed.
     PermissionsChanged {
         workspace: crate::owner::WorkspaceInfo,

@@ -588,6 +588,12 @@ impl Ide {
         result
     }
 
+    /// Whether the quick-open file list has arrived (else
+    /// [`Ide::quick_open`] is empty).
+    pub fn file_list_ready(&self) -> bool {
+        self.search.files.is_some()
+    }
+
     /// Files matching a quick-open query, best first. Empty until the list
     /// requested with [`Ide::request_file_list`] has arrived.
     pub fn quick_open(&self, query: &str, limit: usize) -> Vec<PathBuf> {
