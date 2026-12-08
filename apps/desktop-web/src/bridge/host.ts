@@ -2,6 +2,13 @@
 // the transport underneath (see transport.ts).
 import type {
   WireDiskState,
+  TaskListReply,
+  WireTaskAction,
+  RunResultsReply,
+  OutputChunkReply,
+  WireStream,
+  ToolchainReply,
+  WireResultKind,
   WireLanguageStatus,
   QuickOpenReply,
   WireSearch,
@@ -208,6 +215,47 @@ export class Host implements DocumentTransport {
 
   diskState(doc: string): Promise<WireDiskState> {
     return this.transport.call("disk_state", { generation: this.generation, doc });
+  }
+
+  /** Tasks, runs and project discovery (started on the first call). */
+  taskList(): Promise<TaskListReply> {
+    return this.transport.call("task_list", { generation: this.generation });
+  }
+
+  /** Queue a task; refused in an untrusted folder. Returns the run id. */
+  runTask(task: string): Promise<string> {
+    return this.transport.call("run_task", { generation: this.generation, task });
+  }
+
+  /** The build or test task of the project that owns `doc`. */
+  runTaskAction(action: WireTaskAction, doc: string | null): Promise<string> {
+    return this.transport.call("run_task_action", { generation: this.generation, action, doc });
+  }
+
+  async cancelTask(run: string): Promise<void> {
+    await this.transport.call("cancel_task", { generation: this.generation, run });
+  }
+
+  runResults(run: string): Promise<RunResultsReply> {
+    return this.transport.call("run_results", { generation: this.generation, run });
+  }
+
+  /** Output from byte `offset` on, in bounded chunks (`more` says ask again). */
+  taskOutput(run: string, stream: WireStream, offset: string): Promise<OutputChunkReply> {
+    return this.transport.call("task_output", { generation: this.generation, run, stream, offset });
+  }
+
+  /** Go to a problem or failed test (`navigate` follows). */
+  async openTaskResult(run: string, kind: WireResultKind, index: number): Promise<void> {
+    await this.transport.call("open_task_result", { generation: this.generation, run, kind, index });
+  }
+
+  taskToolchain(project: string): Promise<ToolchainReply> {
+    return this.transport.call("task_toolchain", { generation: this.generation, project });
+  }
+
+  async selectToolchain(project: string, index: number | null): Promise<void> {
+    await this.transport.call("select_toolchain", { generation: this.generation, project, index });
   }
 
   /** The document's language and its server's state (`languageChanged`

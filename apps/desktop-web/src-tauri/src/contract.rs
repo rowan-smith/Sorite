@@ -112,9 +112,10 @@ use crate::documents::{
 use sorite_session_host::contract::{
     BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
     GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
-    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
-    RevisionArgs, SaveAsArgs, SearchArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
-    ThemeArgs,
+    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
+    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SearchArgs, SelectToolchainArgs,
+    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs,
+    TaskOutputArgs, TaskResultArgs, ThemeArgs,
 };
 
 commands! {
@@ -159,6 +160,15 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    task_list: GenerationArgs => sorite_session_host::tasks::TaskListReply;
+    run_task: TaskArgs => String;
+    run_task_action: TaskActionArgs => String;
+    cancel_task: RunArgs => ();
+    run_results: RunArgs => sorite_session_host::tasks::RunResultsReply;
+    task_output: TaskOutputArgs => sorite_session_host::tasks::OutputChunkReply;
+    open_task_result: TaskResultArgs => ();
+    task_toolchain: ProjectArgs => sorite_session_host::tasks::ToolchainReply;
+    select_toolchain: SelectToolchainArgs => ();
     language_status: DocArgs => sorite_session_host::languages::WireLanguageStatus;
     check_external_changes: GenerationArgs => ();
     disk_state: DocArgs => sorite_session_host::disk::WireDiskState;
@@ -235,6 +245,22 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::tasks::TaskListReply,
+            sorite_session_host::tasks::WireTask,
+            sorite_session_host::tasks::WireRun,
+            sorite_session_host::tasks::WireRunState,
+            sorite_session_host::tasks::WireDiscovery,
+            sorite_session_host::tasks::WireTaskAction,
+            sorite_session_host::tasks::RunResultsReply,
+            sorite_session_host::tasks::WireTaskProblem,
+            sorite_session_host::tasks::WireTaskSeverity,
+            sorite_session_host::tasks::WireTestResult,
+            sorite_session_host::tasks::WireTestOutcome,
+            sorite_session_host::tasks::OutputChunkReply,
+            sorite_session_host::tasks::WireStream,
+            sorite_session_host::tasks::ToolchainReply,
+            sorite_session_host::tasks::WireToolchainCandidate,
+            sorite_session_host::tasks::WireResultKind,
             sorite_session_host::languages::WireLanguageStatus,
             sorite_session_host::languages::WireService,
             sorite_session_host::disk::WireDiskState,
@@ -313,6 +339,13 @@ mod tests {
             DeleteArgs,
             QuickOpenArgs,
             SearchArgs,
+            TaskArgs,
+            TaskActionArgs,
+            RunArgs,
+            TaskOutputArgs,
+            TaskResultArgs,
+            ProjectArgs,
+            SelectToolchainArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

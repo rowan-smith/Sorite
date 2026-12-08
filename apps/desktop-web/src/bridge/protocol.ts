@@ -15,6 +15,22 @@ import type {
 } from "./generated/contract";
 
 export type {
+  TaskListReply,
+  WireTask,
+  WireRun,
+  WireRunState,
+  WireDiscovery,
+  WireTaskAction,
+  RunResultsReply,
+  WireTaskProblem,
+  WireTaskSeverity,
+  WireTestResult,
+  WireTestOutcome,
+  OutputChunkReply,
+  WireStream,
+  ToolchainReply,
+  WireToolchainCandidate,
+  WireResultKind,
   WireDiskState,
   WireLanguageStatus,
   WireService,

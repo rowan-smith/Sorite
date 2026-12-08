@@ -21,4 +21,5 @@ pub mod owner;
 pub mod protocol;
 pub mod search;
 pub mod semantics;
+pub mod tasks;
 pub mod workbench;

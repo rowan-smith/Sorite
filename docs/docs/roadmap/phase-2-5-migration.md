@@ -20,7 +20,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 007 | Editor features | Done |
 | 008 | Appearance and decorations | Done |
 | 009 | Workspace and languages | Done |
-| 010 | Tasks, terminal and debugging | Not started |
+| 010 | Tasks, terminal and debugging | In progress |
 | 011 | AI and extensions | Not started |
 | 012 | Platforms, accessibility and security | Not started |
 | 013 | Performance and parity | Not started |
@@ -380,3 +380,22 @@ Task 009 is complete. Its parts:
 - The three-language acceptance through the session host.
 
 Recovery and native trust confirmation came with 005. The egui app is unchanged.
+
+## 010 — Tasks, terminal and debugging
+
+### Tasks
+
+- **Same core, same rules.** The Tasks panel (bottom panel, `view.toggleTasks`) lists what project discovery found plus the user's commands. Discovery starts the first time the panel or a task command asks (`task_list`); it reads file names and small manifests and runs nothing. Running needs a trusted folder, and the core says so when it refuses. Queue limits, cancellation with a grace period, and the bounded output rings are the core's. **Run Build Task** and **Run Test Task** pick the task of the active file's project (`run_task_action`) and wait for a first discovery to finish. **Run Task…** lists every task in a picker. A Python project's interpreter is chosen in the panel (`task_toolchain`, `select_toolchain` by index, so the page never names a path).
+- **Output** is read incrementally. The core counts the bytes each stream has received; `task_output(run, stream, offset)` returns at most 64 KiB from an offset. A chunk never ends inside a UTF-8 character, and it reports bytes the ring already dropped. `tasksChanged` (coalesced) follows any change in discovery, the task list, a run's state or results, or its output size. The panel then pulls until `more` is false, one pull at a time, and keeps the newest 200 KiB on screen, as the egui panel does.
+- **Results.** Problems and test results are listed with their run (`run_results`, at most 2,000 each). Opening one goes to its line through the core (`open_task_result`, then `navigate`). Locations outside the folder are listed but cannot be opened.
+- **Tests.**
+  - `src-tauri/tests/tasks.rs` uses the real Rust provider and Cargo:
+    - Discovery waits for the first `task_list`. In a restricted folder the build is refused with the trust message and no run is created. Unknown tasks and runs are refused.
+    - A crate with a type error: Run Build Task for its file fails with exit code 101. The error on line 2 is navigable and opening it moves the caret to that line. Cargo's progress arrives on stderr and the compiler's JSON messages on stdout.
+    - A 300,000-byte output with a two-byte character in every line arrives intact in bounded chunks. Reads from the end are empty and a bad offset is refused. A `sleep 30` task is cancelled in well under 10 s.
+  - `ide-core` unit test: chunked reads never split a character, report dropped bytes and clamp offsets.
+  - Vitest covers the output buffer (appending, the dropped marker, trimming at a line start) and the run state text.
+  - By hand in the app (a broken crate):
+    - Run Build Task while restricted shows "this folder is restricted; trust it to run its tools".
+    - After trusting, the same command shows the failed run with Cargo's output.
+    - Problems (1) lists `src/main.rs:2:18 mismatched types`, and clicking it puts the caret at Ln 2, Col 18.

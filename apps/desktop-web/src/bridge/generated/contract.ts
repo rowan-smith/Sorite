@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,95 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type TaskListReply = { discovery: WireDiscovery, tasks: Array<WireTask>, 
+/**
+ * Oldest first; the core keeps the last few finished runs.
+ */
+runs: Array<WireRun>, };
+
+export type WireTask = { id: string, label: string, action: WireTaskAction, project: string | null, custom: boolean, };
+
+export type WireRun = { 
+/**
+ * Decimal run id.
+ */
+run: string, task: string, label: string, action: WireTaskAction, state: WireRunState, 
+/**
+ * "provider rust" or "custom command".
+ */
+provenance: string, durationMs: number | null, problems: number, passed: number, failed: number, skipped: number, };
+
+export type WireRunState = { "state": "queued" } | { "state": "starting" } | { "state": "running" } | { "state": "cancelling" } | { "state": "exited", success: boolean, status: string, } | { "state": "cancelled" } | { "state": "failed", reason: string, };
+
+export type WireDiscovery = { "state": "notRequested" } | { "state": "discovering" } | { "state": "ready", projects: number, 
+/**
+ * Providers that could not read their projects.
+ */
+failures: Array<string>, truncated: boolean, } | { "state": "failed", message: string, };
+
+export type WireTaskAction = "build" | "check" | "restore" | "run" | "test";
+
+export type RunResultsReply = { problems: Array<WireTaskProblem>, tests: Array<WireTestResult>, 
+/**
+ * Lines that looked like results but could not be read.
+ */
+malformed: Array<string>, 
+/**
+ * Results the core did not keep (its limit).
+ */
+dropped: number, };
+
+export type WireTaskProblem = { severity: WireTaskSeverity, 
+/**
+ * As the tool printed it.
+ */
+path: string, 
+/**
+ * One-based, as tools print them.
+ */
+line: number, column: number | null, message: string, 
+/**
+ * Inside the open folder (`open_task_result` can go there).
+ */
+navigable: boolean, };
+
+export type WireTaskSeverity = "error" | "warning" | "note";
+
+export type WireTestResult = { name: string, outcome: WireTestOutcome, message: string | null, navigable: boolean, };
+
+export type WireTestOutcome = "passed" | "failed" | "skipped";
+
+export type OutputChunkReply = { start: string, end: string, 
+/**
+ * Bytes dropped between the requested offset and `start`.
+ */
+skipped: string, text: string, 
+/**
+ * More output is waiting: ask again from `end`.
+ */
+more: boolean, };
+
+export type WireStream = "stdout" | "stderr";
+
+export type ToolchainReply = { 
+/**
+ * "Toolchain: Python 3.13" or why it is missing; empty if unknown.
+ */
+status: string, candidates: Array<WireToolchainCandidate>, 
+/**
+ * Index into `candidates`; `None` with `custom` set means a chosen
+ * path that is not among them.
+ */
+selected: number | null, custom: string | null, };
+
+export type WireToolchainCandidate = { label: string, 
+/**
+ * Shown as a hint; the page selects by index, never by path.
+ */
+path: string, problem: string | null, };
+
+export type WireResultKind = "problem" | "test";
 
 export type WireLanguageStatus = { language: string, 
 /**
@@ -521,6 +610,20 @@ export type QuickOpenArgs = { generation: string, query: string, limit: number, 
 
 export type SearchArgs = { generation: string, query: WireQuery, };
 
+export type TaskArgs = { generation: string, task: string, };
+
+export type TaskActionArgs = { generation: string, action: WireTaskAction, doc: string | null, };
+
+export type RunArgs = { generation: string, run: string, };
+
+export type TaskOutputArgs = { generation: string, run: string, stream: WireStream, offset: string, };
+
+export type TaskResultArgs = { generation: string, run: string, kind: WireResultKind, index: number, };
+
+export type ProjectArgs = { generation: string, project: string, };
+
+export type SelectToolchainArgs = { generation: string, project: string, index: number | null, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -584,6 +687,15 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  task_list: { args: GenerationArgs; reply: TaskListReply };
+  run_task: { args: TaskArgs; reply: string };
+  run_task_action: { args: TaskActionArgs; reply: string };
+  cancel_task: { args: RunArgs; reply: null };
+  run_results: { args: RunArgs; reply: RunResultsReply };
+  task_output: { args: TaskOutputArgs; reply: OutputChunkReply };
+  open_task_result: { args: TaskResultArgs; reply: null };
+  task_toolchain: { args: ProjectArgs; reply: ToolchainReply };
+  select_toolchain: { args: SelectToolchainArgs; reply: null };
   language_status: { args: DocArgs; reply: WireLanguageStatus };
   check_external_changes: { args: GenerationArgs; reply: null };
   disk_state: { args: DocArgs; reply: WireDiskState };

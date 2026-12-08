@@ -29,9 +29,10 @@ use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
     BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
     GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
-    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
-    RevisionArgs, SaveAsArgs, SearchArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
-    ThemeArgs,
+    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
+    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SearchArgs, SelectToolchainArgs,
+    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs,
+    TaskOutputArgs, TaskResultArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1126,6 +1127,117 @@ async fn language_status(
 }
 
 #[tauri::command]
+async fn task_list(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::tasks::TaskListReply, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner.call(&generation, move |o| o.task_list()).await
+}
+
+#[tauri::command]
+async fn run_task(host: State<'_, Host>, args: TaskArgs) -> Result<String, BridgeError> {
+    let TaskArgs { generation, task } = args;
+    host.owner
+        .call(&generation, move |o| o.run_task(&task))
+        .await
+}
+
+#[tauri::command]
+async fn run_task_action(
+    host: State<'_, Host>,
+    args: TaskActionArgs,
+) -> Result<String, BridgeError> {
+    let TaskActionArgs {
+        generation,
+        action,
+        doc,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.run_task_action(action, doc.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn cancel_task(host: State<'_, Host>, args: RunArgs) -> Result<(), BridgeError> {
+    let RunArgs { generation, run } = args;
+    host.owner
+        .call(&generation, move |o| o.cancel_task(&run))
+        .await
+}
+
+#[tauri::command]
+async fn run_results(
+    host: State<'_, Host>,
+    args: RunArgs,
+) -> Result<sorite_session_host::tasks::RunResultsReply, BridgeError> {
+    let RunArgs { generation, run } = args;
+    host.owner
+        .call(&generation, move |o| o.run_results(&run))
+        .await
+}
+
+#[tauri::command]
+async fn task_output(
+    host: State<'_, Host>,
+    args: TaskOutputArgs,
+) -> Result<sorite_session_host::tasks::OutputChunkReply, BridgeError> {
+    let TaskOutputArgs {
+        generation,
+        run,
+        stream,
+        offset,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.task_output(&run, stream, &offset))
+        .await
+}
+
+#[tauri::command]
+async fn open_task_result(host: State<'_, Host>, args: TaskResultArgs) -> Result<(), BridgeError> {
+    let TaskResultArgs {
+        generation,
+        run,
+        kind,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.open_task_result(&run, kind, index))
+        .await
+}
+
+#[tauri::command]
+async fn task_toolchain(
+    host: State<'_, Host>,
+    args: ProjectArgs,
+) -> Result<sorite_session_host::tasks::ToolchainReply, BridgeError> {
+    let ProjectArgs {
+        generation,
+        project,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.task_toolchain(&project))
+        .await
+}
+
+#[tauri::command]
+async fn select_toolchain(
+    host: State<'_, Host>,
+    args: SelectToolchainArgs,
+) -> Result<(), BridgeError> {
+    let SelectToolchainArgs {
+        generation,
+        project,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.select_toolchain(&project, index))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1425,6 +1537,15 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            task_list,
+            run_task,
+            run_task_action,
+            cancel_task,
+            run_results,
+            task_output,
+            open_task_result,
+            task_toolchain,
+            select_toolchain,
             language_status,
             check_external_changes,
             disk_state,

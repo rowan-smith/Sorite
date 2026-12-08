@@ -89,6 +89,9 @@ pub enum Event {
     LanguageChanged {
         doc: String,
     },
+    /// Project discovery, the task list, a run's state, results or output
+    /// changed: re-read what the tasks panel shows.
+    TasksChanged,
     /// Find-in-files results or the quick-open file list changed.
     SearchChanged,
     /// Trust or sharing of the open folder changed.

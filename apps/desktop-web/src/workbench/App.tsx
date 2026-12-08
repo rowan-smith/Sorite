@@ -41,6 +41,7 @@ import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
 import { languageBadge } from "./languageStatus";
+import { TasksPanel } from "./TasksPanel";
 import { applyAppearance, toggledTheme } from "./theme";
 
 interface Notice {
@@ -88,6 +89,10 @@ export function App({ transport }: { transport: Transport }) {
   // Moves on searchChanged (find in files, quick-open list).
   const [searchTick, setSearchTick] = useState(0);
   const [languageTick, setLanguageTick] = useState(0);
+  // Moves on tasksChanged; the run the Tasks panel shows.
+  const [tasksTick, setTasksTick] = useState(0);
+  const [taskRun, setTaskRun] = useState<string | null>(null);
+  const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
   const [language, setLanguage] = useState<{ doc: string; status: WireLanguageStatus } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState({ key: 0, initial: "" });
@@ -129,7 +134,7 @@ export function App({ transport }: { transport: Transport }) {
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [panelTab, setPanelTab] = useState<"problems" | "locations" | "output">("output");
+  const [panelTab, setPanelTab] = useState<"problems" | "locations" | "tasks" | "output">("output");
   const [locations, setLocations] = useState<LocationsReply | null>(null);
   const [review, setReview] = useState<WireReview | null>(null);
   const [splits, setSplits] = useState<ReadonlySet<string>>(new Set());
@@ -222,6 +227,7 @@ export function App({ transport }: { transport: Transport }) {
   );
 
   const resetForWorkspace = (info: WorkspaceInfo) => {
+    setTaskRun(null);
     pendingOpen.current?.abort();
     handles.clear();
     setTabs([]);
@@ -278,6 +284,9 @@ export function App({ transport }: { transport: Transport }) {
             const { [event.doc]: _old, ...rest } = d;
             return event.state === "inSync" ? rest : { ...rest, [event.doc]: event.state };
           });
+          break;
+        case "tasksChanged":
+          setTasksTick((t) => t + 1);
           break;
         case "languageChanged":
           setLanguageTick((t) => t + 1);
@@ -610,6 +619,10 @@ export function App({ transport }: { transport: Transport }) {
     "language.gotoDefinition": semanticCommand("definition"),
     "language.findReferences": semanticCommand("references"),
     "language.quickFix": semanticCommand("codeActions"),
+    "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!(layout.panelVisible && panelTab === "tasks")) : undefined,
+    "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
+    "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
+    "tasks.runTask": workspace && host?.has("tasks") ? () => void pickTask() : undefined,
     "view.toggleProblems": () => {
       setPanelTab("problems");
       changeLayout({ panelVisible: !(layout.panelVisible && panelTab === "problems") });
@@ -622,6 +635,42 @@ export function App({ transport }: { transport: Transport }) {
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
     "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
   };
+
+  function showTasks(visible = true) {
+    setPanelTab("tasks");
+    changeLayout({ panelVisible: visible });
+  }
+
+  async function runTaskAction(action: "build" | "test") {
+    if (!host) return;
+    try {
+      // Tasks come from project discovery: let a first discovery finish.
+      for (let i = 0; i < 100; i++) {
+        if ((await host.taskList()).discovery.state !== "discovering") break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      setTaskRun(await host.runTaskAction(action, active));
+      showTasks();
+    } catch (err) {
+      fail(`Could not run the ${action} task`, err);
+      showTasks();
+    }
+  }
+
+  async function pickTask() {
+    if (!host) return;
+    try {
+      const list = await host.taskList();
+      if (list.tasks.length === 0) {
+        say("info", list.discovery.state === "discovering" ? "Still finding projects; try again in a moment" : "No tasks yet");
+        showTasks();
+        return;
+      }
+      setTaskPicker(list.tasks.map((t) => ({ id: t.id, title: `${t.label} (${t.action})`, chord: null, shortcut: null, extension: null, core: false })));
+    } catch (err) {
+      fail("Could not list tasks", err);
+    }
+  }
 
   function showAppearance(a: Appearance) {
     applyAppearance(a);
@@ -1191,9 +1240,9 @@ export function App({ transport }: { transport: Transport }) {
             />
             <section className="panel" aria-label="Panel">
               <div className="panel-tabs" role="tablist">
-                {(["problems", "locations", "output"] as const).map((p) => (
+                {(["problems", "locations", ...(host?.has("tasks") && workspace ? (["tasks"] as const) : []), "output"] as const).map((p) => (
                   <button key={p} type="button" role="tab" aria-selected={panelTab === p} onClick={() => setPanelTab(p)}>
-                    {p === "problems" ? "Problems" : p === "locations" ? "References" : "Output"}
+                    {p === "problems" ? "Problems" : p === "locations" ? "References" : p === "tasks" ? "Tasks" : "Output"}
                   </button>
                 ))}
                 <button type="button" className="panel-close" aria-label="Close panel" onClick={() => changeLayout({ panelVisible: false })}>
@@ -1203,6 +1252,8 @@ export function App({ transport }: { transport: Transport }) {
               <div className="panel-body" role="tabpanel">
                 {panelTab === "problems" ? (
                   <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
+                ) : panelTab === "tasks" && host && workspace ? (
+                  <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} fail={fail} />
                 ) : panelTab === "locations" ? (
                   <LocationsView list={locations} open={(index) => void host?.locationAction({ kind: "open", index })} />
                 ) : output.length === 0 ? (
@@ -1261,6 +1312,23 @@ export function App({ transport }: { transport: Transport }) {
       </footer>
       {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
       {quickOpen && host && <QuickOpen source={host} tick={searchTick} open={(p) => void open(p)} close={() => setQuickOpen(false)} />}
+      {taskPicker && host && (
+        <CommandPalette
+          label="Run task"
+          placeholder="Select a task to run"
+          commands={taskPicker}
+          run={(id) =>
+            void host.runTask(id).then(
+              (r) => {
+                setTaskRun(r);
+                showTasks();
+              },
+              (err: unknown) => fail("Could not run the task", err),
+            )
+          }
+          close={() => setTaskPicker(null)}
+        />
+      )}
       {themePicker && appearance && (
         <CommandPalette
           label="Color theme"
