@@ -1,2 +1,0 @@
-# H09 — Experimental development builds
-Depends: H08 (can run in parallel). CI artifacts (workflow_dispatch / deep tier) for Windows x64, macOS arm64 and x64, Linux x64 of the WebView app: labelled experimental, commit and build config, install/run instructions, system dependencies, known limitations, third-party notices, unsigned status. No signing credentials, no public release, egui stays the product. Native benchmark and manual validation instructions for physical hardware.

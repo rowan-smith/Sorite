@@ -6,7 +6,7 @@ title: Phase 2.5H performance hardening
 
 :::info[Status]
 
-On 2026-12-08 the owner accepted the functional migration (tasks 005–013) but not its measured performance, and authorised this hardening stage instead of Task 014. The egui app stays the default. Work stops after H10 for an architectural review.
+On 2026-12-08 the owner accepted the functional migration (tasks 005–013) but not its measured performance, and authorised this hardening stage instead of Task 014. The egui app stays the default. **H01–H10 are complete and work has stopped for the owner's architectural review.** The [report](#h10--report-and-recommendation) is at the end of this page.
 
 :::
 
@@ -22,8 +22,8 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | H06 | IPC and shared-core costs | Done |
 | H07 | WebView runtime, startup and bundle | Done |
 | H08 | Idle CPU, background work and reclamation | Done |
-| H09 | Experimental development builds | Not started |
-| H10 | Report and recommendation | Not started |
+| H09 | Experimental development builds | Done |
+| H10 | Report and recommendation | Done; stopped for review |
 
 ## H01 — Baseline
 
@@ -456,4 +456,110 @@ While cycling, the web process now plateaus (GC working set) and returns to its 
 ### Workload matrix, H07 build against H08 build
 
 One interleaved run of every workload per build (the AI, terminal and language rows were run twice more after the driver fix). No workload got worse beyond this VM's run-to-run noise; for example, terminal flood was 323 vs 450 ms in one run and 436 vs 345 ms in the next. Typing, tab switching, scrolling and start-up do not touch the changed code, and their numbers match H07. Raw data: [phase-2-5h-h08.json](data/phase-2-5h-h08.json).
+
+## H09 — Experimental development builds
+
+A manual CI run of `ci.yml` with **dev_builds** ticked now builds release archives of the WebView workbench for Linux x64, Windows x64, macOS arm64 and macOS x64. Each archive holds the binary, an experimental README (how to run it, system dependencies, known limitations, the unsigned status), `BUILD-INFO.json` (commit, target, toolchains, CI run, `"signed": false`, smoke-test result), `LICENSE` and the generated third-party notices. Before packaging, each job runs the bridge self-test in the real WebView on its runner. How to get and use one: [WebView development builds](../development/web-dev-builds.md).
+
+- No secrets or signing credentials, no tag or release, nothing published outside the run's artifacts (14 days). The jobs are not part of **CI result**.
+- The macOS x64 build is cross-compiled on Apple Silicon. Its smoke test runs only where the runner can execute x86_64 code (Rosetta); the job records "not-run" otherwise.
+- The first run showed that `notices.py` read `cargo metadata` in the Windows runner's code page; it now reads and writes UTF-8 everywhere.
+
+**Runs.** [48104912266](https://github.com/rowan-smith/Sorite/actions/runs/48104912266) (4878eac): Linux x64 and macOS x64 built and passed the smoke test, the macOS x64 one under Rosetta; Windows failed at packaging (the encoding bug above); macOS arm64 got no runner. [48111902436](https://github.com/rowan-smith/Sorite/actions/runs/48111902436) (4afa07d): Linux x64, Windows x64 and macOS arm64 built, passed the smoke test and uploaded their archives; macOS x64 got no runner. So every target has been built and smoke-tested at least once. None has been run on physical hardware.
+
+**Limitation.** The Linux binary is 123 MB because the release profile keeps line tables and the symbols are not stripped (macOS 36 MB, Windows 37 MB). The archive is 27 MB.
+
+## H10 — Report and recommendation
+
+### How this was measured
+
+All numbers come from one cloud VM: 4 vCPU, Xvfb, Mesa llvmpipe software rendering, WebKitGTK 2.52.6. They are **not native hardware numbers**. The three builds ran side by side in the same session, because this VM drifts by 10–20% over hours:
+
+- **egui**: the current product (`axiom`, release).
+- **013 WebView**: commit `d0e0f13`, the 013 app with the H01 harness.
+- **2.5H WebView**: the H08 app code (`4afa07d`).
+
+Workload steps are input-to-frame. In the WebView they end at the second animation frame after the result is visible, so a step can never be shorter than about two frames (32 ms at 60 Hz). Where the change is inside the page, the synchronous `*_dispatch` time is also shown. Raw data: [phase-2-5h-h10.json](data/phase-2-5h-h10.json).
+
+### Results
+
+| Measure | egui | 013 WebView | 2.5H WebView |
+|---|---|---|---|
+| Warm start, small file (median, n = 10) | 195 ms | 659 ms | 627 ms |
+| Warm start, 10 MB file (n = 3) | 168 ms | 850 ms | 779 ms |
+| Cold start, small file (n = 3) | 321 ms | 1,001 ms | 803 ms |
+| Idle PSS, whole process tree, 5 s after start | 103 MiB | 248 MiB | 249 MiB |
+| Idle CPU over 10 s, editor focused, after 12 s | 0 s | 0.19–0.23 s | 0.08–0.13 s |
+| Typing, 100 K Rust file, keystroke to next frame p50 / p95 / p99 | 2.4 ms frame CPU | 19 / 29 / 37 ms | 18 / 29 / 33 ms |
+| Typing, 900 K Rust file, p50 / p95 / p99 | 2.4 ms frame CPU | 20 / 32 / 44 ms | 18 / 27 / 32 ms |
+| Typing on a 100 000-character line, per key p50 / p95 | 11 / 14 ms | 155 / 202 ms | 32 / 34 ms (page work 4 ms) |
+| Edit to diagnostics shown | 21 ms | 144 ms | 46 ms |
+| Tab switch, cycling 50 documents, p50 / p95 / p99 | 12 / 16 / 16 ms | 63 / 83 / 99 ms | 82–96 / 110–129 / 118–133 ms |
+| Tab switch, React commit only, p50 / p95 | — | — | 33–39 / 53–57 ms |
+| Bridge calls for 100 tab switches | — | 1,677 | 564 |
+| Open 100 documents: per open p50, PSS at end | 24 ms, 137 MiB | 145 ms, 592 MiB | 93 ms, 412 MiB |
+| 100 open/close cycles of a 10 MB file: web process 30 s after | — | 1,390 MiB | 158 MiB |
+| Scrolling a decorated file, per page p50 / p95 | 11 / 15 ms | 51 / 79 ms | 57 / 99 ms |
+| AI request to answer shown | 410 ms | 199 ms | 182–277 ms |
+| Terminal flood | 453 ms | 397 ms | 424 ms |
+| Two windows, PSS | 152 MiB | 353 MiB | 356 MiB |
+
+Scrolling did not improve in this session. In H05 the same change measured 73 to 54 ms in an interleaved A/B, so the effect sits within this VM's drift. AI and terminal stay ahead of or level with egui.
+
+### Targets
+
+| Target (advisory) | Result on the VM | Met? | Why not, and what would tell |
+|---|---|---|---|
+| Idle PSS under 150 MiB (about 200 at first) | 249 MiB | No | An empty WebKitGTK page with the bundle already takes about 233 MiB (H07). The workbench adds about 20 MiB. Only native hardware shows WebKit's real floor. |
+| Warm start under 300 ms | 627 ms | No | About 330 ms pass before any Sorite script runs (process, GTK, sandboxed WebKit processes). The page's part is about 300 ms, mostly the first editor frame under software rendering. |
+| Typing p95 under 25 ms | 27–29 ms (page work 4–7 ms) | Close, not met | The remaining time is one or two software-rendered frames. A GPU compositor should remove most of it, but that is unverified. |
+| Near-zero idle CPU | 0.08–0.13 s per 10 s focused, 0 unfocused | Partly | No timers, bridge traffic or renders at idle. What is left is WebKit's own caret blink in a focused field (H08). |
+| Tab switch p95 under 25 ms | 110–129 ms | No | The React commit is 33–39 ms; the rest is painting the editor area under llvmpipe (H03). Bounded live views make a switch to an old document about 15 ms slower, in exchange for 1.9 MiB less per document. |
+| No fixed diagnostic delay | 46 ms, no timer | Yes | |
+| Bounded inactive-editor memory | 4 live views; about 1.7 MiB per open document | Yes | egui: about 0.4 MiB per document. |
+| Bounded reclamation | Web process returns to its pre-cycle level | Yes, after the H08 fix | CI now checks it. |
+
+### Functional parity, security and accessibility
+
+On the final build, on the VM: the bridge self-test passes, all 42 in-page compatibility checks pass, and the input, keyboard/IME, native dialog and process cleanup checks pass. The WebKit sandbox check (as root on the VM) finds the web process isolated. The `lifecycle` workload confirms that text, selection, folds, breakpoints and scroll position survive parking and restore. No sandbox, CSP, native dialog or permission was relaxed to reach any number. Push CI passed on the latest commit (4afa07d). Deep CI on the H08 commit passed its Linux WebView job: unprivileged runs, AT-SPI, the sandbox and the new memory check. Its macOS and Windows jobs got no runner (run 48103693528 shows "abandoned"). Deep CI on all three operating systems last passed on H03; H09's smoke tests ran the self-test on Windows and macOS since then.
+
+### Proposed regression budgets
+
+These are advisory, relative to this VM and the 2.5H build, for the human-reviewed pre-release assessment. They are not CI gates, per AGENTS.md. Resource-safety checks that do gate CI are listed separately.
+
+| Budget | Value |
+|---|---|
+| In-page typing work (`type_dispatch`) p95 | ≤ 10 ms on any fixture |
+| Typing on long lines | within one frame of normal typing |
+| Bridge calls per tab switch | ≤ 6 |
+| Bridge calls, events and renders at idle | 0 |
+| Edit to diagnostics event | ≤ 25 ms p95 |
+| Open 100 documents, PSS at end | ≤ 450 MiB |
+| Warm start, small file | ≤ 700 ms on this VM; set real values from native hardware |
+| **CI resource-safety (gating):** web process growth after 20 × 10 MB cycles | ≤ 80 MiB (`memory_cycles.py --max-web-growth-mib`) |
+
+### Proposals that need a decision
+
+1. **Raw transfer for large documents** (H06). Opening a 50 MB file takes 1.5 s, most of it JSON over IPC. A binary channel for document text would change the bridge protocol.
+2. **WebKit's own caret at idle** (H08). This remains an engine cost; only a WebKit setting or an upstream change would remove it.
+3. **Host allocator** (004K, deferred). The host keeps about 60 MiB of freed glibc arena memory after large files. Mimalloc was planned for when concurrent workloads exist.
+4. **Live-view limit.** The limit of 4 should be revisited once native paint costs are known.
+5. **Distribution.** Signing, notarisation, installers and stripped Linux binaries all need the owner's approval.
+
+### Hardware validation still outstanding
+
+- No number in this log comes from a physical machine. GPU compositing, WebView2, WKWebView and real WebKitGTK drivers are all unmeasured.
+- IME candidate windows, screen readers (Narrator, VoiceOver, Orca), DPI changes and multi-monitor use need a person at each platform.
+- The [H09 builds](../development/web-dev-builds.md) and the [native-benchmark guide](../development/native-benchmarks.md) exist for this.
+
+### Recommendation
+
+**Keep both frontends, and do not approve Task 014 yet. Validate on native hardware next, using the H09 builds.**
+
+- **What 2.5H fixed.** It removed every cost that lives in Sorite's own code: the diagnostic timer, long-line typing, per-tab views, bridge chatter, the idle cursor and a real memory leak. The page now does almost nothing at idle, and its own work per keystroke is 4–7 ms.
+- **What remains.** The gaps to the targets and to egui are WebKit's fixed costs (about 233 MiB and 330 ms before any script) and software-rendered painting. More frontend work cannot change these on this VM.
+- **What native measurements decide.**
+  - If a GPU and native WebViews bring memory near 150–200 MiB and typing and tab switches under 25 ms, the WebView frontend is viable and 014 can be considered.
+  - If WebKit's memory floor stays around 230 MiB, the choice is a product decision: accept that cost for the WebView's strengths (AI streaming, layout, accessibility tooling, extension UI), or keep egui as the default.
+- **Not recommended.** Another rendering rewrite or a CodeMirror fork. Neither is supported by evidence here.
 
