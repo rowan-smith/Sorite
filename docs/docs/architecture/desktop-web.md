@@ -37,6 +37,13 @@ flowchart LR
 
 `Ide` has a single-owner `&mut` API. The host starts one owner thread that holds it and processes commands from a bounded channel in arrival order; each command carries a reply slot. Background work in the core wakes the owner through `IdeOptions::waker`; the owner calls `Ide::poll` and emits events. A full channel answers `busy` instead of queueing without limit.
 
+Requests are bounded in bytes as well as in number:
+
+- **Per request.** The host refuses a request larger than its command's limit with `invalid` ("request too large") before the command runs: 1 MiB by default, 4 MiB for terminal input, 64 MiB for document edits.
+- **Across queued edits.** Edits waiting for the owner share a 64 MiB budget (`MAX_QUEUED_PAYLOAD_BYTES`). A request that would exceed it gets `busy`, and the page retries with backoff. Each reservation is released exactly once, when its job has run or is dropped unrun.
+
+If a command panics on the owner thread, the session is not used again. The owner tells the page in an error notice, stops child processes and ends. Later requests answer `sessionEnded`. Unsaved changes stay in the recovery store for the next start.
+
 Each host start gets a random **session generation**. Every command must carry it; a reloaded or stale frontend gets `stale-session` and must reinitialise.
 
 ## Document sync

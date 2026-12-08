@@ -4,15 +4,15 @@ title: Phase 3 validation
 
 # Phase 3 validation
 
-:::info[Not implemented by this planning commit]
+:::info[In progress]
 
-Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](./phase-3.md). Queue creation is not implementation evidence. All entries below are pending until supported by actual verification.
+Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](./phase-3.md). A task is marked done only with the evidence in its section below.
 
 :::
 
 | Task | Scope | Status |
 |---|---|---|
-| 001 | Phase 2 and 2.5 handoff review | Pending |
+| 001 | Phase 2 and 2.5 handoff review | Done (no open P0; P1 findings listed) |
 | 002 | Multi-root workspace ownership and trust | Pending |
 | 003 | Shared filesystem monitoring, exclusions and incremental search | Pending |
 | 004 | Local history and extended document transactions | Pending |
@@ -55,6 +55,59 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 ## Evidence log
 
 For each task add a heading with ID and commit subject/SHA, changed paths, requirement coverage, tests and exact commands/results, environment and tool versions, discovered fixes, known limitations, unverified cases, blockers and owner-approved deferrals. Update the status table only after applicable acceptance. Do not record secrets or raw logs.
+
+## 001 — Phase 2 and 2.5 handoff review
+
+Commit `phase3(001): reconcile Phase 2/2.5 handoff and bound bridge request memory`. Review of `77b2f93` plus the queue commit `6c8ca50`, by source inspection and the checks below. Findings come from static review and tests in this container, not from reproduced attacks.
+
+**Changed:** `apps/desktop-web/session-host/src/{owner,documents}.rs`, `apps/desktop-web/src-tauri/src/app.rs`, `apps/desktop-web/src-tauri/tests/{owner,ipc_fuzz}.rs`, `docs/docs/architecture/desktop-web.md`, `docs/docs/adr/0013-bounded-transports.md`, `docs/docs/roadmap/limitations.md`, this page.
+
+### Frontend handoff and task 014
+
+ADR 0029 stands: the WebView workbench is the development and production default, egui is a buildable fallback with no new UI features, and no other framework migration is planned. The default-selection and documentation part of Phase 2.5 task 014 was done under ADR 0029 on 2026-12-09. Its remaining parts (CI and build-instruction changes for a retired frontend, egui retirement, the Phase 2.5 handoff note) are still gated by separate approval. Phase 3 needs none of them: every Phase 3 UI task builds on `apps/desktop-web`, which is already the default. `next-impl/014-integration-handoff.md` is unchanged. **No technical blocker; no owner decision is required to continue.**
+
+### Audit findings
+
+| Area | Finding | Disposition | Evidence |
+|---|---|---|---|
+| Transport aggregate memory | **Confirmed.** Edits waiting for the owner were limited per request (16 MiB of inserted text) and by queue slots (256), not in total: a page could hold about 4 GiB in queued `sync_document` arguments. Other commands had no request size limit before their own validation, which runs on the owner thread, so an oversized string argument would wait in the queue (found by inspection). | **Fixed (P0, resource safety).** Per-request size limit in the Tauri invoke handler before any command runs; 64 MiB budget across queued edits with exactly-once release (`PayloadPermit`). | `queued_payload_bytes_are_bounded_and_released_once`, `oversized_requests_are_refused_before_their_command_runs` (new; they exercise APIs added by the fix) |
+| Process startup and thread failures | **Confirmed (P1).** A panic on the session owner thread ended it silently: the page saw every request fail with `sessionEnded` and kept retrying, with no message. | **Fixed.** The owner catches the panic, sends one error notice, shuts down child processes and ends; it never runs another job on possibly broken state. Recovery records survive (a stopping session never removes them). | `owner_panic_ends_the_session_with_a_notice` |
+| Owner thread start | `OwnerHandle::start` panics if the OS refuses a new thread. | Accepted (P2): fatal at startup with no session to save. | Inspection |
+| Exactly-once completion, wake-ups, cancellation | Replies are one-shot; a dropped job answers `sessionEnded`; cancelled opens are answered once and closed unless still used; waker drops are safe because a full queue already wakes the owner. | No defect found. | `owner.rs` tests, `cancel_request`/`finish_opens` inspection, `async_core` tests |
+| Revisions and stale results | Decimal-string revisions, base checks, duplicate transactions, stale definition/reload/open rejection. | No defect found. | `replica.rs`, `async_core.rs`, `typing_vectors.rs`, Vitest `sync.test.ts` |
+| Safe saves | Handle-anchored folder, exclusive temporary file, exchange-and-verify, rollback that never deletes an unknown version, metadata and owner kept, symlink and non-regular refusal. | No new defect. Known residuals stay: ACLs and extended attributes are not copied, hard links are split, Windows publishes by checked rename (not compare-and-swap). | `fsio.rs` unit tests (concurrent writer, rollback, exchange), [hardening 002](./phase-2-hardening.md#002--save-publication-and-rollback-integrity) |
+| Trust and nested permissions | Scope checks for servers, tasks, debugger, terminal and AI sharing; aliases refused at launch. | No defect found. Multi-root ownership is task 002. | `nested_trust.rs`, `hardening_acceptance.rs` (3/3 pinned to one CPU) |
+| Windows containment, escaped descendants, PTY cleanup | Unix process groups with zombie-guarded kill; Windows job objects; terminals remove leftover jobs. | Accepted, documented limits: a Windows grandchild started before job assignment can escape (fix needs `unsafe` suspended start); Unix daemons that leave the group survive; macOS terminal jobs that leave the group and ignore hang-up survive. Windows and macOS run in CI only. | `supervisor.rs`, `pty.rs` (31/31, three runs pinned to one CPU) |
+| Debugger snapshots | AI snapshot labelled as observed and marked stale on resume and stop; revocation ends the session. | No defect found. | `debugger.rs`, `sessions.rs` |
+| AI transport abort and secrets | Cancel closes stalled streams; bounded response time; redirects refused; secrets scrubbed from errors. | No defect found. | `ide-ai/tests/transport.rs` |
+| Owner-thread bridge | Handlers never hold the session; generation check first; bounded queue answers `busy`. | No defect beyond the two fixed above. | `owner.rs`, `ipc_fuzz.rs` |
+| Hidden panel and cache lifecycle | At most four live editor views; parked views keep text, selection, folds, breakpoints and scroll; no idle timers or bridge traffic (2.5H). | No defect found. Panel registration and hidden-panel subscriptions are task 011. | Vitest `lifecycle.test.ts`, [H03](./phase-2-5h.md#h03--editor-lifecycle-and-memory), [H08](./phase-2-5h.md#h08--idle-cpu-background-work-and-reclamation) |
+| Stale documentation | The known-limitations page still described the egui editor as the product (one caret, no IME preview, boxes for CJK, no screen reader text). | **Fixed.** Rewritten for the WebView default, with the egui limits kept in their own list. | `limitations.md` |
+| Flaky and native tests | No flaky result in three repeated runs pinned to one CPU (process, terminal, acceptance, owner and IPC fuzz tests). Native-hardware validation is still outstanding (below). | Accepted. | Commands below |
+| Dependency automation | GitHub's dependency updates for the record-only `hosts/tauri2-servo` workspace fail on every run (glib, rsa, cookie on 2026-12-08). | Owner decision (P2), not blocking: exclude that workspace from security updates or remove the record-only host. | Actions runs 48150464274, 48150464231, 48150462952 |
+
+### WebView evaluation (no rewrite)
+
+Accessibility, IME, shaping and fallbacks come from the platform web engine. On this VM, the 42 in-page checks pass (bidi caret motion, grapheme stepping over ZWJ emoji, CJK and emoji font fallback, composition events, accessible multi-line textbox, CSP) and the real-window keyboard check passes GTK Unicode pre-edit and commit. Docking and relocatable panels are not built yet (task 011). Measured costs are unchanged from [H10](./phase-2-5h.md#h10--report-and-recommendation): the new checks add one JSON walk per request (stops at the limit) and one atomic counter per edit; no performance claim is made.
+
+### Commands (Linux x86_64 VM, 4 vCPU, Rust 1.97.0, Node 22.23.5, WebKitGTK 2.52.6, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace --locked --no-fail-fast` (baseline, before changes) | 565 passed, 0 failed, 24 ignored |
+| `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` in `apps/desktop-web/src-tauri` | clean; all pass, including the three new tests |
+| `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` in `apps/desktop-web/session-host` | clean |
+| `npm ci`, `npm run check`, `npm test`, `npm run build` in `apps/desktop-web` | pass |
+| `selftest.py`, `compat.py`, `input_check.py`, `keyboard_ime_check.py`, `sandbox_check.py --assert` (debug build, Xvfb, as root) | pass; 42/42; pass; pass; one web process isolated |
+| `taskset -c 0` × 3: `ide-process` + `ide-terminal`; `hardening_acceptance`; `owner` + `ipc_fuzz` | all pass every run |
+| `python3 -m unittest discover -s tools/ci` | pass |
+| `npm run build` in `docs` | success |
+
+Main CI on `77b2f93` passed (run 48150201953). Not run here: real language-tool suites (unchanged code), `cargo deny`, macOS and Windows (CI), unprivileged sandbox runs (CI `web-candidate` job), and any physical-machine check.
+
+### Native validation still outstanding
+
+No physical-machine result exists for either frontend. GPU compositing, WebView2, WKWebView, IME candidate windows, screen readers, DPI and multi-monitor behaviour, and the real language tools on macOS and Windows remain unverified. The [development builds](../development/web-dev-builds.md) and [native benchmark guide](../development/native-benchmarks.md) are the route; this needs the owner or a tester with hardware.
 
 ## Final acceptance
 

@@ -38,3 +38,7 @@ The LSP client used unbounded channels in both directions and an unbounded pendi
 ## Validation
 
 Fake-server tests for malformed and oversized frames, floods, full outbound queues, timeouts and unknown IDs; shared byte exhaustion across services, terminal delivery under a full queue, timeouts without polling, exactly-once completion and resynchronised contents; local-HTTP tests for long SSE lines and endless streams; AI slow-consumer and cancellation tests. See [Phase 2 validation](../roadmap/phase-2-validation.md#004-bounded-lsp-and-ai-transport) and [004 corrections](../roadmap/phase-2-validation.md#004-corrections).
+
+## Amendment: WebView bridge requests (Phase 3, task 001)
+
+The same rule now covers requests from the WebView page. Every request is limited in size before its command runs (1 MiB by default, 64 MiB for document edits), and document edits waiting for the session owner share one 64 MiB budget. A request that would exceed it answers `busy` and is retried by the page; one that can never fit is refused as `invalid`. Reservations are released when the job runs or is dropped. Design: [WebView bridge](../architecture/desktop-web.md#session-owner); evidence: [Phase 3 validation](../roadmap/phase-3-validation.md#001--phase-2-and-25-handoff-review).

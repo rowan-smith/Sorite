@@ -62,6 +62,23 @@ pub struct WireChange {
     pub insert: String,
 }
 
+/// Bytes a queued `sync_document` request holds, for the owner's queued
+/// payload budget ([`crate::owner::OwnerHandle::reserve_payload`]): the
+/// inserted text plus a fixed cost per change, update and selection range.
+pub fn sync_payload_bytes(updates: &[WireUpdate]) -> usize {
+    const PER_ITEM: usize = 32;
+    updates.iter().fold(0usize, |total, u| {
+        let changes = u.changes.iter().fold(0usize, |sum, c| {
+            sum.saturating_add(c.insert.len()).saturating_add(PER_ITEM)
+        });
+        let ranges = u.secondary.as_ref().map_or(0, Vec::len).saturating_add(1);
+        total
+            .saturating_add(changes)
+            .saturating_add(ranges.saturating_mul(PER_ITEM))
+            .saturating_add(PER_ITEM)
+    })
+}
+
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

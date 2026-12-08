@@ -4,22 +4,31 @@ title: Known limitations
 
 # Known limitations
 
+Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)). The egui app is a lightweight fallback over the same core and does not receive new UI features; its own limits are listed separately below.
+
 ## Platform
 
-- Only Linux (X11 under Xvfb, Mesa software rendering) has been run as a window. The real Rust, C# and Python tools are verified on Linux x86_64 only (C# debugging in CI only). macOS and Windows pass the unit and headless UI tests in CI, but the window and the real language tools have not been run there. Wayland is enabled but untested.
-- No installers or releases; build from source.
+- No result on this page comes from a physical machine. The WebView workbench runs under Xvfb with software rendering on Linux in development and CI; Windows and macOS run its bridge self-test and in-page checks on CI runners only. GPU compositing, WebView2 and WKWebView behaviour, IME candidate windows, screen readers, DPI changes and multiple monitors are unverified ([Phase 2.5H](./phase-2-5h.md#hardware-validation-still-outstanding)).
+- The real Rust, C# and Python tools are verified on Linux x86_64 only (C# debugging in CI only).
+- On Linux the WebView needs bubblewrap and xdg-dbus-proxy for its sandbox; without them it exits with a message instead of running unsandboxed.
+- No installers, signed packages or releases; build from source or use an unsigned [development build](../development/web-dev-builds.md).
 
 ## Editing
 
-- One caret and one selection; no multi-cursor, line operations or bracket-match highlighting. Find highlights only the current match (as the selection), not every match.
+- Multiple carets and selections, rectangular selection, bracket matching, folding and all-match find highlighting work in the WebView. Line operations (duplicate, move, delete) and reopening closed tabs are not complete yet (Phase 3 task 011).
 - Auto-indent is one level after `(`, `[` or `{`; there is no language-aware indentation or reformatting.
-- Columns count Unicode scalar values; caret movement and deletion use grapheme clusters. Right-to-left text, ligatures and complex script shaping are not handled by the egui text layout.
-- IME commit events are inserted; the composition preview is not drawn inline.
-- The bundled fonts cover Latin, Greek and Cyrillic. CJK characters and emoji are kept and saved correctly but drawn as boxes.
-- Tab characters are not expanded to a configurable width; **Tab** inserts four spaces.
+- Text shaping, bidirectional text, IME composition and fonts come from the platform's web engine. Columns count Unicode scalar values in the core and UTF-16 units on the bridge.
+- **Tab** inserts four spaces; tab width is not configurable.
 - Only UTF-8. Mixed line endings are normalised on save.
-- Files over 64 MiB do not open; files over 1 MiB open without syntax highlighting.
-- The editor area has an accessible name (`Editor: <file>`) but does not expose its text, so screen readers cannot read it.
+- Files over 64 MiB do not open; files over 1 MiB open without syntax highlighting. Opening a very large file is slow because its text crosses the bridge as JSON (about 1.5 s for 50 MB on the development VM).
+- A single request from the page is limited to 1 MiB (64 MiB for document edits, 4 MiB for terminal input); a larger paste is refused with a message.
+- Screen-reader support is checked at the DOM and platform accessibility tree level (AT-SPI, UI Automation), not with a person using a screen reader.
+
+### egui fallback
+
+- One caret and one selection; no multi-cursor, line operations or bracket-match highlighting; find highlights only the current match.
+- Right-to-left text, ligatures and complex script shaping are not handled. The bundled fonts cover Latin, Greek and Cyrillic; CJK characters and emoji are drawn as boxes. The IME composition preview is not drawn inline.
+- The editor area has an accessible name but does not expose its text to screen readers.
 
 ## Workspace and files
 
@@ -60,7 +69,8 @@ title: Known limitations
 
 ## Engineering
 
-- Headless UI tests (`egui_kittest`) cover the editing, search, review and recovery workflows; rendering is not compared with screenshots.
+- WebView workbench behaviour is covered by Vitest, the in-page self-test and compatibility checks, real-window input checks under Xvfb and IPC fuzzing; the egui fallback by headless `egui_kittest` tests. Rendering is not compared with screenshots.
 - Performance numbers come from one cloud VM without a GPU.
-- Freed memory is not returned to the OS by glibc after closing large documents.
+- Freed memory is not returned to the OS by glibc after closing large documents (the host keeps about 60 MiB of freed arena memory after large files; an allocator change is deferred).
+- If the session owner thread fails, the window stays open but the session ends: the page shows an error and unsaved changes are offered back at the next start.
 - The CLA is a draft; no signing workflow exists.

@@ -22,7 +22,8 @@ use crate::documents::{
     Digest, OpenedDocument, RecoverableBuffer, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
 use crate::owner::{
-    Hello, OwnerHandle, OwnerOptions, WorkspaceInfo, WorkspacePermission, WorkspaceSwitch,
+    Hello, MAX_QUEUED_PAYLOAD_BYTES, OwnerHandle, OwnerOptions, WorkspaceInfo, WorkspacePermission,
+    WorkspaceSwitch,
 };
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
@@ -727,6 +728,76 @@ async fn open_recent(
     Ok(reply)
 }
 
+/// Largest request (argument object) a command accepts, in bytes of its
+/// content, unless [`request_limit`] names a larger one. Arguments are held
+/// in memory while a request waits for the session owner, so every request
+/// is bounded before its command runs; queued document edits are bounded
+/// in total as well ([`MAX_QUEUED_PAYLOAD_BYTES`]).
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
+/// Largest request accepted by `command`.
+pub fn request_limit(command: &str) -> usize {
+    match command {
+        // Document edits (pastes, replace-all) are the only large requests.
+        "sync_document" => MAX_QUEUED_PAYLOAD_BYTES,
+        // A large paste into a terminal.
+        "terminal_input" => 4 * 1024 * 1024,
+        // Self-test reports (self-test mode only).
+        "selftest_report" => 8 * 1024 * 1024,
+        _ => MAX_REQUEST_BYTES,
+    }
+}
+
+/// Content bytes of a request body, counting up to `limit + 1` (the walk
+/// stops once the limit is exceeded). Strings and keys count their UTF-8
+/// length, every other value a few bytes, so the estimate tracks memory
+/// held rather than the JSON text.
+pub fn request_bytes(body: &tauri::ipc::InvokeBody, limit: usize) -> usize {
+    use serde_json::Value;
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.len(),
+        tauri::ipc::InvokeBody::Json(value) => {
+            let mut total = 0usize;
+            let mut stack = vec![value];
+            while let Some(v) = stack.pop() {
+                total = total.saturating_add(8);
+                match v {
+                    Value::String(s) => total = total.saturating_add(s.len()),
+                    Value::Array(items) => stack.extend(items.iter()),
+                    Value::Object(map) => {
+                        for (key, item) in map {
+                            total = total.saturating_add(key.len());
+                            stack.push(item);
+                        }
+                    }
+                    Value::Null | Value::Bool(_) | Value::Number(_) => {}
+                }
+                if total > limit {
+                    break;
+                }
+            }
+            total
+        }
+    }
+}
+
+/// Refuse oversized requests before their command runs (and before their
+/// arguments wait in the owner's queue).
+fn limit_request_size<R: Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let limit = request_limit(invoke.message.command());
+        if request_bytes(invoke.message.payload(), limit) > limit {
+            invoke
+                .resolver
+                .reject(BridgeError::invalid("request too large"));
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 #[tauri::command]
 async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
     let SyncArgs {
@@ -736,8 +807,14 @@ async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncRepl
         txn,
         updates,
     } = args;
+    // Held until the job has run (or is dropped unrun): bounds the edits
+    // waiting in the owner's queue across all requests.
+    let permit = host
+        .owner
+        .reserve_payload(sorite_session_host::documents::sync_payload_bytes(&updates))?;
     host.owner
         .call(&generation, move |o| {
+            let _permit = permit;
             o.sync_document(&doc, &base, txn.as_deref(), updates)
         })
         .await
@@ -2193,7 +2270,7 @@ pub fn build<R: Runtime>(
     host.mark("owner_ready");
     builder
         .manage(host)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(limit_request_size(tauri::generate_handler![
             hello,
             subscribe,
             list_files,
@@ -2312,7 +2389,7 @@ pub fn build<R: Runtime>(
             renderer_report,
             selftest_report,
             quit
-        ])
+        ]))
         .setup(move |app| {
             app.state::<Host>().mark("host_setup");
             host_setup(app)?;
