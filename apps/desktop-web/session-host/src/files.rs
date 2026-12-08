@@ -68,7 +68,7 @@ pub enum FileOpReply {
 impl Owner {
     /// `relative` as a path in the open folder, without touching the file
     /// system ("" is the folder itself).
-    fn workspace_path(&self, relative: &str) -> Result<PathBuf, BridgeError> {
+    pub(crate) fn workspace_path(&self, relative: &str) -> Result<PathBuf, BridgeError> {
         let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
         if relative.is_empty() {
             return Ok(workspace.root().to_path_buf());

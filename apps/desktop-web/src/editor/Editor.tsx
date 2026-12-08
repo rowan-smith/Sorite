@@ -17,6 +17,7 @@ import type { DecorationsReply, DiagnosticsReply, DocumentTransport, OpenedDocum
 import { type ConvenienceOptions, conveniences } from "./conveniences";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
 import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
+import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
 import { indentGuides, rainbow } from "./guides";
@@ -75,6 +76,8 @@ interface Props {
         events: Pick<SemanticEvents, "on">;
       }
     | undefined;
+  /** The debugger's marks for a document; `events` says when they change. */
+  debug?: { marks(doc: string): DebugMarks | null; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Drawing settings, read when the editor is created. */
   display?: () => DisplayOptions;
 }
@@ -103,12 +106,13 @@ export function Editor({
   semantics,
   decorations,
   breakpoints,
+  debug,
   display,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints });
-  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints };
+  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug });
+  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug };
   const requestDiagnosticsRef = useRef<() => void>(() => undefined);
   const syncRef = useRef<DocumentSync | null>(null);
   const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
@@ -192,6 +196,11 @@ export function Editor({
       void sync.settled().then(() => bp?.toggle(opened.doc, line)).catch(() => undefined);
     };
     const unsubscribeBreakpoints = bp?.events.on(opened.doc, loadBreakpoints);
+    const dbg = readOnly ? undefined : callbacks.current.debug;
+    const loadDebug = () => {
+      if (!disposed && dbg) view.dispatch({ effects: setDebugMarks.of(dbg.marks(opened.doc)) });
+    };
+    const unsubscribeDebug = dbg?.events.on(opened.doc, loadDebug);
     const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
     semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, () => currentView, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
@@ -235,6 +244,7 @@ export function Editor({
           shown.indentGuides ? indentGuides : [],
           shown.rainbowBrackets ? rainbow : [],
           matchesField,
+          debugField,
           diagnosticsField,
           diagnosticsTooltip,
           EditorView.updateListener.of((update) => {
@@ -260,6 +270,7 @@ export function Editor({
     requestSpans();
     requestDiagnostics();
     loadBreakpoints();
+    loadDebug();
     if (!diag.includes("no-focus")) view.focus();
     callbacks.current.onReady?.({ view, sync, semantic });
     return () => {
@@ -268,6 +279,7 @@ export function Editor({
       unregister?.();
       unsubscribeSemantic?.();
       unsubscribeBreakpoints?.();
+      unsubscribeDebug?.();
       semantic?.dispose();
       sync.close();
       syncRef.current = null;

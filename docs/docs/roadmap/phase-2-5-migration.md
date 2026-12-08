@@ -443,3 +443,38 @@ Recovery and native trust confirmation came with 005. The egui app is unchanged.
     - Restricting the folder closes the rest.
   - Vitest covers key mapping and cell fitting.
   - By hand in the app: New Terminal fitted the panel (8×110). `echo hello from $((6*7)) && ls` printed `hello from 42`, Ctrl+C stopped `sleep 30`, and Up recalled the last command.
+
+### Debugger
+
+- **Owner.** The core's debug session stays the owner. It decides trust, the launch plan from the language provider, the suspend generation, the bounds on frames, open nodes and the console, and the predictions. The session host (`session-host/src/debug.rs`) passes its state across, with ids and references as decimal strings. One `debugChanged` event is sent when a fingerprint of that state moves, including every opened node.
+- **Commands.** `debug_targets` lists the active Python file of its project and the executables of finished builds, as in the egui app. The other commands are:
+  - `debug_start`, which checks that the project or build output exists;
+  - `debug_action` (continue, pause, step over/in/out, stop, more frames);
+  - `debug_select_frame`, plus `debug_expand`, `debug_collapse` and `debug_children` for the variables tree;
+  - watches, of at most 1 KiB, evaluated only on request because evaluating runs code;
+  - `set_prediction`, globally or for the paused file's language;
+  - `debug_state`.
+- **Run and Debug view.** It sits in the activity bar and has:
+  - a target picker;
+  - controls, with F5, Shift+F5, F10, F11, Shift+F11 and F9 from the core's key bindings;
+  - the session state, the exception, and a warning when the file differs from what is running;
+  - the prediction switches and status, with the evidence as a tooltip;
+  - the call stack, a variables tree (getters are marked), watches and the debug console.
+  
+  The stack and variables are shown only while the session is live. A new stop opens its file at the paused line.
+- **Editor marks** (`src/editor/debugView.ts`). These show the paused line, prediction notes at line ends ("predicted: c = 16", one widget per line), lines predicted not to run, the predicted next line, and a certain failure. Lines are the core's, drawn by number like breakpoints. Every note says "predicted" or "prediction stops", so the meaning never rests on colour.
+- **Tests.**
+  - `src-tauri/tests/acceptance.rs` (opt-in, CI real-toolchains job) now follows the egui acceptance for each language. A test changed to fail is reported once and navigates to its source. Restored, the tests pass. The program builds. At breakpoints in `main`, `classify` and `divide`:
+    - the predictions say why they stop at a call;
+    - the return of 5 and `c = 16` are predicted;
+    - a division by zero is predicted;
+    - Locals show `a = 9`;
+    - a watch evaluates to 9;
+    - selecting the caller frame moves the position and not the suspend generation;
+    - stepping never runs the line predicted not to run;
+    - turning prediction off for the language shows "off";
+    - the program then fails as predicted, and Stop ends the session and hides the prediction.
+  - Rust passes locally with lldb-dap 18 (7.8 s). Python passes up to debugging, which needs debugpy; it could not be installed in this container, so Python and C# debugging run in CI only.
+  - `src-tauri/tests/debug.rs` (every push, no adapter): targets come from discovery; an untrusted folder refuses to start; unknown projects, build runs and paths outside the folder are refused; malformed ids, empty or oversized watches and unknown languages are refused; prediction settings switch.
+  - Vitest covers marks, decorations and their bounds, F5's choice and the wording.
+  - By hand in the app (Rust fixture): build, F9 on `classify`, F5. It paused at line 8 with "predicted: c = 16", "predicted: condition true" and "predicted return: 5", and Locals showed `a = 9`, `b = 2`. F10 moved to line 9 and showed `c = 16`. Shift+F5 ended the session.

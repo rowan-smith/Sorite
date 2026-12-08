@@ -1,6 +1,11 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  WireDebugTarget,
+  WireTargetOption,
+  WireDebugAction,
+  DebugStateReply,
+  ChildrenReply,
   WireDiskState,
   TaskListReply,
   WireTaskAction,
@@ -250,6 +255,61 @@ export class Host implements DocumentTransport {
 
   async closeTerminal(id: string): Promise<void> {
     await this.transport.call("close_terminal", { generation: this.generation, id });
+  }
+
+  /** What can be debugged: programs of the project that owns `doc`, and
+   * test artifacts of finished runs. */
+  debugTargets(doc: string | null): Promise<WireTargetOption[]> {
+    return this.transport.call("debug_targets", { generation: this.generation, doc });
+  }
+
+  /** Start debugging; needs trust. Returns the session id. */
+  debugStart(target: WireDebugTarget): Promise<string> {
+    return this.transport.call("debug_start", { generation: this.generation, target });
+  }
+
+  async debugAction(action: WireDebugAction): Promise<void> {
+    await this.transport.call("debug_action", { generation: this.generation, action });
+  }
+
+  /** The session, prediction and settings (`debugChanged` announces changes). */
+  debugState(): Promise<DebugStateReply> {
+    return this.transport.call("debug_state", { generation: this.generation });
+  }
+
+  async debugSelectFrame(frame: string): Promise<void> {
+    await this.transport.call("debug_select_frame", { generation: this.generation, frame });
+  }
+
+  async debugExpand(reference: string): Promise<void> {
+    await this.transport.call("debug_expand", { generation: this.generation, reference });
+  }
+
+  async debugCollapse(reference: string): Promise<void> {
+    await this.transport.call("debug_collapse", { generation: this.generation, reference });
+  }
+
+  debugChildren(reference: string): Promise<ChildrenReply> {
+    return this.transport.call("debug_children", { generation: this.generation, reference });
+  }
+
+  debugAddWatch(expression: string): Promise<string> {
+    return this.transport.call("debug_add_watch", { generation: this.generation, expression });
+  }
+
+  /** Evaluating a watch runs code in the debuggee. */
+  async debugEvaluateWatch(id: string): Promise<void> {
+    await this.transport.call("debug_evaluate_watch", { generation: this.generation, id });
+  }
+
+  async debugRemoveWatch(id: string): Promise<void> {
+    await this.transport.call("debug_remove_watch", { generation: this.generation, id });
+  }
+
+  /** Turn predictions on or off, globally and optionally for one language
+   * (`languageValue: null` clears the language override). */
+  async setPrediction(enabled: boolean, language: string | null, languageValue: boolean | null): Promise<void> {
+    await this.transport.call("set_prediction", { generation: this.generation, enabled, language, languageValue });
   }
 
   /** Tasks, runs and project discovery (started on the first call). */

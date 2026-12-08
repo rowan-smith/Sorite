@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,109 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type WireDebugTarget = { "kind": "program", project: string, path: string, } | { "kind": "artifact", run: string, target: string, };
+
+export type WireTargetOption = { target: WireDebugTarget, label: string, };
+
+export type DebugStateReply = { session: WireSession | null, prediction: WirePrediction, settings: WirePredictionSettings, };
+
+export type WireSession = { 
+/**
+ * Changes with every session.
+ */
+id: string, label: string, state: WireSessionState, live: boolean, 
+/**
+ * Moves with every stop: variable references belong to one stop.
+ */
+suspend: string, 
+/**
+ * "breakpoint", "step", ... with the adapter's text.
+ */
+stop: string | null, exception: string | null, exitCode: bigint | null, position: WirePosition | null, frames: Array<WireFrame>, moreFrames: boolean, scopes: Array<WireScope>, watches: Array<WireWatch>, console: Array<WireConsoleLine>, 
+/**
+ * Lines not kept (the core's console bound) or not sent.
+ */
+consoleDropped: bigint, };
+
+export type WireSessionState = { "state": "launching" } | { "state": "initializing" } | { "state": "configuring" } | { "state": "running" } | { "state": "stopped" } | { "state": "terminating" } | { "state": "ended" } | { "state": "failed", message: string, };
+
+export type WireFrame = { id: string, name: string, 
+/**
+ * `file:line`, or the source name, or "no source".
+ */
+place: string, selected: boolean, };
+
+export type WireScope = { name: string, reference: string, 
+/**
+ * Fetching it may be slow; never fetched automatically.
+ */
+expensive: boolean, };
+
+export type WireWatch = { id: string, expression: string, result: WireWatchResult, };
+
+export type WireWatchResult = { "state": "notEvaluated" } | { "state": "pending" } | { "state": "value", value: string, typeName: string | null, } | { "state": "error", message: string, };
+
+export type WireConsoleLine = { category: string, text: string, };
+
+export type WirePosition = { 
+/**
+ * Workspace-relative (a file outside the folder is shown by name).
+ */
+path: string, 
+/**
+ * The open document showing it, if any.
+ */
+doc: string | null, 
+/**
+ * One-based.
+ */
+line: number, 
+/**
+ * Why the source shown may not be the code that runs.
+ */
+sourceChanged: string | null, };
+
+export type WirePrediction = { "state": "hidden" } | { "state": "off" } | { "state": "waiting" } | { "state": "unavailable", reason: string, } | { "state": "ready", path: string, doc: string | null, 
+/**
+ * One line for the panel.
+ */
+status: string, 
+/**
+ * Evidence and assumptions.
+ */
+explanation: string, notes: Array<WireNote>, 
+/**
+ * Lines that will not run (one-based, inclusive).
+ */
+unreachable: Array<[number, number]>, nextLine: number | null, failureLine: number | null, };
+
+export type WireNote = { line: number, text: string, kind: WireNoteKind, };
+
+export type WireNoteKind = "value" | "failure" | "unknown";
+
+export type WirePredictionSettings = { enabled: boolean, 
+/**
+ * The paused file's language: its effective setting, and whether it
+ * overrides the global one.
+ */
+language: WireLanguageSetting | null, };
+
+export type WireLanguageSetting = { id: string, name: string, enabled: boolean, overridden: boolean, };
+
+export type ChildrenReply = { "state": "closed" } | { "state": "loading" } | { "state": "loaded", items: Array<WireVariable>, truncated: boolean, } | { "state": "failed", message: string, };
+
+export type WireVariable = { name: string, value: string, typeName: string | null, 
+/**
+ * Non-empty: it can be opened.
+ */
+reference: string | null, 
+/**
+ * Opening it runs code (a getter).
+ */
+lazy: boolean, };
+
+export type WireDebugAction = "continue" | "pause" | "stepOver" | "stepIn" | "stepOut" | "stop" | "moreFrames";
 
 export type WireTerminal = { id: string, name: string, exit: WireTerminalExit | null, };
 
@@ -682,6 +785,26 @@ export type TerminalResizeArgs = { generation: string, id: string, rows: number,
 
 export type TerminalScrollArgs = { generation: string, id: string, lines: number, };
 
+export type DebugTargetsArgs = { generation: string, doc: string | null, };
+
+export type DebugStartArgs = { generation: string, target: WireDebugTarget, };
+
+export type DebugActionArgs = { generation: string, action: WireDebugAction, };
+
+export type DebugFrameArgs = { generation: string, frame: string, };
+
+export type DebugReferenceArgs = { generation: string, reference: string, };
+
+export type DebugExpressionArgs = { generation: string, expression: string, };
+
+export type DebugWatchArgs = { generation: string, id: string, };
+
+export type PredictionArgs = { generation: string, enabled: boolean, language: string | null, 
+/**
+ * For `language`: on, off, or `None` to follow the global setting.
+ */
+languageValue: boolean | null, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -745,6 +868,18 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  debug_targets: { args: DebugTargetsArgs; reply: Array<WireTargetOption> };
+  debug_start: { args: DebugStartArgs; reply: string };
+  debug_action: { args: DebugActionArgs; reply: null };
+  debug_state: { args: GenerationArgs; reply: DebugStateReply };
+  debug_select_frame: { args: DebugFrameArgs; reply: null };
+  debug_expand: { args: DebugReferenceArgs; reply: null };
+  debug_collapse: { args: DebugReferenceArgs; reply: null };
+  debug_children: { args: DebugReferenceArgs; reply: ChildrenReply };
+  debug_add_watch: { args: DebugExpressionArgs; reply: string };
+  debug_evaluate_watch: { args: DebugWatchArgs; reply: null };
+  debug_remove_watch: { args: DebugWatchArgs; reply: null };
+  set_prediction: { args: PredictionArgs; reply: null };
   open_terminal: { args: TerminalOpenArgs; reply: WireTerminal };
   terminal_list: { args: GenerationArgs; reply: Array<WireTerminal> };
   terminal_screen: { args: TerminalArgs; reply: WireScreen };

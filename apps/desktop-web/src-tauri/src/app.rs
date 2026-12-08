@@ -27,13 +27,15 @@ use crate::owner::{
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
-    GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
-    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
-    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DebugActionArgs, DebugExpressionArgs,
+    DebugFrameArgs, DebugReferenceArgs, DebugStartArgs, DebugTargetsArgs, DebugWatchArgs,
+    DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, LinesArgs,
+    LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs,
+    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
+    RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs,
+    SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1354,6 +1356,145 @@ async fn close_terminal(host: State<'_, Host>, args: TerminalArgs) -> Result<(),
 }
 
 #[tauri::command]
+async fn debug_targets(
+    host: State<'_, Host>,
+    args: DebugTargetsArgs,
+) -> Result<Vec<sorite_session_host::debug::WireTargetOption>, BridgeError> {
+    let DebugTargetsArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_targets(doc.as_deref()))
+        .await
+}
+
+#[tauri::command]
+async fn debug_start(host: State<'_, Host>, args: DebugStartArgs) -> Result<String, BridgeError> {
+    let DebugStartArgs { generation, target } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_start(&target))
+        .await
+}
+
+#[tauri::command]
+async fn debug_action(host: State<'_, Host>, args: DebugActionArgs) -> Result<(), BridgeError> {
+    let DebugActionArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_action(action))
+        .await
+}
+
+#[tauri::command]
+async fn debug_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::debug::DebugStateReply, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.debug_state()))
+        .await
+}
+
+#[tauri::command]
+async fn debug_select_frame(
+    host: State<'_, Host>,
+    args: DebugFrameArgs,
+) -> Result<(), BridgeError> {
+    let DebugFrameArgs { generation, frame } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_select_frame(&frame))
+        .await
+}
+
+#[tauri::command]
+async fn debug_expand(host: State<'_, Host>, args: DebugReferenceArgs) -> Result<(), BridgeError> {
+    let DebugReferenceArgs {
+        generation,
+        reference,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_expand(&reference))
+        .await
+}
+
+#[tauri::command]
+async fn debug_collapse(
+    host: State<'_, Host>,
+    args: DebugReferenceArgs,
+) -> Result<(), BridgeError> {
+    let DebugReferenceArgs {
+        generation,
+        reference,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_collapse(&reference))
+        .await
+}
+
+#[tauri::command]
+async fn debug_children(
+    host: State<'_, Host>,
+    args: DebugReferenceArgs,
+) -> Result<sorite_session_host::debug::ChildrenReply, BridgeError> {
+    let DebugReferenceArgs {
+        generation,
+        reference,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_children(&reference))
+        .await
+}
+
+#[tauri::command]
+async fn debug_add_watch(
+    host: State<'_, Host>,
+    args: DebugExpressionArgs,
+) -> Result<String, BridgeError> {
+    let DebugExpressionArgs {
+        generation,
+        expression,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_add_watch(&expression))
+        .await
+}
+
+#[tauri::command]
+async fn debug_evaluate_watch(
+    host: State<'_, Host>,
+    args: DebugWatchArgs,
+) -> Result<(), BridgeError> {
+    let DebugWatchArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_evaluate_watch(&id))
+        .await
+}
+
+#[tauri::command]
+async fn debug_remove_watch(
+    host: State<'_, Host>,
+    args: DebugWatchArgs,
+) -> Result<(), BridgeError> {
+    let DebugWatchArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.debug_remove_watch(&id))
+        .await
+}
+
+#[tauri::command]
+async fn set_prediction(host: State<'_, Host>, args: PredictionArgs) -> Result<(), BridgeError> {
+    let PredictionArgs {
+        generation,
+        enabled,
+        language,
+        language_value,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.set_prediction(enabled, language.map(|l| (l, language_value)))
+        })
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1653,6 +1794,18 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            debug_targets,
+            debug_start,
+            debug_action,
+            debug_state,
+            debug_select_frame,
+            debug_expand,
+            debug_collapse,
+            debug_children,
+            debug_add_watch,
+            debug_evaluate_watch,
+            debug_remove_watch,
+            set_prediction,
             open_terminal,
             terminal_list,
             terminal_screen,

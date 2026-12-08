@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-debug-add-watch"
+description = "Enables the debug_add_watch command without any pre-configured scope."
+commands.allow = ["debug_add_watch"]
+
+[[permission]]
+identifier = "deny-debug-add-watch"
+description = "Denies the debug_add_watch command without any pre-configured scope."
+commands.deny = ["debug_add_watch"]

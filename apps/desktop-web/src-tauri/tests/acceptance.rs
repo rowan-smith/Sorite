@@ -14,6 +14,10 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use sorite_web::debug::{
+    ChildrenReply, DebugStateReply, WireDebugAction, WireDebugTarget, WirePrediction,
+    WireSessionState, WireVariable, WireWatchResult,
+};
 use sorite_web::diagnostics::WireSeverity;
 use sorite_web::documents::{SyncReply, WireChange, WireHint, WireState, WireUpdate};
 use sorite_web::languages::WireService;
@@ -22,9 +26,14 @@ use sorite_web::protocol::Event;
 use sorite_web::semantics::{
     SemanticReply, SemanticState, WireSemanticAction, WireSemanticRequest,
 };
+use sorite_web::tasks::{
+    WireResultKind, WireRunState, WireStream, WireTaskAction, WireTestOutcome,
+};
 
 /// Servers index and restore packages slowly on a cold CI runner.
 const SLOW: Duration = Duration::from_secs(300);
+/// One debugger step or request.
+const STEP: Duration = Duration::from_secs(60);
 
 /// One language's files and the places the workflows use.
 struct Lang {
@@ -42,6 +51,23 @@ struct Lang {
     /// Typed at the same place; completion offers `complete_label`.
     complete_prefix: &'static str,
     complete_label: &'static str,
+    /// Lines of `classify` in the library: first statement, condition,
+    /// early return, the line not run; and the line dividing in `divide`.
+    classify: u32,
+    condition: u32,
+    ret: u32,
+    not_run: u32,
+    divide: u32,
+    /// Build first (Rust and .NET); the executable's target name.
+    builds: bool,
+    artifact: &'static str,
+    /// Text of the failure the last `divide` raises.
+    failure: &'static str,
+    /// Tests file, the expectation changed to make one test fail, and that
+    /// test's name as the runner reports it.
+    tests: &'static str,
+    test_expectation: (&'static str, &'static str),
+    failing_test: &'static str,
 }
 
 const RUST: Lang = Lang {
@@ -55,6 +81,17 @@ const RUST: Lang = Lang {
     error_text: "let bad: i32 = true;",
     complete_prefix: "calc::with_",
     complete_label: "with_vat",
+    classify: 8,
+    condition: 9,
+    ret: 10,
+    not_run: 12,
+    divide: 18,
+    builds: true,
+    artifact: "app",
+    failure: "attempt to divide by zero",
+    tests: "rust/calc/tests/math.rs",
+    test_expectation: ("classify(9, 2), 5", "classify(9, 2), 6"),
+    failing_test: "classifies",
 };
 
 const CSHARP: Lang = Lang {
@@ -68,6 +105,17 @@ const CSHARP: Lang = Lang {
     error_text: "int bad = true;",
     complete_prefix: "Pricing.WithV",
     complete_label: "WithVat",
+    classify: 10,
+    condition: 11,
+    ret: 12,
+    not_run: 13,
+    divide: 19,
+    builds: true,
+    artifact: "Shop.App",
+    failure: "DivideByZeroException",
+    tests: "dotnet/tests/Shop.Tests/PricingTests.cs",
+    test_expectation: ("Equal(5", "Equal(6"),
+    failing_test: "Classifies",
 };
 
 const PYTHON: Lang = Lang {
@@ -81,6 +129,17 @@ const PYTHON: Lang = Lang {
     error_text: "bad: int = 1.5",
     complete_prefix: "pricing.with_",
     complete_label: "with_vat",
+    classify: 7,
+    condition: 8,
+    ret: 9,
+    not_run: 10,
+    divide: 15,
+    builds: false,
+    artifact: "",
+    failure: "ZeroDivisionError",
+    tests: "python/tests/test_pricing.py",
+    test_expectation: ("classify(9, 2), 5", "classify(9, 2), 6"),
+    failing_test: "test_classifies",
 };
 
 fn tool_version(program: &str, args: &[&str]) -> String {
@@ -140,12 +199,17 @@ impl Session {
 
     /// Apply one edit at the confirmed revision, caret after it.
     fn edit(&self, doc: &str, at: usize, insert: &str) -> String {
+        self.replace(doc, at, at, insert)
+    }
+
+    /// Replace UTF-16 `from..to` at the confirmed revision, caret after it.
+    fn replace(&self, doc: &str, from: usize, to: usize, insert: &str) -> String {
         let (_, state) = self.snapshot(doc);
-        let caret = at + insert.encode_utf16().count();
+        let caret = from + insert.encode_utf16().count();
         let update = WireUpdate {
             changes: vec![WireChange {
-                from: at,
-                to: at,
+                from,
+                to,
                 insert: insert.into(),
             }],
             hint: WireHint::Standalone,
@@ -432,22 +496,422 @@ fn acceptance(lang: &Lang) {
         "{}: hover, definition, diagnostics, completion and undo pass",
         lang.name
     );
+    tests_and_debugging(&s, lang, &doc, &library_doc);
+}
+
+fn open(s: &Session, path: &str) -> String {
+    let path = path.to_owned();
+    s.owner
+        .call_deferred_blocking(&s.g, move |o, r| o.open_document(&path, None, r))
+        .unwrap()
+        .doc
+}
+
+/// Run the project task for `doc` and wait for it to end.
+fn run_and_wait(s: &Session, action: WireTaskAction, doc: &str) -> (String, bool) {
+    let d = doc.to_owned();
+    // Discovery may still be running: the first request starts it.
+    let deadline = Instant::now() + SLOW;
+    let run = loop {
+        let d = d.clone();
+        match s
+            .owner
+            .call_blocking(&s.g, move |o| o.run_task_action(action, Some(&d)))
+        {
+            Ok(run) => break run,
+            Err(e) => {
+                assert!(Instant::now() < deadline, "{action:?}: {e:?}");
+                let _ = s.events.recv_timeout(Duration::from_millis(250));
+            }
+        }
+    };
+    let mut state = None;
+    s.until("the task", SLOW, || {
+        let r = run.clone();
+        state = s
+            .call(|o| o.task_list())
+            .runs
+            .into_iter()
+            .find(|x| x.run == r)
+            .map(|x| x.state);
+        matches!(
+            state,
+            Some(
+                WireRunState::Exited { .. } | WireRunState::Cancelled | WireRunState::Failed { .. }
+            )
+        )
+    });
+    let ok = matches!(state, Some(WireRunState::Exited { success: true, .. }));
+    (run, ok)
+}
+
+fn output(s: &Session, run: &str) -> String {
+    let mut text = String::new();
+    for stream in [WireStream::Stdout, WireStream::Stderr] {
+        let mut offset = "0".to_owned();
+        loop {
+            let (r, o) = (run.to_owned(), offset.clone());
+            let chunk = s.call(move |owner| owner.task_output(&r, stream, &o));
+            text.push_str(&chunk.text);
+            offset = chunk.end;
+            if !chunk.more {
+                break;
+            }
+        }
+    }
+    text
+}
+
+fn debug(s: &Session) -> DebugStateReply {
+    s.call(|o| Ok(o.debug_state()))
+}
+
+fn act(s: &Session, action: WireDebugAction) {
+    s.call(move |o| o.debug_action(action));
+}
+
+fn paused_at(state: &DebugStateReply, path: &str, line: u32) -> bool {
+    state.session.as_ref().is_some_and(|x| {
+        x.state == WireSessionState::Stopped
+            && x.position
+                .as_ref()
+                .is_some_and(|p| p.path == path && p.line == line)
+    })
+}
+
+fn wait_paused(s: &Session, path: &str, line: u32) -> DebugStateReply {
+    let mut last = None;
+    s.until(&format!("a stop at {path}:{line}"), SLOW, || {
+        let state = debug(s);
+        if let Some(WireSessionState::Failed { message }) =
+            state.session.as_ref().map(|x| x.state.clone())
+        {
+            panic!("debugging failed: {message}");
+        }
+        let done = paused_at(&state, path, line);
+        last = Some(state);
+        done
+    });
+    last.unwrap()
+}
+
+/// Open the first scope (Locals) as the panel does, and wait for its
+/// values; the prediction then settles.
+fn open_locals(s: &Session) -> Vec<WireVariable> {
+    let mut scope = String::new();
+    s.until("the scopes", STEP, || {
+        let state = debug(s);
+        match state.session.unwrap().scopes.first() {
+            Some(first) => {
+                scope = first.reference.clone();
+                true
+            }
+            None => false,
+        }
+    });
+    let r = scope.clone();
+    s.call(move |o| o.debug_expand(&r));
+    let mut items = Vec::new();
+    s.until("Locals", STEP, || {
+        let r = scope.clone();
+        match s.call(move |o| o.debug_children(&r)) {
+            ChildrenReply::Loaded { items: i, .. } => {
+                items = i;
+                true
+            }
+            ChildrenReply::Failed { message } => panic!("Locals: {message}"),
+            _ => false,
+        }
+    });
+    items
+}
+
+fn settled(s: &Session) -> WirePrediction {
+    let mut prediction = WirePrediction::Waiting;
+    s.until("the prediction", STEP, || {
+        prediction = debug(s).prediction;
+        !matches!(prediction, WirePrediction::Waiting | WirePrediction::Hidden)
+    });
+    prediction
+}
+
+/// Tests (a real failure, then passing), the build, and debugging with
+/// predictions: what the task and debug panels drive.
+fn tests_and_debugging(s: &Session, lang: &Lang, main_doc: &str, library_doc: &str) {
+    // ---- Tests: one real failure, reported and navigable, then passing ---
+    let tests = open(s, lang.tests);
+    let (tests_text, _) = s.snapshot(&tests);
+    let (old, new) = lang.test_expectation;
+    let line = tests_text.lines().position(|l| l.contains(old)).unwrap() + 1;
+    let end = offset_on(&tests_text, line, old, old.encode_utf16().count());
+    s.replace(&tests, end - 1, end, &new[new.len() - 1..]);
+    assert!(s.snapshot(&tests).0.contains(new));
+    s.save(&tests);
+    let (run, ok) = run_and_wait(s, WireTaskAction::Test, &tests);
+    assert!(!ok, "{}", output(s, &run));
+    let r = run.clone();
+    let results = s.call(move |o| o.run_results(&r));
+    let failed: Vec<_> = results
+        .tests
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.outcome == WireTestOutcome::Failed)
+        .collect();
+    assert_eq!(failed.len(), 1, "{:?}\n{}", results.tests, output(s, &run));
+    let (index, failure) = failed[0];
+    assert!(failure.name.contains(lang.failing_test), "{failure:?}");
+    if failure.navigable {
+        let r = run.clone();
+        s.call(move |o| o.open_task_result(&r, WireResultKind::Test, index));
+        let deadline = Instant::now() + STEP;
+        loop {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .expect("timed out waiting for the failing test");
+            if let Ok(Event::Navigate { doc, .. }) = s.events.recv_timeout(left)
+                && doc == tests
+            {
+                break;
+            }
+        }
+    } else {
+        eprintln!(
+            "{}: the runner reported no location for the failure",
+            lang.name
+        );
+    }
+    s.undo_to(&tests, &tests_text);
+    s.save(&tests);
+    let (run, ok) = run_and_wait(s, WireTaskAction::Test, &tests);
+    assert!(ok, "{}", output(s, &run));
+
+    // ---- Build (compiled languages), so the executable can be debugged ---
+    let build = if lang.builds {
+        let (run, ok) = run_and_wait(s, WireTaskAction::Build, main_doc);
+        assert!(ok, "{}", output(s, &run));
+        Some(run)
+    } else {
+        None
+    };
+
+    // ---- Breakpoints, then start from the targets the panel offers -------
+    for (doc, line) in [
+        (main_doc, lang.main_call as u32),
+        (library_doc, lang.classify),
+        (library_doc, lang.divide),
+    ] {
+        let d = doc.to_owned();
+        assert!(
+            s.call(move |o| o.toggle_breakpoint(&d, line)),
+            "set at {line}"
+        );
+    }
+    let d = main_doc.to_owned();
+    let targets = s.call(move |o| o.debug_targets(Some(&d)));
+    let target = targets
+        .iter()
+        .find(|t| match (&t.target, &build) {
+            (WireDebugTarget::Artifact { run, target }, Some(b)) => {
+                run == b && target == lang.artifact
+            }
+            (WireDebugTarget::Program { path, .. }, None) => path == lang.main,
+            _ => false,
+        })
+        .unwrap_or_else(|| panic!("{targets:?}"))
+        .target
+        .clone();
+    s.call(move |o| o.debug_start(&target));
+    let main_line = lang.main_call as u32;
+    let state = wait_paused(s, lang.main, main_line);
+    let position = state.session.as_ref().unwrap().position.clone().unwrap();
+    assert_eq!(position.doc.as_deref(), Some(main_doc));
+    assert_eq!(position.source_changed, None);
+
+    // 1. At the call: the prediction stops there and says why.
+    open_locals(s);
+    let WirePrediction::Ready { status, .. } = settled(s) else {
+        panic!("{:?}", debug(s).prediction)
+    };
+    assert!(
+        status.contains(&format!("prediction stops at line {main_line}"))
+            && status.contains("call"),
+        "{status}"
+    );
+
+    // 2. In classify: assignment, branch and return, predicted.
+    act(s, WireDebugAction::Continue);
+    assert!(
+        !matches!(debug(s).prediction, WirePrediction::Ready { .. }),
+        "hidden on resume"
+    );
+    let state = wait_paused(s, lang.library, lang.classify);
+    assert!(state.session.as_ref().unwrap().frames.len() >= 2);
+    let locals = open_locals(s);
+    assert!(
+        locals.iter().any(|v| v.name == "a" && v.value == "9"),
+        "{locals:?}"
+    );
+    let WirePrediction::Ready {
+        status, notes, doc, ..
+    } = settled(s)
+    else {
+        panic!("{:?}", debug(s).prediction)
+    };
+    assert_eq!(doc.as_deref(), Some(library_doc));
+    assert!(
+        status.contains(&format!("predicted return 5 at line {}", lang.ret)),
+        "{status}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.line == lang.classify && n.text == "predicted: c = 16"),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.line == lang.condition && n.text == "predicted: condition true"),
+        "{notes:?}"
+    );
+    // Nothing is predicted past the early return.
+    assert!(notes.iter().all(|n| n.line <= lang.ret), "{notes:?}");
+    // Off for this language, then back to the global setting.
+    let language = debug(s).settings.language.unwrap();
+    assert!(language.enabled && !language.overridden);
+    let id = language.id.clone();
+    s.call(move |o| o.set_prediction(true, Some((id, Some(false)))));
+    assert_eq!(debug(s).prediction, WirePrediction::Off);
+    let id = language.id.clone();
+    s.call(move |o| o.set_prediction(true, Some((id, None))));
+    settled(s);
+
+    // A watch, evaluated on request (it may run code).
+    let watch = s.call(|o| o.debug_add_watch("a"));
+    let w = watch.clone();
+    s.call(move |o| o.debug_evaluate_watch(&w));
+    s.until("the watch", STEP, || {
+        debug(s).session.unwrap().watches.iter().any(|w| {
+            w.id == watch
+                && matches!(&w.result, WireWatchResult::Value { value, .. } if value == "9")
+        })
+    });
+    let w = watch.clone();
+    s.call(move |o| o.debug_remove_watch(&w));
+
+    // The caller's frame, then back: predicting and selecting moved nothing.
+    let session = debug(s).session.unwrap();
+    let suspend = session.suspend.clone();
+    let caller = session.frames[1].id.clone();
+    let top = session.frames[0].id.clone();
+    s.call(move |o| o.debug_select_frame(&caller));
+    s.until("the caller", STEP, || {
+        debug(s)
+            .session
+            .unwrap()
+            .position
+            .is_some_and(|p| p.path == lang.main && p.line == main_line)
+    });
+    s.call(move |o| o.debug_select_frame(&top));
+    let state = wait_paused(s, lang.library, lang.classify);
+    assert_eq!(state.session.unwrap().suspend, suspend);
+
+    // Step over for real: the line predicted not to run does not.
+    let mut visited = vec![lang.classify];
+    for _ in 0..8 {
+        let before: u64 = debug(s).session.unwrap().suspend.parse().unwrap();
+        act(s, WireDebugAction::StepOver);
+        let mut at = None;
+        s.until("a step", STEP, || {
+            let state = debug(s);
+            let session = state.session.unwrap();
+            at = session.position.clone();
+            session.state == WireSessionState::Stopped
+                && session.suspend.parse::<u64>().unwrap() > before
+                && at.is_some()
+        });
+        let at = at.unwrap();
+        if at.path != lang.library || !(lang.classify..=lang.not_run + 1).contains(&at.line) {
+            break;
+        }
+        visited.push(at.line);
+    }
+    assert!(visited.contains(&lang.ret), "ran {visited:?}");
+    assert!(!visited.contains(&lang.not_run), "ran {visited:?}");
+
+    // 3. A certain failure, predicted, then observed.
+    act(s, WireDebugAction::Continue);
+    wait_paused(s, lang.library, lang.divide);
+    open_locals(s);
+    let WirePrediction::Ready {
+        status,
+        failure_line,
+        ..
+    } = settled(s)
+    else {
+        panic!("{:?}", debug(s).prediction)
+    };
+    assert_eq!(failure_line, Some(lang.divide), "{status}");
+    assert!(status.contains(lang.failure), "{status}");
+    for (doc, line) in [
+        (main_doc, lang.main_call as u32),
+        (library_doc, lang.classify),
+        (library_doc, lang.divide),
+    ] {
+        let d = doc.to_owned();
+        assert!(
+            !s.call(move |o| o.toggle_breakpoint(&d, line)),
+            "cleared {line}"
+        );
+    }
+    act(s, WireDebugAction::Continue);
+    let mut text = String::new();
+    s.until("the failure", SLOW, || {
+        let session = debug(s).session.unwrap();
+        let failed = !session.live
+            || (session.state == WireSessionState::Stopped
+                && session
+                    .stop
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("exception")));
+        text = session
+            .console
+            .iter()
+            .map(|l| l.text.as_str())
+            .chain(session.exception.as_deref())
+            .chain(session.stop.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        failed && text.contains(lang.failure)
+    });
+    assert!(text.contains("r=5"), "{text}");
+    assert!(text.contains("n=5"), "label ran: {text}");
+    assert!(!text.contains("s="), "{text}");
+    act(s, WireDebugAction::Stop);
+    s.until("the end", STEP, || {
+        let state = debug(s);
+        !state.session.unwrap().live && state.prediction == WirePrediction::Hidden
+    });
+    eprintln!(
+        "{}: tests, build, breakpoints, stepping, variables, watches and predictions pass",
+        lang.name
+    );
 }
 
 #[test]
-#[ignore = "needs rust-analyzer and Cargo"]
+#[ignore = "needs rust-analyzer, Cargo and lldb-dap"]
 fn rust_acceptance() {
     acceptance(&RUST);
 }
 
 #[test]
-#[ignore = "needs the .NET SDK and csharp-ls"]
+#[ignore = "needs the .NET SDK, csharp-ls and netcoredbg"]
 fn csharp_acceptance() {
     acceptance(&CSHARP);
 }
 
 #[test]
-#[ignore = "needs Pyright"]
+#[ignore = "needs Pyright, pytest and debugpy"]
 fn python_acceptance() {
     acceptance(&PYTHON);
 }

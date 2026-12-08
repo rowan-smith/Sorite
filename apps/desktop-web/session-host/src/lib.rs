@@ -10,6 +10,7 @@
 pub mod appearance;
 pub mod commands;
 pub mod contract;
+pub mod debug;
 pub mod diagnostics;
 pub mod disk;
 pub mod documents;

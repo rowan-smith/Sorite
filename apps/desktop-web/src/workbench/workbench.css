@@ -300,3 +300,34 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .terminal-probe { position: absolute; visibility: hidden; font: 13px/1.25 var(--font-mono, monospace); white-space: pre; }
 .terminal-input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
 .terminal-screen:focus-within { outline: 1px solid var(--accent); }
+
+/* Run and Debug (task 010) */
+.debug-view { padding: 0 10px; display: flex; flex-direction: column; gap: 4px; }
+.debug-view h3 { font-size: 11px; text-transform: uppercase; color: var(--muted); margin: 8px 0 2px; }
+.debug-view p { margin: 2px 0; }
+.debug-view .small { font-size: 11px; }
+.debug-start { display: flex; gap: 4px; }
+.debug-start select { flex: 1; min-width: 0; }
+.sidebar .debug-start button, .sidebar .debug-toolbar button, .sidebar .debug-watches button {
+  display: inline-block; width: auto; padding: 2px 6px; border: 1px solid var(--border); border-radius: 3px;
+}
+.sidebar .debug-view button:disabled { opacity: 0.5; cursor: default; }
+.debug-toolbar { display: flex; flex-wrap: wrap; gap: 3px; }
+.debug-exception, .debug-warning { color: var(--error); }
+.debug-prediction label { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+.sidebar .debug-prediction button.link { display: inline; width: auto; padding: 0; text-decoration: underline; }
+.debug-prediction-status { cursor: help; }
+.debug-frames, .debug-tree, .debug-tree ul, .debug-watches { list-style: none; margin: 0; padding: 0; }
+.debug-tree ul { padding-left: 12px; }
+.sidebar .debug-frames button, .sidebar .debug-node { padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debug-node.leaf { display: block; padding-left: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debug-watches li { display: flex; gap: 4px; align-items: center; }
+.debug-watches span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.debug-console { max-height: 160px; overflow: auto; margin: 0; font: 12px var(--font-mono, monospace); white-space: pre-wrap; }
+.cm-debug-paused { background: color-mix(in srgb, var(--warning) 30%, transparent); }
+.cm-debug-next { box-shadow: inset 3px 0 0 var(--info); }
+.cm-debug-failure { box-shadow: inset 3px 0 0 var(--error); }
+.cm-debug-unreachable { opacity: 0.55; text-decoration: line-through; }
+.cm-debug-note { margin-left: 2em; font-style: italic; color: var(--muted); font-size: 0.9em; }
+.cm-debug-note-failure { color: var(--error); }
+.sidebar button[aria-current="true"] .muted { color: inherit; opacity: 0.8; }

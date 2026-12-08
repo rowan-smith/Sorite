@@ -110,13 +110,15 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
-    GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
-    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
-    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DebugActionArgs, DebugExpressionArgs,
+    DebugFrameArgs, DebugReferenceArgs, DebugStartArgs, DebugTargetsArgs, DebugWatchArgs,
+    DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, LinesArgs,
+    LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs,
+    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
+    RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs,
+    SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs,
 };
 
 commands! {
@@ -161,6 +163,18 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    debug_targets: DebugTargetsArgs => Vec<sorite_session_host::debug::WireTargetOption>;
+    debug_start: DebugStartArgs => String;
+    debug_action: DebugActionArgs => ();
+    debug_state: GenerationArgs => sorite_session_host::debug::DebugStateReply;
+    debug_select_frame: DebugFrameArgs => ();
+    debug_expand: DebugReferenceArgs => ();
+    debug_collapse: DebugReferenceArgs => ();
+    debug_children: DebugReferenceArgs => sorite_session_host::debug::ChildrenReply;
+    debug_add_watch: DebugExpressionArgs => String;
+    debug_evaluate_watch: DebugWatchArgs => ();
+    debug_remove_watch: DebugWatchArgs => ();
+    set_prediction: PredictionArgs => ();
     open_terminal: TerminalOpenArgs => sorite_session_host::terminal::WireTerminal;
     terminal_list: GenerationArgs => Vec<sorite_session_host::terminal::WireTerminal>;
     terminal_screen: TerminalArgs => sorite_session_host::terminal::WireScreen;
@@ -256,6 +270,25 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::debug::WireDebugTarget,
+            sorite_session_host::debug::WireTargetOption,
+            sorite_session_host::debug::DebugStateReply,
+            sorite_session_host::debug::WireSession,
+            sorite_session_host::debug::WireSessionState,
+            sorite_session_host::debug::WireFrame,
+            sorite_session_host::debug::WireScope,
+            sorite_session_host::debug::WireWatch,
+            sorite_session_host::debug::WireWatchResult,
+            sorite_session_host::debug::WireConsoleLine,
+            sorite_session_host::debug::WirePosition,
+            sorite_session_host::debug::WirePrediction,
+            sorite_session_host::debug::WireNote,
+            sorite_session_host::debug::WireNoteKind,
+            sorite_session_host::debug::WirePredictionSettings,
+            sorite_session_host::debug::WireLanguageSetting,
+            sorite_session_host::debug::ChildrenReply,
+            sorite_session_host::debug::WireVariable,
+            sorite_session_host::debug::WireDebugAction,
             sorite_session_host::terminal::WireTerminal,
             sorite_session_host::terminal::WireTerminalExit,
             sorite_session_host::terminal::WireScreen,
@@ -370,6 +403,14 @@ mod tests {
             TerminalInputArgs,
             TerminalResizeArgs,
             TerminalScrollArgs,
+            DebugTargetsArgs,
+            DebugStartArgs,
+            DebugActionArgs,
+            DebugFrameArgs,
+            DebugReferenceArgs,
+            DebugExpressionArgs,
+            DebugWatchArgs,
+            PredictionArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

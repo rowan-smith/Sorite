@@ -126,6 +126,7 @@ impl OwnerHandle {
                     tree_seen: 0,
                     search_seen: 0,
                     tasks_seen: 0,
+                    debug_seen: 0,
                     terminals_seen: Default::default(),
                     disk_seen: HashMap::new(),
                     language_seen: HashMap::new(),
@@ -151,6 +152,7 @@ impl OwnerHandle {
                 owner.tree_seen = owner.tree_version();
                 owner.search_seen = owner.search_fingerprint();
                 owner.tasks_seen = owner.tasks_fingerprint();
+                owner.debug_seen = owner.debug_fingerprint();
                 let _ = ready_tx.send(());
                 owner.run(rx);
             })
@@ -278,6 +280,8 @@ pub struct Owner {
     pub(crate) search_seen: u64,
     /// Fingerprint of what the tasks panel shows (`tasksChanged`).
     pub(crate) tasks_seen: u64,
+    /// Fingerprint of what the Debug panel shows (`debugChanged`).
+    pub(crate) debug_seen: u64,
     /// Terminals announced, and each screen's version.
     pub(crate) terminals_seen: (Vec<crate::terminal::WireTerminal>, HashMap<u64, u64>),
     /// Disk state of each open document as last reported (`diskChanged`).
@@ -368,6 +372,7 @@ pub const CAPABILITIES: &[&str] = &[
     "languageStatus",
     "tasks",
     "terminal",
+    "debugger",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -432,6 +437,7 @@ impl Owner {
         self.report_language_changes();
         self.report_task_changes();
         self.report_terminal_changes();
+        self.report_debug_changes();
         self.report_backend_changes();
     }
 
@@ -515,6 +521,7 @@ impl Owner {
             | Event::LanguageChanged { .. }
             | Event::TasksChanged
             | Event::TerminalsChanged
+            | Event::DebugChanged
             | Event::TerminalChanged { .. }
             | Event::BreakpointsChanged { .. }
                 if self.outbox.contains(&event) => {}
@@ -677,6 +684,7 @@ impl Owner {
         self.tree_seen = self.tree_version();
         self.search_seen = self.search_fingerprint();
         self.tasks_seen = self.tasks_fingerprint();
+        self.debug_seen = self.debug_fingerprint();
         self.initial_file = None;
         let workspace = self.workspace_info().expect("just opened");
         if let Some(root) = self.workspace_root() {

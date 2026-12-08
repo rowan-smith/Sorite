@@ -23,6 +23,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
+import type { DebugStateReply, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
 import { SyncRegistry } from "../editor/registry";
@@ -43,6 +44,8 @@ import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
 import { languageBadge } from "./languageStatus";
 import { TasksPanel } from "./TasksPanel";
+import { DebugPanel } from "./DebugPanel";
+import { debugMarks, startOrContinue, stopKey } from "./debugModel";
 import { TerminalPanel } from "./TerminalPanel";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
@@ -94,6 +97,12 @@ export function App({ transport }: { transport: Transport }) {
   const [languageTick, setLanguageTick] = useState(0);
   // Moves on tasksChanged; the run the Tasks panel shows.
   const [tasksTick, setTasksTick] = useState(0);
+  // Moves on debugChanged; the state the Debug view and editors show.
+  const [debugTick, setDebugTick] = useState(0);
+  const [debugState, setDebugState] = useState<DebugStateReply | null>(null);
+  const debugStateRef = useRef<DebugStateReply | null>(null);
+  const [debugTarget, setDebugTarget] = useState(0);
+  const lastStop = useRef<string | null>(null);
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
   const [taskSelected, setTaskSelected] = useState<string | null>(null);
@@ -139,6 +148,7 @@ export function App({ transport }: { transport: Transport }) {
   const [appearance, setAppearance] = useState<Appearance | null>(null);
   const [themePicker, setThemePicker] = useState(false);
   const breakpointEvents = useRef(new SemanticEvents()).current;
+  const debugEvents = useRef(new SemanticEvents()).current;
   const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
@@ -306,6 +316,9 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "tasksChanged":
           setTasksTick((t) => t + 1);
+          break;
+        case "debugChanged":
+          setDebugTick((t) => t + 1);
           break;
         case "languageChanged":
           setLanguageTick((t) => t + 1);
@@ -641,6 +654,21 @@ export function App({ transport }: { transport: Transport }) {
     "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!(layout.panelVisible && panelTab === "tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
+    "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!(layout.sidebarVisible && layout.activity === "debug")) : undefined,
+    "debug.startOrContinue":
+      workspace && host?.has("debugger")
+        ? () => {
+            const next = startOrContinue(debugStateRef.current);
+            if (next === "continue") debugAction("continue")();
+            else if (next === "start") void startDebugging();
+          }
+        : undefined,
+    "debug.stop": debugState?.session?.live ? debugAction("stop") : undefined,
+    "debug.pause": debugState?.session?.live ? debugAction("pause") : undefined,
+    "debug.stepOver": debugState?.session?.state.state === "stopped" ? debugAction("stepOver") : undefined,
+    "debug.stepInto": debugState?.session?.state.state === "stopped" ? debugAction("stepIn") : undefined,
+    "debug.stepOut": debugState?.session?.state.state === "stopped" ? debugAction("stepOut") : undefined,
+    "debug.toggleBreakpoint": active && host?.has("breakpoints") ? () => void toggleBreakpointAtCaret() : undefined,
     "terminal.new": workspace && host?.has("terminal") ? () => void newTerminal() : undefined,
     "tasks.configure": workspace && host?.has("tasks") ? () => void editTask(taskSelected) : undefined,
     "tasks.runTask": workspace && host?.has("tasks") ? () => void pickTask() : undefined,
@@ -656,6 +684,66 @@ export function App({ transport }: { transport: Transport }) {
     "workspace.allowSharing": workspace && !workspace.sharing ? () => void setPermission("sharing", true) : undefined,
     "workspace.denySharing": workspace?.sharing ? () => void setPermission("sharing", false) : undefined,
   };
+
+  // The debug state: read on each debugChanged, drawn by the Debug view and
+  // the editors; a new stop shows its line.
+  useEffect(() => {
+    if (!host?.has("debugger") || !workspace) return;
+    let current = true;
+    host.debugState().then((state) => {
+      if (!current) return;
+      debugStateRef.current = state;
+      setDebugState(state);
+      for (const t of tabsRef.current) debugEvents.emit(t.doc);
+      const key = stopKey(state);
+      const position = state.session?.position;
+      if (key && key !== lastStop.current && position) void reveal(position.path, position.line - 1, 0);
+      lastStop.current = key;
+    }, () => undefined);
+    return () => {
+      current = false;
+    };
+    // reveal reads current tabs through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, workspace, debugTick]);
+
+  function showDebug(visible = true) {
+    changeLayout({ activity: "debug", sidebarVisible: visible });
+  }
+
+  async function startDebugging(target?: WireTargetOption) {
+    if (!host) return;
+    showDebug();
+    try {
+      const list = target ? [] : await host.debugTargets(active);
+      const chosen = target ?? list[debugTarget] ?? list[0];
+      if (!chosen) {
+        say("info", "Nothing to debug: open a Python file, or build a program first");
+        return;
+      }
+      await registry.settled(FLUSH_TIMEOUT_MS);
+      await host.debugStart(chosen.target);
+    } catch (err) {
+      fail("Could not start debugging", err);
+    }
+  }
+
+  function debugAction(action: WireDebugAction) {
+    return () => void host?.debugAction(action).catch((err) => fail("Debugger", err));
+  }
+
+  async function toggleBreakpointAtCaret() {
+    const handle = editor.current;
+    if (!host || !active || !handle) return;
+    await handle.sync.settled();
+    const { state } = handle.view;
+    const line = state.doc.lineAt(state.selection.main.head).number;
+    try {
+      await host.toggleBreakpoint(active, line);
+    } catch (err) {
+      fail("Could not set the breakpoint", err);
+    }
+  }
 
   function showTasks(visible = true) {
     setPanelTab("tasks");
@@ -802,7 +890,7 @@ export function App({ transport }: { transport: Transport }) {
     () => commands.filter((c) => c.core || workbenchCommands[c.id]),
     // workbenchCommands changes with the state it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [commands, active, tabs.length, workspace, appearance],
+    [commands, active, tabs.length, workspace, appearance, debugState],
   );
   const availableRef = useRef(available);
   availableRef.current = available;
@@ -1021,9 +1109,37 @@ export function App({ transport }: { transport: Transport }) {
             </svg>
           </button>
         )}
+        {host?.has("debugger") && workspace && (
+          <button
+            type="button"
+            aria-label="Run and Debug"
+            title="Run and Debug"
+            aria-pressed={layout.sidebarVisible && layout.activity === "debug"}
+            onClick={() => (layout.activity === "debug" ? changeLayout({ sidebarVisible: !layout.sidebarVisible }) : showDebug())}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M7 5v14l11-7z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
       </nav>
-      <aside className="sidebar" aria-label={layout.activity === "search" ? "Search" : "Explorer"} hidden={!layout.sidebarVisible}>
-        {host && workspace && layout.activity === "search" && host.has("searchFiles") ? (
+      <aside
+        className="sidebar"
+        aria-label={layout.activity === "search" ? "Search" : layout.activity === "debug" ? "Run and Debug" : "Explorer"}
+        hidden={!layout.sidebarVisible}
+      >
+        {host && workspace && layout.activity === "debug" && host.has("debugger") ? (
+          <DebugPanel
+            source={host}
+            state={debugState}
+            tick={debugTick}
+            doc={active}
+            target={debugTarget}
+            selectTarget={setDebugTarget}
+            start={(t) => void startDebugging(t)}
+            fail={fail}
+          />
+        ) : host && workspace && layout.activity === "search" && host.has("searchFiles") ? (
           <SearchView
             source={host}
             tick={searchTick}
@@ -1253,6 +1369,7 @@ export function App({ transport }: { transport: Transport }) {
                       ? { list: (d) => host.breakpoints(d), toggle: (d, line) => host.toggleBreakpoint(d, line), events: breakpointEvents }
                       : undefined
                   }
+                  debug={host.has("debugger") ? { marks: (d) => debugMarks(debugStateRef.current, d), events: debugEvents } : undefined}
                   display={displaySettings}
                 />
                 {splits.has(t.doc) && <SplitPane leader={() => handles.get(t.doc)} transport={host} settings={typingSettings} />}

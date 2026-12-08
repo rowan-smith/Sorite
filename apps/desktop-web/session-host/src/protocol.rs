@@ -92,6 +92,9 @@ pub enum Event {
     /// Project discovery, the task list, a run's state, results or output
     /// changed: re-read what the tasks panel shows.
     TasksChanged,
+    /// The debugger's state, an opened variable, the prediction or the
+    /// debug targets changed: re-read what the Debug panel shows.
+    DebugChanged,
     /// A terminal opened, closed or exited.
     TerminalsChanged,
     /// A terminal's screen may have changed: re-read it.
