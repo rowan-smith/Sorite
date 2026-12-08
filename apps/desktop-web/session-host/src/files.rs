@@ -85,18 +85,7 @@ impl Owner {
 
     /// Workspace-relative with `/` on every platform.
     pub(crate) fn wire_path(&self, path: &Path) -> String {
-        let Some(relative) = self
-            .ide
-            .workspace()
-            .and_then(|w| path.strip_prefix(w.root()).ok())
-        else {
-            return self.relative_of(path);
-        };
-        relative
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/")
+        self.relative_of(path)
     }
 
     /// A folder's entries, or `loading` while the core reads it.

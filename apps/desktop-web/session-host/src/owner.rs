@@ -641,7 +641,7 @@ impl Owner {
             && let Ok(canonical) = ide_core::workspace::canonicalize(&file)
             && let Ok(relative) = canonical.strip_prefix(ws.root())
         {
-            self.initial_file = Some(relative.to_string_lossy().into_owned());
+            self.initial_file = Some(slash_path(relative));
         }
     }
 
@@ -751,14 +751,14 @@ impl Owner {
     }
 
     /// A document path as the frontend names it: relative to the workspace,
-    /// or the file name for a buffer outside it.
+    /// or the file name for a buffer outside it; `/` on every platform.
     pub fn relative_of(&self, path: &Path) -> String {
-        self.ide
-            .workspace()
-            .and_then(|w| path.strip_prefix(w.root()).ok())
-            .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str())))
-            .to_string_lossy()
-            .into_owned()
+        slash_path(
+            self.ide
+                .workspace()
+                .and_then(|w| path.strip_prefix(w.root()).ok())
+                .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str()))),
+        )
     }
 
     /// Resolve a workspace-relative path for a file that does not exist
@@ -878,4 +878,13 @@ fn new_generation() -> String {
         bytes = (nanos as u64 ^ u64::from(std::process::id())).to_le_bytes();
     }
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A relative path with `/` separators, as the frontend names files on
+/// every platform.
+pub(crate) fn slash_path(path: &Path) -> String {
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
