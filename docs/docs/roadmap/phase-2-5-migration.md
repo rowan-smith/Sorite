@@ -20,7 +20,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 007 | Editor features | Done |
 | 008 | Appearance and decorations | Done |
 | 009 | Workspace and languages | Done |
-| 010 | Tasks, terminal and debugging | In progress |
+| 010 | Tasks, terminal and debugging | Done |
 | 011 | AI and extensions | Not started |
 | 012 | Platforms, accessibility and security | Not started |
 | 013 | Performance and parity | Not started |
@@ -478,3 +478,15 @@ Recovery and native trust confirmation came with 005. The egui app is unchanged.
   - `src-tauri/tests/debug.rs` (every push, no adapter): targets come from discovery; an untrusted folder refuses to start; unknown projects, build runs and paths outside the folder are refused; malformed ids, empty or oversized watches and unknown languages are refused; prediction settings switch.
   - Vitest covers marks, decorations and their bounds, F5's choice and the wording.
   - By hand in the app (Rust fixture): build, F9 on `classify`, F5. It paused at line 8 with "predicted: c = 16", "predicted: condition true" and "predicted return: 5", and Locals showed `a = 9`, `b = 2`. F10 moved to line 9 and showed `c = 16`. Shift+F5 ended the session.
+
+### 010 done
+
+Task 010 is complete. Its parts:
+
+- Tasks: discovery, run and cancel, bounded output read in chunks, problems and test results that navigate, toolchains, and the task editor, which never sends secret values to the page.
+- Terminals: the core's vt100 emulator is the only one, with bounded input, resize, scrollback, Ctrl+C and close.
+- The debugger: launch from discovered programs or build output, breakpoints, stepping, frames, variables, watches and predictions. The core's suspend-generation checks are unchanged.
+
+Extended CI run 47986406059 on `60325b0` passed. That includes the session-host acceptance for C#, Python and Rust (3 passed in 24.8 s), so debugging with netcoredbg and debugpy is verified there.
+
+Shutdown is the core's: closing or switching the folder, or losing trust, ends tasks, terminals and the debug session. The egui app is unchanged.
