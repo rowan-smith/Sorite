@@ -236,21 +236,30 @@ impl Ide {
     /// Start debugging with a provider's plan. Needs execution trust; ends
     /// any earlier session.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
-        let authorization = self.authorize(Permission::WorkspaceExecution)?;
-        // The debuggee and adapter run at the plan's folders; a program
-        // inside the workspace must not come from a restricted folder.
-        let check = self
-            .scope_check(Permission::WorkspaceExecution)
+        // Authorised by the root that owns the debuggee's folder (the
+        // primary root for a folder outside every root).
+        let home = self
+            .owner_root(&plan.cwd)
+            .or_else(|| self.workspace())
+            .map(|r| r.root().to_path_buf())
             .ok_or("no workspace is open")?;
+        let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
+        // The debuggee and adapter run at the plan's folders; inside any
+        // root they must be allowed there (and everything they can reach),
+        // and a program inside a root must not come from a restricted
+        // folder.
         for scope in [&plan.cwd, &plan.adapter.cwd] {
-            if scope.starts_with(&authorization.root) {
-                check.allows_scope(scope)?;
+            if self.owner_root(scope).is_some() {
+                self.authorize_scope(Permission::WorkspaceExecution, scope)?;
             }
         }
         if let DebugRequest::Launch { program, .. } = &plan.request
-            && program.starts_with(&authorization.root)
+            && self.owner_root(program).is_some()
         {
-            check.allows_path(program)?;
+            self.authorize_in(Permission::WorkspaceExecution, program)?;
+            self.scope_check_for(Permission::WorkspaceExecution, program)
+                .ok_or("no workspace is open")?
+                .allows_path(program)?;
         }
         let built = match &plan.request {
             DebugRequest::Attach { .. } => {
@@ -479,6 +488,23 @@ impl Ide {
         }
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
+    }
+
+    /// The root the running session was authorised by.
+    pub(crate) fn debug_root(&self) -> Option<PathBuf> {
+        self.debug
+            .active
+            .as_ref()
+            .filter(|a| a.session.state().is_live())
+            .map(|a| a.authorization.root.clone())
+    }
+
+    /// Whether a live session lost its authorisation.
+    pub(crate) fn debug_active_unauthorized(&self) -> bool {
+        self.debug
+            .active
+            .as_ref()
+            .is_some_and(|a| a.session.state().is_live() && !self.is_authorized(&a.authorization))
     }
 
     /// Kill the session at once (trust revoked, folder closed).

@@ -659,10 +659,9 @@ impl Ide {
         label: &str,
         must_be_missing: bool,
     ) -> Result<PathBuf, Conflict> {
-        let workspace = self
-            .workspace
-            .as_ref()
-            .ok_or_else(|| Conflict::NoWorkspace(label.to_owned()))?;
+        if self.roots().is_empty() {
+            return Err(Conflict::NoWorkspace(label.to_owned()));
+        }
         let outside = || Conflict::OutsideWorkspace(label.to_owned());
         if !path.is_absolute() {
             return Err(outside());
@@ -673,7 +672,7 @@ impl Ide {
         };
         let parent = path.parent().ok_or_else(outside)?;
         let parent = crate::workspace::canonicalize(parent).map_err(|_| outside())?;
-        if !parent.starts_with(workspace.root()) {
+        if self.owner_root(&parent).is_none() {
             return Err(outside());
         }
         let resolved = parent.join(name);

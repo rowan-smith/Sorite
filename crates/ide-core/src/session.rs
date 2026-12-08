@@ -58,6 +58,9 @@ pub mod fileops;
 #[path = "recovery.rs"]
 pub mod recovery;
 
+#[path = "roots.rs"]
+pub mod roots;
+
 #[path = "search.rs"]
 pub mod search;
 
@@ -287,8 +290,14 @@ enum PendingJob {
         known: Fingerprint,
     },
     List {
-        epoch: u64,
+        root: crate::workspace::RootId,
         job: ExpandJob,
+    },
+    /// Folders to add, or a saved definition, resolving.
+    Roots {
+        kind: roots::RootRequestKind,
+        generation: u64,
+        epoch: u64,
     },
     Discover {
         epoch: u64,
@@ -325,6 +334,7 @@ impl PendingJob {
             PendingJob::Open { .. }
             | PendingJob::List { .. }
             | PendingJob::Discover { .. }
+            | PendingJob::Roots { .. }
             | PendingJob::FileOp { .. }
             | PendingJob::Recovery { .. }
             | PendingJob::Search { .. }
@@ -368,7 +378,17 @@ pub struct Ide {
     decorators: Vec<Box<dyn DecorationProvider>>,
     commands: CommandRegistry,
     trust: TrustStore,
-    workspace: Option<Workspace>,
+    /// The workspace's root folders in the user's order (empty: nothing
+    /// open). The first is the primary root that single-folder callers see
+    /// through [`Ide::workspace`]. See [`roots`].
+    roots: Vec<Workspace>,
+    next_root: u64,
+    /// Saved definition file of the open workspace, if it came from one.
+    definition: Option<PathBuf>,
+    /// Bumped whenever the set or order of roots changes.
+    roots_generation: u64,
+    /// Root additions and definition loads resolving in the background.
+    root_requests: roots::RootRequests,
     documents: BTreeMap<DocumentId, OpenDocument>,
     next_document: u64,
     services: LanguageServiceManager,
@@ -422,7 +442,10 @@ impl std::fmt::Debug for Ide {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Ide")
             .field("profile", &self.profile.id)
-            .field("workspace", &self.workspace.as_ref().map(Workspace::root))
+            .field(
+                "roots",
+                &self.roots.iter().map(Workspace::root).collect::<Vec<_>>(),
+            )
             .field("documents", &self.documents.len())
             .finish()
     }
@@ -539,7 +562,11 @@ impl Ide {
             decorators: Vec::new(),
             commands: CommandRegistry::with_builtins(),
             trust,
-            workspace: None,
+            roots: Vec::new(),
+            next_root: 0,
+            definition: None,
+            roots_generation: 0,
+            root_requests: roots::RootRequests::default(),
             max_document_bytes: ide_text::MAX_DOCUMENT_BYTES,
             documents: BTreeMap::new(),
             next_document: 0,
@@ -637,12 +664,12 @@ impl Ide {
         ) {
             return Ok(());
         }
-        let Some(workspace) = &self.workspace else {
+        if self.roots.is_empty() {
             return Ok(());
-        };
+        }
         let cancel = CancelToken::new();
         let job = Job::Discover {
-            root: workspace.root().to_path_buf(),
+            roots: self.discovery_roots(),
             limits: self.snapshot_limits.clone(),
             providers: self.active_providers(ProviderRole::Project),
             task_providers: self.task_providers(),
@@ -652,7 +679,7 @@ impl Ide {
         self.jobs.insert(
             id,
             PendingJob::Discover {
-                epoch: self.workspace_epoch,
+                epoch: self.roots_generation,
                 providers: self.providers_generation,
             },
         );
@@ -713,13 +740,16 @@ impl Ide {
         self.projects = ProjectsState::NotRequested;
     }
 
+    /// The primary (first) root. Single-folder callers, such as the egui
+    /// fallback, use it; multi-root aware code uses [`Ide::roots`] and
+    /// [`Ide::owner_root`].
     pub fn workspace(&self) -> Option<&Workspace> {
-        self.workspace.as_ref()
+        self.roots.first()
     }
 
-    /// Mutable access for expanding the file tree.
+    /// Mutable access to the primary root, for expanding its file tree.
     pub fn workspace_mut(&mut self) -> Option<&mut Workspace> {
-        self.workspace.as_mut()
+        self.roots.first_mut()
     }
 
     pub fn document(&self, id: DocumentId) -> Option<&OpenDocument> {
@@ -772,36 +802,23 @@ impl Ide {
         // Decisions another running instance saved since this one started.
         self.trust.refresh();
         let trust = &self.trust;
-        let workspace = Workspace::open(
+        let mut workspace = Workspace::open(
             path,
             |root| trust.state(root),
             &self.profile.workspace.excluded_dirs,
         )?;
-        let ids: Vec<_> = self.documents.keys().copied().collect();
-        for id in ids {
-            let _ = self.close_document(id, true);
-        }
-        // Non-blocking: old services finish stopping in the background.
-        self.services.stop_all();
-        self.reported_failures.clear();
-        self.reset_semantics();
-        // Listings and opens for the old folder no longer apply.
-        self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
-        self.cancel_discovery();
-        self.reset_tasks();
-        self.close_all_terminals();
-        self.debug_kill("another folder was opened");
-        self.permission_epoch += 1;
+        // Everything of the old workspace stops; a root request still
+        // resolving for it is dropped when it finishes (epoch).
+        self.close_workspace_state("another folder was opened");
         self.workspace_epoch += 1;
         log::info!(
             "opened workspace {} ({:?})",
             workspace.root().display(),
             workspace.trust()
         );
-        self.workspace = Some(workspace);
-        self.cancel_search();
-        self.cancel_agent_scans();
-        self.invalidate_file_list();
+        self.adopt_root(&mut workspace, None);
+        self.roots.push(workspace);
+        self.roots_changed();
         self.scan_recovery();
         Ok(())
     }
@@ -809,7 +826,7 @@ impl Ide {
     /// How `permission` resolves for the open workspace (explicit,
     /// inherited or default), for display.
     pub fn workspace_permission(&self, permission: Permission) -> Option<Resolved> {
-        let workspace = self.workspace.as_ref()?;
+        let workspace = self.roots.first()?;
         Some(self.trust.resolve(workspace.root(), permission))
     }
 
@@ -818,27 +835,15 @@ impl Ide {
         self.trust.unavailable_reason()
     }
 
-    /// Authorise work that needs `permission` in the open workspace. Check
+    /// Authorise work that needs `permission` in the primary root. Check
     /// the returned token again with [`Ide::is_authorized`] before applying
-    /// results; a trust change or workspace switch invalidates it.
+    /// results; a change to that root's permissions or removing it
+    /// invalidates it. Work with a known location uses
+    /// [`Ide::authorize_in`] or [`Ide::authorize_scope`], which use the
+    /// root that owns it.
     pub fn authorize(&self, permission: Permission) -> Result<Authorization, String> {
-        let workspace = self.workspace.as_ref().ok_or("no workspace is open")?;
-        let resolved = self.trust.resolve(workspace.root(), permission);
-        if !resolved.is_granted() {
-            return Err(match permission {
-                Permission::WorkspaceExecution => {
-                    "this folder is restricted; trust it to run its tools".into()
-                }
-                Permission::ExternalSharing => {
-                    "sharing this folder with external services is turned off".into()
-                }
-            });
-        }
-        Ok(Authorization {
-            permission,
-            epoch: self.permission_epoch,
-            root: workspace.root().to_path_buf(),
-        })
+        let workspace = self.roots.first().ok_or("no workspace is open")?;
+        self.authorize_in(permission, workspace.root())
     }
 
     /// Authorise `permission` for work whose actual scope is `scope` (a
@@ -851,7 +856,7 @@ impl Ide {
         permission: Permission,
         scope: &Path,
     ) -> Result<Authorization, String> {
-        let authorization = self.authorize(permission)?;
+        let authorization = self.authorize_in(permission, scope)?;
         self.trust
             .scope_check(&authorization.root, permission)
             .allows_scope(scope)?;
@@ -861,20 +866,20 @@ impl Ide {
     /// Decisions for `permission` around the open workspace, for checks
     /// off the UI thread and per path.
     pub(crate) fn scope_check(&self, permission: Permission) -> Option<crate::trust::ScopeCheck> {
-        let workspace = self.workspace.as_ref()?;
+        let workspace = self.roots.first()?;
         Some(self.trust.scope_check(workspace.root(), permission))
     }
 
     /// Whether an earlier authorisation still holds.
     pub fn is_authorized(&self, authorization: &Authorization) -> bool {
-        authorization.epoch == self.permission_epoch
-            && self.workspace.as_ref().is_some_and(|w| {
-                w.root() == authorization.root
-                    && self
-                        .trust
-                        .resolve(w.root(), authorization.permission)
-                        .is_granted()
-            })
+        self.roots.iter().any(|w| {
+            w.root() == authorization.root
+                && w.epoch() == authorization.epoch
+                && self
+                    .trust
+                    .resolve(w.root(), authorization.permission)
+                    .is_granted()
+        })
     }
 
     /// Grant or revoke trust (workspace execution) for the open folder.
@@ -896,18 +901,29 @@ impl Ide {
         permission: Permission,
         granted: bool,
     ) -> Result<(), String> {
-        let Some(workspace) = &self.workspace else {
+        let Some(workspace) = self.roots.first() else {
             return Err("no workspace is open".into());
         };
         let root = workspace.root().to_path_buf();
+        self.set_permission_at(&root, permission, granted)
+    }
+
+    /// Grant or revoke `permission` for exactly the folder `root`.
+    pub(super) fn set_permission_at(
+        &mut self,
+        root: &Path,
+        permission: Permission,
+        granted: bool,
+    ) -> Result<(), String> {
+        let root = root.to_path_buf();
         let result = if granted {
             self.trust.grant(&root, permission)
         } else {
             self.trust.deny(&root, permission)
         };
         // Any change (even a failed revoke, which still applies) invalidates
-        // earlier authorisations.
-        self.permission_epoch += 1;
+        // earlier authorisations of every root it can affect.
+        self.bump_root_epochs(&root);
         // Scans started under the old decision stop now rather than at
         // their deadline; their results would be refused anyway.
         self.cancel_agent_scans();
@@ -925,39 +941,6 @@ impl Ide {
             self.apply_execution_trust();
         }
         persisted
-    }
-
-    /// Bring running services in line with the current execution trust.
-    fn apply_execution_trust(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let state = self.trust.state(workspace.root());
-        workspace.set_trust(state);
-        let ids: Vec<_> = self.documents.keys().copied().collect();
-        if state.is_trusted() {
-            self.reported_failures.clear();
-            for id in ids {
-                self.attach_service(id);
-            }
-        } else {
-            self.reset_semantics();
-            self.cancel_all_tasks("trust was revoked");
-            self.close_all_terminals();
-            self.debug_kill("trust was revoked");
-            let mut keys = BTreeSet::new();
-            for id in ids {
-                if let Some(doc) = self.documents.get_mut(&id)
-                    && let Some(key) = doc.service.take()
-                {
-                    doc.diagnostics.clear();
-                    keys.insert(key);
-                }
-            }
-            for key in keys {
-                self.services.stop(&key);
-            }
-        }
     }
 
     // ---- documents ------------------------------------------------------------
@@ -1923,9 +1906,8 @@ impl Ide {
                     server: server.id.clone(),
                 }
             }
-            Some(server) => match &self.workspace {
+            Some(server) => match self.owner_root(&doc.path) {
                 None => SemanticStatus::OutsideWorkspace,
-                Some(ws) if !doc.path.starts_with(ws.root()) => SemanticStatus::OutsideWorkspace,
                 Some(ws) if !ws.trust().is_trusted() => SemanticStatus::RestrictedWorkspace {
                     server: server.id.clone(),
                 },
@@ -1994,7 +1976,8 @@ impl Ide {
     /// while discovery for a language with a project provider has not
     /// finished.
     pub(crate) fn service_root(&self, path: &Path, language: &LanguageId) -> Option<PathBuf> {
-        let workspace = self.workspace.as_ref()?;
+        // The root that owns the file; a server never spans roots.
+        let workspace = self.owner_root(path)?;
         let has_projects = self
             .languages
             .get(language)
@@ -2024,18 +2007,17 @@ impl Ide {
         if doc.service.is_some() {
             return;
         }
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        if !doc.path.starts_with(workspace.root())
-            || self.authorize(Permission::WorkspaceExecution).is_err()
+        // Authorised by the root that owns the document.
+        if self
+            .authorize_in(Permission::WorkspaceExecution, &doc.path)
+            .is_err()
         {
             return;
         }
         // The document's own folder must not be restricted either.
         if let Some(parent) = doc.path.parent()
             && self
-                .scope_check(Permission::WorkspaceExecution)
+                .scope_check_for(Permission::WorkspaceExecution, &doc.path)
                 .is_none_or(|c| c.allows_path(parent).is_err())
         {
             return;
@@ -2060,7 +2042,7 @@ impl Ide {
                 if matches!(self.projects, ProjectsState::Discovering) {
                     return;
                 }
-                match &self.workspace {
+                match self.owner_root(&path) {
                     Some(workspace) => workspace.root().to_path_buf(),
                     None => return,
                 }
@@ -2276,9 +2258,22 @@ impl Ide {
                     self.agent_scans.done.insert(call, result);
                     events.push(IdeEvent::Changed);
                 }
+                (PendingJob::Roots { .. }, Outcome::Skipped) => {
+                    self.root_requests.finish(job);
+                }
                 (_, Outcome::Skipped) => {}
+                (
+                    PendingJob::Roots {
+                        kind,
+                        generation,
+                        epoch,
+                    },
+                    Outcome::RootsResolved(resolved),
+                ) => {
+                    self.finish_roots(job, kind, generation, epoch, resolved, events);
+                }
                 (PendingJob::Discover { epoch, providers }, Outcome::Discovered(result)) => {
-                    if epoch != self.workspace_epoch || providers != self.providers_generation {
+                    if epoch != self.roots_generation || providers != self.providers_generation {
                         continue;
                     }
                     self.discovery = None;
@@ -2373,9 +2368,8 @@ impl Ide {
                         self.apply_probe(doc, probe, true, events);
                     }
                 }
-                (PendingJob::List { epoch, job }, Outcome::Listed(listing)) => {
-                    if epoch == self.workspace_epoch
-                        && let Some(workspace) = &mut self.workspace
+                (PendingJob::List { root, job }, Outcome::Listed(listing)) => {
+                    if let Some(workspace) = self.root_mut(root)
                         && workspace.tree.finish_expand(&job, listing)
                     {
                         events.push(IdeEvent::Changed);
@@ -2456,9 +2450,22 @@ impl Ide {
         }
     }
 
-    /// Read a directory of the explorer tree in the background.
+    /// Read a directory of the primary root's explorer tree in the
+    /// background.
     pub fn expand_directory(&mut self, node: NodeId) -> Result<(), Busy> {
-        let Some(workspace) = &mut self.workspace else {
+        let Some(id) = self.roots.first().map(Workspace::id) else {
+            return Ok(());
+        };
+        self.expand_root_directory(id, node)
+    }
+
+    /// Read a directory of one root's explorer tree in the background.
+    pub fn expand_root_directory(
+        &mut self,
+        root: crate::workspace::RootId,
+        node: NodeId,
+    ) -> Result<(), Busy> {
+        let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) else {
             return Ok(());
         };
         let Some(job) = workspace.tree.begin_expand(node) else {
@@ -2466,32 +2473,31 @@ impl Ide {
         };
         match self.background.submit(Job::List(job.clone())) {
             Ok(id) => {
-                self.jobs.insert(
-                    id,
-                    PendingJob::List {
-                        epoch: self.workspace_epoch,
-                        job,
-                    },
-                );
+                self.jobs.insert(id, PendingJob::List { root, job });
                 Ok(())
             }
             Err(err) => {
                 // Not loading after all; the explorer may ask again.
-                workspace.tree.cancel_expand(&job);
+                if let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) {
+                    workspace.tree.cancel_expand(&job);
+                }
                 Err(err)
             }
         }
     }
 
-    /// Re-read the explorer tree from the root, in the background.
+    /// Re-read every root's explorer tree, in the background.
     pub fn refresh_tree(&mut self) -> Result<(), Busy> {
-        let Some(workspace) = &mut self.workspace else {
-            return Ok(());
-        };
-        workspace.tree.reset();
-        let root = workspace.tree.root();
         self.cancel_jobs(|job| matches!(job, PendingJob::List { .. }));
-        self.expand_directory(root)
+        let mut nodes = Vec::new();
+        for workspace in &mut self.roots {
+            workspace.tree.reset();
+            nodes.push((workspace.id(), workspace.tree.root()));
+        }
+        for (root, node) in nodes {
+            self.expand_root_directory(root, node)?;
+        }
+        Ok(())
     }
 
     /// Convert and apply diagnostics. Returns `true` if anything changed.

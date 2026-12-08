@@ -545,11 +545,7 @@ impl Ide {
         let Some(path) = uri_to_path(uri) else {
             return;
         };
-        if self
-            .workspace
-            .as_ref()
-            .is_none_or(|w| !path.starts_with(w.root()))
-        {
+        if self.owner_root(&path).is_none() {
             return; // outside the folder: not this workspace's problem list
         }
         self.semantic

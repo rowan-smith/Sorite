@@ -5,7 +5,7 @@
 //! process handle, and every answer reflects the workspace trust and
 //! sharing permission at the moment it is asked.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ide_ai::context::{excluded_by, fingerprint, ignored_reason};
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
@@ -37,13 +37,23 @@ impl AiHost for Ide {
         })
     }
 
+    /// Some root allows sharing. Every item is still checked against the
+    /// root that owns it ([`Ide::share_path`]).
     fn sharing_allowed(&self) -> Result<(), HostError> {
-        if self.workspace().is_none() {
+        let roots = self.roots();
+        if roots.is_empty() {
             return Err(HostError::NoWorkspace);
         }
-        self.authorize(Permission::ExternalSharing)
-            .map(|_| ())
-            .map_err(HostError::Denied)
+        let mut first_error = None;
+        for root in roots {
+            match self.authorize_in(Permission::ExternalSharing, root.root()) {
+                Ok(_) => return Ok(()),
+                Err(err) => {
+                    first_error.get_or_insert(err);
+                }
+            }
+        }
+        Err(HostError::Denied(first_error.unwrap_or_default()))
     }
 
     fn ai_context(&self, request: &ContextRequest) -> Result<ContextItem, HostError> {
@@ -199,10 +209,7 @@ impl AiHost for Ide {
                 let snapshot = self
                     .task_result_snapshot(crate::tasks::RunId(*run))
                     .ok_or_else(|| HostError::Unavailable("that task run is gone".into()))?;
-                if self
-                    .workspace()
-                    .is_none_or(|w| w.root() != snapshot.workspace)
-                {
+                if !self.roots().iter().any(|w| w.root() == snapshot.workspace) {
                     return Err(HostError::Unavailable(
                         "the task ran in another folder".into(),
                     ));
@@ -322,11 +329,18 @@ impl Ide {
     /// anything the user's `[ai] exclude` patterns match, whichever way the
     /// path is spelled (both rules compare names case-insensitively).
     pub(crate) fn share_path(&self, path: &Path) -> Result<(), HostError> {
-        self.scope_check(Permission::ExternalSharing)
+        // Decided by the root that owns the path only: another root's
+        // decision never shares it.
+        if self.roots().is_empty() {
+            return Err(HostError::NoWorkspace);
+        }
+        self.authorize_in(Permission::ExternalSharing, path)
+            .map_err(HostError::Denied)?;
+        self.scope_check_for(Permission::ExternalSharing, path)
             .ok_or(HostError::NoWorkspace)?
             .allows_path(path)
             .map_err(HostError::Denied)?;
-        match self.relative_display(path) {
+        match self.relative_in_root(path) {
             Some(relative) => self
                 .ai_exclusion(&relative)
                 .map_or(Ok(()), |reason| Err(HostError::Unavailable(reason))),
@@ -349,15 +363,9 @@ impl Ide {
             .map(|pattern| format!("excluded from AI by the `{pattern}` setting"))
     }
 
-    fn workspace_root(&self) -> Result<PathBuf, HostError> {
-        self.workspace()
-            .map(|w| w.root().to_path_buf())
-            .ok_or(HostError::NoWorkspace)
-    }
-
-    /// Workspace-relative display form of a path, if inside the folder.
-    fn relative_display(&self, path: &Path) -> Option<String> {
-        let root = self.workspace()?.root();
+    /// The path inside the root that owns it, with `/` separators.
+    fn relative_in_root(&self, path: &Path) -> Option<String> {
+        let root = self.owner_root(path)?.root();
         let relative = path.strip_prefix(root).ok()?;
         Some(
             relative
@@ -368,6 +376,22 @@ impl Ide {
         )
     }
 
+    /// Display form of a path inside the workspace: relative to its root,
+    /// after the root's label when several roots are open.
+    fn relative_display(&self, path: &Path) -> Option<String> {
+        let relative = self.relative_in_root(path)?;
+        if self.roots().len() > 1 {
+            let label = self.owner_root(path)?.label();
+            Some(if relative.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label}/{relative}")
+            })
+        } else {
+            Some(relative)
+        }
+    }
+
     /// An attached file, read through the workspace-anchored reader: the
     /// path is resolved lexically inside the workspace, no component may
     /// be a link, only regular files are read and at most
@@ -375,7 +399,34 @@ impl Ide {
     /// anything is opened. An open document at that path is shared as
     /// edited, with its revision.
     fn file_context(&self, path: &Path) -> Result<ContextItem, HostError> {
-        let root = self.workspace_root()?;
+        // The root that owns the path (lexically; the reader never follows
+        // links out of it). A relative path is inside the primary root, or
+        // inside the root whose label it starts with when several are open.
+        if self.roots().is_empty() {
+            return Err(HostError::NoWorkspace);
+        }
+        let (root, path) = if path.is_absolute() {
+            let root = self
+                .owner_root(path)
+                .map(|w| w.root().to_path_buf())
+                .ok_or_else(|| HostError::Unavailable("outside the workspace".into()))?;
+            (root, path.to_path_buf())
+        } else {
+            let labelled = path
+                .components()
+                .next()
+                .and_then(|c| c.as_os_str().to_str())
+                .filter(|_| self.roots().len() > 1)
+                .and_then(|label| self.root_by_label(label));
+            match labelled {
+                Some(w) => (
+                    w.root().to_path_buf(),
+                    path.components().skip(1).collect::<std::path::PathBuf>(),
+                ),
+                None => (self.roots()[0].root().to_path_buf(), path.to_path_buf()),
+            }
+        };
+        let path = path.as_path();
         let files = crate::workspace_fs::WorkspaceFs::open(&root)
             .map_err(|e| HostError::Unavailable(format!("the folder cannot be read: {e}")))?;
         let rel = files
@@ -649,20 +700,15 @@ impl Ide {
     /// the workspace root.
     fn project_graph_text(&self, report: &ide_languages::provider::DiscoveryReport) -> String {
         use std::fmt::Write as _;
-        let root = self.workspace().map(|w| w.root().to_path_buf());
         let relative = |path: &std::path::Path| -> String {
-            root.as_deref()
-                .and_then(|r| path.strip_prefix(r).ok())
-                .map(|p| p.display().to_string())
+            self.relative_display(path)
                 .filter(|p| !p.is_empty())
                 .unwrap_or_else(|| ".".into())
         };
         // A chosen toolchain may live outside the workspace (a home folder,
         // a system path); only paths inside it are shared.
         let scoped = |path: &std::path::Path| -> String {
-            root.as_deref()
-                .and_then(|r| path.strip_prefix(r).ok())
-                .map(|p| p.display().to_string())
+            self.relative_display(path)
                 .unwrap_or_else(|| "(a path outside the workspace)".into())
         };
         let mut out = String::new();
