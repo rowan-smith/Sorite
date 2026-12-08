@@ -119,7 +119,11 @@ fn typing_vectors_match_the_core() {
         std::fs::write(&path, &fresh).expect("write vectors");
         return;
     }
-    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    // A Windows checkout may have turned the committed file's line endings
+    // into CRLF; the vectors themselves escape their newlines.
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
     assert!(
         committed == fresh,
         "{} differs from the core's typing behaviour; run UPDATE_VECTORS=1 cargo test --test typing_vectors",
