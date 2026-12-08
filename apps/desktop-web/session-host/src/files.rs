@@ -227,5 +227,6 @@ impl Owner {
         self.views.remove(&id);
         self.paths.remove(&id);
         self.disk_seen.remove(&id);
+        self.language_seen.remove(&id);
     }
 }

@@ -85,6 +85,10 @@ pub enum Event {
         doc: String,
         state: crate::disk::WireDiskState,
     },
+    /// A document's language status (parsing, its server's state) changed.
+    LanguageChanged {
+        doc: String,
+    },
     /// Find-in-files results or the quick-open file list changed.
     SearchChanged,
     /// Trust or sharing of the open folder changed.

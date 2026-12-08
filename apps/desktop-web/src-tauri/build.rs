@@ -47,6 +47,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "document_decorations",
         "breakpoints",
         "toggle_breakpoint",
+        "language_status",
         "check_external_changes",
         "disk_state",
         "keep_buffer",

@@ -1115,6 +1115,17 @@ async fn keep_buffer(host: State<'_, Host>, args: DocArgs) -> Result<(), BridgeE
 }
 
 #[tauri::command]
+async fn language_status(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::languages::WireLanguageStatus, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.language_status(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1414,6 +1425,7 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            language_status,
             check_external_changes,
             disk_state,
             keep_buffer,

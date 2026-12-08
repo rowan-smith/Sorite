@@ -2,6 +2,7 @@
 // the transport underneath (see transport.ts).
 import type {
   WireDiskState,
+  WireLanguageStatus,
   QuickOpenReply,
   WireSearch,
   FileOpReply,
@@ -207,6 +208,12 @@ export class Host implements DocumentTransport {
 
   diskState(doc: string): Promise<WireDiskState> {
     return this.transport.call("disk_state", { generation: this.generation, doc });
+  }
+
+  /** The document's language and its server's state (`languageChanged`
+   * announces a change). */
+  languageStatus(doc: string): Promise<WireLanguageStatus> {
+    return this.transport.call("language_status", { generation: this.generation, doc });
   }
 
   /** Keep the buffer over the version on disk the core reported. */

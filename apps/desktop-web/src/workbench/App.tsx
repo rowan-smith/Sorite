@@ -13,6 +13,7 @@ import {
   type BridgeEvent,
   type FileOpReply,
   type WireDiskState,
+  type WireLanguageStatus,
   type WireEntry,
   type OpenedDocument,
   type RecoverableBuffer,
@@ -39,6 +40,7 @@ import { Explorer, parentOf } from "./Explorer";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
+import { languageBadge } from "./languageStatus";
 import { applyAppearance, toggledTheme } from "./theme";
 
 interface Notice {
@@ -85,6 +87,8 @@ export function App({ transport }: { transport: Transport }) {
   const [explorerTick, setExplorerTick] = useState(0);
   // Moves on searchChanged (find in files, quick-open list).
   const [searchTick, setSearchTick] = useState(0);
+  const [languageTick, setLanguageTick] = useState(0);
+  const [language, setLanguage] = useState<{ doc: string; status: WireLanguageStatus } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState({ key: 0, initial: "" });
   // Documents whose file changed, vanished or was replaced on disk.
@@ -274,6 +278,9 @@ export function App({ transport }: { transport: Transport }) {
             const { [event.doc]: _old, ...rest } = d;
             return event.state === "inSync" ? rest : { ...rest, [event.doc]: event.state };
           });
+          break;
+        case "languageChanged":
+          setLanguageTick((t) => t + 1);
           break;
         case "searchChanged":
           setSearchTick((t) => t + 1);
@@ -792,6 +799,19 @@ export function App({ transport }: { transport: Transport }) {
 
   // ---- render -------------------------------------------------------------
 
+  // The active document's language server state, for the status bar.
+  useEffect(() => {
+    if (!host || !active) return;
+    let live = true;
+    host
+      .languageStatus(active)
+      .then((status) => live && setLanguage({ doc: active, status }))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [host, active, languageTick]);
+
   if (host?.hello.diag.includes("blank")) return <div />;
   const diagCss = [
     host?.hello.diag.includes("no-scrollbar") && ".cm-scroller{scrollbar-width:none}.cm-scroller::-webkit-scrollbar{display:none}",
@@ -803,6 +823,7 @@ export function App({ transport }: { transport: Transport }) {
   const dirty = active ? isDirty(active) : false;
   const conflict = shown.conflict;
   const diskState = active ? disk[active] : undefined;
+  const badge = language && language.doc === active ? languageBadge(language.status) : null;
   const tabMenu = (doc: OpenedDocument): MenuItem[] => [
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
@@ -1227,6 +1248,11 @@ export function App({ transport }: { transport: Transport }) {
               Ln {caret[0]}, Col {caret[1]}
             </span>
             <span>{tab.language}</span>
+            {badge && (
+              <span className={badge.problem ? "dirty" : ""} title={badge.title}>
+                {badge.text}
+              </span>
+            )}
             <span className={dirty ? "dirty" : ""}>{dirty ? "Modified" : "Saved"}</span>
             <span title="Core revision">r{shown.core?.revision ?? tab.state.revision}</span>
             <span>{shown.status.kind === "pending" ? `syncing ${shown.status.updates}` : shown.status.kind}</span>

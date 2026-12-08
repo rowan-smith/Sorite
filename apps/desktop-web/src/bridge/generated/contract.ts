@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,18 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type WireLanguageStatus = { language: string, 
+/**
+ * A grammar parses the document.
+ */
+parsed: boolean, 
+/**
+ * The language has a grammar but the document is too large for it.
+ */
+syntaxTooLarge: boolean, service: WireService, };
+
+export type WireService = { "state": "noServer" } | { "state": "disabled", server: string, } | { "state": "restricted", server: string, } | { "state": "outside" } | { "state": "starting", server: string, } | { "state": "running", server: string, } | { "state": "stopping", server: string, } | { "state": "stopped", server: string, } | { "state": "crashed", server: string, message: string, } | { "state": "failed", server: string, message: string, };
 
 export type WireDiskState = "inSync" | "modifiedOnDisk" | "deletedOnDisk" | "replacedOnDisk" | "inaccessible";
 
@@ -572,6 +584,7 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  language_status: { args: DocArgs; reply: WireLanguageStatus };
   check_external_changes: { args: GenerationArgs; reply: null };
   disk_state: { args: DocArgs; reply: WireDiskState };
   keep_buffer: { args: DocArgs; reply: null };

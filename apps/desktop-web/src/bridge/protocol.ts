@@ -16,6 +16,8 @@ import type {
 
 export type {
   WireDiskState,
+  WireLanguageStatus,
+  WireService,
   QuickOpenReply,
   WireHit,
   WireSearch,

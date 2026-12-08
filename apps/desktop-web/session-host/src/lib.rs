@@ -15,6 +15,7 @@ pub mod disk;
 pub mod documents;
 pub mod editing;
 pub mod files;
+pub mod languages;
 pub mod navigation;
 pub mod owner;
 pub mod protocol;

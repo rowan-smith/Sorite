@@ -126,6 +126,7 @@ impl OwnerHandle {
                     tree_seen: 0,
                     search_seen: 0,
                     disk_seen: HashMap::new(),
+                    language_seen: HashMap::new(),
                     diagnostics_seen: 0,
                     semantic_seen: 0,
                     semantic_docs: Vec::new(),
@@ -274,6 +275,8 @@ pub struct Owner {
     pub(crate) search_seen: u64,
     /// Disk state of each open document as last reported (`diskChanged`).
     pub(crate) disk_seen: HashMap<DocumentId, Option<crate::disk::WireDiskState>>,
+    /// Last language status announced per open document.
+    pub(crate) language_seen: HashMap<DocumentId, crate::languages::WireLanguageStatus>,
     quit: bool,
     shut_down: bool,
     notices: Vec<String>,
@@ -355,6 +358,7 @@ pub const CAPABILITIES: &[&str] = &[
     "quickOpen",
     "searchFiles",
     "externalChanges",
+    "languageStatus",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -416,6 +420,7 @@ impl Owner {
         self.report_file_changes();
         self.report_search_changes();
         self.report_disk_changes();
+        self.report_language_changes();
         self.report_backend_changes();
     }
 
@@ -496,6 +501,7 @@ impl Owner {
             | Event::AppearanceChanged
             | Event::ExplorerChanged
             | Event::SearchChanged
+            | Event::LanguageChanged { .. }
             | Event::BreakpointsChanged { .. }
                 if self.outbox.contains(&event) => {}
             Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}
@@ -652,6 +658,7 @@ impl Owner {
         self.known.clear();
         self.paths.clear();
         self.disk_seen.clear();
+        self.language_seen.clear();
         // The page reads the new tree on `workspaceChanged`.
         self.tree_seen = self.tree_version();
         self.search_seen = self.search_fingerprint();

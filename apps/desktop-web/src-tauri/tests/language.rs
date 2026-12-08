@@ -14,6 +14,7 @@ use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::ServerConfig;
 use sorite_web::diagnostics::WireSeverity;
 use sorite_web::documents::{SyncReply, WireChange, WireHint, WireUpdate};
+use sorite_web::languages::WireService;
 use sorite_web::navigation::{ReviewOutcome, WireLocationAction};
 use sorite_web::owner::{OwnerHandle, OwnerOptions};
 use sorite_web::protocol::Event;
@@ -59,7 +60,13 @@ struct Session {
 
 /// A trusted Rust folder served by the fake server.
 fn session(files: &[(&str, &str)]) -> Session {
+    session_with(files, |_| {})
+}
+
+/// As [`session`], after `setup` has written into the config folder.
+fn session_with(files: &[(&str, &str)], setup: impl FnOnce(&Path)) -> Session {
     let dir = tempfile::tempdir().unwrap();
+    setup(&dir.path().join("config"));
     let ws = dir.path().join("ws");
     fs::create_dir_all(ws.join("src")).unwrap();
     for (name, text) in files {
@@ -565,4 +572,116 @@ fn definition_references_and_reviewed_code_actions() {
             .call_blocking(g, |o| o.review_answer(true, &[]))
             .is_err()
     );
+}
+
+#[test]
+fn servers_start_lazily_and_stop_when_idle_without_requests() {
+    // A profile whose services stop one second after their last document.
+    let s = session_with(
+        &[("src/main.rs", "fn main() {}\n"), ("notes.txt", "notes\n")],
+        |config| {
+            fs::create_dir_all(config.join("profiles")).unwrap();
+            fs::write(
+                config.join("profiles/quick.toml"),
+                "id = \"quick\"\nname = \"Quick\"\ntheme = \"builtin.dark\"\n\n[languages]\nservers = [\"*\"]\n\n[resources]\nidle_grace_seconds = 1\n",
+            )
+            .unwrap();
+            fs::write(config.join("settings.toml"), "profile = \"quick\"\n").unwrap();
+        },
+    );
+    let spawned = |s: &Session| {
+        s.owner
+            .call_blocking(&s.g, |o| Ok(o.ide.services_spawned()))
+            .unwrap()
+    };
+    let running = |s: &Session| {
+        s.owner
+            .call_blocking(&s.g, |o| Ok(o.ide.service_pids().len()))
+            .unwrap()
+    };
+    // Opening the folder and a plain-text file starts nothing.
+    let notes = s
+        .owner
+        .call_deferred_blocking(&s.g, |o, r| o.open_document("notes.txt", None, r))
+        .unwrap();
+    assert_eq!(spawned(&s), 0, "nothing starts eagerly");
+    // The first Rust document starts the server.
+    let main = s
+        .owner
+        .call_deferred_blocking(&s.g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    // The status bar hears `languageChanged` until the server runs.
+    let status = |doc: &str| {
+        let d = doc.to_owned();
+        s.owner
+            .call_blocking(&s.g, move |o| o.language_status(&d))
+            .unwrap()
+    };
+    assert_eq!(status(&notes.doc).service, WireService::NoServer);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let now = status(&main.doc);
+        assert_eq!(now.language, "Rust");
+        if let WireService::Running { server } = &now.service {
+            assert_eq!(server, "fake");
+            break;
+        }
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("the server never started: {now:?}"));
+        if let Ok(Event::LanguageChanged { doc }) = s.events.recv_timeout(left) {
+            assert!(doc == main.doc, "only the Rust document's status moves");
+        }
+    }
+    assert_eq!(running(&s), 1);
+    assert_eq!(spawned(&s), 1);
+    // Closing it leaves the server idle; it stops after the grace period
+    // with no further request: the owner wakes itself for the core's timer.
+    let pid = s
+        .owner
+        .call_blocking(&s.g, |o| Ok(o.ide.service_pids()[0]))
+        .unwrap();
+    let doc = main.doc.clone();
+    s.owner
+        .call_blocking(&s.g, move |o| o.close_document(&doc, false))
+        .unwrap();
+    // No request reaches the owner meanwhile: the process must go away on
+    // the owner's own timer (checked from outside on Linux).
+    #[cfg(target_os = "linux")]
+    {
+        let alive = || {
+            fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit(')')
+                    .next()
+                    .is_some_and(|r| !r.trim_start().starts_with('Z'))
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while alive() {
+            assert!(Instant::now() < deadline, "server {pid} still running");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let _ = pid;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while running(&s) > 0 {
+        if Instant::now() > deadline {
+            let state = s
+                .owner
+                .call_blocking(&s.g, |o| {
+                    Ok(format!(
+                        "profile {} grace {} {:?} docs {}",
+                        o.ide.profile().id,
+                        o.ide.profile().resources.idle_grace_seconds,
+                        o.ide.service_statuses(),
+                        o.ide.documents().count()
+                    ))
+                })
+                .unwrap();
+            panic!("the idle server was never stopped: {state}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(spawned(&s), 1, "stopped, not restarted");
+    let _ = notes;
 }

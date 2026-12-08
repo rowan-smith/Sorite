@@ -19,7 +19,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 006 | Workbench | Done |
 | 007 | Editor features | Done |
 | 008 | Appearance and decorations | Done |
-| 009 | Workspace and languages | In progress |
+| 009 | Workspace and languages | Done |
 | 010 | Tasks, terminal and debugging | Not started |
 | 011 | AI and extensions | Not started |
 | 012 | Platforms, accessibility and security | Not started |
@@ -342,3 +342,41 @@ Task 007 is complete: typing conveniences, multi-cursor, folding and brackets, f
 - **What happens** is the core's rule: a clean document reloads by itself (its new text reaches every view as `documentChanged`); a document with unsaved edits is never replaced. The host reports its disk state (`diskChanged`, `disk_state`): modified, deleted, replaced by a link or folder, or unreadable. The editor shows a banner with **Reload** (asks before discarding), **Compare** (the read-only diff from 007) and **Keep mine** (`keep_buffer`, the core's `keep_buffer_over_disk`: the next save overwrites exactly the version that was seen, and a newer change is another conflict). A save that hits a conflict sets the same state.
 - **Tests.** `src-tauri/tests/disk.rs`: after both files change on disk, the clean document reloads, the dirty one keeps `mine two` and gets `diskChanged: modifiedOnDisk`; Keep mine returns it to `inSync`; deleting the file while dirty reports `deletedOnDisk`. By hand in the app: typing in `a.txt`, changing it from outside and focusing another window and back shows the banner; Keep mine and Ctrl+S write `a mine`.
 
+
+### Language servers: lazy start, idle stop, status
+
+- **Unchanged core rules.** Nothing starts when a folder opens. The first document that needs a server starts it, and only in a trusted folder. A server with no documents stops after the profile's idle grace (`[resources] idle_grace_seconds`). The owner wakes itself for the core's timers, so an idle server stops even when the page sends nothing.
+- **Status bar.** `language_status` (capability `languageStatus`) gives the document's language, whether it is parsed, and its server's state: none, off by profile, restricted (folder not trusted), starting, running, stopping, idle, crashed or failed (with the message). `languageChanged` announces a change for an open document. Failures are highlighted, and the tooltip carries the message.
+- **Tests.**
+  - `src-tauri/tests/language.rs` uses a one-second-grace profile and the fake server. A plain-text file starts nothing and reports no server. The Rust file's status moves to running through `languageChanged`. After the file closes, the server process exits with no further request (checked in `/proc`) and is not restarted.
+  - Vitest covers the badge text.
+  - By hand in the app (polyglot `rust` folder): the badge shows `rust-analyzer: restricted`, then `running` after trusting the folder. Launched once without a toolchain that has rust-analyzer, it showed `rust-analyzer: failed`.
+
+### Acceptance with the real servers
+
+`src-tauri/tests/acceptance.rs` runs the language part of the egui polyglot acceptance (`apps/desktop/src/acceptance_tests.rs`) through the session host, as the WebView page drives it. It uses a copy of `fixtures/polyglot` and the real rust-analyzer, csharp-ls and Pyright. Steps:
+
+1. Nothing starts eagerly; opening the entry file starts its server.
+2. Hover over the call to `classify` shows its documentation.
+3. Definition navigates to `classify` in the library (`navigate`, then attach).
+4. A type error is typed and saved, and is reported on its line in Problems.
+5. Undo returns to the saved text.
+6. Completion inserts `with_vat` (`WithVat` in C#), and one undo removes exactly that insertion.
+7. The document ends clean.
+
+The tests are opt-in (`#[ignore]`). CI's real-toolchains job runs `cargo test --locked --manifest-path apps/desktop-web/src-tauri/Cargo.toml --test acceptance -- --ignored --test-threads=1` after installing the WebKitGTK headers.
+
+Locally, Rust (rust-analyzer 1.97.0) passes in 6.6 s and Python (Pyright 1.1.414) in 2.0 s. C# needs the .NET SDK and runs in CI only.
+
+Tasks, debugging and AI in that scenario belong to 010 and 011.
+
+### 009 done
+
+Task 009 is complete. Its parts:
+
+- Explorer and file operations, quick open, find in files and go to line, all through the core.
+- External changes with reload, compare and keep mine.
+- Lazy activation and idle eviction preserved and shown in the status bar.
+- The three-language acceptance through the session host.
+
+Recovery and native trust confirmation came with 005. The egui app is unchanged.

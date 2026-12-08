@@ -194,6 +194,10 @@ impl Owner {
             self.known.insert(id, doc.revision().0);
             self.paths.insert(id, doc.path.clone());
             self.disk_seen.entry(id).or_insert(None);
+            if !self.language_seen.contains_key(&id) {
+                let status = self.status_of(id);
+                self.language_seen.insert(id, status);
+            }
         }
     }
 
