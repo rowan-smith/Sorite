@@ -23,7 +23,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 010 | Tasks, terminal and debugging | Done |
 | 011 | AI and extensions | Done |
 | 012 | Platforms, accessibility and security | Done |
-| 013 | Performance and parity | Not started |
+| 013 | Performance and parity | Done |
 
 ## Review follow-ups
 
@@ -587,3 +587,96 @@ These need a person with the hardware; the steps are in [manual platform checks]
 ### 012 done
 
 Task 012 is complete: the WebView app builds, passes its Rust tests (including IPC fuzzing), the bridge self-test, the 41 engine checks and the shutdown check on Linux, macOS and Windows runners, and its accessibility tree reads correctly through AT-SPI and UI Automation. Dependencies pass `cargo deny` and `npm audit`, and the notices file is generated in CI. Deep CI run 48036796296 on `08d1787` passed. What still needs hardware and a person is listed above.
+
+## 013 — Performance and parity
+
+**Result: the WebView workbench now does everything the egui app does, and more, but on this VM it is still slower and uses more memory.** Startup takes about three times as long. Memory is more than twice as high. Most interactive steps take three to ten times longer. Very long lines are its weakest case. It is ahead on streamed AI answers and terminal floods, and it has features egui lacks: multi-cursor editing, folding, split views, a side-by-side diff, guides and rainbow brackets, an accessible editor and native dialogs. Since 004G its own numbers have improved a lot (startup, idle memory, idle CPU and typing latency are roughly halved or better). Every number is advisory and comes from one VM without a GPU.
+
+### Method
+
+- **Machine.** The 004G VM: 4 vCPU Intel Xeon @ 2.10 GHz, 16 GB, kernel 6.18, Xvfb with llvmpipe (no GPU), WebKitGTK 2.52.6, default renderer policy (`--renderer auto`, so software compositing here), sandbox on. Release builds of both apps from the same tree (`6e144de` plus this task's changes).
+- **Workloads.** `scripts/workloads.py` generates one folder, starts a local fake AI provider and runs each workload in a fresh process with a fresh configuration, three times per app. Both apps implement the same scripts: `src/perf/workloads.ts` (WebView) and `apps/desktop/src/perf_workloads.rs` (egui), selected with `--perf-workload NAME`. A unit test keeps the two lists equal.
+- **What a step measures.** The time from an action to the first frame that is produced after its result is in the view. In the WebView that is the second animation frame after the result reached CodeMirror or the DOM. In egui it is the start of the frame after the one that drew the result. Neither is input-to-photon latency. WebKit's timers have 1 ms resolution.
+- **Memory and CPU** come from `/proc` for the whole process tree (PSS; WebKit's web and network processes and the sandbox included). The driver samples them at the app's `progress` marks.
+- **Approvals are real.** The AI request leaves only after the confirmation: the WebView app's native dialog answered with Alt+S, and egui's preview Send button clicked with the mouse. The `--perf-workload` mode is not unattended, so dialogs are shown.
+- **Language server.** The repository's fake server stands in for rust-analyzer, in a trusted folder, with a profile that stops idle servers after 5 s.
+- **Baseline.** `scripts/compare.py --runs 5` re-ran 004G's startup, idle and typing measurements on the same builds.
+
+Raw results: [phase-2-5-013-runs.json](data/phase-2-5-013-runs.json).
+
+### Workloads
+
+Medians over three runs of each run's median and p95, in milliseconds.
+
+| Workload | egui | WebView | Notes |
+|---|---|---|---|
+| Open 50 documents, per open | 24 / 30 | 124 / 167 | PSS after: 122 vs 479 MiB |
+| Switch tabs across 50 open documents | 11 / 14 | 58 / 74 | All tabs stay mounted in the WebView |
+| Scroll a 900 KB Rust file, 40 lines per step | 10 / 12 | 43 / 83 | The WebView also draws guides and rainbow brackets; egui draws neither |
+| Open a 10 MB file | 75 | 313 | |
+| Type at the end of the 10 MB file | 13 / 16 | 32 / 33 | |
+| Open one 1 MB line | 22 | 266 | |
+| Type at the end of the 1 MB line | 9 / 13 | 120 / 191 | CodeMirror re-measures the line on every edit |
+| Split the 900 KB file; type with both views shown | — | 58; 73 / 106 | egui has one view per document |
+| Terminal: `seq 1 200000` until the last line shows | 383 | 313 | Frame p95 during the flood: egui 51 ms, WebView 16 ms |
+| AI: request received to the whole streamed answer shown (about 2,000 chunks, 57 KB) | 536 | 230 | CPU during the answer: egui 3.0 s, WebView 0.7 s |
+| Language server: open to first diagnostic | 59 | 81 | |
+| Language server: edit to its new diagnostic | 18 / 20 | 145 / 146 | 100 ms of this is the workbench's diagnostics coalescing timer |
+| Language server stopped 12 s after its file closed | Yes | Yes | One server before, none after, in every run |
+| Two windows on two folders, PSS of both | 154 MiB | 359 MiB | 1 process each vs 5 each |
+
+### Baseline against 004G
+
+| Metric | egui now (004G) | WebView now (004G, default renderer) |
+|---|---|---|
+| Startup, empty folder | 192 ms (119) | 409 ms (816) |
+| Startup, small file | 172 ms (132) | 522 ms (918) |
+| Startup, 1 MB / 10 MB file | 144 / 159 ms (112 / 120) | 545 / 684 ms (941 / 1047) |
+| Idle PSS, small file | 105 MiB (103) | 252 MiB (358) |
+| Idle CPU over 10 s | 0.00 s (0.00) | 0.24 s (2.50) |
+| Typing in 100 KB / 900 KB Rust, to next frame, median / p95 | frame CPU 2.1 / 2.8 and 2.2 / 4.3 ms | 17 / 26 and 20 / 28 ms (42 / 53, 43 / 53) |
+
+The WebView gains come from the review follow-ups: the renderer policy picks software compositing when there is no GPU, and diagnostics load lazily. egui's startup is 30–60 ms slower than in 004G; the cause was not investigated.
+
+Against the advisory targets (idle under 150 MiB, about 200 at first; warm startup under 300 ms; input p95 under 25 ms; near-zero idle CPU), egui meets all of them on this VM. The WebView meets none yet. It is close on typing p95 (26–28 ms) and idle CPU (2.4 % of one core).
+
+### What the runs found
+
+- **Diagnostics wait 100 ms in the WebView.** The workbench coalesces `diagnosticsChanged` events with a 100 ms timer (`App.tsx`). Showing the first change at once and coalescing only the rest would remove most of the difference with egui.
+- **Long lines are slow in CodeMirror.** Typing into a 1 MB line takes 120 ms per key, and opening it 266 ms. egui lays out only the visible part of the line.
+- **egui re-lays out a growing AI answer every frame.** Streaming a 57 KB answer costs egui 3 s of CPU and makes it twice as slow as the WebView.
+- **egui's frames stutter during a terminal flood** (p95 51 ms). The WebView stays at 16 ms.
+- **Memory grows with open documents in the WebView**, about 5 MiB per small open document, against under 0.5 MiB in egui, because every tab keeps a mounted CodeMirror view.
+
+### Functional parity
+
+| Area | egui | WebView |
+|---|---|---|
+| Files: open, save, Save As, reload, close, recovery, external changes | Yes | Yes |
+| Explorer and file operations, quick open, find in files, go to line | Yes | Yes |
+| Typing conveniences, find and replace | Yes | Yes (same core rules, checked by parity vectors) |
+| Multi-cursor editing, folding | No (the core supports several ranges) | Yes |
+| Language features: diagnostics, completion, hover, signature, definition, references, code actions with review | Yes | Yes |
+| Several views of one document (split) | No | Yes |
+| Compare with saved | Summary of the first difference | Side-by-side diff |
+| Themes, provider decorations, breakpoints, ghost text | Yes | Yes |
+| Indentation guides, rainbow brackets | No | Yes |
+| Tasks, task editor, terminals, debugger and predictions | Yes | Yes |
+| AI chat, edits, inline suggestions, agent, debugger sharing | Yes | Yes, approvals in native dialogs |
+| Extensions and profile | Yes | Yes |
+| Trust and sharing confirmations | In-app modal | Native OS dialog |
+| Accessibility tree | AccessKit for widgets; the editor text is not exposed (backlog P0-4) | AT-SPI and UI Automation, including the editor text, checked in CI |
+| macOS and Windows | Real toolchains verified in CI | Tests, self-test, engine checks and shutdown verified in CI |
+| Icon themes, terminal colours | No | No |
+
+The two apps share the core for everything except drawing, so behaviour matches wherever both have a feature. The WebView app is ahead on presentation features. egui is ahead only on resource use.
+
+### Recommendation for the review
+
+The migration has reached functional parity, so 014 is now a performance and platform decision, not a feature decision. Based on these results, the recommendation is not to make the WebView frontend the default yet. First:
+
+1. Fix the three hotspots found here: diagnostics latency, long-line editing, and the per-tab memory of mounted views (for example, unmount hidden tabs).
+2. Measure on real hardware with a GPU on all three platforms, following [native benchmarks](../development/native-benchmarks.md). This VM's software rendering is the worst case for WebKit.
+3. Run the manual platform checks (dialogs, DPI, IME, screen readers).
+
+Keep egui as the default and fallback until then. The decision belongs to the owner.
