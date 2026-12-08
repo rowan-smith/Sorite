@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-edit-selection"
+description = "Enables the ai_edit_selection command without any pre-configured scope."
+commands.allow = ["ai_edit_selection"]
+
+[[permission]]
+identifier = "deny-ai-edit-selection"
+description = "Denies the ai_edit_selection command without any pre-configured scope."
+commands.deny = ["ai_edit_selection"]

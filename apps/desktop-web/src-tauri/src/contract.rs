@@ -110,15 +110,16 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DebugActionArgs, DebugExpressionArgs,
-    DebugFrameArgs, DebugReferenceArgs, DebugStartArgs, DebugTargetsArgs, DebugWatchArgs,
-    DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, LinesArgs,
-    LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs,
-    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
-    RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs,
-    SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
-    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs,
+    AiAgentActionArgs, AiAgentStartArgs, AiAskArgs, AiAttachArgs, AiCommandArgs, AiEditArgs,
+    AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
+    DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
+    DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs,
+    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
+    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 
 commands! {
@@ -163,6 +164,30 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    ai_state: GenerationArgs => sorite_session_host::ai::AiStateReply;
+    ai_set_enabled: AiEnabledArgs => ();
+    ai_ask: AiAskArgs => sorite_session_host::ai::AiStart;
+    ai_command: AiCommandArgs => sorite_session_host::ai::AiStart;
+    ai_edit_selection: AiEditArgs => sorite_session_host::ai::AiStart;
+    ai_send: AiPreviewArgs => bool;
+    ai_dismiss: AiPreviewArgs => ();
+    ai_cancel: GenerationArgs => ();
+    ai_retry: GenerationArgs => sorite_session_host::ai::AiStart;
+    ai_clear: GenerationArgs => ();
+    ai_attach: AiAttachArgs => ();
+    ai_attach_file: PathArgs => ();
+    ai_remove_attachment: AiIndexArgs => ();
+    ai_inline_request: DocArgs => sorite_session_host::ai::InlineReply;
+    ai_allow_inline: GenerationArgs => bool;
+    ai_stop_inline: GenerationArgs => ();
+    ai_ghost: DocArgs => Option<sorite_session_host::ai::WireGhost>;
+    ai_accept_ghost: DocArgs => bool;
+    ai_dismiss_ghost: GenerationArgs => ();
+    ai_allow_debugger: GenerationArgs => bool;
+    ai_stop_debugger: GenerationArgs => ();
+    ai_agent_start: AiAgentStartArgs => ();
+    ai_agent_approve: GenerationArgs => bool;
+    ai_agent_action: AiAgentActionArgs => ();
     debug_targets: DebugTargetsArgs => Vec<sorite_session_host::debug::WireTargetOption>;
     debug_start: DebugStartArgs => String;
     debug_action: DebugActionArgs => ();
@@ -270,6 +295,22 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::ai::AiStateReply,
+            sorite_session_host::ai::WireSetup,
+            sorite_session_host::ai::WireRole,
+            sorite_session_host::ai::WireTurn,
+            sorite_session_host::ai::WireChat,
+            sorite_session_host::ai::WirePreview,
+            sorite_session_host::ai::WireActivity,
+            sorite_session_host::ai::WireAgentStep,
+            sorite_session_host::ai::WireAgent,
+            sorite_session_host::ai::WireAiCommand,
+            sorite_session_host::ai::WirePurpose,
+            sorite_session_host::ai::WireAttachKind,
+            sorite_session_host::ai::AiStart,
+            sorite_session_host::ai::InlineReply,
+            sorite_session_host::ai::WireGhost,
+            sorite_session_host::ai::WireAgentAction,
             sorite_session_host::debug::WireDebugTarget,
             sorite_session_host::debug::WireTargetOption,
             sorite_session_host::debug::DebugStateReply,
@@ -411,6 +452,15 @@ mod tests {
             DebugExpressionArgs,
             DebugWatchArgs,
             PredictionArgs,
+            AiEnabledArgs,
+            AiAskArgs,
+            AiCommandArgs,
+            AiEditArgs,
+            AiPreviewArgs,
+            AiAttachArgs,
+            AiIndexArgs,
+            AiAgentStartArgs,
+            AiAgentActionArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

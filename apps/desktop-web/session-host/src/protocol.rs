@@ -95,6 +95,8 @@ pub enum Event {
     /// The debugger's state, an opened variable, the prediction or the
     /// debug targets changed: re-read what the Debug panel shows.
     DebugChanged,
+    /// The AI chat, preview, inline suggestion or agent changed.
+    AiChanged,
     /// A terminal opened, closed or exited.
     TerminalsChanged,
     /// A terminal's screen may have changed: re-read it.

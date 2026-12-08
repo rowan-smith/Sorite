@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-state"
+description = "Enables the ai_state command without any pre-configured scope."
+commands.allow = ["ai_state"]
+
+[[permission]]
+identifier = "deny-ai-state"
+description = "Denies the ai_state command without any pre-configured scope."
+commands.deny = ["ai_state"]

@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,78 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type AiStateReply = { setup: WireSetup, chat: WireChat, preview: WirePreview | null, 
+/**
+ * Inline suggestions are allowed in this folder.
+ */
+inlineAllowed: boolean, debuggerShared: boolean, agent: WireAgent | null, 
+/**
+ * None: no agent route; false: its cost cannot be calculated.
+ */
+agentCostKnown: boolean | null, 
+/**
+ * The limits a new run gets, for the panel.
+ */
+agentLimits: string, };
+
+export type WireSetup = { "state": "ready" } | { "state": "notConfigured", message: string, } | { "state": "disabled" };
+
+export type WireRole = "user" | "assistant" | "note";
+
+export type WireTurn = { role: WireRole, text: string, };
+
+export type WireChat = { turns: Array<WireTurn>, 
+/**
+ * Earlier turns not sent.
+ */
+dropped: number, attachments: Array<string>, sentTo: string, status: string, usage: string | null, debuggerNote: string | null, 
+/**
+ * An answer is arriving (Cancel is offered).
+ */
+busy: boolean, canRetry: boolean, };
+
+export type WirePreview = { id: string, title: string, destination: string, 
+/**
+ * Earlier messages of the conversation included.
+ */
+history: number, 
+/**
+ * Secret-looking values replaced with [REDACTED].
+ */
+redactions: number, 
+/**
+ * Destination, what was left out, and the body as sent.
+ */
+text: string, };
+
+export type WireActivity = { seconds: number, 
+/**
+ * model, tool, you or note.
+ */
+kind: string, text: string, };
+
+export type WireAgentStep = { "state": "working", label: string, } | { "state": "planReady", plan: string, } | { "state": "needsApproval", label: string, details: Array<string>, } | { "state": "reviewingProposal" } | { "state": "finished", summary: string, } | { "state": "ended", label: string, };
+
+export type WireAgent = { objective: string, destination: string, step: WireAgentStep, terminal: boolean, 
+/**
+ * Steps, tool calls, files and usage against the limits.
+ */
+progress: string, activity: Array<WireActivity>, files: Array<string>, };
+
+export type WireAiCommand = "explainSelection" | "explainSymbol" | "explainDiagnostic" | "suggestFix" | "generateTests" | "reviewChanges" | "explainBuildFailure" | "explainTestFailure" | "explainDebuggerState" | "explainPrediction" | "debugFix";
+
+export type WirePurpose = "chat" | "edit";
+
+export type WireAttachKind = "selection" | "symbol" | "diagnostics" | "search";
+
+export type AiStart = { "kind": "preview", id: string, } | { "kind": "needsDebuggerConsent", destinations: Array<string>, } | { "kind": "refused", message: string, };
+
+export type InlineReply = { "kind": "requested" } | { "kind": "needsOptIn", destination: string, remote: boolean, } | { "kind": "refused", message: string, };
+
+export type WireGhost = { revision: string, at: number, text: string, };
+
+export type WireAgentAction = "declineTask" | "stop" | "revoke" | "new" | "review";
 
 export type WireDebugTarget = { "kind": "program", project: string, path: string, } | { "kind": "artifact", run: string, target: string, };
 
@@ -805,6 +877,24 @@ export type PredictionArgs = { generation: string, enabled: boolean, language: s
  */
 languageValue: boolean | null, };
 
+export type AiEnabledArgs = { generation: string, enabled: boolean, };
+
+export type AiAskArgs = { generation: string, purpose: WirePurpose, text: string, doc: string | null, };
+
+export type AiCommandArgs = { generation: string, command: WireAiCommand, doc: string | null, };
+
+export type AiEditArgs = { generation: string, instruction: string, doc: string | null, };
+
+export type AiPreviewArgs = { generation: string, id: string, };
+
+export type AiAttachArgs = { generation: string, kind: WireAttachKind, doc: string | null, };
+
+export type AiIndexArgs = { generation: string, index: number, };
+
+export type AiAgentStartArgs = { generation: string, objective: string, acceptUnknownCost: boolean, };
+
+export type AiAgentActionArgs = { generation: string, action: WireAgentAction, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -868,6 +958,30 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  ai_state: { args: GenerationArgs; reply: AiStateReply };
+  ai_set_enabled: { args: AiEnabledArgs; reply: null };
+  ai_ask: { args: AiAskArgs; reply: AiStart };
+  ai_command: { args: AiCommandArgs; reply: AiStart };
+  ai_edit_selection: { args: AiEditArgs; reply: AiStart };
+  ai_send: { args: AiPreviewArgs; reply: boolean };
+  ai_dismiss: { args: AiPreviewArgs; reply: null };
+  ai_cancel: { args: GenerationArgs; reply: null };
+  ai_retry: { args: GenerationArgs; reply: AiStart };
+  ai_clear: { args: GenerationArgs; reply: null };
+  ai_attach: { args: AiAttachArgs; reply: null };
+  ai_attach_file: { args: PathArgs; reply: null };
+  ai_remove_attachment: { args: AiIndexArgs; reply: null };
+  ai_inline_request: { args: DocArgs; reply: InlineReply };
+  ai_allow_inline: { args: GenerationArgs; reply: boolean };
+  ai_stop_inline: { args: GenerationArgs; reply: null };
+  ai_ghost: { args: DocArgs; reply: WireGhost | null };
+  ai_accept_ghost: { args: DocArgs; reply: boolean };
+  ai_dismiss_ghost: { args: GenerationArgs; reply: null };
+  ai_allow_debugger: { args: GenerationArgs; reply: boolean };
+  ai_stop_debugger: { args: GenerationArgs; reply: null };
+  ai_agent_start: { args: AiAgentStartArgs; reply: null };
+  ai_agent_approve: { args: GenerationArgs; reply: boolean };
+  ai_agent_action: { args: AiAgentActionArgs; reply: null };
   debug_targets: { args: DebugTargetsArgs; reply: Array<WireTargetOption> };
   debug_start: { args: DebugStartArgs; reply: string };
   debug_action: { args: DebugActionArgs; reply: null };

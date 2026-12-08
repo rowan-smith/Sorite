@@ -39,6 +39,8 @@ pub(crate) struct NavState {
 struct PendingReview {
     proposal: EditProposal,
     preview: Vec<FilePreview>,
+    /// The agent's proposal: its answer goes back to the run.
+    agent: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -183,7 +185,19 @@ impl Owner {
         });
     }
 
-    fn start_review(&mut self, proposal: EditProposal) {
+    pub(crate) fn start_review(&mut self, proposal: EditProposal) {
+        self.open_review(proposal, false);
+    }
+
+    /// Review the agent's proposal; applying or closing answers the run.
+    pub(crate) fn start_agent_review(&mut self, proposal: EditProposal) {
+        if !self.open_review(proposal, true) {
+            self.ai.agent_review_done(None);
+        }
+    }
+
+    /// Show a proposal for review; false when it was refused at once.
+    fn open_review(&mut self, proposal: EditProposal, agent: bool) -> bool {
         let preview = match self.ide.preview_proposal(&proposal) {
             Ok(preview) => preview,
             Err(conflicts) => {
@@ -195,12 +209,12 @@ impl Owner {
                 self.emit_notice(&ide_core::Notice::Warning(format!(
                     "The change cannot be applied: {message}"
                 )));
-                return;
+                return false;
             }
         };
         if preview.is_empty() {
             self.emit_notice(&ide_core::Notice::Info("Nothing to change".into()));
-            return;
+            return false;
         }
         let edits: usize = preview.iter().map(|f| f.edits.len()).sum();
         if preview.len() > MAX_REVIEW_FILES || edits > MAX_REVIEW_EDITS {
@@ -209,11 +223,19 @@ impl Owner {
                 proposal.title,
                 preview.len()
             )));
-            return;
+            return false;
         }
         // A newer proposal replaces one not yet answered.
-        self.nav.review = Some(PendingReview { proposal, preview });
+        if let Some(old) = self.nav.review.replace(PendingReview {
+            proposal,
+            preview,
+            agent,
+        }) && old.agent
+        {
+            self.ai.agent_review_done(None);
+        }
         self.emit(Event::ReviewRequested);
+        true
     }
 
     /// Announce a changed location list (after any job or poll).
@@ -326,6 +348,9 @@ impl Owner {
             .take()
             .ok_or_else(|| BridgeError::NotFound("review".into()))?;
         if !apply {
+            if review.agent {
+                self.ai.agent_review_done(None);
+            }
             return Ok(ReviewOutcome::Cancelled);
         }
         if rejected.len() > MAX_REVIEW_EDITS {
@@ -350,11 +375,23 @@ impl Owner {
                     "Applied “{}”. Review and save the changed files.",
                     review.proposal.title
                 )));
+                if review.agent {
+                    let files = ide_core::ai_session::AiSession::proposal_files(
+                        &self.ide,
+                        &review.proposal,
+                    );
+                    self.ai.agent_review_done(Some(files));
+                }
                 Ok(ReviewOutcome::Applied)
             }
-            Err(conflicts) => Ok(ReviewOutcome::Conflicts {
-                messages: conflicts.iter().map(|c| bounded(&c.to_string())).collect(),
-            }),
+            Err(conflicts) => {
+                if review.agent {
+                    self.ai.agent_review_done(None);
+                }
+                Ok(ReviewOutcome::Conflicts {
+                    messages: conflicts.iter().map(|c| bounded(&c.to_string())).collect(),
+                })
+            }
         }
     }
 }

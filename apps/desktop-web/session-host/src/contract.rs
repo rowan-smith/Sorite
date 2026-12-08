@@ -500,3 +500,82 @@ pub struct PredictionArgs {
     /// For `language`: on, off, or `None` to follow the global setting.
     pub language_value: Option<bool>,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiEnabledArgs {
+    pub generation: String,
+    pub enabled: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAskArgs {
+    pub generation: String,
+    pub purpose: crate::ai::WirePurpose,
+    pub text: String,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiCommandArgs {
+    pub generation: String,
+    pub command: crate::ai::WireAiCommand,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiEditArgs {
+    pub generation: String,
+    pub instruction: String,
+    pub doc: Option<String>,
+}
+
+/// A preview the core prepared, by id.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiPreviewArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAttachArgs {
+    pub generation: String,
+    pub kind: crate::ai::WireAttachKind,
+    pub doc: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiIndexArgs {
+    pub generation: String,
+    pub index: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAgentStartArgs {
+    pub generation: String,
+    pub objective: String,
+    pub accept_unknown_cost: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiAgentActionArgs {
+    pub generation: String,
+    pub action: crate::ai::WireAgentAction,
+}

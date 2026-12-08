@@ -27,15 +27,16 @@ use crate::owner::{
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DebugActionArgs, DebugExpressionArgs,
-    DebugFrameArgs, DebugReferenceArgs, DebugStartArgs, DebugTargetsArgs, DebugWatchArgs,
-    DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs, LayoutArgs, LinesArgs,
-    LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs,
-    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
-    RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs,
-    SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
-    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs,
+    AiAgentActionArgs, AiAgentStartArgs, AiAskArgs, AiAttachArgs, AiCommandArgs, AiEditArgs,
+    AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
+    DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
+    DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, PredictionArgs, ProbeArgs,
+    ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
+    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1495,6 +1496,370 @@ async fn set_prediction(host: State<'_, Host>, args: PredictionArgs) -> Result<(
 }
 
 #[tauri::command]
+async fn ai_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::ai::AiStateReply, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.ai_state()))
+        .await
+}
+
+#[tauri::command]
+async fn ai_set_enabled(host: State<'_, Host>, args: AiEnabledArgs) -> Result<(), BridgeError> {
+    let AiEnabledArgs {
+        generation,
+        enabled,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_set_enabled(enabled);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_ask(
+    host: State<'_, Host>,
+    args: AiAskArgs,
+) -> Result<sorite_session_host::ai::AiStart, BridgeError> {
+    let AiAskArgs {
+        generation,
+        purpose,
+        text,
+        doc,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_ask(purpose, &text, doc.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_command(
+    host: State<'_, Host>,
+    args: AiCommandArgs,
+) -> Result<sorite_session_host::ai::AiStart, BridgeError> {
+    let AiCommandArgs {
+        generation,
+        command,
+        doc,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_command(command, doc.as_deref()))
+        .await
+}
+
+#[tauri::command]
+async fn ai_edit_selection(
+    host: State<'_, Host>,
+    args: AiEditArgs,
+) -> Result<sorite_session_host::ai::AiStart, BridgeError> {
+    let AiEditArgs {
+        generation,
+        instruction,
+        doc,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_edit_selection(&instruction, doc.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_send(host: State<'_, Host>, args: AiPreviewArgs) -> Result<bool, BridgeError> {
+    let AiPreviewArgs { generation, id } = args;
+    let preview = id.clone();
+    let message = host
+        .owner
+        .call(&generation, move |o| o.ai_send_summary(&preview))
+        .await?;
+    if !confirm(&host, "Send this request?", message, "Send").await? {
+        return Ok(false);
+    }
+    host.owner
+        .call(&generation, move |o| o.ai_send_approved(&id))
+        .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn ai_dismiss(host: State<'_, Host>, args: AiPreviewArgs) -> Result<(), BridgeError> {
+    let AiPreviewArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_dismiss(&id))
+        .await
+}
+
+#[tauri::command]
+async fn ai_cancel(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_cancel();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_retry(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::ai::AiStart, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.ai_retry()))
+        .await
+}
+
+#[tauri::command]
+async fn ai_clear(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner.call(&generation, move |o| o.ai_clear()).await
+}
+
+#[tauri::command]
+async fn ai_attach(host: State<'_, Host>, args: AiAttachArgs) -> Result<(), BridgeError> {
+    let AiAttachArgs {
+        generation,
+        kind,
+        doc,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_attach(kind, doc.as_deref()))
+        .await
+}
+
+#[tauri::command]
+async fn ai_attach_file(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_attach_file(&path))
+        .await
+}
+
+#[tauri::command]
+async fn ai_remove_attachment(host: State<'_, Host>, args: AiIndexArgs) -> Result<(), BridgeError> {
+    let AiIndexArgs { generation, index } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_remove_attachment(index as usize);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_inline_request(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::ai::InlineReply, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_inline_request(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn ai_allow_inline(host: State<'_, Host>, args: GenerationArgs) -> Result<bool, BridgeError> {
+    let GenerationArgs { generation } = args;
+    let (destination, remote) = host
+        .owner
+        .call(&generation, |o| o.ai_inline_offer())
+        .await?;
+    let mut message = format!(
+        "Each suggestion sends about 50 lines around the caret of the file you are editing to \
+         {destination}. Ignored and secret files are never sent, and nothing is saved."
+    );
+    if remote {
+        message.push_str(
+            "\n\nThis provider is not on this computer. Automatic suggestions also need \
+             `auto_remote = true` under [ai.inline].",
+        );
+    }
+    message.push_str(
+        "\n\nEnds when you close Sorite, switch folders, change permissions or choose \
+         AI: Stop Inline Suggestions.",
+    );
+    if !confirm(
+        &host,
+        "Allow inline suggestions in this folder?",
+        message,
+        "Allow",
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    host.owner
+        .call(&generation, |o| o.ai_allow_inline_approved())
+        .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn ai_stop_inline(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_stop_inline();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_ghost(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::ai::WireGhost>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_ghost(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn ai_accept_ghost(host: State<'_, Host>, args: DocArgs) -> Result<bool, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_accept_ghost(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn ai_dismiss_ghost(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_dismiss_ghost();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_allow_debugger(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<bool, BridgeError> {
+    let GenerationArgs { generation } = args;
+    let destinations = host
+        .owner
+        .call(&generation, |o| o.ai_debugger_destinations())
+        .await?;
+    let message = format!(
+        "When you ask a debugger question, the paused program's stack, the values of the \
+         selected frame that were read without running program code, and Sorite's prediction \
+         may be sent to:\n{}\n\nEach request is still previewed before it is sent. The AI \
+         cannot evaluate expressions, step, pause, resume, change variables or set \
+         breakpoints.\n\nEnds when you close Sorite, switch folders, change permissions or \
+         choose AI: Stop Sharing Debugger State.",
+        destinations
+            .iter()
+            .map(|d| format!("• {d}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    if !confirm(
+        &host,
+        "Allow sharing debugger state with AI?",
+        message,
+        "Allow",
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    host.owner
+        .call(&generation, |o| o.ai_allow_debugger_approved())
+        .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn ai_stop_debugger(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_stop_debugger();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_agent_start(host: State<'_, Host>, args: AiAgentStartArgs) -> Result<(), BridgeError> {
+    let AiAgentStartArgs {
+        generation,
+        objective,
+        accept_unknown_cost,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.ai_agent_start(&objective, accept_unknown_cost)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn ai_agent_approve(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<bool, BridgeError> {
+    let GenerationArgs { generation } = args;
+    let (title, message) = host
+        .owner
+        .call(&generation, |o| o.ai_agent_approval())
+        .await?;
+    if !confirm(&host, &title, message, "Approve").await? {
+        return Ok(false);
+    }
+    host.owner
+        .call(&generation, |o| o.ai_agent_approve_approved())
+        .await?;
+    Ok(true)
+}
+
+/// Ask natively; `Ok(false)` when the user cancelled. No answer (an
+/// unattended run, another dialog open) refuses the request.
+async fn confirm(
+    host: &Host,
+    title: &str,
+    message: String,
+    accept: &str,
+) -> Result<bool, BridgeError> {
+    match host
+        .ask(DialogRequest::Confirm {
+            title: title.into(),
+            message,
+            accept: accept.into(),
+        })
+        .await
+    {
+        DialogAnswer::Confirmed(answer) => Ok(answer),
+        DialogAnswer::Folder(_) => Ok(false),
+        DialogAnswer::Unavailable(reason) => Err(BridgeError::Refused(reason)),
+    }
+}
+
+#[tauri::command]
+async fn ai_agent_action(
+    host: State<'_, Host>,
+    args: AiAgentActionArgs,
+) -> Result<(), BridgeError> {
+    let AiAgentActionArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.ai_agent_action(action))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1794,6 +2159,30 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            ai_state,
+            ai_set_enabled,
+            ai_ask,
+            ai_command,
+            ai_edit_selection,
+            ai_send,
+            ai_dismiss,
+            ai_cancel,
+            ai_retry,
+            ai_clear,
+            ai_attach,
+            ai_attach_file,
+            ai_remove_attachment,
+            ai_inline_request,
+            ai_allow_inline,
+            ai_stop_inline,
+            ai_ghost,
+            ai_accept_ghost,
+            ai_dismiss_ghost,
+            ai_allow_debugger,
+            ai_stop_debugger,
+            ai_agent_start,
+            ai_agent_approve,
+            ai_agent_action,
             debug_targets,
             debug_start,
             debug_action,

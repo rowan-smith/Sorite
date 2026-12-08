@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-stop-debugger"
+description = "Enables the ai_stop_debugger command without any pre-configured scope."
+commands.allow = ["ai_stop_debugger"]
+
+[[permission]]
+identifier = "deny-ai-stop-debugger"
+description = "Denies the ai_stop_debugger command without any pre-configured scope."
+commands.deny = ["ai_stop_debugger"]

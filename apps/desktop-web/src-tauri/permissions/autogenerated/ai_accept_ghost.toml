@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-accept-ghost"
+description = "Enables the ai_accept_ghost command without any pre-configured scope."
+commands.allow = ["ai_accept_ghost"]
+
+[[permission]]
+identifier = "deny-ai-accept-ghost"
+description = "Denies the ai_accept_ghost command without any pre-configured scope."
+commands.deny = ["ai_accept_ghost"]

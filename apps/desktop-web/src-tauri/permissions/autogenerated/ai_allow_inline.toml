@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-allow-inline"
+description = "Enables the ai_allow_inline command without any pre-configured scope."
+commands.allow = ["ai_allow_inline"]
+
+[[permission]]
+identifier = "deny-ai-allow-inline"
+description = "Denies the ai_allow_inline command without any pre-configured scope."
+commands.deny = ["ai_allow_inline"]

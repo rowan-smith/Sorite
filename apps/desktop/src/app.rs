@@ -413,28 +413,7 @@ impl AxiomApp {
 
     /// Workspace-relative paths a proposal changes (for the agent).
     fn proposal_files(&self, proposal: &ide_core::transaction::EditProposal) -> Vec<String> {
-        use ide_core::transaction::ChangeTarget;
-        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-        proposal
-            .changes
-            .iter()
-            .filter_map(|change| {
-                let path = match &change.target {
-                    ChangeTarget::Document { id, .. } => self.ide.document(*id)?.path.clone(),
-                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
-                        path.clone()
-                    }
-                };
-                let relative = path.strip_prefix(root.as_deref()?).ok()?;
-                Some(
-                    relative
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                )
-            })
-            .collect()
+        AiSession::proposal_files(&self.ide, proposal)
     }
 
     /// Show a proposal for review, or say why it cannot apply.

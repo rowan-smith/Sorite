@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-attach-file"
+description = "Enables the ai_attach_file command without any pre-configured scope."
+commands.allow = ["ai_attach_file"]
+
+[[permission]]
+identifier = "deny-ai-attach-file"
+description = "Denies the ai_attach_file command without any pre-configured scope."
+commands.deny = ["ai_attach_file"]

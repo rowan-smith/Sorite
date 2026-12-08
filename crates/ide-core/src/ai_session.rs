@@ -1415,6 +1415,32 @@ impl AiSession {
         }
     }
 
+    /// Workspace-relative paths a proposal changes (what an agent is told
+    /// it applied).
+    pub fn proposal_files(ide: &Ide, proposal: &EditProposal) -> Vec<String> {
+        let root = ide.workspace().map(|w| w.root().to_path_buf());
+        proposal
+            .changes
+            .iter()
+            .filter_map(|change| {
+                let path = match &change.target {
+                    ChangeTarget::Document { id, .. } => ide.document(*id)?.path.clone(),
+                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
+                        path.clone()
+                    }
+                };
+                let relative = path.strip_prefix(root.as_deref()?).ok()?;
+                Some(
+                    relative
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                )
+            })
+            .collect()
+    }
+
     /// The user finished reviewing the agent's proposal (`applied`: the
     /// files changed, or None when closed without applying).
     pub fn agent_review_done(&mut self, applied: Option<Vec<String>>) -> bool {

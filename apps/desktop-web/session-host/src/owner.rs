@@ -98,6 +98,7 @@ impl OwnerHandle {
         let (tx, rx) = mpsc::sync_channel::<Message>(capacity);
         let generation = new_generation();
         let waker_tx = tx.clone();
+        let ai_waker = tx.clone();
         let server_overrides = options.server_overrides;
         let config = options
             .config
@@ -117,6 +118,9 @@ impl OwnerHandle {
                     let _ = waker_tx.try_send(Message::Wake);
                 });
                 let ide = Ide::new(ide_options);
+                let ai = crate::ai::new_session(move || {
+                    let _ = ai_waker.try_send(Message::Wake);
+                });
                 let mut owner = Owner {
                     ide,
                     generation: generation_for_thread,
@@ -127,6 +131,9 @@ impl OwnerHandle {
                     search_seen: 0,
                     tasks_seen: 0,
                     debug_seen: 0,
+                    ai,
+                    ai_seen: 0,
+                    inline_doc: None,
                     terminals_seen: Default::default(),
                     disk_seen: HashMap::new(),
                     language_seen: HashMap::new(),
@@ -282,6 +289,11 @@ pub struct Owner {
     pub(crate) tasks_seen: u64,
     /// Fingerprint of what the Debug panel shows (`debugChanged`).
     pub(crate) debug_seen: u64,
+    /// Chat, previews, inline suggestions and the agent (`aiChanged`).
+    pub(crate) ai: ide_core::ai_session::AiSession,
+    pub(crate) ai_seen: u64,
+    /// The document automatic inline suggestions follow.
+    pub(crate) inline_doc: Option<DocumentId>,
     /// Terminals announced, and each screen's version.
     pub(crate) terminals_seen: (Vec<crate::terminal::WireTerminal>, HashMap<u64, u64>),
     /// Disk state of each open document as last reported (`diskChanged`).
@@ -373,6 +385,7 @@ pub const CAPABILITIES: &[&str] = &[
     "tasks",
     "terminal",
     "debugger",
+    "ai",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -388,12 +401,14 @@ pub struct WorkspaceInfo {
 impl Owner {
     fn run(&mut self, rx: mpsc::Receiver<Message>) {
         loop {
-            let timeout = self
-                .ide
-                .next_wakeup()
-                .map_or(Duration::from_secs(3600), |t| {
-                    t.saturating_duration_since(Instant::now())
-                });
+            let now = Instant::now();
+            let next = match (self.ide.next_wakeup(), self.ai.next_deadline(now)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let timeout = next.map_or(Duration::from_secs(3600), |t| {
+                t.saturating_duration_since(now)
+            });
             match rx.recv_timeout(timeout) {
                 Ok(Message::Job(job)) => job(self),
                 Ok(Message::Wake) | Err(RecvTimeoutError::Timeout) => {}
@@ -438,6 +453,7 @@ impl Owner {
         self.report_task_changes();
         self.report_terminal_changes();
         self.report_debug_changes();
+        self.report_ai_changes();
         self.report_backend_changes();
     }
 
@@ -522,6 +538,7 @@ impl Owner {
             | Event::TasksChanged
             | Event::TerminalsChanged
             | Event::DebugChanged
+            | Event::AiChanged
             | Event::TerminalChanged { .. }
             | Event::BreakpointsChanged { .. }
                 if self.outbox.contains(&event) => {}

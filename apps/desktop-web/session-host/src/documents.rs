@@ -343,6 +343,7 @@ impl Owner {
     ) -> Result<SyncReply, BridgeError> {
         let id = self.document_id(doc)?;
         let base = Revision(parse_u64(base, "base")?);
+        let typed = updates.iter().any(|u| !u.changes.is_empty());
         let updates = updates
             .into_iter()
             .map(|u| ReplicaUpdate {
@@ -369,6 +370,10 @@ impl Owner {
             .ide
             .sync_replica(id, base, txn, updates, ReplicaLimits::default())
             .map_err(replica_error)?;
+        if typed && matches!(outcome, SyncOutcome::Applied(_)) {
+            // Automatic inline suggestions wait for a typing pause.
+            self.ai_typed(id);
+        }
         let reply = match outcome {
             SyncOutcome::Applied(state) => SyncReply::Applied {
                 state: state.into(),
