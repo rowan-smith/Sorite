@@ -53,6 +53,7 @@ import { AI_REQUESTS, nextAfterStart } from "./aiModel";
 import { ExtensionsDialog } from "./Extensions";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
+import { refresher } from "../bridge/refresh";
 
 interface Notice {
   level: string;
@@ -72,6 +73,8 @@ const EMPTY_UI: DocUi = { status: { kind: "synced" }, conflict: null, journalOk:
 
 /** How long closing, switching and quitting wait for unconfirmed edits. */
 const FLUSH_TIMEOUT_MS = 5000;
+/** Key of `tasksChanged` in the workbench's event fan-out. */
+const TASKS = "tasks";
 /** Commands of this workbench that the core's registry does not have
  * (the egui app has no split editor or diff view yet). */
 const LOCAL_COMMANDS: CommandInfo[] = [
@@ -141,7 +144,19 @@ export function App({ transport }: { transport: Transport }) {
   // Diagnostics: a tick the editors watch, and the folder's problems.
   const [diagnosticsTick, setDiagnosticsTick] = useState(0);
   const [problems, setProblems] = useState<ProblemsReply | null>(null);
-  const diagnosticsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Problems are asked only while the panel shows them (H02): a change
+  // while hidden marks them stale and opening the panel asks once.
+  const problemsShown = useRef(false);
+  const problemsStale = useRef(true);
+  const problemsRefresh = useMemo(
+    () =>
+      refresher(async () => {
+        problemsStale.current = false;
+        const reply = await hostRef.current?.problems();
+        if (reply !== undefined) setProblems(reply);
+      }),
+    [],
+  );
   const pendingReveal = useRef<{ path: string; line: number; character: number; codePoints?: boolean } | null>(null);
   const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
   // The user's [editor] settings; the editors read them on each key.
@@ -160,6 +175,7 @@ export function App({ transport }: { transport: Transport }) {
   const breakpointEvents = useRef(new SemanticEvents()).current;
   const debugEvents = useRef(new SemanticEvents()).current;
   const inlineEvents = useRef(new SemanticEvents()).current;
+  const tasksEvents = useRef(new SemanticEvents()).current;
   const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
@@ -171,6 +187,11 @@ export function App({ transport }: { transport: Transport }) {
   const [diff, setDiff] = useState<DiffSource | null>(null);
   const navigateRef = useRef<(doc: string, line: number, character: number) => void>(() => undefined);
   const layoutRef = useRef<(patch: Partial<WireLayout>) => void>(() => undefined);
+  useEffect(() => {
+    problemsShown.current = layout.panelVisible && panelTab === "problems";
+    if (problemsShown.current && problemsStale.current) problemsRefresh.request();
+  }, [layout.panelVisible, panelTab, problemsRefresh]);
+  useEffect(() => () => problemsRefresh.dispose(), [problemsRefresh]);
   const [compare, setCompare] = useState<DiffBlock | null>(null);
   const handles = useRef(new Map<string, EditorHandle>()).current;
   const registry = useRef(new SyncRegistry()).current;
@@ -269,6 +290,8 @@ export function App({ transport }: { transport: Transport }) {
     setDocUi({});
     setPrompt(null);
     setProblems(null);
+    problemsStale.current = true;
+    if (problemsShown.current) problemsRefresh.request();
     setLocations(null);
     setReview(null);
     setWorkspace(info);
@@ -327,6 +350,7 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "tasksChanged":
           setTasksTick((t) => t + 1);
+          tasksEvents.emit(TASKS);
           break;
         case "debugChanged":
           setDebugTick((t) => t + 1);
@@ -349,14 +373,12 @@ export function App({ transport }: { transport: Transport }) {
           resetForWorkspace(event.workspace);
           break;
         case "diagnosticsChanged":
-          // Coalesce bursts (a server publishes per file).
-          if (!diagnosticsTimer.current) {
-            diagnosticsTimer.current = setTimeout(() => {
-              diagnosticsTimer.current = null;
-              setDiagnosticsTick((t) => t + 1);
-              void hostRef.current?.problems().then(setProblems, () => undefined);
-            }, 100);
-          }
+          // Leading edge: the host already sends at most one per turn, and
+          // each editor and the problems list coalesce their own fetches
+          // while one is in flight (src/bridge/refresh.ts).
+          setDiagnosticsTick((t) => t + 1);
+          if (problemsShown.current) problemsRefresh.request();
+          else problemsStale.current = true;
           break;
         case "semanticChanged":
           semanticEvents.emit(event.doc);
@@ -882,10 +904,22 @@ export function App({ transport }: { transport: Transport }) {
   async function runTaskAction(action: "build" | "test") {
     if (!host) return;
     try {
-      // Tasks come from project discovery: let a first discovery finish.
-      for (let i = 0; i < 100; i++) {
-        if ((await host.taskList()).discovery.state !== "discovering") break;
-        await new Promise((r) => setTimeout(r, 100));
+      // Tasks come from project discovery: let a first discovery finish
+      // (woken by tasksChanged, at most 10 s; listening before asking so
+      // a change between the answer and the wait is not missed).
+      const deadline = performance.now() + 10_000;
+      for (;;) {
+        let off = () => {};
+        const changed = new Promise<void>((r) => (off = tasksEvents.on(TASKS, r)));
+        const remaining = deadline - performance.now();
+        if ((await host.taskList()).discovery.state !== "discovering" || remaining <= 0) {
+          off();
+          break;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([changed, new Promise<void>((r) => (timer = setTimeout(r, remaining)))]);
+        clearTimeout(timer);
+        off();
       }
       setTaskRun(await host.runTaskAction(action, active));
       showTasks();
@@ -1565,6 +1599,7 @@ export function App({ transport }: { transport: Transport }) {
                   settings={typingSettings}
                   diagnostics={host.has("diagnostics") ? (d) => host.diagnostics(d) : undefined}
                   diagnosticsTick={diagnosticsTick}
+                  visible={t.doc === active}
                   semantics={host.has("semantics") ? { source: host, events: semanticEvents, unavailable: (m) => say("info", m) } : undefined}
                   decorations={host.has("decorations") ? (d, from, to) => host.decorations(d, from, to) : undefined}
                   breakpoints={

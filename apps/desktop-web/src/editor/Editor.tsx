@@ -27,6 +27,7 @@ import type { SyncRegistry } from "./registry";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
 import { createFollower, leaderMirror } from "./split";
 import { DocumentSync, type JournalStore, type SyncObserver } from "./sync";
+import { refresher } from "../bridge/refresh";
 
 // Editor view lifecycle counters, read by the memory cycle benchmark to
 // show that closed views are destroyed and then garbage collected.
@@ -65,6 +66,9 @@ interface Props {
   /** Where diagnostics come from; asked again whenever `diagnosticsTick` moves. */
   diagnostics?: ((doc: string) => Promise<DiagnosticsReply>) | undefined;
   diagnosticsTick?: number;
+  /** False while the editor's tab is hidden: diagnostics changes are then
+   * kept back and asked once when it is shown again (H02). */
+  visible?: boolean;
   /** Completion, hover and signature help from the core. */
   semantics?: { source: SemanticSource; events: SemanticEvents; unavailable?: (message: string) => void } | undefined;
   /** Decorations from the core's providers for visible lines. */
@@ -106,6 +110,7 @@ export function Editor({
   readOnly = false,
   diagnostics,
   diagnosticsTick = 0,
+  visible = true,
   semantics,
   decorations,
   breakpoints,
@@ -118,6 +123,9 @@ export function Editor({
   const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug });
   callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug };
   const requestDiagnosticsRef = useRef<() => void>(() => undefined);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const diagnosticsBehind = useRef(false);
   const syncRef = useRef<DocumentSync | null>(null);
   const journalKey = journal ? `${journal.prefix}${opened.path}${slot ? `#${slot}` : ""}` : null;
 
@@ -168,11 +176,13 @@ export function Editor({
     };
     // Diagnostics: asked when told they changed; an answer for another
     // revision is kept back and asked again once the replica catches up.
-    const requestDiagnostics = () => {
+    // At most one request is in flight; changes during it are coalesced
+    // into one follow-up (src/bridge/refresh.ts).
+    const diagnosticsRefresh = refresher(async () => {
       const fetch = callbacks.current.diagnostics;
       if (!fetch || disposed) return;
       diagnosticsStale = false;
-      void fetch(opened.doc).then((reply) => {
+      await fetch(opened.doc).then((reply) => {
         if (disposed) return;
         if (reply.revision !== sync.confirmedRevision) {
           diagnosticsStale = true;
@@ -185,8 +195,9 @@ export function Editor({
         }
         const items = reply.items.map((d) => ({ ...d, from: map(d.from, 1), to: Math.max(map(d.to, -1), map(d.from, 1)) }));
         view.dispatch({ effects: setDiagnostics.of(items) });
-      }, () => undefined);
-    };
+      });
+    });
+    const requestDiagnostics = () => diagnosticsRefresh.request();
     requestDiagnosticsRef.current = requestDiagnostics;
     // Breakpoints: the core's lines, asked on mount and when they change.
     const bp = readOnly ? undefined : callbacks.current.breakpoints;
@@ -282,6 +293,7 @@ export function Editor({
     callbacks.current.onReady?.({ view, sync, semantic });
     return () => {
       disposed = true;
+      diagnosticsRefresh.dispose();
       if (spanTimer) clearTimeout(spanTimer);
       unregister?.();
       unsubscribeSemantic?.();
@@ -300,8 +312,16 @@ export function Editor({
   }, [opened.doc, transport]);
 
   useEffect(() => {
-    if (diagnosticsTick > 0) requestDiagnosticsRef.current();
+    if (diagnosticsTick === 0) return;
+    if (visibleRef.current) requestDiagnosticsRef.current();
+    else diagnosticsBehind.current = true;
   }, [diagnosticsTick]);
+  useEffect(() => {
+    if (visible && diagnosticsBehind.current) {
+      diagnosticsBehind.current = false;
+      requestDiagnosticsRef.current();
+    }
+  }, [visible]);
 
   // Save As moved the document: its journal follows (same view, same sync).
   useEffect(() => {

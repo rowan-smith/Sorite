@@ -14,6 +14,9 @@ export interface Meter {
   eventBytes: number;
   byCommand: Record<string, number>;
   byEvent: Record<string, number>;
+  /** Arrival times (performance.now) per event type, while `sizes` is on;
+   * the workloads split latency into host and presentation with them. */
+  arrivals: Record<string, number[]>;
 }
 
 export const meter: Meter = {
@@ -25,10 +28,19 @@ export const meter: Meter = {
   eventBytes: 0,
   byCommand: {},
   byEvent: {},
+  arrivals: {},
 };
 
+/** Most arrival times kept per event type (bounds a long workload). */
+const MAX_ARRIVALS = 10_000;
+
+/** First arrival of `type` at or after `since`, if any. */
+export function arrivalAfter(type: string, since: number): number | null {
+  return meter.arrivals[type]?.find((t) => t >= since) ?? null;
+}
+
 export function resetMeter(sizes: boolean): void {
-  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, byEvent: {} });
+  Object.assign(meter, { sizes, calls: 0, events: 0, argBytes: 0, replyBytes: 0, eventBytes: 0, byCommand: {}, byEvent: {}, arrivals: {} });
 }
 
 function size(v: unknown): number {
@@ -54,7 +66,11 @@ export function metered(inner: Transport): Transport {
         meter.events++;
         const kind = event.type;
         meter.byEvent[kind] = (meter.byEvent[kind] ?? 0) + 1;
-        if (meter.sizes) meter.eventBytes += size(event);
+        if (meter.sizes) {
+          meter.eventBytes += size(event);
+          const times = (meter.arrivals[kind] ??= []);
+          if (times.length < MAX_ARRIVALS) times.push(performance.now());
+        }
         onEvent(event);
       });
     },

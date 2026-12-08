@@ -1,2 +1,0 @@
-# H02 — Diagnostics and event scheduling
-Depends: H01. Replace the fixed 100 ms diagnostics timer with leading-edge presentation plus bounded coalescing of bursts (no starvation, stale revision/generation rejection, per-document correctness). Audit every other timer, polling loop and fixed delay in the frontend, session host and Tauri host; remove or justify each. Measure language-server latency separately from presentation latency.

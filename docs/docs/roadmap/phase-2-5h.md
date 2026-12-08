@@ -15,7 +15,7 @@ The targets are advisory engineering objectives, never CI gates: idle PSS under 
 | Task | Scope | Status |
 |---|---|---|
 | H01 | Reproducible baseline and harness extensions | Done |
-| H02 | Diagnostics and event scheduling | Not started |
+| H02 | Diagnostics and event scheduling | Done |
 | H03 | Editor lifecycle and memory | Not started |
 | H04 | Long lines and large files | Not started |
 | H05 | React and DOM rendering | Not started |
@@ -110,3 +110,61 @@ Startup and idle (`compare.py`):
 6. Scrolling a decorated file costs 52 ms per page against 11 ms in egui; typing in a split costs 81 ms. H04/H05.
 7. Startup is three times egui and idle PSS 2.4 times. H07.
 8. The WebView app keeps its lead in AI streaming (243 ms against 448 ms from request to answer shown) and is level on the terminal flood. These must not regress.
+
+## H02 — Diagnostics and event scheduling
+
+### Bottleneck
+
+Diagnostics reached the screen 145 ms after an edit (egui 19 ms). The host already sends at most one `diagnosticsChanged` per owner turn, but the page then waited a fixed 100 ms before telling the editors, and on every change **every mounted editor** asked for its diagnostics and the folder's problems list was fetched even with the Problems panel closed. In the `tabs` workload (50 open documents, no language server) that was 1107 `document_diagnostics` calls and 37 `problems` calls.
+
+### Alternatives considered
+
+- A shorter fixed timer: still a fixed delay, still a trailing timer.
+- Debouncing: delays the first result and starves under a steady stream of changes.
+- Sending diagnostics in the event: duplicates the pull model and puts unbounded payloads on every change; rejected, the protocol stays as is.
+- **Leading edge with in-flight coalescing (chosen).** A change fetches at once when nothing is in flight; changes during a fetch collapse into exactly one follow-up started when it settles. No fixed delay, at most one fetch in flight and one queued under any burst, and the last change is always followed by a fetch that started after it. Answers for an older revision are still rejected and asked again once the replica catches up, as before.
+
+### Change
+
+- `src/bridge/refresh.ts`: the `refresher` helper, with unit tests for leading edge, burst coalescing, no starvation, failure recovery and disposal (`tests/refresh.test.ts`).
+- `App.tsx`: the 100 ms timer is gone; the tick moves on the event. The problems list is fetched only while the Problems panel is showing; a change while it is hidden marks it stale and opening the panel fetches once.
+- `Editor.tsx`: diagnostics go through a `refresher`; an editor whose tab is hidden only notes that it is behind and asks once when it is shown.
+- `scripts/workloads.py` resolves `--fake-lsp` to an absolute path (a relative path silently produced no server).
+- The `language` workload now splits each edit into `edit_to_event` (replica sync, core and language server, up to the event reaching the page) and `event_to_shown` (fetch, mapping and drawing), and checks the Problems panel: opening it after hidden changes, and an edit while it is open.
+
+### Results (release, three runs, same VM)
+
+| Step | H01 | H02 | egui |
+|---|---|---|---|
+| Edit to diagnostics shown, median / p95 | 145 / 149 ms | 39 / 54 ms | 19 / 22 ms |
+| of which edit to event (host and server) | not measured | 8 / 12 ms | |
+| of which event to shown (page) | not measured | 29 / 47 ms | |
+| Open to first diagnostics | 104 ms | 80 ms | 64 ms |
+| Problems panel opened after hidden changes | | 49 ms | |
+| Edit to problem listed, panel open | | 23 ms | |
+| `tabs` bridge calls (50 documents, 100 switches) | 1722 | 666 | |
+| of which `document_diagnostics` / `problems` | 1107 / 37 | 151 / 0 | |
+
+The remaining presentation time is mostly the two animation frames the measurement waits for (up to about 33 ms at 60 Hz) plus one bridge round trip. Tab switching, typing and scrolling did not change beyond run-to-run noise: a second run of `longline` gave 119 / 189 ms against 121 / 207 ms at H01, and `scroll` 54 / 91 ms against 52 / 84 ms. Raw data: [phase-2-5h-h02.json](data/phase-2-5h-h02.json).
+
+### Timer and polling audit
+
+| Where | What | Decision |
+|---|---|---|
+| `App.tsx` diagnostics | fixed 100 ms coalescing timer | **Removed**: leading edge, in-flight coalescing |
+| `App.tsx` problems | fetched on every change, panel open or not | **Changed**: only while shown |
+| `Editor.tsx` diagnostics | every mounted editor fetched on every change | **Changed**: visible editor only, hidden ones catch up when shown |
+| `FindBar.tsx` | 80 ms trailing debounce, restarted by every revision, so steady typing postponed the search indefinitely | **Changed** to an 80 ms throttle: at once when idle, never starved |
+| `App.tsx` build/test action | polled `task_list` every 100 ms for up to 10 s while discovery ran | **Changed**: waits for `tasksChanged` (listening before asking), same 10 s cap |
+| `Editor.tsx`, `split.ts` syntax spans | first request starts a 30 ms timer, later ones join it (a throttle, not a debounce) | **Kept for now.** A leading-edge version was measured: scroll pages went from 52 to 75 ms median because highlighting moved inside the measured frame. H04/H05 will judge it with a time-to-highlighted measure rather than frame time alone |
+| `App.tsx` layout save | 300 ms debounce while dragging splitters | Kept: persistence only, not presentation |
+| `sync.ts` retry | exponential backoff to 2 s | Kept: only after a refused or failed request |
+| `sync.ts` verify | one check 1 s after the replica goes idle | Kept: consistency check, idle only, one call |
+| `registry.ts`, `FLUSH_TIMEOUT_MS`, `HOVER_WAIT_MS` | upper bounds on waits (flush on close/quit 5 s, hover answer 3 s) | Kept: bounds, not delays |
+| `inline.ts` | after accepting an AI suggestion, re-checks every 25 ms (at most 1 s) for the text to land before moving the caret | Kept: bounded, rare; noted for H06 |
+| `App.tsx` focus, renderer probe | focus after mount (0/50 ms); WebGL probe at idle (2 s fallback) | Kept: off the input path |
+| Session host owner loop | blocks on its channel until a message or the next core/AI deadline (one hour without one) | Event-driven; which deadlines exist while idle is H08 |
+| `sandbox.rs` preflight | 2 ms poll for the preflight child, startup only | Kept; looked at again in H07 |
+| `app.rs` `--perf-idle-memory` | sleeps N seconds | Diagnostic mode only |
+
+Benchmark-only timers under `src/perf/` are excluded.

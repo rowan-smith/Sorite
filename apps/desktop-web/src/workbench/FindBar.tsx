@@ -23,6 +23,9 @@ interface Props {
   fail(what: string, err: unknown): void;
 }
 
+/** Shortest time between two searches started by the bar. */
+const FIND_THROTTLE_MS = 80;
+
 interface Found {
   revision: string;
   ranges: [number, number][];
@@ -48,7 +51,11 @@ export function FindBar({ host, doc, handle, revision, replace, initial, close, 
     input.current?.select();
   }, []);
 
-  // Search on every change of the query or of the core's text.
+  // Search on every change of the query or of the core's text: at once
+  // when the last search started at least FIND_THROTTLE_MS ago, otherwise
+  // when that much time has passed (a throttle, not a debounce, so steady
+  // typing in the editor or the field never postpones the search forever).
+  const lastSearch = useRef(-Infinity);
   useEffect(() => {
     if (!pattern) {
       setFound(null);
@@ -56,7 +63,9 @@ export function FindBar({ host, doc, handle, revision, replace, initial, close, 
       return;
     }
     const abort = new AbortController();
+    const wait = Math.max(0, lastSearch.current + FIND_THROTTLE_MS - performance.now());
     const timer = setTimeout(() => {
+      lastSearch.current = performance.now();
       host.find(doc, query, abort.signal).then(
         (reply) => {
           setError(null);
@@ -68,7 +77,7 @@ export function FindBar({ host, doc, handle, revision, replace, initial, close, 
           setError(err && typeof err === "object" && "reason" in err ? String((err as { reason: unknown }).reason) : String(err));
         },
       );
-    }, 80);
+    }, wait);
     return () => {
       clearTimeout(timer);
       abort.abort();

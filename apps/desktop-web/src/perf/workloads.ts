@@ -12,7 +12,7 @@ import { EditorView } from "@codemirror/view";
 import type { Host } from "../bridge/host";
 import type { EditorHandle } from "../editor/Editor";
 import { diagnosticsField } from "../editor/diagnostics";
-import { meter, resetMeter } from "../bridge/metering";
+import { arrivalAfter, meter, resetMeter } from "../bridge/metering";
 import { nextFrame, stats, type Stats } from "./stats";
 
 /** What the workbench exposes to the workloads. */
@@ -346,11 +346,35 @@ const WORKLOADS: Record<string, Workload> = {
     for (let i = 0; i < 20; i++) {
       const want = count(view) + 1;
       caretTo(view, view.state.doc.length);
-      await steps.time("edit_to_diagnostics", async () => {
+      const t0 = performance.now();
+      const total = await steps.time("edit_to_diagnostics", async () => {
         type(view, "\nERROR");
         await until("diagnostic", () => count(view) >= want, 30_000);
       });
+      // Host side (replica sync, core, language server) against
+      // presentation (fetch, map, draw): split at the announcing event.
+      const event = arrivalAfter("diagnosticsChanged", t0);
+      if (event !== null) {
+        steps.add("edit_to_event", event - t0);
+        steps.add("event_to_shown", t0 + total - event);
+      }
     }
+    // Problems are fetched only while their panel shows (H02): opening it
+    // after the changes must show them, and an edit while it is open must
+    // reach it too.
+    const problemRows = () => document.querySelectorAll(".problems .problem").length;
+    await steps.time("problems_panel_open", async () => {
+      await d.command("view.toggleProblems");
+      await until("problems listed", () => problemRows() >= count(view), 10_000);
+    });
+    const rows = problemRows();
+    caretTo(view, view.state.doc.length);
+    await steps.time("edit_to_problems", async () => {
+      type(view, "\nERROR");
+      await until("problem listed", () => problemRows() > rows, 10_000);
+    });
+    extra.problem_rows = problemRows();
+    await d.command("view.toggleProblems");
     const doc = view.state.doc.length;
     extra.document_utf16 = doc;
     const status = await d.host.languageStatus(d.active()!.sync.doc);

@@ -23,6 +23,7 @@ egui preview's Send button with a mouse click where the app drew it.
 Linux only (/proc, xdotool), on a display with xdotool. Numbers are advisory; nothing here is a CI gate.
 """
 import argparse
+import shlex
 import json
 import os
 import queue
@@ -223,7 +224,9 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         bin_dir = tmp / "bin"
         bin_dir.mkdir(exist_ok=True)
         wrapper = bin_dir / "rust-analyzer"
-        wrapper.write_text(f"#!/bin/sh\nexec {fake_lsp} \"$@\"\n")
+        # Absolute: the server starts in the workload's folder.
+        target = shlex.quote(str(Path(fake_lsp).resolve()))
+        wrapper.write_text(f"#!/bin/sh\nexec {target} \"$@\"\n")
         wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
         env["PATH"] = f"{bin_dir}:{env['PATH']}"
     if frontend == "egui":
