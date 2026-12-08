@@ -108,6 +108,13 @@ pub(crate) enum Job {
     Search(crate::session::search::SearchJob),
     /// Write or remove a recovery snapshot.
     Recovery(crate::session::recovery::RecoveryJob),
+    /// Local history: copy, list, read, move or clear.
+    History(crate::session::history::HistoryJob),
+    /// Copy what local history covers, then delete.
+    DeleteWithHistory(
+        crate::session::fileops::FileOp,
+        crate::session::history::DeleteCapture,
+    ),
     /// List or search the workspace for an agent tool.
     AgentScan(crate::ai_tools::ScanJob),
     /// Occupy a worker (tests: prove the caller never waits on workers).
@@ -124,6 +131,7 @@ impl Job {
             Job::Recovery(crate::session::recovery::RecoveryJob::Write { text, .. }) => {
                 text.rope.len_bytes()
             }
+            Job::History(job) => job.write_bytes(),
             _ => 0,
         }
     }
@@ -161,6 +169,7 @@ pub(crate) enum Outcome {
     RootsResolved(crate::session::roots::Resolved),
     Searched(crate::session::search::SearchOutput),
     AgentScanned(Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>),
+    History(crate::session::history::HistoryOutcome),
     /// Cancelled before it started.
     Skipped,
 }
@@ -438,6 +447,13 @@ fn run(job: Job) -> Outcome {
         Job::FileOp(op) => Outcome::FileOpDone(op.run()),
         Job::Search(job) => Outcome::Searched(job.run()),
         Job::Recovery(job) => Outcome::FileOpDone(job.run()),
+        Job::History(job) => Outcome::History(job.run()),
+        Job::DeleteWithHistory(op, capture) => {
+            if let crate::session::fileops::FileOp::Delete(target) = &op {
+                capture.run(target);
+            }
+            Outcome::FileOpDone(op.run())
+        }
         Job::Discover {
             roots,
             limits,
