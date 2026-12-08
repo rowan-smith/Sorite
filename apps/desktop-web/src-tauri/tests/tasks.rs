@@ -281,3 +281,109 @@ fn large_output_arrives_in_bounded_chunks_and_runs_can_be_cancelled() {
     assert_eq!(s.finished(&run), WireRunState::Cancelled);
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+#[cfg(unix)]
+#[test]
+fn the_editor_adds_and_changes_commands_without_revealing_secrets() {
+    use sorite_web::tasks::{WireEnv, WireTaskDraft};
+    let s = session(true);
+    let list = s.list_until("discovery", |l| {
+        matches!(l.discovery, WireDiscovery::Ready { .. })
+    });
+    let draft = WireTaskDraft {
+        id: None,
+        label: "greet".into(),
+        action: WireTaskAction::Run,
+        program: Some("sh".into()),
+        provider: None,
+        args: vec!["-c".into(), "echo \"$GREETING $TOKEN\"".into()],
+        cwd: "src".into(),
+        env: vec![
+            WireEnv {
+                name: "GREETING".into(),
+                value: Some("hello".into()),
+                secret: false,
+            },
+            WireEnv {
+                name: "TOKEN".into(),
+                value: Some("s3cret".into()),
+                secret: true,
+            },
+        ],
+    };
+    let d = draft.clone();
+    let id = s.call(move |o| o.save_task(d)).unwrap();
+    // The page gets the secret's name, never its value.
+    let i = id.clone();
+    let shown = s.call(move |o| o.task_draft(&i)).unwrap();
+    assert_eq!(shown.env[1].value, None);
+    assert!(shown.env[1].secret);
+    assert_eq!(shown.cwd, "src");
+    // Saving it back unchanged keeps the secret.
+    let mut renamed = shown.clone();
+    renamed.label = "greet twice".into();
+    let r = renamed.clone();
+    s.call(move |o| o.save_task(r)).unwrap();
+    let i = id.clone();
+    let run = s.call(move |o| o.run_task(&i)).unwrap();
+    s.finished(&run);
+    let (stdout, _) = s.output(&run, WireStream::Stdout);
+    assert_eq!(stdout, "hello s3cret\n");
+    assert!(
+        s.list()
+            .tasks
+            .iter()
+            .any(|t| t.id == id && t.label == "greet twice" && t.custom)
+    );
+
+    // The core's checks: a folder outside the workspace, no program, a
+    // secret without a value on a new command.
+    for bad in [
+        WireTaskDraft {
+            cwd: "../elsewhere".into(),
+            ..draft.clone()
+        },
+        WireTaskDraft {
+            program: Some(" ".into()),
+            ..draft.clone()
+        },
+        WireTaskDraft {
+            env: vec![WireEnv {
+                name: "TOKEN".into(),
+                value: None,
+                secret: true,
+            }],
+            ..draft.clone()
+        },
+    ] {
+        assert!(s.call(move |o| o.save_task(bad)).is_err());
+    }
+
+    // A provider task keeps its command; extra arguments are its own.
+    let build = list
+        .tasks
+        .iter()
+        .find(|t| t.action == WireTaskAction::Build)
+        .unwrap()
+        .id
+        .clone();
+    let b = build.clone();
+    let mut provided = s.call(move |o| o.task_draft(&b)).unwrap();
+    assert_eq!(provided.program, None);
+    assert!(provided.provider.is_some());
+    provided.args = vec!["--offline".into()];
+    provided.program = Some("rm".into());
+    let p = provided.clone();
+    s.call(move |o| o.save_task(p)).unwrap();
+    let b = build.clone();
+    let after = s.call(move |o| o.task_draft(&b)).unwrap();
+    assert_eq!(
+        (after.program, after.args),
+        (None, vec!["--offline".to_owned()])
+    );
+    let b = build.clone();
+    assert!(s.call(move |o| o.remove_task(&b)).is_err());
+    let i = id.clone();
+    s.call(move |o| o.remove_task(&i)).unwrap();
+    assert!(!s.list().tasks.iter().any(|t| t.id == id));
+}

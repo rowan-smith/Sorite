@@ -30,9 +30,9 @@ use sorite_session_host::contract::{
     BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
     GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
     ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SearchArgs, SelectToolchainArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs,
-    TaskOutputArgs, TaskResultArgs, ThemeArgs,
+    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1238,6 +1238,33 @@ async fn select_toolchain(
 }
 
 #[tauri::command]
+async fn task_draft(
+    host: State<'_, Host>,
+    args: TaskArgs,
+) -> Result<sorite_session_host::tasks::WireTaskDraft, BridgeError> {
+    let TaskArgs { generation, task } = args;
+    host.owner
+        .call(&generation, move |o| o.task_draft(&task))
+        .await
+}
+
+#[tauri::command]
+async fn save_task(host: State<'_, Host>, args: SaveTaskArgs) -> Result<String, BridgeError> {
+    let SaveTaskArgs { generation, draft } = args;
+    host.owner
+        .call(&generation, move |o| o.save_task(draft))
+        .await
+}
+
+#[tauri::command]
+async fn remove_task(host: State<'_, Host>, args: TaskArgs) -> Result<(), BridgeError> {
+    let TaskArgs { generation, task } = args;
+    host.owner
+        .call(&generation, move |o| o.remove_task(&task))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1537,6 +1564,9 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            task_draft,
+            save_task,
+            remove_task,
             task_list,
             run_task,
             run_task_action,

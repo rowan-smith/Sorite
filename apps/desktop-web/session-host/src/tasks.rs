@@ -15,7 +15,7 @@ use ide_core::ProjectsState;
 use ide_core::languages::provider::{
     OutputStream, TaskAction, TaskSeverity, TestOutcome, ToolchainStatus,
 };
-use ide_core::tasks::{RunId, RunState, RunView, TaskId};
+use ide_core::tasks::{EnvOverride, RunId, RunState, RunView, TaskCommand, TaskConfig, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::bounded;
@@ -589,5 +589,150 @@ impl Owner {
             self.tasks_seen = now;
             self.emit(crate::protocol::Event::TasksChanged);
         }
+    }
+}
+
+/// An environment variable in the task editor. A secret's value is never
+/// sent to the page: `value` is `None`, and saving `None` keeps it.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WireEnv {
+    pub name: String,
+    pub value: Option<String>,
+    pub secret: bool,
+}
+
+/// A task as the editor shows it. Arguments are passed exactly as written,
+/// one per entry (no shell). For a provider task only the label, extra
+/// arguments, folder and environment can change.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WireTaskDraft {
+    /// `None` for a new command.
+    pub id: Option<String>,
+    pub label: String,
+    pub action: WireTaskAction,
+    /// The program of a custom command; `None` for a provider task.
+    pub program: Option<String>,
+    /// Who provides the command (read-only), for a provider task.
+    pub provider: Option<String>,
+    pub args: Vec<String>,
+    /// Folder relative to the workspace root; empty for the default.
+    pub cwd: String,
+    pub env: Vec<WireEnv>,
+}
+
+/// Arguments and variables a draft may carry (the core also bounds bytes).
+pub const MAX_DRAFT_ITEMS: usize = 256;
+
+impl Owner {
+    pub fn task_draft(&self, task: &str) -> Result<WireTaskDraft, BridgeError> {
+        let id = self.known_task(task)?;
+        let config = self.ide.task_config(&id).expect("known");
+        let (program, provider, args) = match &config.command {
+            TaskCommand::Custom { program, args } => (Some(program.clone()), None, args.clone()),
+            TaskCommand::Provider { provider, .. } => {
+                (None, Some(provider.to_string()), config.extra_args.clone())
+            }
+        };
+        Ok(WireTaskDraft {
+            id: Some(config.id.0.clone()),
+            label: config.label.clone(),
+            action: config.action.into(),
+            program,
+            provider,
+            args,
+            cwd: config
+                .cwd
+                .as_ref()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default(),
+            env: config
+                .env
+                .iter()
+                .map(|e| WireEnv {
+                    name: e.name.clone(),
+                    value: (!e.secret).then(|| e.value.clone()),
+                    secret: e.secret,
+                })
+                .collect(),
+        })
+    }
+
+    /// Add a command or change a task; the core checks names, arguments,
+    /// the folder (inside the workspace) and the environment.
+    pub fn save_task(&mut self, draft: WireTaskDraft) -> Result<String, BridgeError> {
+        if draft.args.len() > MAX_DRAFT_ITEMS || draft.env.len() > MAX_DRAFT_ITEMS {
+            return Err(BridgeError::invalid("too many arguments or variables"));
+        }
+        let base = match &draft.id {
+            Some(id) => Some(
+                self.ide
+                    .task_config(&self.known_task(id)?)
+                    .expect("known")
+                    .clone(),
+            ),
+            None => None,
+        };
+        let mut env = Vec::with_capacity(draft.env.len());
+        for var in draft.env.iter().filter(|v| !v.name.trim().is_empty()) {
+            let name = var.name.trim().to_owned();
+            let value = match &var.value {
+                Some(value) => value.clone(),
+                // A secret the page never saw: keep the stored value.
+                None => base
+                    .as_ref()
+                    .and_then(|b| b.env.iter().find(|e| e.name == name && e.secret))
+                    .map(|e| e.value.clone())
+                    .ok_or_else(|| BridgeError::invalid(format!("no value for {name}")))?,
+            };
+            env.push(EnvOverride {
+                name,
+                value,
+                secret: var.secret,
+            });
+        }
+        let mut config = base.clone().unwrap_or_else(|| {
+            TaskConfig::custom(
+                draft.label.clone(),
+                draft.action.into(),
+                draft.program.clone().unwrap_or_default(),
+            )
+        });
+        config.label = draft.label.trim().to_owned();
+        if config.is_custom() {
+            config.action = draft.action.into();
+            config.command = TaskCommand::Custom {
+                program: draft
+                    .program
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                args: draft.args,
+            };
+        } else {
+            config.extra_args = draft.args;
+        }
+        let cwd = draft.cwd.trim();
+        config.cwd = (!cwd.is_empty()).then(|| std::path::PathBuf::from(cwd));
+        config.env = env;
+        let result = match base {
+            Some(_) => {
+                let id = config.id.0.clone();
+                self.ide.update_task(config).map(|()| id)
+            }
+            None => self.ide.add_custom_task(config).map(|id| id.0),
+        };
+        result.map_err(|m| BridgeError::Refused(bounded(&m)))
+    }
+
+    pub fn remove_task(&mut self, task: &str) -> Result<(), BridgeError> {
+        let id = self.known_task(task)?;
+        self.ide
+            .remove_custom_task(&id)
+            .map_err(|m| BridgeError::Refused(bounded(&m)))
     }
 }

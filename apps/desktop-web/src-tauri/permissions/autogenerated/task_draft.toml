@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-draft"
+description = "Enables the task_draft command without any pre-configured scope."
+commands.allow = ["task_draft"]
+
+[[permission]]
+identifier = "deny-task-draft"
+description = "Denies the task_draft command without any pre-configured scope."
+commands.deny = ["task_draft"]

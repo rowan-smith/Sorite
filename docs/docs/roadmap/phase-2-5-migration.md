@@ -399,3 +399,18 @@ Recovery and native trust confirmation came with 005. The egui app is unchanged.
     - Run Build Task while restricted shows "this folder is restricted; trust it to run its tools".
     - After trusting, the same command shows the failed run with Cargo's output.
     - Problems (1) lists `src/main.rs:2:18 mismatched types`, and clicking it puts the caret at Ln 2, Col 18.
+
+### Task editor
+
+- **Same rules as the egui editor.** **+ Command…**, **Edit…** and **Configure Tasks** open an editor for:
+  - a custom command: name, kind, program, arguments one per line passed exactly as written with no shell, folder and environment;
+  - a discovered task: its name, extra arguments, folder and environment (its command stays the provider's).
+
+  The core checks the result (`save_task`, `remove_task`, `task_draft`): a name and program are required, there are no NUL characters, arguments and variables are bounded, and the folder must be inside the workspace. Custom commands last for the session, as in the egui app.
+- **Secrets stay in the host.** A variable marked secret is sent to the page by name only. Its field shows "unchanged", and saving without a new value keeps the stored one.
+- **Tests.**
+  - In `src-tauri/tests/tasks.rs`, a new `sh -c` command with a working folder and a secret variable is created. The draft read back has no secret value. It is renamed and saved back with the secret untouched, then run, and prints both values.
+  - A folder outside the workspace, an empty program, and a new secret without a value are refused.
+  - A Cargo task keeps its command when the draft claims another program, and stores its extra arguments. It cannot be removed, while the custom command can.
+  - Vitest covers argument lines.
+  - By hand in the app, Configure Tasks with `echo` and an argument saved the task "say hi (run)" and selected it in the panel.

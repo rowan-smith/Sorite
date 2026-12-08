@@ -113,9 +113,9 @@ use sorite_session_host::contract::{
     BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
     GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
     ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs,
-    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SearchArgs, SelectToolchainArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs, TaskArgs,
-    TaskOutputArgs, TaskResultArgs, ThemeArgs,
+    ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, TaskActionArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, ThemeArgs,
 };
 
 commands! {
@@ -160,6 +160,9 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    task_draft: TaskArgs => sorite_session_host::tasks::WireTaskDraft;
+    save_task: SaveTaskArgs => String;
+    remove_task: TaskArgs => ();
     task_list: GenerationArgs => sorite_session_host::tasks::TaskListReply;
     run_task: TaskArgs => String;
     run_task_action: TaskActionArgs => String;
@@ -245,6 +248,8 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::tasks::WireTaskDraft,
+            sorite_session_host::tasks::WireEnv,
             sorite_session_host::tasks::TaskListReply,
             sorite_session_host::tasks::WireTask,
             sorite_session_host::tasks::WireRun,
@@ -346,6 +351,7 @@ mod tests {
             TaskResultArgs,
             ProjectArgs,
             SelectToolchainArgs,
+            SaveTaskArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

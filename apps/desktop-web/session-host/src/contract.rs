@@ -380,3 +380,11 @@ pub struct SelectToolchainArgs {
     pub project: String,
     pub index: Option<usize>,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveTaskArgs {
+    pub generation: String,
+    pub draft: crate::tasks::WireTaskDraft,
+}

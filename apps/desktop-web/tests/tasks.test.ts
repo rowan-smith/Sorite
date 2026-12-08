@@ -28,3 +28,13 @@ describe("run state", () => {
     expect(isActive({ state: "cancelled" })).toBe(false);
   });
 });
+
+import { argsFromText } from "../src/workbench/TaskEditor";
+
+describe("task editor arguments", () => {
+  it("are one per line, exactly as written, without trailing blank lines", () => {
+    expect(argsFromText("")).toEqual([]);
+    expect(argsFromText("-c\necho  'a b'\n\n")).toEqual(["-c", "echo  'a b'"]);
+    expect(argsFromText("\nx")).toEqual(["", "x"]);
+  });
+});

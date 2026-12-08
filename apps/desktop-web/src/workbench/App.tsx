@@ -14,6 +14,7 @@ import {
   type FileOpReply,
   type WireDiskState,
   type WireLanguageStatus,
+  type WireTaskDraft,
   type WireEntry,
   type OpenedDocument,
   type RecoverableBuffer,
@@ -42,6 +43,7 @@ import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
 import { languageBadge } from "./languageStatus";
 import { TasksPanel } from "./TasksPanel";
+import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 
 interface Notice {
@@ -93,6 +95,8 @@ export function App({ transport }: { transport: Transport }) {
   const [tasksTick, setTasksTick] = useState(0);
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
+  const [taskSelected, setTaskSelected] = useState<string | null>(null);
+  const [taskEditor, setTaskEditor] = useState<WireTaskDraft | null>(null);
   const [language, setLanguage] = useState<{ doc: string; status: WireLanguageStatus } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState({ key: 0, initial: "" });
@@ -228,6 +232,8 @@ export function App({ transport }: { transport: Transport }) {
 
   const resetForWorkspace = (info: WorkspaceInfo) => {
     setTaskRun(null);
+    setTaskSelected(null);
+    setTaskEditor(null);
     pendingOpen.current?.abort();
     handles.clear();
     setTabs([]);
@@ -622,6 +628,7 @@ export function App({ transport }: { transport: Transport }) {
     "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!(layout.panelVisible && panelTab === "tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
+    "tasks.configure": workspace && host?.has("tasks") ? () => void editTask(taskSelected) : undefined,
     "tasks.runTask": workspace && host?.has("tasks") ? () => void pickTask() : undefined,
     "view.toggleProblems": () => {
       setPanelTab("problems");
@@ -654,6 +661,16 @@ export function App({ transport }: { transport: Transport }) {
     } catch (err) {
       fail(`Could not run the ${action} task`, err);
       showTasks();
+    }
+  }
+
+  async function editTask(task: string | null) {
+    if (!host) return;
+    showTasks();
+    try {
+      setTaskEditor(task ? await host.taskDraft(task) : NEW_COMMAND);
+    } catch (err) {
+      fail("Could not open the task", err);
     }
   }
 
@@ -1253,7 +1270,7 @@ export function App({ transport }: { transport: Transport }) {
                 {panelTab === "problems" ? (
                   <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
                 ) : panelTab === "tasks" && host && workspace ? (
-                  <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} fail={fail} />
+                  <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} task={taskSelected} selectTask={setTaskSelected} edit={(t) => void editTask(t)} fail={fail} />
                 ) : panelTab === "locations" ? (
                   <LocationsView list={locations} open={(index) => void host?.locationAction({ kind: "open", index })} />
                 ) : output.length === 0 ? (
@@ -1312,6 +1329,21 @@ export function App({ transport }: { transport: Transport }) {
       </footer>
       {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
       {quickOpen && host && <QuickOpen source={host} tick={searchTick} open={(p) => void open(p)} close={() => setQuickOpen(false)} />}
+      {taskEditor && host && (
+        <TaskEditor
+          initial={taskEditor}
+          save={async (d) => {
+            setTaskSelected(await host.saveTask(d));
+            setTasksTick((t) => t + 1);
+          }}
+          remove={async (id) => {
+            await host.removeTask(id);
+            setTaskSelected(null);
+            setTasksTick((t) => t + 1);
+          }}
+          close={() => setTaskEditor(null)}
+        />
+      )}
       {taskPicker && host && (
         <CommandPalette
           label="Run task"

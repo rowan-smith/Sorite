@@ -9,6 +9,7 @@ import type {
   WireStream,
   ToolchainReply,
   WireResultKind,
+  WireTaskDraft,
   WireLanguageStatus,
   QuickOpenReply,
   WireSearch,
@@ -248,6 +249,20 @@ export class Host implements DocumentTransport {
   /** Go to a problem or failed test (`navigate` follows). */
   async openTaskResult(run: string, kind: WireResultKind, index: number): Promise<void> {
     await this.transport.call("open_task_result", { generation: this.generation, run, kind, index });
+  }
+
+  /** A task as the editor shows it (secret values are left out). */
+  taskDraft(task: string): Promise<WireTaskDraft> {
+    return this.transport.call("task_draft", { generation: this.generation, task });
+  }
+
+  /** Add a command or change a task; returns its id. */
+  saveTask(draft: WireTaskDraft): Promise<string> {
+    return this.transport.call("save_task", { generation: this.generation, draft });
+  }
+
+  async removeTask(task: string): Promise<void> {
+    await this.transport.call("remove_task", { generation: this.generation, task });
   }
 
   taskToolchain(project: string): Promise<ToolchainReply> {

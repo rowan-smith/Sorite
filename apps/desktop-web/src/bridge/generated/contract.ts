@@ -165,6 +165,26 @@ background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
 
+export type WireTaskDraft = { 
+/**
+ * `None` for a new command.
+ */
+id: string | null, label: string, action: WireTaskAction, 
+/**
+ * The program of a custom command; `None` for a provider task.
+ */
+program: string | null, 
+/**
+ * Who provides the command (read-only), for a provider task.
+ */
+provider: string | null, args: Array<string>, 
+/**
+ * Folder relative to the workspace root; empty for the default.
+ */
+cwd: string, env: Array<WireEnv>, };
+
+export type WireEnv = { name: string, value: string | null, secret: boolean, };
+
 export type TaskListReply = { discovery: WireDiscovery, tasks: Array<WireTask>, 
 /**
  * Oldest first; the core keeps the last few finished runs.
@@ -624,6 +644,8 @@ export type ProjectArgs = { generation: string, project: string, };
 
 export type SelectToolchainArgs = { generation: string, project: string, index: number | null, };
 
+export type SaveTaskArgs = { generation: string, draft: WireTaskDraft, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -687,6 +709,9 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  task_draft: { args: TaskArgs; reply: WireTaskDraft };
+  save_task: { args: SaveTaskArgs; reply: string };
+  remove_task: { args: TaskArgs; reply: null };
   task_list: { args: GenerationArgs; reply: TaskListReply };
   run_task: { args: TaskArgs; reply: string };
   run_task_action: { args: TaskActionArgs; reply: string };

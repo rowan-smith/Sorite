@@ -281,3 +281,11 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 .test { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); font: inherit; padding: 1px 8px; cursor: pointer; }
 .test-failed { color: var(--error); }
 .test-skipped { color: var(--muted); }
+.task-editor { width: min(620px, 92vw); }
+.task-grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; }
+.task-grid input, .task-grid select, .task-grid textarea, .task-env input:not([type="checkbox"]) { background: var(--bg); color: var(--fg); border: 1px solid var(--border); font: inherit; padding: 2px 6px; }
+.task-grid textarea { font-family: var(--font-mono, monospace); resize: vertical; }
+.task-env { border-collapse: collapse; margin-bottom: 4px; }
+.task-env td { padding: 2px 4px 2px 0; }
+.task-buttons { display: flex; gap: 8px; margin-top: 10px; }
+.task-editor > button { align-self: flex-start; }

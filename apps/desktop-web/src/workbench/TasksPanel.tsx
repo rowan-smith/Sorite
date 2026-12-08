@@ -19,6 +19,9 @@ export function TasksPanel({
   tick,
   run,
   selectRun,
+  task,
+  selectTask,
+  edit,
   fail,
 }: {
   source: Source;
@@ -27,10 +30,14 @@ export function TasksPanel({
   /** The run shown (the newest when null). */
   run: string | null;
   selectRun(run: string | null): void;
+  /** The task the Run button starts (the first when null). */
+  task: string | null;
+  selectTask(task: string): void;
+  /** Open the editor for a task, or for a new command. */
+  edit(task: string | null): void;
   fail(what: string, error: unknown): void;
 }) {
   const [list, setList] = useState<TaskListReply | null>(null);
-  const [task, setTask] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("output");
   const [results, setResults] = useState<RunResultsReply | null>(null);
   const [toolchain, setToolchain] = useState<ToolchainReply | null>(null);
@@ -145,7 +152,7 @@ export function TasksPanel({
       <div className="tasks-bar">
         <label>
           Task:{" "}
-          <select value={selected?.id ?? ""} onChange={(e) => setTask(e.target.value)} disabled={tasks.length === 0}>
+          <select value={selected?.id ?? ""} onChange={(e) => selectTask(e.target.value)} disabled={tasks.length === 0}>
             {tasks.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.label} ({t.action})
@@ -155,6 +162,12 @@ export function TasksPanel({
         </label>
         <button type="button" disabled={!selected} onClick={() => selected && start(selected.id)}>
           Run
+        </button>
+        <button type="button" disabled={!selected} onClick={() => selected && edit(selected.id)}>
+          Edit…
+        </button>
+        <button type="button" onClick={() => edit(null)}>
+          + Command…
         </button>
         {shown && isActive(shown.state) && (
           <button type="button" onClick={() => void source.cancelTask(shown.run).catch((e: unknown) => fail("Could not cancel", e))}>
@@ -198,7 +211,7 @@ export function TasksPanel({
         </div>
       )}
       {tasks.length === 0 && discovery?.state === "ready" && (
-        <p className="muted">No tasks yet. Projects offer tasks once their language support provides them.</p>
+        <p className="muted">No tasks yet. Projects offer tasks once their language support provides them; add your own with + Command….</p>
       )}
       {shown && (
         <>

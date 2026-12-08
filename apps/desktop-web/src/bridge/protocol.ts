@@ -31,6 +31,8 @@ export type {
   ToolchainReply,
   WireToolchainCandidate,
   WireResultKind,
+  WireTaskDraft,
+  WireEnv,
   WireDiskState,
   WireLanguageStatus,
   WireService,
