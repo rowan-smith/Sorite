@@ -58,6 +58,8 @@ pub struct FileTree {
     /// Bumped by [`FileTree::reload`], so listings started before are
     /// recognised and dropped.
     epoch: u64,
+    /// Bumped whenever a listing is stored or the tree is reset.
+    version: u64,
 }
 
 /// A directory read requested by [`FileTree::begin_expand`]. Run
@@ -101,6 +103,7 @@ impl FileTree {
             }],
             excluded,
             epoch: 0,
+            version: 0,
         }
     }
 
@@ -115,6 +118,12 @@ impl FileTree {
 
     pub fn node(&self, id: NodeId) -> &FileNode {
         &self.nodes[id.0]
+    }
+
+    /// Changes with every stored listing and every reset, so a view can
+    /// tell cheaply whether to read the tree again.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Number of nodes loaded so far (instrumentation).
@@ -177,6 +186,7 @@ impl FileTree {
     /// [`FileTree::begin_expand`] of the root.
     pub fn reset(&mut self) {
         self.epoch += 1;
+        self.version += 1;
         self.nodes.truncate(1);
         let root = &mut self.nodes[0];
         root.children = None;
@@ -186,6 +196,7 @@ impl FileTree {
     }
 
     fn store_listing(&mut self, id: NodeId, result: Listing) -> Result<(), String> {
+        self.version += 1;
         match result {
             Ok((children, omitted)) => {
                 let first = self.nodes.len();
@@ -414,6 +425,21 @@ mod tests {
         // Only the root is loaded: 1 root + 3 children.
         assert_eq!(ws.tree.loaded_nodes(), 4);
         assert_eq!(ws.trust(), TrustState::Restricted);
+    }
+
+    #[test]
+    fn version_moves_with_every_listing_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("empty")).unwrap();
+        let mut ws = Workspace::open(dir.path(), |_| TrustState::Trusted, &[]).unwrap();
+        let start = ws.tree.version();
+        let empty = ws.tree.node(ws.tree.root()).children.as_ref().unwrap()[0];
+        // Even an empty folder's listing is a change (no nodes are added).
+        let job = ws.tree.begin_expand(empty).unwrap();
+        assert!(ws.tree.finish_expand(&job, job.run()));
+        assert_eq!(ws.tree.version(), start + 1);
+        ws.tree.reset();
+        assert_eq!(ws.tree.version(), start + 2);
     }
 
     #[test]

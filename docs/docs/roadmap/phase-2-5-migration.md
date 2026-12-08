@@ -19,7 +19,7 @@ Feasibility evidence is in [Phase 2.5 feasibility](phase-2-5-feasibility.md). Th
 | 006 | Workbench | Done |
 | 007 | Editor features | Done |
 | 008 | Appearance and decorations | Done |
-| 009 | Workspace and languages | Not started |
+| 009 | Workspace and languages | In progress |
 | 010 | Tasks, terminal and debugging | Not started |
 | 011 | AI and extensions | Not started |
 | 012 | Platforms, accessibility and security | Not started |
@@ -315,4 +315,17 @@ Task 007 is complete: typing conveniences, multi-cursor, folding and brackets, f
   - WebView self-test: "themes repaint through CSS variables; provider decorations carry the revision" (computed editor background follows a theme switch in the same view).
   - By hand in the app: the TODO highlight, a breakpoint set by a gutter click, guides through a blank line, rainbow brackets that skip `"("`, and Toggle Theme from the palette repainting the open editor in the light theme.
 - **Bundle.** Main bundle 614 kB (195 kB gzip), up from 606 kB. Advisory only.
+
+## 009 — Workspace and languages
+
+### Explorer and file operations
+
+- **Tree.** The explorer shows the core's lazily read tree (`list_folder`): a folder is read in the background the first time it is expanded, then `explorerChanged` tells the page to read the folders it shows again. The core's `FileTree::version` moves with every stored listing and reset, so the host notices changes without walking the tree. Paths from the page are only looked up among nodes the core listed; the host never reads the file system for the explorer. Keyboard: arrows, Enter, the menu key.
+- **File operations** are the core's checked `create_file`, `create_folder`, `rename_path` and `delete_path` (`create_entry`, `rename_entry`, `delete_entry`; capability `fileOps`), from the context menu. The page settles every editor's edits first so the core's unsaved check sees them. Delete asks first; a folder with unsaved documents asks again before discarding. Open documents follow the core: a rename moves them (`documentRenamed`, unsaved edits kept), a delete closes them (`documentClosed`), and a new file opens.
+- **Not in this slice.** Expansion is kept by path, so a renamed folder shows collapsed. No drag and drop (the egui app has none either).
+- **Tests.**
+  - `src-tauri/tests/files.rs`: the root is listed, a subfolder answers `loading` and then its entries after `explorerChanged`; `..`, absolute and `.` paths are refused, unlisted folders are not found and files are not folders; creating a file opens it (`navigate`) and bad or existing names are refused; renaming a folder moves an open document with an unsaved edit (`documentRenamed`, text kept); deleting asks about unsaved changes, then closes the document (`documentClosed`) and removes the folder; the open folder itself cannot be deleted.
+  - `ide-core` unit test: the tree version moves for an empty folder's listing and for a reset.
+  - Vitest: explorer rows for expanded, collapsed and loading folders.
+  - By hand in the app: expanding `src`, opening `src/main.rs`, New File from the context menu (opens `new.rs`), renaming `src` to `lib` (the open tab follows), and the delete confirmation.
 

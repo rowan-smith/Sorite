@@ -122,6 +122,8 @@ impl OwnerHandle {
                     generation: generation_for_thread,
                     sink: None,
                     known: HashMap::new(),
+                    paths: HashMap::new(),
+                    tree_seen: 0,
                     diagnostics_seen: 0,
                     semantic_seen: 0,
                     semantic_docs: Vec::new(),
@@ -139,6 +141,9 @@ impl OwnerHandle {
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
                 }
+                // The page reads the tree when it starts; only later
+                // changes are announced.
+                owner.tree_seen = owner.tree_version();
                 let _ = ready_tx.send(());
                 owner.run(rx);
             })
@@ -257,6 +262,11 @@ pub struct Owner {
     /// Revision of each open document as last reported to the frontend,
     /// to notice backend-originated changes after [`Ide::poll`].
     pub(crate) known: HashMap<DocumentId, u64>,
+    /// Path of each open document as last reported, to notice the core
+    /// moving (rename) or closing (delete) it (`files`).
+    pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
+    /// Explorer tree version last reported (`explorerChanged`).
+    pub(crate) tree_seen: u64,
     quit: bool,
     shut_down: bool,
     notices: Vec<String>,
@@ -333,6 +343,8 @@ pub const CAPABILITIES: &[&str] = &[
     "appearance",
     "decorations",
     "breakpoints",
+    "explorer",
+    "fileOps",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -391,6 +403,7 @@ impl Owner {
             self.emit_notice(&notice);
         }
         self.finish_opens();
+        self.report_file_changes();
         self.report_backend_changes();
     }
 
@@ -469,6 +482,7 @@ impl Owner {
             Event::LocationsChanged
             | Event::ReviewRequested
             | Event::AppearanceChanged
+            | Event::ExplorerChanged
             | Event::BreakpointsChanged { .. }
                 if self.outbox.contains(&event) => {}
             Event::SemanticChanged { .. } if self.outbox.contains(&event) => {}
@@ -623,6 +637,9 @@ impl Owner {
         }
         self.views.clear();
         self.known.clear();
+        self.paths.clear();
+        // The page reads the new tree on `workspaceChanged`.
+        self.tree_seen = self.tree_version();
         self.initial_file = None;
         let workspace = self.workspace_info().expect("just opened");
         if let Some(root) = self.workspace_root() {

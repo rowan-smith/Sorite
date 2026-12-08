@@ -15,6 +15,9 @@ import type {
 } from "./generated/contract";
 
 export type {
+  FileOpReply,
+  FolderReply,
+  WireEntry,
   Appearance,
   DecorationsReply,
   WireAppColors,

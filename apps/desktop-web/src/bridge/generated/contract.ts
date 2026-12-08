@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -164,6 +164,24 @@ layer: number,
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
 export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+
+export type WireEntry = { name: string, 
+/**
+ * Workspace-relative, `/`-separated.
+ */
+path: string, folder: boolean, symlink: boolean, };
+
+export type FolderReply = { "status": "loading" } | { "status": "listed", entries: Array<WireEntry>, 
+/**
+ * Entries not listed (too many in one folder).
+ */
+omitted: number, 
+/**
+ * Why the folder could not be read or followed.
+ */
+error: string | null, };
+
+export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
 export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" };
 
@@ -430,6 +448,26 @@ export type LinesArgs = { generation: string, doc: string, fromLine: number, toL
 
 export type BreakpointArgs = { generation: string, doc: string, line: number, };
 
+export type PathArgs = { generation: string, 
+/**
+ * Workspace-relative, `/`-separated ("" is the folder itself).
+ */
+path: string, };
+
+export type CreateArgs = { generation: string, 
+/**
+ * The folder to create in ("" is the open folder).
+ */
+dir: string, name: string, folder: boolean, };
+
+export type RenameArgs = { generation: string, path: string, name: string, };
+
+export type DeleteArgs = { generation: string, path: string, 
+/**
+ * The user chose to discard unsaved edits of documents inside.
+ */
+discard: boolean, };
+
 export type PerfMarkArgs = { name: string, };
 
 export type RendererReportArgs = { 
@@ -493,6 +531,10 @@ export interface Commands {
   attach_document: { args: DocArgs; reply: OpenedDocument };
   review_state: { args: GenerationArgs; reply: WireReview | null };
   review_answer: { args: ReviewAnswerArgs; reply: ReviewOutcome };
+  list_folder: { args: PathArgs; reply: FolderReply };
+  create_entry: { args: CreateArgs; reply: FileOpReply };
+  rename_entry: { args: RenameArgs; reply: FileOpReply };
+  delete_entry: { args: DeleteArgs; reply: FileOpReply };
   probe_transaction: { args: ProbeArgs; reply: TxnProbe };
   document_snapshot: { args: DocArgs; reply: Snapshot };
   syntax_spans: { args: SpansArgs; reply: SpansReply };

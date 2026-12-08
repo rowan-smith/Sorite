@@ -73,6 +73,12 @@ pub enum Event {
         path: String,
         language: String,
     },
+    /// The core closed a document (its file or folder was deleted).
+    DocumentClosed {
+        doc: String,
+    },
+    /// The explorer tree changed: re-read the folders shown.
+    ExplorerChanged,
     /// Trust or sharing of the open folder changed.
     PermissionsChanged {
         workspace: crate::owner::WorkspaceInfo,

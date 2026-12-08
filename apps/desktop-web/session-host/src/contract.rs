@@ -262,3 +262,42 @@ pub struct BreakpointArgs {
     pub doc: String,
     pub line: u32,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PathArgs {
+    pub generation: String,
+    /// Workspace-relative, `/`-separated ("" is the folder itself).
+    pub path: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateArgs {
+    pub generation: String,
+    /// The folder to create in ("" is the open folder).
+    pub dir: String,
+    pub name: String,
+    pub folder: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameArgs {
+    pub generation: String,
+    pub path: String,
+    pub name: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteArgs {
+    pub generation: String,
+    pub path: String,
+    /// The user chose to discard unsaved edits of documents inside.
+    pub discard: bool,
+}

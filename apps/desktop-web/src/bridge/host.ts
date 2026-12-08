@@ -1,6 +1,8 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  FileOpReply,
+  FolderReply,
   Appearance,
   DecorationsReply,
   BridgeEvent,
@@ -170,6 +172,27 @@ export class Host implements DocumentTransport {
   /** The file on disk and the buffer, for a read-only comparison. */
   compareWithDisk(doc: string): Promise<CompareReply> {
     return this.transport.call("compare_with_disk", { generation: this.generation, doc });
+  }
+
+  /** A folder of the explorer ("" is the open folder); `loading` until the
+   * core has read it, then `explorerChanged`. */
+  listFolder(path: string): Promise<FolderReply> {
+    return this.transport.call("list_folder", { generation: this.generation, path });
+  }
+
+  /** Create an empty file (it opens) or a folder in `dir`. */
+  createEntry(dir: string, name: string, folder: boolean): Promise<FileOpReply> {
+    return this.transport.call("create_entry", { generation: this.generation, dir, name, folder });
+  }
+
+  /** Rename in place; open documents follow (`documentRenamed`). */
+  renameEntry(path: string, name: string): Promise<FileOpReply> {
+    return this.transport.call("rename_entry", { generation: this.generation, path, name });
+  }
+
+  /** Delete permanently; documents inside close (`documentClosed`). */
+  deleteEntry(path: string, discard: boolean): Promise<FileOpReply> {
+    return this.transport.call("delete_entry", { generation: this.generation, path, discard });
   }
 
   /** Theme colours (application and editor) and the themes to pick from. */

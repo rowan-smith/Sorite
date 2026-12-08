@@ -11,6 +11,8 @@ import {
   isBridgeError,
   type Appearance,
   type BridgeEvent,
+  type FileOpReply,
+  type WireEntry,
   type OpenedDocument,
   type RecoverableBuffer,
   type WireState,
@@ -32,6 +34,7 @@ import { ReviewDialog } from "./Review";
 import { type DiffSource, DiffView } from "./DiffView";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
+import { Explorer, parentOf } from "./Explorer";
 import { Splitter } from "./Splitter";
 import { applyAppearance, toggledTheme } from "./theme";
 
@@ -75,7 +78,8 @@ const DEFAULT_LAYOUT: WireLayout = {
 /** `transport` reaches the session host; main.tsx picks the adapter. */
 export function App({ transport }: { transport: Transport }) {
   const [host, setHost] = useState<Host | null>(null);
-  const [files, setFiles] = useState<string[]>([]);
+  // Moves on explorerChanged: the explorer re-reads the folders it shows.
+  const [explorerTick, setExplorerTick] = useState(0);
   const [tabs, setTabs] = useState<OpenedDocument[]>([]);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -216,7 +220,7 @@ export function App({ transport }: { transport: Transport }) {
     setReview(null);
     setWorkspace(info);
     const h = hostRef.current;
-    void h?.listFiles().then(setFiles, () => setFiles([]));
+    setExplorerTick((t) => t + 1);
     void h?.listRecoverable().then(setRecoverable, () => setRecoverable([]));
     void h?.workbenchState().then((s) => setRecent(s.recent), () => undefined);
   };
@@ -245,7 +249,13 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "documentRenamed":
           setTabs((t) => t.map((x) => (x.doc === event.doc ? { ...x, path: event.path, language: event.language } : x)));
-          void hostRef.current?.listFiles().then(setFiles, () => undefined);
+          break;
+        case "documentClosed":
+          // Its file or folder was deleted: the core has closed it.
+          dropTab(event.doc);
+          break;
+        case "explorerChanged":
+          setExplorerTick((t) => t + 1);
           break;
         case "permissionsChanged":
           setWorkspace(event.workspace);
@@ -311,7 +321,6 @@ export function App({ transport }: { transport: Transport }) {
             () => undefined,
           );
         }
-        if (h.hello.workspace) setFiles(await h.listFiles());
         if (h.has("recovery")) void h.listRecoverable().then(setRecoverable, () => undefined);
         // Diagnostic, self-test and benchmark modes load their code only
         // when asked for, so normal startup never parses it.
@@ -759,10 +768,41 @@ export function App({ transport }: { transport: Transport }) {
     },
     { label: "Copy Path", run: () => void navigator.clipboard.writeText(doc.path) },
   ];
-  const fileMenu = (path: string): MenuItem[] => [
-    { label: "Open", run: () => void open(path) },
-    { label: "Copy Path", run: () => void navigator.clipboard.writeText(path) },
-  ];
+  const fileOps = host?.has("fileOps") ?? false;
+  const entryMenu = (entry: WireEntry | null): MenuItem[] => {
+    const dir = entry === null ? "" : entry.folder ? entry.path : parentOf(entry.path);
+    const items: MenuItem[] = [];
+    if (entry && !entry.folder) items.push({ label: "Open", run: () => void open(entry.path) });
+    items.push(
+      { label: "New File…", run: () => setPrompt({ kind: "create", dir, folder: false }), disabled: !fileOps },
+      { label: "New Folder…", run: () => setPrompt({ kind: "create", dir, folder: true }), disabled: !fileOps },
+    );
+    if (entry) {
+      items.push(
+        { label: "Rename…", run: () => setPrompt({ kind: "rename", path: entry.path, name: entry.name }), disabled: !fileOps },
+        { label: "Delete…", run: () => setPrompt({ kind: "delete", path: entry.path, unsaved: null }), disabled: !fileOps },
+        { label: "Copy Path", run: () => void navigator.clipboard.writeText(entry.path) },
+      );
+    }
+    return items;
+  };
+
+  /** Create, rename or delete in the explorer. The core checks names and
+   * paths; edits are settled first so its unsaved check sees them. */
+  const fileOp = async (run: (h: Host) => Promise<FileOpReply>, onUnsaved?: (name: string) => void) => {
+    if (!host) return;
+    if (!(await registry.settled(FLUSH_TIMEOUT_MS))) {
+      say("error", "Some edits are not confirmed by the core yet; try again shortly.");
+      return;
+    }
+    try {
+      const reply = await run(host);
+      if (reply.status === "unsaved" && onUnsaved) onUnsaved(reply.name);
+      else setPrompt(null);
+    } catch (err) {
+      fail("File operation failed", err);
+    }
+  };
   const style = {
     "--sidebar-width": `${layout.sidebarVisible ? layout.sidebarWidth : 0}px`,
     "--panel-height": `${layout.panelVisible ? layout.panelHeight : 0}px`,
@@ -807,21 +847,18 @@ export function App({ transport }: { transport: Transport }) {
         </button>
       </nav>
       <aside className="sidebar" aria-label="Explorer" hidden={!layout.sidebarVisible}>
-        <h2>{workspace?.name ?? "No folder"}</h2>
-        {files.map((f) => (
-          <button
-            key={f}
-            type="button"
-            aria-current={tab?.path === f}
-            onClick={() => void open(f)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setMenu(menuAt(e, fileMenu(f)));
-            }}
-          >
-            {f}
-          </button>
-        ))}
+        {host && workspace ? (
+          <Explorer
+            source={host}
+            name={workspace.name}
+            tick={explorerTick}
+            active={tab?.path ?? null}
+            open={(path) => void open(path)}
+            menu={(e, entry) => setMenu(menuAt(e, entryMenu(entry)))}
+          />
+        ) : (
+          <h2>No folder</h2>
+        )}
         {host && (
           <button type="button" className="open-folder" onClick={() => void switchWorkspace(false)}>
             Open Folder…
@@ -913,6 +950,14 @@ export function App({ transport }: { transport: Transport }) {
               saveAllAndQuit: () => void quit(false, true),
               quitWithoutSaving: () => void quit(true),
               saveAs: (path) => void saveAs(path),
+              create: (name) => prompt.kind === "create" && void fileOp((h) => h.createEntry(prompt.dir, name, prompt.folder)),
+              rename: (name) => prompt.kind === "rename" && void fileOp((h) => h.renameEntry(prompt.path, name)),
+              delete: (discard) =>
+                prompt.kind === "delete" &&
+                void fileOp(
+                  (h) => h.deleteEntry(prompt.path, discard),
+                  (name) => setPrompt({ kind: "delete", path: prompt.path, unsaved: name }),
+                ),
             }}
           />
         )}

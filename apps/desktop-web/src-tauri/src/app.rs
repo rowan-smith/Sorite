@@ -27,10 +27,10 @@ use crate::owner::{
 use crate::protocol::{BridgeError, Event};
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
-    BreakpointArgs, CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
-    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs,
-    ReloadArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs,
-    SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
+    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
+    GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
+    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
+    SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -972,6 +972,70 @@ async fn breakpoints(host: State<'_, Host>, args: DocArgs) -> Result<Vec<u32>, B
 }
 
 #[tauri::command]
+async fn list_folder(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<sorite_session_host::files::FolderReply, BridgeError> {
+    let PathArgs { generation, path } = args;
+    let root = path.is_empty();
+    let reply = host
+        .owner
+        .call(&generation, move |o| o.list_folder(&path))
+        .await?;
+    if root && let sorite_session_host::files::FolderReply::Listed { entries, .. } = &reply {
+        // The window checks wait for this line before clicking a file.
+        log::info!("files listed: {}", entries.len());
+    }
+    Ok(reply)
+}
+
+#[tauri::command]
+async fn create_entry(
+    host: State<'_, Host>,
+    args: CreateArgs,
+) -> Result<sorite_session_host::files::FileOpReply, BridgeError> {
+    let CreateArgs {
+        generation,
+        dir,
+        name,
+        folder,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.create_entry(&dir, &name, folder))
+        .await
+}
+
+#[tauri::command]
+async fn rename_entry(
+    host: State<'_, Host>,
+    args: RenameArgs,
+) -> Result<sorite_session_host::files::FileOpReply, BridgeError> {
+    let RenameArgs {
+        generation,
+        path,
+        name,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.rename_entry(&path, &name))
+        .await
+}
+
+#[tauri::command]
+async fn delete_entry(
+    host: State<'_, Host>,
+    args: DeleteArgs,
+) -> Result<sorite_session_host::files::FileOpReply, BridgeError> {
+    let DeleteArgs {
+        generation,
+        path,
+        discard,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.delete_entry(&path, discard))
+        .await
+}
+
+#[tauri::command]
 async fn toggle_breakpoint(
     host: State<'_, Host>,
     args: BreakpointArgs,
@@ -1271,6 +1335,10 @@ pub fn run_with<R: Runtime>(
             document_decorations,
             breakpoints,
             toggle_breakpoint,
+            list_folder,
+            create_entry,
+            rename_entry,
+            delete_entry,
             semantic_request,
             semantic_action,
             semantic_state,

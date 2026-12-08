@@ -110,10 +110,10 @@ use crate::documents::{
 };
 #[cfg(all(test, contract_types))]
 use sorite_session_host::contract::{
-    BreakpointArgs, CancelArgs, CloseArgs, DocArgs, ExecuteArgs, FindArgs, GenerationArgs,
-    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, ProbeArgs, RecentArgs, RecoveryArgs,
-    ReloadArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, SaveAsArgs, SemanticActionArgs,
-    SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
+    BreakpointArgs, CancelArgs, CloseArgs, CreateArgs, DeleteArgs, DocArgs, ExecuteArgs, FindArgs,
+    GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs, ProbeArgs,
+    RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs,
+    SaveAsArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs, ThemeArgs,
 };
 
 commands! {
@@ -158,6 +158,10 @@ commands! {
     attach_document: DocArgs => OpenedDocument;
     review_state: GenerationArgs => Option<sorite_session_host::navigation::WireReview>;
     review_answer: ReviewAnswerArgs => sorite_session_host::navigation::ReviewOutcome;
+    list_folder: PathArgs => sorite_session_host::files::FolderReply;
+    create_entry: CreateArgs => sorite_session_host::files::FileOpReply;
+    rename_entry: RenameArgs => sorite_session_host::files::FileOpReply;
+    delete_entry: DeleteArgs => sorite_session_host::files::FileOpReply;
     probe_transaction: ProbeArgs => TxnProbe;
     document_snapshot: DocArgs => Snapshot;
     syntax_spans: SpansArgs => SpansReply;
@@ -222,6 +226,9 @@ mod tests {
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
             sorite_session_host::appearance::DecorationsReply,
+            sorite_session_host::files::WireEntry,
+            sorite_session_host::files::FolderReply,
+            sorite_session_host::files::FileOpReply,
             sorite_session_host::semantics::WireSemanticRequest,
             sorite_session_host::semantics::SemanticReply,
             sorite_session_host::semantics::WireSemanticAction,
@@ -285,6 +292,10 @@ mod tests {
             ThemeArgs,
             LinesArgs,
             BreakpointArgs,
+            PathArgs,
+            CreateArgs,
+            RenameArgs,
+            DeleteArgs,
             PerfMarkArgs,
             RendererReportArgs,
             SelftestReportArgs,

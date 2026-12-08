@@ -250,3 +250,9 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 :root[data-theme="light"] .cm-rainbow-3 { color: #3d7a1a; }
 :root[data-theme="light"] .cm-rainbow-4 { color: #c0392b; }
 :root[data-theme="light"] .cm-rainbow-5 { color: #2a6fdb; }
+
+/* Explorer tree (task 009). */
+.sidebar .tree-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar .tree-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.twisty { display: inline-block; width: 12px; color: var(--muted); }
+.tree-note { margin: 4px 12px; font-size: 12px; }

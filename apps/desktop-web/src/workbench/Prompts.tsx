@@ -8,7 +8,10 @@ export type Prompt =
   | { kind: "reload"; doc: string; path: string }
   | { kind: "switch"; paths: string[]; recent: number | null }
   | { kind: "quit"; paths: string[]; unconfirmed: boolean }
-  | { kind: "saveAs"; path: string };
+  | { kind: "saveAs"; path: string }
+  | { kind: "create"; dir: string; folder: boolean }
+  | { kind: "rename"; path: string; name: string }
+  | { kind: "delete"; path: string; unsaved: string | null };
 
 export interface PromptActions {
   saveAndClose(): void;
@@ -18,6 +21,29 @@ export interface PromptActions {
   saveAllAndQuit(): void;
   quitWithoutSaving(): void;
   saveAs(path: string): void;
+  create(name: string): void;
+  rename(name: string): void;
+  delete(discard: boolean): void;
+}
+
+/** A one-field form banner (Save As, new file, rename). */
+function NameForm({ label, initial, submit, button, cancel }: { label: string; initial: string; submit(value: string): void; button: string; cancel: React.ReactNode }) {
+  return (
+    <form
+      className="banner"
+      aria-label={label}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = new FormData(e.currentTarget).get("name");
+        if (typeof value === "string" && value.trim()) submit(value.trim());
+      }}
+    >
+      <label>
+        {label}: <input name="name" defaultValue={initial} autoFocus spellCheck={false} />
+      </label>{" "}
+      <button type="submit">{button}</button> {cancel}
+    </form>
+  );
 }
 
 /** Questions about unsaved changes. The safe choice (Cancel) is always
@@ -63,6 +89,30 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
             </>
           )}
           <button type="button" onClick={actions.quitWithoutSaving}>Quit without saving</button> {cancelButton}
+        </div>
+      );
+    case "create":
+      return (
+        <NameForm
+          label={`New ${prompt.folder ? "folder" : "file"} in ${prompt.dir || "the folder"}`}
+          initial=""
+          submit={actions.create}
+          button="Create"
+          cancel={cancelButton}
+        />
+      );
+    case "rename":
+      return <NameForm label={`Rename ${prompt.path}`} initial={prompt.name} submit={actions.rename} button="Rename" cancel={cancelButton} />;
+    case "delete":
+      return (
+        <div className="banner" role="alertdialog" aria-label="Delete">
+          {prompt.unsaved
+            ? `${prompt.unsaved} in ${prompt.path} has unsaved changes.`
+            : `Delete ${prompt.path} permanently? This cannot be undone.`}{" "}
+          <button type="button" onClick={() => actions.delete(prompt.unsaved !== null)}>
+            {prompt.unsaved ? "Discard and delete" : "Delete"}
+          </button>{" "}
+          {cancelButton}
         </div>
       );
     case "saveAs":

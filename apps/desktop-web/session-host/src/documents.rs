@@ -192,6 +192,7 @@ impl Owner {
     fn remember(&mut self, id: DocumentId) {
         if let Some(doc) = self.ide.document(id) {
             self.known.insert(id, doc.revision().0);
+            self.paths.insert(id, doc.path.clone());
         }
     }
 
@@ -301,8 +302,7 @@ impl Owner {
         self.ide
             .close_document(id, force)
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
-        self.known.remove(&id);
-        self.views.remove(&id);
+        self.forget_document(id);
         Ok(())
     }
 
