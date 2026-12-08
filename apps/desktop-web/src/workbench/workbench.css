@@ -357,3 +357,6 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 
 /* Benchmark only (src/perf/workloads.ts): a paint-only change. */
 body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
+.sidebar .tree-row.ignored { opacity: 0.6; }
+.search-scope { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 4px; }
+.search-scope label { font-size: 12px; }

@@ -110,7 +110,14 @@ editor: WireEditorSettings, };
 
 export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, indentGuides: boolean, rainbowBrackets: boolean, };
 
-export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, };
+export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, 
+/**
+ * Find in files only: which files to visit. Ignored by find in a
+ * document.
+ */
+scope?: WireSearchScope, };
+
+export type WireSearchScope = { include: Array<string>, exclude: Array<string>, includeIgnored: boolean, };
 
 export type WireSeverity = "error" | "warning" | "information" | "hint";
 
@@ -555,7 +562,7 @@ column: number, preview: string,
  */
 from: number, to: number, };
 
-export type WireSearch = { "status": "idle" } | { "status": "running" } | { "status": "done", hits: Array<WireHit>, 
+export type WireSearch = { "status": "idle" } | { "status": "running", hits: Array<WireHit>, total: number, filesSearched: number, } | { "status": "done", hits: Array<WireHit>, 
 /**
  * Hits the core found (may be more than `hits`).
  */
@@ -569,7 +576,11 @@ export type WireEntry = { name: string,
 /**
  * Workspace-relative, `/`-separated.
  */
-path: string, folder: boolean, symlink: boolean, };
+path: string, folder: boolean, symlink: boolean, 
+/**
+ * Ignored by Git rules and not tracked: shown dimmed, still opens.
+ */
+ignored: boolean, };
 
 export type FolderReply = { "status": "loading" } | { "status": "listed", entries: Array<WireEntry>, 
 /**

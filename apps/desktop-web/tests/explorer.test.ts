@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FolderReply, WireEntry } from "../src/bridge/generated/contract";
 import { parentOf, visibleRows } from "../src/workbench/Explorer";
 
-const file = (path: string): WireEntry => ({ name: path.split("/").pop() ?? path, path, folder: false, symlink: false });
+const file = (path: string): WireEntry => ({ name: path.split("/").pop() ?? path, path, folder: false, symlink: false, ignored: false });
 const folder = (path: string): WireEntry => ({ ...file(path), folder: true });
 const listed = (...entries: WireEntry[]): FolderReply => ({ status: "listed", entries, omitted: 0, error: null });
 
@@ -29,7 +29,20 @@ describe("explorer rows", () => {
   });
 });
 
-import { groupHits } from "../src/workbench/SearchView";
+import { groupHits, parseGlobs, scopeOf } from "../src/workbench/SearchView";
+
+describe("search scope", () => {
+  it("splits patterns by comma or line and drops empty ones", () => {
+    expect(parseGlobs(" *.rs, src/** ,\n,tests ")).toEqual(["*.rs", "src/**", "tests"]);
+    expect(parseGlobs("")).toEqual([]);
+  });
+
+  it("sends a scope only when something is set", () => {
+    expect(scopeOf("", " ", false)).toBeUndefined();
+    expect(scopeOf("*.rs", "", false)).toEqual({ include: ["*.rs"], exclude: [], includeIgnored: false });
+    expect(scopeOf("", "", true)).toEqual({ include: [], exclude: [], includeIgnored: true });
+  });
+});
 
 describe("search results", () => {
   it("group hits by file in the order found", () => {

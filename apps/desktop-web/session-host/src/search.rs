@@ -54,7 +54,12 @@ pub struct WireHit {
 )]
 pub enum WireSearch {
     Idle,
-    Running,
+    /// Hits found so far stream in (`searchChanged` as they arrive).
+    Running {
+        hits: Vec<WireHit>,
+        total: usize,
+        files_searched: usize,
+    },
     Done {
         hits: Vec<WireHit>,
         /// Hits the core found (may be more than `hits`).
@@ -137,33 +142,41 @@ impl Owner {
     pub fn search_results(&self) -> WireSearch {
         match self.ide.search_state() {
             SearchState::Idle => WireSearch::Idle,
-            SearchState::Running => WireSearch::Running,
+            SearchState::Running => {
+                let (hits, files_searched) = self.ide.search_partial().unwrap_or_default();
+                WireSearch::Running {
+                    total: hits.len(),
+                    hits: self.wire_hits(&hits),
+                    files_searched,
+                }
+            }
             SearchState::Failed(message) => WireSearch::Failed {
                 message: message.clone(),
             },
             SearchState::Done(results) => WireSearch::Done {
-                hits: results
-                    .hits
-                    .iter()
-                    .take(MAX_WIRE_HITS)
-                    .map(|h| {
-                        let (preview, from, to) =
-                            preview(&h.preview, h.columns.start, h.columns.end);
-                        WireHit {
-                            path: self.wire_path(&h.path),
-                            line: h.line,
-                            column: h.columns.start,
-                            preview,
-                            from,
-                            to,
-                        }
-                    })
-                    .collect(),
+                hits: self.wire_hits(&results.hits),
                 total: results.hits.len(),
                 files_searched: results.files_searched,
                 truncated: results.truncated.clone(),
             },
         }
+    }
+
+    fn wire_hits(&self, hits: &[ide_core::search::SearchHit]) -> Vec<WireHit> {
+        hits.iter()
+            .take(MAX_WIRE_HITS)
+            .map(|h| {
+                let (preview, from, to) = preview(&h.preview, h.columns.start, h.columns.end);
+                WireHit {
+                    path: self.wire_path(&h.path),
+                    line: h.line,
+                    column: h.columns.start,
+                    preview,
+                    from,
+                    to,
+                }
+            })
+            .collect()
     }
 
     /// After a poll: `searchChanged` when results or the file list moved.
@@ -180,7 +193,12 @@ impl Owner {
         self.ide.file_list_ready().hash(&mut h);
         match self.ide.search_state() {
             SearchState::Idle => 0u8.hash(&mut h),
-            SearchState::Running => 1u8.hash(&mut h),
+            SearchState::Running => {
+                1u8.hash(&mut h);
+                // Partial hits stream in; sent pages stop at the wire limit.
+                let (hits, _) = self.ide.search_partial_count().unwrap_or_default();
+                hits.min(MAX_WIRE_HITS + 1).hash(&mut h);
+            }
             SearchState::Done(r) => {
                 2u8.hash(&mut h);
                 (r.hits.len(), r.files_searched, &r.truncated).hash(&mut h);

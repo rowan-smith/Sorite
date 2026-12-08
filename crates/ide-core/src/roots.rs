@@ -475,6 +475,7 @@ impl Ide {
     pub(super) fn push_root(&mut self, path: PathBuf, name: Option<String>) {
         let trust = self.trust.state(&path);
         let mut root = Workspace::unlisted(path, trust, &self.profile.workspace.excluded_dirs);
+        root.tree.set_exclusions(self.exclusions.clone());
         self.adopt_root(&mut root, name);
         let id = root.id();
         self.roots.push(root);

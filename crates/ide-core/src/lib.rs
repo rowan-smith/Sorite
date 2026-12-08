@@ -15,6 +15,7 @@ pub mod commands;
 pub mod config;
 pub mod decorations;
 pub mod documents;
+pub mod exclusions;
 mod fsio;
 pub mod keybindings;
 pub mod metrics;

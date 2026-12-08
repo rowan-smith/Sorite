@@ -72,6 +72,7 @@ fn query(pattern: &str) -> WireQuery {
         regex: false,
         case_sensitive: false,
         whole_word: false,
+        scope: None,
     }
 }
 
@@ -118,7 +119,7 @@ fn find_in_files_reports_hits_with_utf16_previews() {
     let ((hits, total), announced) = until(&events, || {
         match owner.call_blocking(&g, |o| Ok(o.search_results())).unwrap() {
             WireSearch::Done { hits, total, .. } => Some((hits, total)),
-            WireSearch::Running => None,
+            WireSearch::Running { .. } => None,
             other => panic!("{other:?}"),
         }
     });
@@ -151,4 +152,49 @@ fn find_in_files_reports_hits_with_utf16_previews() {
             Ok(())
         })
         .unwrap();
+}
+
+/// Phase 3 003: the scope travels with the query, wire paths and the
+/// running state carry partial hits.
+#[test]
+fn find_in_files_takes_a_scope_from_the_page() {
+    let (_dir, owner, g, events) = start();
+    let q: WireQuery = serde_json::from_value(serde_json::json!({
+        "pattern": "needle",
+        "regex": false,
+        "caseSensitive": false,
+        "wholeWord": false,
+        "scope": {"include": ["src/parser/**"], "exclude": [], "includeIgnored": false}
+    }))
+    .unwrap();
+    owner
+        .call_blocking(&g, move |o| o.search_workspace(&q))
+        .unwrap();
+    let (hits, _) = until(&events, || {
+        match owner.call_blocking(&g, |o| Ok(o.search_results())).unwrap() {
+            WireSearch::Done { hits, .. } => Some(hits),
+            WireSearch::Running { hits, total, .. } => {
+                assert!(hits.len() <= total);
+                None
+            }
+            other => panic!("{other:?}"),
+        }
+    });
+    let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(paths, ["src/parser/lexer.rs"]);
+    // Unknown scope fields and bad patterns are refused.
+    let unknown = serde_json::from_value::<WireQuery>(serde_json::json!({
+        "pattern": "x", "regex": false, "caseSensitive": false, "wholeWord": false,
+        "scope": {"include": [], "exclude": [], "includeIgnored": false, "path": "/etc"}
+    }));
+    assert!(unknown.is_err());
+    let mut bad = query("needle");
+    bad.scope = Some(sorite_web::editing::WireSearchScope {
+        include: vec!["[".into()],
+        ..Default::default()
+    });
+    let err = owner
+        .call_blocking(&g, move |o| o.search_workspace(&bad))
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Invalid(_)), "{err:?}");
 }

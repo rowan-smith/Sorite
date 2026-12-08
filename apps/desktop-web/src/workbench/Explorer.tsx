@@ -167,9 +167,9 @@ export function Explorer({
               aria-current={!entry.folder && entry.path === active}
               aria-busy={reply?.status === "loading" || undefined}
               tabIndex={(focus ?? rows[0]?.entry.path) === entry.path ? 0 : -1}
-              className={entry.folder ? "tree-row folder" : "tree-row"}
+              className={`${entry.folder ? "tree-row folder" : "tree-row"}${entry.ignored ? " ignored" : ""}`}
               style={{ paddingLeft: 12 + depth * 14 }}
-              title={entry.symlink ? `${entry.path} (link)` : entry.path}
+              title={`${entry.path}${entry.symlink ? " (link)" : ""}${entry.ignored ? " (ignored by Git)" : ""}`}
               onFocus={() => setFocus(entry.path)}
               onClick={() => (entry.folder ? toggle(entry.path) : open(entry.path))}
               onKeyDown={(e) => onKey(e, row, i)}

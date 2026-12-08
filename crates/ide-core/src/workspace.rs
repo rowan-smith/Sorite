@@ -49,12 +49,18 @@ pub struct FileNode {
     pub error: Option<String>,
     /// A background read of this directory is in progress.
     pub loading: bool,
+    /// Ignored by Git rules and not tracked (shown, marked). Decided by
+    /// the shared [`crate::exclusions::Exclusions`] when the listing is
+    /// read.
+    pub ignored: bool,
 }
 
 #[derive(Debug)]
 pub struct FileTree {
     nodes: Vec<FileNode>,
     excluded: BTreeSet<String>,
+    /// The shared ignore service; without one nothing is marked ignored.
+    exclusions: Option<crate::exclusions::Exclusions>,
     /// Bumped by [`FileTree::reload`], so listings started before are
     /// recognised and dropped.
     epoch: u64,
@@ -72,6 +78,7 @@ pub struct ExpandJob {
     path: PathBuf,
     depth: usize,
     excluded: BTreeSet<String>,
+    exclusions: Option<crate::exclusions::Exclusions>,
 }
 
 /// Result of [`ExpandJob::run`].
@@ -79,7 +86,12 @@ pub type Listing = Result<(Vec<FileNode>, usize), String>;
 
 impl ExpandJob {
     pub fn run(&self) -> Listing {
-        list_directory(&self.path, self.depth, &self.excluded)
+        list_directory(
+            &self.path,
+            self.depth,
+            &self.excluded,
+            self.exclusions.as_ref(),
+        )
     }
 }
 
@@ -100,8 +112,10 @@ impl FileTree {
                 omitted: 0,
                 error: None,
                 loading: false,
+                ignored: false,
             }],
             excluded,
+            exclusions: None,
             epoch: 0,
             version: 0,
         }
@@ -110,6 +124,30 @@ impl FileTree {
     /// Folder names hidden in the explorer (and skipped by search).
     pub fn excluded(&self) -> &BTreeSet<String> {
         &self.excluded
+    }
+
+    /// Use the shared ignore service to mark ignored entries in listings
+    /// read from now on.
+    pub fn set_exclusions(&mut self, exclusions: crate::exclusions::Exclusions) {
+        self.exclusions = Some(exclusions);
+    }
+
+    /// Mark every loaded entry again (rules or the index changed).
+    pub fn remark_ignored(&mut self) {
+        let Some(exclusions) = &self.exclusions else {
+            return;
+        };
+        let mut changed = false;
+        for node in self.nodes.iter_mut().skip(1) {
+            let ignored = exclusions
+                .status(&node.path, node.kind == NodeKind::Directory)
+                .ignored();
+            changed |= node.ignored != ignored;
+            node.ignored = ignored;
+        }
+        if changed {
+            self.version += 1;
+        }
     }
 
     pub fn root(&self) -> NodeId {
@@ -138,7 +176,12 @@ impl FileTree {
         if node.kind != NodeKind::Directory || node.children.is_some() {
             return node.error.clone().map_or(Ok(()), Err);
         }
-        let result = list_directory(&node.path, node.depth + 1, &self.excluded);
+        let result = list_directory(
+            &node.path,
+            node.depth + 1,
+            &self.excluded,
+            self.exclusions.as_ref(),
+        );
         self.store_listing(id, result)
     }
 
@@ -156,6 +199,7 @@ impl FileTree {
             path: node.path.clone(),
             depth: node.depth + 1,
             excluded: self.excluded.clone(),
+            exclusions: self.exclusions.clone(),
         })
     }
 
@@ -231,7 +275,12 @@ impl FileTree {
 
 /// Read one directory: entries sorted (directories first), excluded names
 /// skipped, at most [`MAX_ENTRIES_PER_DIR`] returned plus the count omitted.
-fn list_directory(dir: &Path, depth: usize, excluded: &BTreeSet<String>) -> Listing {
+fn list_directory(
+    dir: &Path,
+    depth: usize,
+    excluded: &BTreeSet<String>,
+    exclusions: Option<&crate::exclusions::Exclusions>,
+) -> Listing {
     if let Some(cycle) = symlink_cycle(dir) {
         return Err(format!(
             "not followed: symlink loops back to {}",
@@ -256,8 +305,11 @@ fn list_directory(dir: &Path, depth: usize, excluded: &BTreeSet<String>) -> List
         if is_dir && excluded.contains(&name) {
             continue;
         }
+        let path = entry.path();
+        let ignored = exclusions.is_some_and(|e| e.status(&path, is_dir).ignored());
         children.push(FileNode {
-            path: entry.path(),
+            ignored,
+            path,
             name,
             kind: if is_dir {
                 NodeKind::Directory

@@ -102,6 +102,7 @@ export type {
   ReplaceReply,
   CompareReply,
   WireQuery,
+  WireSearchScope,
   SemanticReply,
   SemanticState,
   WireSemanticAction,

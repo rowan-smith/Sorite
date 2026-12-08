@@ -27,6 +27,7 @@ impl QueryFields {
             regex: self.regex,
             case_sensitive: self.case_sensitive,
             whole_word: self.whole_word,
+            scope: Default::default(),
         }
     }
 

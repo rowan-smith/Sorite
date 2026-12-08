@@ -14,6 +14,7 @@ fn query(pattern: &str, regex: bool) -> WireQuery {
         regex,
         case_sensitive: false,
         whole_word: false,
+        scope: None,
     }
 }
 

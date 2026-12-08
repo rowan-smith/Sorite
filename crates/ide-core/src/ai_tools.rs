@@ -259,11 +259,7 @@ impl ToolSession<'_> {
                 "sharing this folder with external services is turned off",
             ));
         }
-        let excluded = self
-            .ide
-            .workspace()
-            .map(|w| w.tree.excluded().clone())
-            .unwrap_or_default();
+        let exclusions = self.ide.exclusions().clone();
         let open = match &mode {
             // Searched as edited: rope snapshots share structure with the
             // live documents, nothing is copied here.
@@ -282,7 +278,7 @@ impl ToolSession<'_> {
         Ok(ScanJob {
             root,
             start,
-            excluded,
+            exclusions,
             sharing,
             exclude: self
                 .ide
@@ -795,7 +791,8 @@ pub(crate) enum ScanMode {
 pub struct ScanJob {
     root: PathBuf,
     start: RelPath,
-    excluded: std::collections::BTreeSet<String>,
+    /// The shared ignore service (scans skip ignored and excluded paths).
+    exclusions: crate::exclusions::Exclusions,
     sharing: crate::trust::ScopeCheck,
     /// The user's `[ai] exclude` patterns.
     exclude: Vec<String>,
@@ -849,8 +846,13 @@ impl ScanJob {
                     .unwrap_or_default();
                 match kind {
                     EntryKind::Dir => {
-                        if self.excluded.contains(name.as_ref())
+                        if self.exclusions.is_excluded_name(name.as_ref())
                             || name == ".git"
+                            || !self.exclusions.visits(
+                                crate::exclusions::Consumer::Scan,
+                                &files.join(rel),
+                                true,
+                            )
                             || !self.shareable(&files, rel)
                         {
                             Visit::Skip
@@ -859,7 +861,13 @@ impl ScanJob {
                         }
                     }
                     EntryKind::File => {
-                        if !self.shareable(&files, rel) {
+                        if !self.shareable(&files, rel)
+                            || !self.exclusions.visits(
+                                crate::exclusions::Consumer::Scan,
+                                &files.join(rel),
+                                false,
+                            )
+                        {
                             return Visit::Continue;
                         }
                         files_seen += 1;

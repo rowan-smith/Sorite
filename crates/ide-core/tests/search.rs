@@ -240,12 +240,28 @@ fn replace_in_files_is_a_reviewable_checked_proposal() {
     let p = ide.proposal_from_search(&q, "pin").unwrap();
     assert_eq!(p.changes.len(), 2);
 
-    // Disk-based hits for the open file no longer line up: refused.
-    let err = ide.preview_proposal(&p).unwrap_err();
-    assert!(!err.is_empty());
+    // Phase 3 003: the open file is searched as edited, so its hits line
+    // up with the buffer (one line lower) and the proposal previews.
+    let preview = ide.preview_proposal(&p).unwrap();
+    let a_edits = &preview
+        .iter()
+        .find(|f| f.path.ends_with("a.rs"))
+        .unwrap()
+        .edits;
+    assert!(!a_edits.is_empty());
+    let a_hit = match ide.search_state() {
+        SearchState::Done(r) => {
+            r.hits
+                .iter()
+                .find(|h| h.path.ends_with("a.rs"))
+                .unwrap()
+                .line
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(a_hit, 1, "the typed line moved the match down");
 
-    // Search again: hits come from disk, but the buffer moved a line, so
-    // the open file must be saved first. Save and search again.
+    // Saved, the same search finds the same lines on disk.
     ide.save(a).unwrap();
     ide.search_workspace(&q, SearchLimits::default()).unwrap();
     wait_done(&mut ide);
