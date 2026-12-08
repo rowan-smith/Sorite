@@ -41,7 +41,13 @@ fn commands_come_from_the_core_registry_and_only_safe_ones_run_there() {
         .iter()
         .find(|c| c.id == "view.commandPalette")
         .unwrap();
-    assert_eq!(palette.shortcut.as_deref(), Some("Ctrl+Shift+P"));
+    // Shown as the platform writes it (the binding is the same chord).
+    let expected = if cfg!(target_os = "macos") {
+        "Cmd+Shift+P"
+    } else {
+        "Ctrl+Shift+P"
+    };
+    assert_eq!(palette.shortcut.as_deref(), Some(expected));
     // Trust is never run by the core for the page: it needs the dialog.
     let trust = commands.iter().find(|c| c.id == "workspace.trust").unwrap();
     assert!(!trust.core);
