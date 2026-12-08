@@ -467,9 +467,53 @@ jobs:
           path: ${{ runner.temp }}/window-checks
           if-no-files-found: ignore
 
+  web-other-platforms:
+    # Task 012: the WebView workbench on WebView2 (Windows) and WKWebView
+    # (macOS): Rust tests (incl. IPC fuzzing), the bridge self-test and the
+    # in-page engine checks in the real window of a GitHub runner.
+    name: WebView candidate (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.web == 'true' && needs.plan.outputs.other_os == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-web
+    env:
+      SORITE_WEB: src-tauri/target/debug/sorite-web${{ runner.os == 'Windows' && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop-web/package-lock.json
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-web/src-tauri
+      - run: npm ci
+      - run: npm run build
+      - name: Rust tests
+        working-directory: apps/desktop-web/src-tauri
+        run: cargo test --locked
+      - name: Bridge self-test in the real WebView
+        run: |
+          (cd src-tauri && cargo build --locked)
+          "$(command -v python3 || command -v python)" scripts/selftest.py
+      - name: In-page engine checks (clipboard, IME events, bidi, fonts, CSP)
+        run: '"$(command -v python3 || command -v python)" scripts/compat.py "$SORITE_WEB"'
+
+
   result:
     name: CI result
-    needs: [plan, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate]
+    needs: [plan, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
