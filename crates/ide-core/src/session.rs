@@ -234,6 +234,8 @@ pub struct IdeOptions {
     pub debug: debug::DebugLimits,
     /// Bounds of one debugger prediction.
     pub prediction: ide_languages::predict::PredictLimits,
+    /// The user's global Git excludes (tests pin a file or none).
+    pub global_excludes: crate::exclusions::GlobalExcludes,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -258,6 +260,7 @@ impl IdeOptions {
             tasks: tasks::TaskLimits::default(),
             debug: debug::DebugLimits::default(),
             prediction: ide_languages::predict::PredictLimits::default(),
+            global_excludes: crate::exclusions::GlobalExcludes::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -400,6 +403,9 @@ pub struct Ide {
     terminals: terminals::TerminalState,
     debug: debug::DebugState,
     prediction: prediction::PredictionState,
+    /// The shared ignore and exclusion service (explorer, search, scans,
+    /// watcher).
+    exclusions: crate::exclusions::Exclusions,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -541,6 +547,13 @@ impl Ide {
             terminals: terminals::TerminalState::default(),
             debug: debug::DebugState::new(options.debug),
             prediction: prediction::PredictionState::new(options.prediction),
+            exclusions: crate::exclusions::Exclusions::new(
+                crate::workspace::DEFAULT_EXCLUDED_DIRS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .chain(profile.workspace.excluded_dirs.iter().cloned()),
+                options.global_excludes,
+            ),
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
@@ -807,6 +820,8 @@ impl Ide {
             |root| trust.state(root),
             &self.profile.workspace.excluded_dirs,
         )?;
+        workspace.tree.set_exclusions(self.exclusions.clone());
+        workspace.tree.remark_ignored();
         // Everything of the old workspace stops; a root request still
         // resolving for it is dropped when it finishes (epoch).
         self.close_workspace_state("another folder was opened");
@@ -2098,7 +2113,7 @@ impl Ide {
         self.semantics_tick(now);
         self.tasks_tick();
         self.debug_tick(now, &mut events);
-        if self.apply_syntax_updates() {
+        if self.apply_syntax_updates() | self.search_progressed() {
             events.push(IdeEvent::Changed);
         }
         for event in self.services.poll(now) {
@@ -2585,6 +2600,11 @@ impl Ide {
                 .as_ref()
                 .is_some_and(|s| !s.is_current(d.revision().0))
         })
+    }
+
+    /// The shared ignore and exclusion service.
+    pub fn exclusions(&self) -> &crate::exclusions::Exclusions {
+        &self.exclusions
     }
 
     /// Block until the syntax worker has caught up and its results are

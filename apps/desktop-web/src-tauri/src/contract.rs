@@ -320,6 +320,7 @@ mod tests {
             sorite_session_host::workbench::WorkbenchInfo,
             sorite_session_host::workbench::WireEditorSettings,
             sorite_session_host::editing::WireQuery,
+            sorite_session_host::editing::WireSearchScope,
             sorite_session_host::diagnostics::WireSeverity,
             sorite_session_host::diagnostics::WireDiagnostic,
             sorite_session_host::diagnostics::DiagnosticsReply,

@@ -30,6 +30,8 @@ pub struct WireEntry {
     pub path: String,
     pub folder: bool,
     pub symlink: bool,
+    /// Ignored by Git rules and not tracked: shown dimmed, still opens.
+    pub ignored: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -92,6 +94,7 @@ impl Owner {
                         path: r.label().to_owned(),
                         folder: true,
                         symlink: false,
+                        ignored: false,
                     })
                     .collect(),
                 omitted: 0,
@@ -125,6 +128,7 @@ impl Owner {
                 path: self.wire_path(&n.path),
                 folder: n.kind == NodeKind::Directory,
                 symlink: n.is_symlink,
+                ignored: n.ignored,
             })
             .collect();
         Ok(FolderReply::Listed {
