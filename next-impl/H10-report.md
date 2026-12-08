@@ -1,0 +1,2 @@
+# H10 — Report and recommendation (STOP)
+Depends: H01–H09. Rerun the full matrix; compare egui, the 013 WebView and the 2.5H WebView (median/p95/p99/max, memory, CPU, processes); targets met and unmet with causes; functional parity, security and accessibility regression results; outstanding hardware validation; proposed regression budgets; architectural recommendation (approve 014, another pass, keep both, or reconsider rendering). STOP for the owner's review; 014 and Phase 3 need separate approval.

@@ -80,6 +80,7 @@ module.exports = {
         'roadmap/phase-2-hardening',
         'roadmap/phase-2-5-feasibility',
         'roadmap/phase-2-5-migration',
+        'roadmap/phase-2-5h',
       ],
     },
     {

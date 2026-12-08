@@ -1,0 +1,2 @@
+# H03 — Editor lifecycle and memory
+Depends: H02. Benchmark strategies: all views mounted (013), unmount inactive views with a state snapshot (selections, scroll, folds, unconfirmed edits stay with the replica/sync layer), bounded LRU of live views. Measure memory per open document, tab-switch latency (sequential, random), reclamation after close. Preserve one undo history in Rust, unsaved changes, selections, scroll, folding, breakpoints, splits, diagnostics, pending edits, external changes, recovery. No second source of truth.
