@@ -1,0 +1,34 @@
+# 0058: One plain-data proposal model for text and file changes
+
+- Status: Proposed
+- Date: 2026-12-10
+- Builds on [0016](./0016-shared-edit-transactions.md) and [0032](./0032-local-history-and-resource-transactions.md); audit findings D-6, A-5; specification: [shared contracts](../architecture/platform/shared-contracts.md#8-transactional-workspace-modifications)
+
+## Context
+
+Every non-typing change goes through review: text edits as an `EditProposal` with preflight, per-document undo and a journal; file operations as a separate resource transaction with the same kind of checks. This is the right write path for extensions and AI. Three things stop it being a shared contract: the proposal type is built with LSP types inside the core, text and file changes cannot be reviewed as one unit, and the source of a proposal is one of three fixed kinds.
+
+## Decision
+
+- `Proposal` becomes Sorite's own serialisable type in `ide-contracts`: a title, a source, an explanation, evidence and a list of changes.
+- A change is a text edit against an expected revision or file version, or a file operation (create, create folder, move, copy, delete) against an expected file version. One proposal may mix them.
+- Paths are a root id and a relative path.
+- The source is a caller identity, so reviews show which extension or agent proposed a change.
+- LSP workspace edits are converted at the LSP edge; `lsp_types` is no longer part of the core's public proposal types.
+- The two existing engines keep their checks and run under one preflight. Review before apply, one undo step per document, the journal, no automatic save and no promise of atomicity across files on disk are unchanged.
+
+## Alternatives considered
+
+- **Keep LSP types as the model.** No conversion; ties the core's contract to one protocol and cannot express file operations with Sorite's version checks.
+- **Two proposal kinds forever.** No work; a refactoring that renames a file needs two reviews.
+- **Atomic multi-file commits on disk.** Out of scope and not needed for extensibility.
+
+## Consequences
+
+- One reviewed unit for any change, from any caller.
+- The proposal can cross a process, sandbox or network boundary.
+- One conversion at the LSP edge, which already happens today.
+
+## Validation
+
+Package PF-008: existing transaction and resource tests pass unchanged; a mixed proposal (rename a file and update its references) applies and undoes as one unit; stale-revision and changed-file cases are refused as today.
