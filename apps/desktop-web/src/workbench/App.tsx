@@ -30,6 +30,7 @@ import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, Wi
 import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { Breadcrumbs, OutlineView } from "./Outline";
 import type { ConvenienceOptions } from "../editor/conveniences";
 import type { DebugMarks } from "../editor/debugView";
@@ -128,6 +129,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
   localCommand("view.outline", "Show Outline"),
+  localCommand("markdown.preview", "Open Markdown Preview", "View", ["editor"]),
   localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
   localCommand("schema.download", "Download Schema for This File", "File", ["editor"]),
   localCommand("editor.surroundWith", "Surround With Template…", "Edit", ["selection"]),
@@ -338,6 +340,8 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("localHistory");
       case "outline":
         return !!host;
+      case "preview":
+        return !!host?.has("markdownPreview");
       case "ai":
         return !!host?.has("ai");
       case "tasks":
@@ -1026,6 +1030,10 @@ export function App({ transport }: { transport: Transport }) {
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
     "view.outline": host ? () => changeLayout(showView(layout, "outline")) : undefined,
+    "markdown.preview":
+      active && host?.has("markdownPreview") && language?.doc === active && language.status.language === "markdown"
+        ? () => changeLayout(showView(layout, "preview"))
+        : undefined,
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout(showView(layout, "history")) : undefined,
     "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
@@ -1907,6 +1915,9 @@ export function App({ transport }: { transport: Transport }) {
    * rendered: a hidden view draws nothing and subscribes to nothing. */
   const renderView = (id: string): React.ReactNode => {
     if (id === "outline") return <OutlineView handle={editor.current} caret={caret} />;
+    if (id === "preview" && host) {
+      return <MarkdownPreview source={host} doc={active} handle={editor.current} caret={caret} fail={fail} say={say} />;
+    }
     if (id === "explorer" || id === "search" || id === "debug" || id === "history" || id === "ai") {
       return (
 host && id === "ai" && host.has("ai") ? (

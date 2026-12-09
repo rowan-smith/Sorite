@@ -112,6 +112,8 @@ fn sorite_commands() -> &'static [&'static str] {
         "select_toolchain",
         "language_status",
         "schema_download",
+        "markdown_preview",
+        "markdown_follow_link",
         "check_external_changes",
         "disk_state",
         "keep_buffer",

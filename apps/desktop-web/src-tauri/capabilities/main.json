@@ -105,6 +105,8 @@
     "allow-select-toolchain",
     "allow-language-status",
     "allow-schema-download",
+    "allow-markdown-preview",
+    "allow-markdown-follow-link",
     "allow-check-external-changes",
     "allow-disk-state",
     "allow-keep-buffer",

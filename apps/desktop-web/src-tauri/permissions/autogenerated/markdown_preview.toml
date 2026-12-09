@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-markdown-preview"
+description = "Enables the markdown_preview command without any pre-configured scope."
+commands.allow = ["markdown_preview"]
+
+[[permission]]
+identifier = "deny-markdown-preview"
+description = "Denies the markdown_preview command without any pre-configured scope."
+commands.deny = ["markdown_preview"]

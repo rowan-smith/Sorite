@@ -117,6 +117,7 @@ export type {
   WireDiskState,
   WireLanguageStatus,
   WireSchemaStatus,
+  WireMarkdownPreview,
   WireService,
   QuickOpenReply,
   WireHit,

@@ -1833,6 +1833,7 @@ impl Ide {
         if let Some(dest) = self.markdown_link_at(id, doc.selection.head) {
             let events = self.follow_markdown_link(id, &dest)?;
             self.pending_events.extend(events);
+            (self.waker)();
             return Ok(());
         }
         let doc = self.documents.get(&id).ok_or("no document")?;
