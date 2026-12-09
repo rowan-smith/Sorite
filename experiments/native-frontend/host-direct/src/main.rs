@@ -421,6 +421,17 @@ impl ApplicationHandler for Host {
             self.perf_typing(event_loop, n);
             return;
         }
+        if self.dirty {
+            self.frame();
+            if self.args.perf_startup && self.frames == 1 {
+                let (pss, anon, file) = core_bridge::slice::memory();
+                println!(
+                    "{{\"metric\":\"startup\",\"first_frame_presented_ms\":{:.1},\"own_pss_kib\":{pss},\"own_pss_anon_kib\":{anon},\"own_pss_file_kib\":{file}}}",
+                    self.start.elapsed().as_secs_f64() * 1000.0
+                );
+                event_loop.exit();
+            }
+        }
         if self.args.perf_flood
             && let (Some(term), Some(session)) = (&mut self.term, &self.session)
             && let Some(t) = session.ide.terminal(term.id)
@@ -441,17 +452,6 @@ impl ApplicationHandler for Host {
                     return;
                 }
                 _ => {}
-            }
-        }
-        if self.dirty {
-            self.frame();
-            if self.args.perf_startup && self.frames == 1 {
-                let (pss, anon, file) = core_bridge::slice::memory();
-                println!(
-                    "{{\"metric\":\"startup\",\"first_frame_presented_ms\":{:.1},\"own_pss_kib\":{pss},\"own_pss_anon_kib\":{anon},\"own_pss_file_kib\":{file}}}",
-                    self.start.elapsed().as_secs_f64() * 1000.0
-                );
-                event_loop.exit();
             }
         }
         // One timer: the next change of the caret phase, only while the
@@ -486,7 +486,12 @@ impl ApplicationHandler for Host {
                         self.frame();
                     }
                 }
-                event_loop.set_control_flow(ControlFlow::Wait);
+                if self.args.perf_flood {
+                    // The test polls its own end condition.
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(5)));
+                } else {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                }
             }
         }
     }
