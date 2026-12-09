@@ -1,6 +1,6 @@
 # 0055: Extension platform: tiers, manifest format 4, activation and permissions
 
-- Status: Proposed. The executable runtime is deliberately not decided here.
+- Status: Proposed. Direction approved by the owner on 2026-12-10 with the requirements recorded at the end; formal acceptance is decided at the Phase 3 013E checkpoint. The executable runtime is deliberately not decided here.
 - Date: 2026-12-09
 - Builds on [0005](./0005-extension-execution-model.md), [0033](./0033-capability-and-command-contracts.md) and [0051](./0051-contribution-registries.md); audit findings B-3, B-5, B-6, B-8, S-3, S-4; specification: [extension platform](../architecture/platform/extension-platform.md)
 
@@ -36,3 +36,14 @@ Manifests are declarative and well validated, and a manifest may never name a pr
 ## Validation
 
 Packages PF-013 (format 4, activation, permissions for Tiers 0 and 1) and PF-014 (adapters, if approved); the bundled language extensions are rewritten in format 4 using only public contribution points.
+
+## Owner requirements on the approved direction (2026-12-10)
+
+The owner approved the direction of this record with the following requirements. They bind the packages that implement it. Formal acceptance is decided at the 013E checkpoint.
+
+- **Tier 1 declared adapters are approved** for user-installed language servers and debug adapters, with these rules: the executable is resolved only through the trusted toolchain service, never from a path in the manifest, the package or the workspace; arguments are a structured list, never a shell string, with no shell, no interpolation beyond a fixed documented set of variables, and bounded size; starting requires explicit user consent and workspace trust; the consent states the resolved executable, its arguments and that the program runs with the user's full privileges, unsandboxed; a material change (the resolved executable or its identity, the launch configuration, or the permissions requested) invalidates the consent and requires reauthorisation.
+- **Permissions attach to a verified installation identity and provenance**, not to the self-declared `publisher.name`. The host assigns each installation an identity derived from how it was installed (source, content digest, and a verified signer when signing exists). Grants are stored against that identity. An update keeps grants only when the host can verify continuity from the same provenance; otherwise it is a new installation with no grants. A package that merely declares the same `publisher.name` as another never inherits its grants, and two such packages cannot be installed side by side without the user resolving the clash.
+- **Custom extension WebViews**: untrusted executable extension content must have an enforceable security boundary. Containment is never weakened to accommodate a platform's embedding limitations; where the boundary cannot be enforced the feature is unavailable on that platform. This is the same rule as ADR 0044 and its preview host.
+- **Ecosystem objective.** The design should accommodate both open-source and proprietary third-party extensions and a separately usable SDK where legally appropriate. This is a design objective, **not a licensing commitment**. The seven licensing questions in the security model are recorded for later review by the owner or counsel.
+- Marketplace, distribution, signing and revocation decisions are **deferred** by the owner. The package and identity formats keep room for them.
+- No executable extension runtime and no SDK licence is selected without separate approval.

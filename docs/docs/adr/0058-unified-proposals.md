@@ -1,6 +1,6 @@
 # 0058: One plain-data proposal model for text and file changes
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10, subject to the clarifications recorded at the end of this record
 - Date: 2026-12-09
 - Builds on [0016](./0016-shared-edit-transactions.md) and [0032](./0032-local-history-and-resource-transactions.md); audit findings D-6, A-5; specification: [shared contracts](../architecture/platform/shared-contracts.md#8-transactional-workspace-modifications)
 
@@ -32,3 +32,18 @@ Every non-typing change goes through review: text edits as an `EditProposal` wit
 ## Validation
 
 Package PF-008: existing transaction and resource tests pass unchanged; a mixed proposal (rename a file and update its references) applies and undoes as one unit; stale-revision and changed-file cases are refused as today.
+
+## Owner clarifications (2026-12-10)
+
+The owner accepted this record with the following requirements. They are part of the decision.
+
+A proposal that mixes text edits and filesystem operations is **not atomic**, because no supported filesystem offers a transaction across several paths. This record does not claim otherwise. It defines:
+
+- **Ordering.** A fixed, documented order: validate everything; journal the intent; create directories and new files; apply moves and copies; apply text edits to open documents in memory as one undo group; write changed closed files through a temporary file and an atomic rename per file; apply deletions last (to the recovery area where local history is enabled). Within a kind, operations apply in the order given.
+- **What is atomic.** Each single file replacement (temporary file plus rename) and the in-memory text edits as one group. Nothing wider.
+- **Partial failure.** On the first failure the commit stops. The outcome reports, per operation: applied, not applied, or rolled back. The proposal is never reported as succeeded.
+- **Rollback where possible.** Completed steps are undone in reverse order from the journal: restore replaced files from their saved prior content, move back, remove created files that are unchanged since creation, restore deletions from the recovery area. A step that cannot be undone (the file changed underneath, permissions, a full disk) is reported as such and left as it is. Rollback never overwrites content that changed after the step ran.
+- **Journalling.** Before the first filesystem step, a bounded journal entry is written to the session's recovery store: proposal id, ordered operations, prior content or its location for each replaced or deleted file, and progress markers after each step.
+- **Recovery.** At the next start an unfinished journal entry is shown to the user as an interrupted change, with the state of each operation and the choices to finish rolling back, keep the result, or inspect. Nothing is replayed or rolled back automatically without the user.
+- **Undo.** A fully committed mixed proposal is undoable as one user step, implemented by the same reverse path and subject to the same checks.
+- **Remote targets** change none of this except that each step can also fail with a disconnection; the journal lives with the host that owns the files.

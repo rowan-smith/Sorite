@@ -49,6 +49,12 @@ Today all three roles run in one process. The contracts are drawn so that the li
 | Indexes (Phase 4) | | | **Owns** |
 | Authoritative documents and undo | | **Open** | **Open** |
 
+### What is settled: pending local edits
+
+Reconciled with ADR 0044 at the owner's request. Whatever P4-039 decides, **local unsaved editing state is immediately responsive and is authoritative for the user's pending edits**. The text a user has typed and not saved lives where they are editing. It is never blocked by, overwritten by, or made to wait for a remote operation, and it survives disconnection.
+
+Left to P4-039, and not decided here: remote persistence, semantic synchronisation with remote language services, how a conflict between pending local edits and a change on the remote side is resolved, and any broader question of document authority.
+
 ### The open question: where documents live
 
 Two shapes are possible, and P4-039 is the package that assesses them:
@@ -88,7 +94,7 @@ The owner's amendments to [ADR 0044](../../adr/0044-native-workbench-and-editor.
 | **Reconnection** | A session with a workspace host has an epoch. After reconnection the epoch advances, results from the old epoch are dropped, and consumers receive one `Resync` invalidation per subsystem and pull again. Long operations report `Interrupted` and are not replayed automatically unless marked idempotent by their transaction id. | Proposed (`Invalidation::Resync`, `ContractError::Disconnected` and `Interrupted` in [interface definitions](./interfaces.md)). Epoch checks are Existing for workspace reload. |
 | **The local editor never waits on a remote operation** | Typing, caret movement, selection, scrolling, rendering and undo of local edits read only local state. Nothing on those paths may block on a workspace service, local or remote. | Existing invariant for the local case; restated as I-1. The latency-injection test below enforces it. |
 
-**How it is tested without a remote implementation.** PF-011 adds a test-only execution target that wraps the local workspace services with injected latency, dropped replies and a forced disconnect. The editing workloads must hold their budgets under it, a disconnected document must keep its unsaved text, and reconnection must produce exactly one resynchronisation per subsystem. No transport, agent binary or remote feature is built.
+**How it is tested without a remote implementation.** PF-006A (brought forward from PF-011 so that NF-008 builds on it and defines nothing of its own) adds a test-only execution target that wraps the local workspace services with injected latency, dropped replies and a forced disconnect. The editing workloads must hold their budgets under it, a disconnected document must keep its unsaved text, and reconnection must produce exactly one resynchronisation per subsystem. No transport, agent binary or remote feature is built.
 
 ## Scenarios
 

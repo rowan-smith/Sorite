@@ -116,6 +116,12 @@ A Phase 3A package is acceptable on performance when:
 3. Any figure outside its budget is explained, with the trade-off and a follow-up, for the owner's decision at the checkpoint. It does not fail CI.
 4. No figure is estimated, extrapolated or copied from another environment.
 
+## Hardware and the separate efficiency investigation
+
+- Physical hardware being unavailable does not block implementation (owner decision). A measurement that needs it is recorded as **pending verification** with what was measured instead and on what; it is never reported as taken.
+- B-2 to B-4 stay provisional until PF-001 establishes the baseline.
+- These budgets cover the overhead of the platform foundations only. Language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency belong to a separate investigation that this plan does not supersede.
+
 ## What was not measured
 
 - Any cost of the proposed registries, events or access checks: they do not exist yet.

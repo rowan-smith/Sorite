@@ -1,8 +1,8 @@
 # PF-004: Typed invalidation events from the core
 
-**Task identifier:** PF-004. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** M (estimate). **Audit recommendations:** R-02. **Decisions:** ADR 0052 (proposed).
+**Task identifier:** PF-004. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** M (estimate). **Audit recommendations:** R-02. **Decisions:** ADR 0052 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Make the core say what changed. Today `ide-core` emits a single `IdeEvent::Chang
 ## Prerequisites
 
 - PF-002 complete (the `Invalidation` type).
-- ADR 0052 accepted.
 - Phase 3 013E checkpoint passed.
 
 ## Scope and affected components
@@ -36,6 +35,8 @@ Make the core say what changed. Today `ide-core` emits a single `IdeEvent::Chang
 - Any fingerprint that cannot be removed in this package is listed in the ledger with the reason and the package that will remove it.
 - Rule recorded in AGENTS-level documentation: a new subsystem emits invalidations and never adds a fingerprint.
 - Delivery stays within the existing cap of 64 events per owner turn (existing bound).
+- Overflow is reliable (ADR 0052 clarification): when a consumer's pending set overflows, its entries for an area collapse into one `Resync`; the consumer's next pull returns current state with its revision. A test proves that after any overflow a consumer that pulls on `Resync` ends in the same state as one that saw every event.
+- Every pull names or returns the revision, epoch or generation it reflects; consumers discard older results.
 
 ## Migration and compatibility
 

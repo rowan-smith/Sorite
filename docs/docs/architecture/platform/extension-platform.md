@@ -177,6 +177,17 @@ Two conditions must both hold for anything that executes or reads content: the *
 
 There is no permission for: reading outside workspace roots, writing files without review, arbitrary shell, changing trust or security settings, reading other extensions' data, or reaching the model provider's credentials.
 
+### Installation identity and provenance
+
+Direction approved with ADR 0055. Permissions attach to a **verified installation identity**, not to the `publisher.name` an extension declares for itself.
+
+- The host assigns an `InstallId` at installation and records provenance: where the package came from, the digest of its content, and a verified signer when signing exists.
+- Grants are stored against the `InstallId` and workspace. The declared `publisher.name` is a display and addressing name only.
+- An update keeps grants only when the host can verify it continues the same installation (same source and, when available, same signer). Otherwise it is a new installation with no grants, even with an identical name.
+- Two packages declaring the same name cannot both be active; the user resolves the clash, and neither inherits the other's grants.
+- A local folder installation is identified by its location and digest: changing its content changes the digest, and any change to permissions, executables or launch configuration asks again.
+- Signing, a registry and revocation are deferred by the owner. The identity record has room for a signer and a revocation check without a format change.
+
 ## Resource limits
 
 - Per call: input bytes, output bytes, items, deadline (from the registry entry's budget).
@@ -191,6 +202,15 @@ There is no permission for: reading outside workspace roots, writing files witho
 3. **Isolated custom views (Tier 3).** For interfaces the components cannot express. The extension's content runs in its own isolated surface (a separate WebView or process, never the workbench page), with a message channel only to its own extension logic and a strict content policy. It cannot call the session host. It needs `ui.customView`, shows attribution, and exists only while visible.
 
 Tier 3 is specified as a boundary now so that nothing built earlier closes it off. Untrusted extension content needs an **enforceable** boundary on every platform, and a WebView control alone is not one: the four kinds of surface and the rules are in the [security model](./security-model.md#custom-content-and-preview-surfaces). With ADR 0044 accepted in direction, the surface is the isolated preview host of the native frontend queue (NF-021, with extension panels in NF-022). Extension-contributed Tier 3 views are enabled only after the runtime decision and the security review.
+
+### Tier 1 declared adapters (approved)
+
+A manifest may declare a user-installed language server or debug adapter. The rules, fixed by the owner:
+
+1. The executable is resolved **only through the trusted toolchain service**. A manifest gives a tool name, never a path; nothing shipped in the package or found in the workspace is run.
+2. Arguments are a **structured list**. There is no shell, no command string and no interpolation beyond a fixed documented set of variables.
+3. Starting requires **explicit consent and workspace trust**. The prompt shows the resolved executable, its arguments, and that the program runs **with the user's full privileges and is not sandboxed**.
+4. A **material change** to the resolved executable (path or content identity), the launch configuration or the requested permissions invalidates consent and requires reauthorisation.
 
 ## Developer experience
 
@@ -207,6 +227,10 @@ Tier 3 is specified as a boundary now so that nothing built earlier closes it of
 | **Documentation** under `docs/docs/extensions/`: concepts, manifest reference, one page per contract, permissions, testing, publishing | Authoring guide (P4-035) | Language bindings only |
 
 Language-specific SDKs are written after the runtime is chosen. Everything in the "No" rows can be built first and is useful for Tiers 0 and 1 immediately.
+
+## Ecosystem objective
+
+The platform should be able to host both open-source and proprietary third-party extensions, and an SDK that can be used separately from the application, where that is legally appropriate. This is a **design objective and not a licensing commitment**: it shapes the contracts (data-only, versioned, no linking against the core) so that the options stay open. The licensing questions it raises are listed in the [security model](./security-model.md#licensing-questions-for-the-owner-or-counsel) for later review.
 
 ## Distribution
 

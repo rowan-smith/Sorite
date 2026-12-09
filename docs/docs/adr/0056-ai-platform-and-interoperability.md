@@ -1,6 +1,6 @@
 # 0056: AI as a platform capability, with interoperability as a requirement
 
-- Status: Proposed. No external agent or tool protocol is selected.
+- Status: Proposed. Direction approved by the owner on 2026-12-10; formal acceptance is decided at the Phase 3 013E checkpoint. No external agent or tool protocol is selected.
 - Date: 2026-12-09
 - Builds on [0008](./0008-ai-boundary.md), [0024](./0024-ai-adapters-and-context-engine.md), [0025](./0025-ai-editor-workflows.md), [0026](./0026-ai-tools-and-agent.md), [0051](./0051-contribution-registries.md) and [0053](./0053-caller-identity-and-access-classes.md); audit findings C-2 to C-8; specification: [AI platform](../architecture/platform/ai-platform.md)
 
@@ -34,3 +34,12 @@ The AI boundary is safe: the AI crate sees only data the host returns, sends are
 ## Validation
 
 Packages PF-009 and PF-015, then Phase 3 036: existing AI tests pass unchanged after the migration; a synthetic contributed tool and context source; hostile tool metadata and output tests; an adapter seam exercised by an in-test fake in both directions.
+
+## Owner requirements on the approved direction (2026-12-10)
+
+The owner approved the direction of this record with the following requirements. They bind the packages that implement it. Formal acceptance is decided at the 013E checkpoint.
+
+- Interoperability with external AI agents and tool protocols is **confirmed as an architectural requirement**. No protocol is selected, and none may be without separate approval.
+- Control of the debugger by AI stays **excluded** for now.
+- An agent's identity is established by the AI host (ADR 0053). An external agent or tool source cannot assert a caller, origin or grant, and its restrictions follow every nested call it causes.
+- No AI callback, adapter or observer may block typing or rendering.

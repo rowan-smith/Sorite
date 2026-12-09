@@ -1,6 +1,6 @@
 # 0051: Typed contribution registries with first-party registration
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10, subject to the clarifications recorded at the end of this record
 - Date: 2026-12-09
 - Builds on [0005](./0005-extension-execution-model.md), [0015](./0015-language-provider-contracts.md), [0033](./0033-capability-and-command-contracts.md) and [0034](./0034-provider-neutral-version-control.md); audit findings B-2, B-4, D-1; specification: [shared contracts](../architecture/platform/shared-contracts.md)
 
@@ -34,3 +34,11 @@ The contract table lists every capability contract, but only two families have a
 ## Validation
 
 Packages PF-007, PF-009, PF-010 and PF-011: the bundled features register through each registry, the old dispatch is gone for migrated subsystems, and a synthetic second registrant in tests proves the registry is real, as the synthetic VCS provider does.
+
+## Owner clarifications (2026-12-10)
+
+The owner accepted this record with the following requirements. They are part of the decision.
+
+- No extension, AI or contributed handler may block typing or rendering. Handlers are never invoked on those paths, and a handler that is not `Native` is always asynchronous with a deadline.
+- A registration records its origin as established by the host that loaded it (ADR 0053). A contributor cannot state its own origin.
+- Tier 1 manifest-declared adapters are approved (ADR 0055); they register through these registries like any other provider.

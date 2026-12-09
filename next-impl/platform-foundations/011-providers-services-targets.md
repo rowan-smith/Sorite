@@ -1,17 +1,17 @@
 # PF-011: Provider header, supervised services and execution targets
 
-**Task identifier:** PF-011. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** M (estimate). **Audit recommendations:** R-01, R-17, R-19. **Decisions:** ADR 0051, ADR 0057 (proposed).
+**Task identifier:** PF-011. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** M (estimate). **Audit recommendations:** R-01, R-17, R-19. **Decisions:** ADR 0051 (accepted), ADR 0057 (direction approved; formal acceptance at 013E).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
-Give every provider family the same registration header, extract the service lifecycle policy that language servers already implement so that debug adapters and later declared adapters share it, and introduce the execution target as a parameter. Also provide the test target that proves remote readiness without building a remote feature.
+Give every provider family the same registration header, extract the service lifecycle policy that language servers already implement so that debug adapters and later declared adapters share it, and thread the execution target through launch specifications and service keys. The target types, typed errors, resynchronisation and the test target come from PF-006A and are not redefined here.
 
 ## Prerequisites
 
-- PF-002 and PF-006 complete; Phase 3 013D complete (language providers extracted, `ide-language-api` on `ide-contracts`).
-- ADR 0051 and ADR 0057 accepted.
+- PF-002, PF-006 and PF-006A complete; Phase 3 013D complete (language providers extracted, `ide-language-api` on `ide-contracts`).
+- ADR 0057 formally accepted at the 013E checkpoint (its direction is approved).
 
 ## Scope and affected components
 
@@ -25,22 +25,19 @@ Give every provider family the same registration header, extract the service lif
 - A supervised-service policy, as a small module in `ide-process` or beside it: states, start on demand, restart with capped backoff, crash budget, idle shutdown, memory and output bounds, cancellation, and a typed status. Language servers are its first user (behaviour unchanged); debug adapters are its second.
 - `ExecutionTarget` is a field of the process launch specification and of the service key. `Local` is the only value implemented for real use.
 - The environment allowlist for a launch is a generic base plus what the launching provider declares; ecosystem-specific prefixes leave `ide-process` (the part of R-19 that 013D did not complete).
-- A test-only target wraps local services with injected latency, dropped replies and forced disconnection.
 
 ## Implementation requirements
 
 - Extract the policy from the language-server manager without changing its behaviour; convert debug adapters to it.
 - Add the header to existing registries; reject registration of an unsupported contract version with a typed error; expose the merged list for diagnostics.
 - Thread `ExecutionTarget` through launch specifications and service keys; every place that assumes local is listed in the ledger, not silently changed.
-- Implement `ContractError::Disconnected` and `Interrupted`, `Invalidation::Target` and `Resync` handling in the core for the test target: epoch advance on reconnection, old results dropped, one resynchronisation per subsystem.
-- A disconnected document keeps its unsaved text and stays editable; saving returns a typed error.
+- Supervised services observe `Target` and `Resync` from PF-006A: a service on a disconnected target is marked unavailable, not restarted in a loop, and is re-established after reconnection.
 - No workspace service call has a synchronous form reachable from a frontend.
 
 ## Migration and compatibility
 
 - Language and debug behaviour unchanged; their suites are the oracle.
-- The test target is compiled only for tests.
-- NF-008 uses the same typed errors and invalidations; shapes are agreed with it before coding.
+- The supervised services run under the PF-006A test target in tests.
 
 ## Security and performance requirements
 
@@ -52,15 +49,14 @@ Give every provider family the same registration header, extract the service lif
 ## Required tests and benchmarks
 
 - Policy state-machine tests; crash-loop and backoff tests with the fake language server and fake debug adapter.
-- Test target: latency, dropped replies, disconnect and reconnect; unsaved text preserved; exactly one resynchronisation per subsystem; stale results dropped.
-- Keystroke workload under 200 ms injected service latency.
+- Under the PF-006A test target: service behaviour across disconnect and reconnect; no restart loop while disconnected.
 - Existing language and debug suites.
 
 ## Acceptance criteria
 
 - Two service kinds use one policy with behaviour unchanged.
 - All provider registries carry the header.
-- The remote-readiness tests pass; places that still assume local are listed.
+- Places that still assume a local target are listed.
 - Extended tier passes on three operating systems.
 
 ## Explicit non-goals

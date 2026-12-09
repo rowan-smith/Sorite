@@ -2,7 +2,7 @@
 
 **Task identifier:** PF-016. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** S (estimate). **Audit recommendations:** all. **Decisions:** ADRs 0050 to 0058: statuses updated on the owner's decision.
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -31,6 +31,7 @@ None. This package verifies and records.
 - Update the traceability matrix: each of the 34 recommendations marked done, moved, or still open, with evidence links.
 - Update every architecture page so Existing, Accepted, Proposed and Unresolved are accurate.
 - List the amendments still needed in later queues and the decisions the owner must take, including ADR statuses.
+- List every pending-verification row (physical hardware, platforms) honestly; none blocks the checkpoint by itself.
 
 ## Migration and compatibility
 
@@ -54,6 +55,7 @@ None. This package verifies and records.
 ## Explicit non-goals
 
 - No new features, no continuation past the checkpoint without the owner's approval.
+- No conclusions for the separate language-service memory, indexing and allocation-efficiency investigation.
 - No merge to main, release, tag or signing.
 
 ## Completion and validation

@@ -1,8 +1,8 @@
 # PF-012: One outbound client and one redaction module
 
-**Task identifier:** PF-012. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** M (estimate). **Audit recommendations:** R-18. **Decisions:** ADR 0053 (proposed).
+**Task identifier:** PF-012. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** M (estimate). **Audit recommendations:** R-18. **Decisions:** ADR 0053 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Put every network request and every secret-masking decision in one place each. T
 ## Prerequisites
 
 - PF-005 complete; Phase 3 013C complete (it adds the third client).
-- ADR 0053 accepted.
 
 ## Scope and affected components
 

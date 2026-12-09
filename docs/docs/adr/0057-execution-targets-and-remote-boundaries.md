@@ -1,6 +1,6 @@
 # 0057: Execution targets and boundaries that keep remote development possible
 
-- Status: Proposed. No remote development is implemented or approved by this record.
+- Status: Proposed. Direction approved by the owner on 2026-12-10 with the requirements recorded at the end; formal acceptance is decided at the Phase 3 013E checkpoint. No remote development is implemented or approved by this record.
 - Date: 2026-12-09
 - Builds on [0012](./0012-process-supervision.md), [0028](./0028-rendering-runtime-independence.md) and [0030](./0030-multi-root-workspaces.md); specification: [remote development boundaries](../architecture/platform/remote.md); the architecture decision itself belongs to P4-039
 
@@ -37,3 +37,12 @@ WSL, SSH hosts, remote workspaces and development containers put the workspace, 
 ## Validation
 
 Package PF-011: the type exists and is threaded through launch specifications and provider headers with no behaviour change; a test asserts no provider contract type contains an absolute path field.
+
+## Owner requirements on the approved direction (2026-12-10)
+
+The owner approved the direction of this record with the following requirements. They bind the packages that implement it. Formal acceptance is decided at the 013E checkpoint.
+
+- **Reconciled with ADR 0044.** Local unsaved editing state is immediately responsive and is **authoritative for the user's pending edits**: the text the user has typed and not yet saved lives where the user is editing, is never blocked by, overwritten by, or made to wait for a remote operation, and survives disconnection. This holds in every shape P4-039 may choose.
+- **Left to P4-039:** remote persistence, semantic synchronisation with remote language services, conflict resolution between pending local edits and changes on the remote side, and any broader question of document authority. This record decides none of them.
+- **One foundation, no duplicates.** The execution-target types, typed disconnection errors, resynchronisation events and the latency and disconnection test target are brought forward into package PF-006A so that the native frontend's workspace service boundary (NF-008) builds on them. NF-008 defines no target, identity or error type of its own.
+- No remote transport is selected without separate approval.

@@ -1,8 +1,8 @@
 # PF-006: Subsystem ownership and lifecycle inside the core
 
-**Task identifier:** PF-006. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** L (estimate). **Audit recommendations:** R-13, R-16, R-23. **Decisions:** ADR 0054 (proposed).
+**Task identifier:** PF-006. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** L (estimate). **Audit recommendations:** R-13, R-16, R-23. **Decisions:** ADR 0054 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Stop the session type from growing. `Ide` has about 70 fields and 390 public met
 ## Prerequisites
 
 - PF-004 and PF-005 complete.
-- ADR 0054 accepted.
 
 ## Scope and affected components
 
@@ -67,6 +66,7 @@ Stop the session type from growing. `Ide` has about 70 fields and 390 public met
 - No new crates. No split of `ide-core`.
 - No dependency injection, service locator or dynamic lookup of subsystems.
 - No migration of subsystems beyond the three, unless trivial.
+- No work on language-service memory, persistent semantic intelligence, indexing, background resource coordination across the product, or allocation efficiency: that is a separate investigation which this package does not supersede. The bounded pool here serves the migrated subsystems only.
 - No async runtime.
 
 ## Completion and validation

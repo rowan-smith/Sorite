@@ -1,17 +1,16 @@
-# PF-014: Declared protocol adapters (gated on the owner's decision)
+# PF-014: Declared protocol adapters for user-installed language servers and debug adapters
 
-**Task identifier:** PF-014. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** M (estimate). **Audit recommendations:** R-11. **Decisions:** ADR 0055 (proposed); owner decision 4.
+**Task identifier:** PF-014. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** M (estimate). **Audit recommendations:** R-11. **Decisions:** ADR 0055 (direction approved); Tier 1 adapters approved by the owner 2026-12-10.
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
-Let a manifest declare how to start a language server or debug adapter that the user has installed, speaking the protocols Sorite already implements. This opens third-party languages and debuggers without choosing an executable extension runtime: the extension contributes data, and the process is one Sorite already knows how to supervise and distrust. **This package runs only if the owner approves decision 4.** Without approval, delete it and continue.
+Let a manifest declare how to start a language server or debug adapter that the user has installed, speaking the protocols Sorite already implements. This opens third-party languages and debuggers without choosing an executable extension runtime: the extension contributes data, and the process is one Sorite already knows how to supervise and distrust. The owner approved Tier 1 adapters on 2026-12-10 with the rules below.
 
 ## Prerequisites
 
-- Owner decision 4 approved.
-- PF-011 and PF-013 complete; Phase 3 013E complete.
+- PF-011 and PF-013 complete; Phase 3 013E complete (ADR 0055 formally accepted there).
 
 ## Scope and affected components
 
@@ -26,9 +25,11 @@ Let a manifest declare how to start a language server or debug adapter that the 
 
 ## Implementation requirements
 
-- Resolve the executable through toolchain discovery on the user's PATH or a user setting; show the resolved path in the consent prompt; never run a binary shipped inside an extension or found in the workspace.
-- Starting the process requires the root's execution permission and the extension's `process.languageServer` or `process.debugAdapter` permission.
-- Arguments and options are data with bounded size; no shell, no interpolation beyond a fixed set of documented variables.
+- Resolve the executable **only through the trusted toolchain service** (`ide-toolchains`, with the user's overrides). The manifest gives a tool name, never a path. A binary shipped in the package or found in the workspace is never run.
+- Arguments are a **structured list** of bounded size. No shell, no command string, no interpolation beyond a fixed documented set of variables; initialisation options are data.
+- Starting requires **explicit consent and workspace trust**: the root's execution permission and the extension's `process.languageServer` or `process.debugAdapter` permission, granted against its installation identity.
+- The consent prompt is native and **discloses actual privileges**: the resolved executable path, its arguments, and that the program runs with the user's full privileges and is not sandboxed.
+- **Reauthorisation on material change**: consent records the resolved path and content identity of the executable (digest, or size and modification stamp where hashing is too costly; record which), the launch configuration and the permissions. A change to any of them, including the tool resolving to a different executable, invalidates consent before the next start.
 - Label results as coming from a third-party server in status and diagnostics.
 - A reference extension in the test corpus uses the fake language server and fake debug adapter.
 
@@ -47,7 +48,8 @@ Let a manifest declare how to start a language server or debug adapter that the 
 ## Required tests and benchmarks
 
 - Integration tests with the fake server and adapter: discovery, consent, start, crash, restart cap, idle stop, deactivation.
-- Negative: executable inside the workspace or package, missing permission, untrusted root, oversized options.
+- Negative: executable inside the workspace or package, a path in the manifest, shell metacharacters in arguments (passed literally, never interpreted), missing permission, untrusted root, oversized options.
+- Reauthorisation: executable replaced, tool resolving elsewhere, arguments changed, permission added; each blocks the start until the user consents again.
 - Hostile server suite reused from the first-party tests.
 
 ## Acceptance criteria

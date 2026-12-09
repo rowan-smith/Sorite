@@ -1,8 +1,8 @@
 # PF-009: Capability registry: queries, tools and context sources
 
-**Task identifier:** PF-009. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** L (estimate). **Audit recommendations:** R-01, R-08, R-22. **Decisions:** ADR 0051, ADR 0053 (proposed).
+**Task identifier:** PF-009. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** L (estimate). **Audit recommendations:** R-01, R-08, R-22. **Decisions:** ADR 0051, ADR 0053 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Provide one registered, access-checked way to ask the core a question. Today AI 
 ## Prerequisites
 
 - PF-005, PF-006 and PF-008 complete.
-- ADR 0051 and ADR 0053 accepted.
 
 ## Scope and affected components
 
@@ -45,7 +44,7 @@ Provide one registered, access-checked way to ask the core a question. Today AI 
 
 - An agent can call only capabilities its run was granted; grants are checked per call, not at list time only.
 - No capability with the proposal or privileged class is callable as a plain query.
-- No capability handler runs on the typing or rendering path; limits prevent a flood from delaying user jobs.
+- No capability handler runs on the typing or rendering path; limits prevent a flood from delaying user jobs. Nested capability calls carry the originating `CallContext`.
 - Budgets B-6 and B-7; snapshot reads do not copy whole documents per call beyond the stated bound.
 
 ## Required tests and benchmarks
