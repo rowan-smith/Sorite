@@ -52,6 +52,10 @@ pub enum WireSemanticRequest {
     Outline,
     /// Occurrences of the symbol at a UTF-16 offset.
     Occurrences { at: usize },
+    /// The server's folding ranges.
+    Folds,
+    /// Inlay hints for UTF-16 `[from, to)` (the visible lines).
+    InlayHints { from: usize, to: usize },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -168,6 +172,28 @@ pub struct WireOccurrence {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
+pub struct WireFold {
+    /// 0-based lines: `startLine` stays visible, the rest up to `endLine` folds.
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireInlayHint {
+    /// UTF-16 offset the hint is drawn at.
+    pub at: usize,
+    pub label: String,
+    /// `type`, `parameter` or none.
+    pub kind: Option<String>,
+    pub pad_left: bool,
+    pub pad_right: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
 pub struct WireOutlineEntry {
     pub name: String,
     pub detail: Option<String>,
@@ -207,6 +233,13 @@ pub struct SemanticState {
     pub outline_revision: Option<String>,
     /// Occurrences of the symbol last asked about, for this revision.
     pub occurrences: Vec<WireOccurrence>,
+    /// The server's folding ranges for this revision (`None`: not asked,
+    /// not ready, or out of date: the editor folds by indentation).
+    pub folds: Option<Vec<WireFold>>,
+    /// Inlay hints for this revision, with the UTF-16 range they cover.
+    #[cfg_attr(feature = "ts", ts(type = "[number, number] | null"))]
+    pub hints_range: Option<(usize, usize)>,
+    pub hints: Vec<WireInlayHint>,
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -258,6 +291,19 @@ impl Owner {
                     return Err(BridgeError::invalid("occurrence offset"));
                 };
                 self.ide.request_occurrences(id, offset)
+            }
+            WireSemanticRequest::Folds => self.ide.request_folds(id),
+            WireSemanticRequest::InlayHints { from, to } => {
+                let (Some(a), Some(b)) = (
+                    text.checked_utf16_offset_to_char(*from),
+                    text.checked_utf16_offset_to_char(*to),
+                ) else {
+                    return Err(BridgeError::invalid("hint range"));
+                };
+                if a > b {
+                    return Err(BridgeError::invalid("hint range"));
+                }
+                self.ide.request_inlay_hints(id, a..b)
             }
         };
         Ok(match result {
@@ -422,7 +468,35 @@ impl Owner {
                     .collect()
             })
             .unwrap_or_default();
+        let folds = self.ide.folds(id).map(|f| {
+            f.folds
+                .iter()
+                .map(|f| WireFold {
+                    start_line: f.start_line,
+                    end_line: f.end_line,
+                })
+                .collect()
+        });
+        let held = self.ide.inlay_hints(id);
+        let hints_range = held.map(|h| (at(h.range.start), at(h.range.end)));
+        let hints = held
+            .map(|h| {
+                h.hints
+                    .iter()
+                    .map(|h| WireInlayHint {
+                        at: at(h.offset),
+                        label: h.label.clone(),
+                        kind: h.kind.clone(),
+                        pad_left: h.pad_left,
+                        pad_right: h.pad_right,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         SemanticState {
+            folds,
+            hints_range,
+            hints,
             revision: text.revision().0.to_string(),
             completion,
             hover,
@@ -444,6 +518,8 @@ impl Owner {
             self.ide.code_actions_document(),
             self.ide.outline_document(),
             self.ide.occurrences_document(),
+            self.ide.folds_document(),
+            self.ide.hints_document(),
         ];
         let mut any = false;
         for id in docs.into_iter().flatten() {

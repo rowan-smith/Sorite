@@ -491,3 +491,6 @@ body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .merge-side-ours .merge-side-current { background: color-mix(in srgb, var(--info) 18%, transparent); }
 .merge-side-theirs .merge-side-current { background: color-mix(in srgb, var(--added) 18%, transparent); }
 .merge-side-base .merge-side-current { background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.cm-inlay { font-size: 0.85em; color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); border-radius: 3px; padding: 0 3px; }
+.cm-inlay-pad-left { margin-left: 0.3em; }
+.cm-inlay-pad-right { margin-right: 0.3em; }

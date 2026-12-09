@@ -3,9 +3,11 @@ import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import type { SemanticState, WireSemanticAction } from "../src/bridge/generated/contract";
+import { indentFolding } from "../src/editor/folding";
 import {
   SemanticEvents,
   type SemanticSource,
+  hintsField,
   occurrencesField,
   outlineField,
   semanticField,
@@ -30,7 +32,7 @@ function source(states: SemanticState[]) {
   const src: SemanticSource = {
     semanticRequest: async () => ({ status: "requested" }),
     semanticAction: async (_doc, action) => void actions.push(action),
-    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [] },
+    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [] },
   };
   return { src, actions };
 }
@@ -50,6 +52,9 @@ const completionAt = (revision: string, anchor: number): SemanticState => ({
   codeActions: null,
   outlineRevision: null,
   occurrences: [],
+  folds: null,
+  hintsRange: null,
+  hints: [],
 });
 
 describe("semantic popups", () => {
@@ -109,7 +114,7 @@ describe("semantic popups", () => {
       { title: "Replace ERROR with OK", kind: "quickfix", preferred: true, disabled: null },
       { title: "Other", kind: "quickfix", preferred: false, disabled: null },
     ];
-    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [] });
+    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [] });
     const { src } = source([state(), state(), { ...state(), codeActions: actions.slice(1) }]);
     const binding = semantics(src, sync, () => view as unknown as EditorView);
     binding.refresh();
@@ -153,10 +158,16 @@ describe("outline and occurrences", () => {
       { from: 27, to: 28, write: false },
       { from: 33, to: 34, write: true },
     ],
+    folds: [
+      { startLine: 0, endLine: 2 },
+      { startLine: 3, endLine: 9 },
+    ],
+    hintsRange: [0, 35],
+    hints: [{ at: 26, label: ": i32", kind: "type", padLeft: false, padRight: false }],
   };
 
   it("fetches the outline of the confirmed revision and maps it through typing", async () => {
-    const view = fakeView(text, [outlineField, occurrencesField]);
+    const view = fakeView(text, [outlineField, occurrencesField, hintsField, indentFolding]);
     const sync = { doc: "1", confirmedRevision: "2", confirmedLen: text.length, unconfirmed: () => 0, settled: async () => undefined };
     let fetched = 0;
     const src: SemanticSource = {
@@ -195,6 +206,13 @@ describe("outline and occurrences", () => {
       [27, 28],
       [33, 34],
     ]);
+    // Server folds replace indentation folding; hints are widgets.
+    const { foldable } = await import("@codemirror/language");
+    expect(foldable(view.state, 0, 7)).toEqual({ from: 7, to: 21 });
+    expect(foldable(view.state, 8, 19)).toBeNull(); // no server fold on that line
+    const hints: number[] = [];
+    view.state.field(hintsField).between(0, view.state.doc.length, (f) => void hints.push(f));
+    expect(hints).toEqual([26]);
     // Typing before them moves both; the same revision is not fetched again.
     view.dispatch({ changes: { from: 0, insert: "// x\n" } });
     expect(view.state.field(outlineField)?.items[2]?.nameAt).toBe(30);
