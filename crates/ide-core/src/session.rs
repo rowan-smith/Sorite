@@ -414,6 +414,8 @@ pub enum OpenRequest {
 pub struct Ide {
     paths: ConfigPaths,
     settings: Settings,
+    /// Compiled `[files] associations` (explicit language overrides).
+    associations: crate::config::Associations,
     profiles: Vec<Profile>,
     profile: Profile,
     base_languages: LanguageRegistry,
@@ -643,6 +645,7 @@ impl Ide {
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
+            associations: crate::config::Associations::new(&settings.files),
             settings,
             profiles,
             profile,
@@ -1118,6 +1121,33 @@ impl Ide {
         Ok(())
     }
 
+    /// The language of `path`: an explicit `[files] associations` entry
+    /// first, then the registry's name, convention and extension rules,
+    /// then (for unknown names) a bounded look at the start of `text`.
+    pub fn detect_language(
+        &self,
+        path: &Path,
+        text: Option<&ide_text::Document>,
+    ) -> &LanguageDefinition {
+        if let Some(language) = self
+            .associations
+            .language_for(path)
+            .and_then(|id| self.languages.get(&LanguageId::new(id)))
+        {
+            return language;
+        }
+        match text {
+            Some(text) => {
+                let end = text.len_bytes().min(ide_languages::formats::SNIFF_BYTES);
+                let rope = text.rope();
+                let chars = rope.byte_to_char(end);
+                let head = rope.slice(..chars).to_string();
+                self.languages.detect_with_head(path, &head)
+            }
+            None => self.languages.detect(path),
+        }
+    }
+
     /// Register a loaded document (the owner commit), then start syntax and
     /// language-service work for it.
     fn insert_document(
@@ -1126,7 +1156,7 @@ impl Ide {
         text: ide_text::Document,
         fingerprint: Option<Fingerprint>,
     ) -> DocumentId {
-        let language = self.languages.detect(&canonical);
+        let language = self.detect_language(&canonical, Some(&text)).clone();
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let text_revision = text.revision();
@@ -1658,7 +1688,9 @@ impl Ide {
         if let (Some(key), Some(uri)) = (doc.service.take(), &doc.uri) {
             self.services.close_document(&key, uri);
         }
-        let language = self.languages.detect(&path);
+        let language = self
+            .detect_language(&path, self.documents.get(&id).map(|d| &d.text))
+            .clone();
         let doc = self.documents.get_mut(&id).expect("checked above");
         let language_changed = doc.language != language.id;
         if language_changed {
@@ -3369,8 +3401,9 @@ impl Ide {
         let ids: Vec<_> = self.documents.keys().copied().collect();
         let mut orphaned = BTreeSet::new();
         for id in ids {
+            let doc = self.documents.get(&id).expect("listed");
+            let language = self.detect_language(&doc.path, Some(&doc.text)).clone();
             let doc = self.documents.get_mut(&id).expect("listed");
-            let language = self.languages.detect(&doc.path);
             let (new_id, grammar) = (language.id.clone(), language.grammar);
             let server = language.server.as_ref().map(|s| s.id.clone());
             let changed = doc.language != new_id;

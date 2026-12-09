@@ -6,6 +6,7 @@
 //! before asking for a language server.
 
 mod capability;
+pub mod formats;
 mod language;
 pub mod lsp;
 pub mod predict;

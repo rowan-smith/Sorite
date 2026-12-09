@@ -39,16 +39,27 @@ pub enum GrammarId {
     JavaScript,
     CSharp,
     Python,
+    /// JSON and JSON with comments (one grammar; comments are flagged by
+    /// the format checks for strict JSON).
+    Json,
+    Yaml,
+    Toml,
+    /// Markdown block structure (headings, lists, fences, quotes).
+    Markdown,
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 6] = [
+    pub const ALL: [GrammarId; 10] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
         GrammarId::CSharp,
         GrammarId::Python,
+        GrammarId::Json,
+        GrammarId::Yaml,
+        GrammarId::Toml,
+        GrammarId::Markdown,
     ];
 
     /// Parse a grammar reference used in extension manifests.
@@ -60,6 +71,10 @@ impl GrammarId {
             "javascript" => Some(GrammarId::JavaScript),
             "c_sharp" => Some(GrammarId::CSharp),
             "python" => Some(GrammarId::Python),
+            "json" => Some(GrammarId::Json),
+            "yaml" => Some(GrammarId::Yaml),
+            "toml" => Some(GrammarId::Toml),
+            "markdown" => Some(GrammarId::Markdown),
             _ => None,
         }
     }
@@ -72,6 +87,10 @@ impl GrammarId {
             GrammarId::JavaScript => "javascript",
             GrammarId::CSharp => "c_sharp",
             GrammarId::Python => "python",
+            GrammarId::Json => "json",
+            GrammarId::Yaml => "yaml",
+            GrammarId::Toml => "toml",
+            GrammarId::Markdown => "markdown",
         }
     }
 
@@ -110,6 +129,8 @@ impl GrammarId {
                 "class_declaration",
                 "interface_declaration",
             ],
+            // Data and documents have no definitions to enclose code.
+            GrammarId::Json | GrammarId::Yaml | GrammarId::Toml | GrammarId::Markdown => &[],
         }
     }
 
@@ -156,6 +177,22 @@ impl GrammarId {
             GrammarId::Python => (
                 tree_sitter_python::LANGUAGE.into(),
                 catch_all_last(tree_sitter_python::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::Json => (
+                tree_sitter_json::LANGUAGE.into(),
+                tree_sitter_json::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            GrammarId::Yaml => (
+                tree_sitter_yaml::LANGUAGE.into(),
+                tree_sitter_yaml::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            GrammarId::Toml => (
+                tree_sitter_toml_ng::LANGUAGE.into(),
+                tree_sitter_toml_ng::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            GrammarId::Markdown => (
+                tree_sitter_md::LANGUAGE.into(),
+                tree_sitter_md::HIGHLIGHT_QUERY_BLOCK.to_owned(),
             ),
         }
     }
@@ -278,6 +315,12 @@ impl HighlightClass {
             n if n.starts_with("operator") => HighlightClass::Operator,
             n if n.starts_with("property") || n.starts_with("field") => HighlightClass::Property,
             n if n.starts_with("punctuation") => HighlightClass::Punctuation,
+            // JSON keys, and Markdown headings, code, links and labels.
+            n if n.starts_with("string.special.key") => HighlightClass::Property,
+            n if n.starts_with("text.title") => HighlightClass::Keyword,
+            n if n.starts_with("text.literal") => HighlightClass::String,
+            n if n.starts_with("text.uri") => HighlightClass::Constant,
+            n if n.starts_with("text.reference") => HighlightClass::Label,
             n if n.starts_with("string.escape") || n.starts_with("escape") => {
                 HighlightClass::Escape
             }
@@ -777,6 +820,55 @@ mod tests {
     }
 
     #[test]
+    fn highlights_supporting_formats() {
+        let cases: [(GrammarId, &str, &str, HighlightClass); 6] = [
+            (
+                GrammarId::Json,
+                "{\"name\": 42}",
+                "42",
+                HighlightClass::Number,
+            ),
+            (
+                GrammarId::Json,
+                "{\"name\": \"v\"}",
+                "\"v\"",
+                HighlightClass::String,
+            ),
+            (
+                GrammarId::Yaml,
+                "key: 42 # c\n",
+                "# c",
+                HighlightClass::Comment,
+            ),
+            (
+                GrammarId::Toml,
+                "[package]\nname = \"x\"\n",
+                "\"x\"",
+                HighlightClass::String,
+            ),
+            (
+                GrammarId::Toml,
+                "# c\nv = 1\n",
+                "# c",
+                HighlightClass::Comment,
+            ),
+            (
+                GrammarId::Markdown,
+                "# Title\n\ntext\n",
+                "Title",
+                HighlightClass::Keyword,
+            ),
+        ];
+        for (grammar, source, needle, class) in cases {
+            let doc = Document::from_text(source);
+            let mut tree = SyntaxTree::new(grammar).unwrap();
+            tree.parse(doc.rope());
+            let found = classes_for(&tree, &doc, needle);
+            assert!(found.contains(&class), "{grammar:?} {needle}: {found:?}");
+        }
+    }
+
+    #[test]
     fn incremental_edits_match_full_parse() {
         let mut doc = Document::from_text("fn a() {}\n");
         let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
@@ -913,6 +1005,10 @@ pub fn grammar_for_fence(tag: &str) -> Option<GrammarId> {
         "typescript" | "ts" => Some(GrammarId::TypeScript),
         "tsx" => Some(GrammarId::Tsx),
         "javascript" | "js" | "jsx" => Some(GrammarId::JavaScript),
+        "json" | "jsonc" => Some(GrammarId::Json),
+        "yaml" | "yml" => Some(GrammarId::Yaml),
+        "toml" => Some(GrammarId::Toml),
+        "markdown" | "md" => Some(GrammarId::Markdown),
         _ => None,
     }
 }
