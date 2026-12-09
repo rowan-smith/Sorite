@@ -1829,8 +1829,22 @@ impl Ide {
     /// Request the definition of the symbol at the caret. One result
     /// navigates; several open a [`LocationList`].
     pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
-        let doc = self.documents.get(&id).ok_or("no document")?;
-        if let Some(dest) = self.markdown_link_at(id, doc.selection.head) {
+        let head = self.documents.get(&id).ok_or("no document")?.selection.head;
+        if self.serves_structure(id) && self.structured_definition(id) {
+            return Ok(());
+        }
+        if self.serves_structure(id)
+            && let Some(list) = self.pattern_locations(id)
+        {
+            if list.items.is_empty() {
+                self.notices
+                    .push(Notice::Info(format!("{}: no files to open", list.title)));
+            } else {
+                self.semantic.locations = Some(list);
+            }
+            return Ok(());
+        }
+        if let Some(dest) = self.markdown_link_at(id, head) {
             let events = self.follow_markdown_link(id, &dest)?;
             self.pending_events.extend(events);
             (self.waker)();
@@ -1880,6 +1894,12 @@ impl Ide {
     }
 
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.serves_structure(id) {
+            if let Some(list) = self.structured_references(id) {
+                self.semantic.locations = Some(list);
+            }
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let p = doc.text.char_to_utf16(doc.selection.head);
         self.send_semantic(
@@ -2022,6 +2042,11 @@ impl Ide {
     // ---- formatting, rename, code actions -------------------------------------
 
     pub fn format_document(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.serves_structure(id)
+            && let Some(result) = self.format_structured(id)
+        {
+            return result;
+        }
         let f = self.formatting_of(id)?;
         self.send_semantic(
             id,
@@ -2039,7 +2064,16 @@ impl Ide {
         id: DocumentId,
     ) -> Result<crate::config::LanguageFormatting, String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
-        Ok(self.settings.formatting_for(doc.language.as_str()))
+        let mut formatting = self.settings.formatting_for(doc.language.as_str());
+        // EditorConfig wins over settings for the files it covers.
+        let config = self.editorconfig_of(id);
+        if let Some(style) = config.indent_style {
+            formatting.insert_spaces = style == crate::editorconfig::IndentStyle::Space;
+        }
+        if let Some(size) = config.indent_size {
+            formatting.tab_size = size.clamp(1, 16);
+        }
+        Ok(formatting)
     }
 
     /// Format a char range (the selection) with the server.
@@ -2189,6 +2223,19 @@ impl Ide {
         } else {
             doc.selection.range()
         };
+        if self.serves_structure(id) {
+            // Structured files the core serves get its own quick fixes.
+            let actions = self.structured_code_actions(id, range);
+            let key = ServiceKey {
+                root: PathBuf::new(),
+                server_id: "Sorite".into(),
+            };
+            let mut events = Vec::new();
+            self.present_code_actions(id, key, scope, actions, &mut events);
+            self.pending_events.extend(events);
+            (self.waker)();
+            return Ok(());
+        }
         let limit = if scope.whole_document() { 500 } else { 50 };
         let start = doc.text.char_to_utf16(range.start);
         let end = doc.text.char_to_utf16(range.end);
@@ -2327,6 +2374,42 @@ impl Ide {
         let mut events = Vec::new();
         self.propose_code_action(&menu.key, action, &mut events);
         Ok(events)
+    }
+
+    /// Show a code-action menu (or propose the single whole-document
+    /// action at once).
+    pub(crate) fn present_code_actions(
+        &mut self,
+        id: DocumentId,
+        key: ServiceKey,
+        scope: ActionScope,
+        mut actions: Vec<CodeActionOrCommand>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        actions.retain(|a| scope.admits(a));
+        let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
+        if actions.is_empty() {
+            events.push(IdeEvent::Notice(Notice::Info(
+                if scope == ActionScope::All {
+                    "No code actions here".into()
+                } else {
+                    format!("No {} here", scope.label())
+                },
+            )));
+        } else {
+            let single = scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
+            self.semantic.code_actions = Some(CodeActionMenu {
+                doc: id,
+                key,
+                actions,
+            });
+            if single {
+                match self.choose_code_action(0) {
+                    Ok(more) => events.extend(more),
+                    Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
+                }
+            }
+        }
     }
 
     fn propose_code_action(
@@ -2910,36 +2993,12 @@ impl Ide {
                     )))),
                 }
             }
-            SemanticResponse::CodeActions(mut actions) => {
+            SemanticResponse::CodeActions(actions) => {
                 let scope = match pending.purpose {
                     Purpose::Actions(scope) => scope,
                     _ => ActionScope::All,
                 };
-                actions.retain(|a| scope.admits(a));
-                let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
-                if actions.is_empty() {
-                    events.push(IdeEvent::Notice(Notice::Info(
-                        if scope == ActionScope::All {
-                            "No code actions here".into()
-                        } else {
-                            format!("No {} here", scope.label())
-                        },
-                    )));
-                } else {
-                    let single =
-                        scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
-                    self.semantic.code_actions = Some(CodeActionMenu {
-                        doc: id,
-                        key: pending.key.clone(),
-                        actions,
-                    });
-                    if single {
-                        match self.choose_code_action(0) {
-                            Ok(more) => events.extend(more),
-                            Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
-                        }
-                    }
-                }
+                self.present_code_actions(id, pending.key.clone(), scope, actions, events);
             }
             SemanticResponse::CodeAction(action) => {
                 self.semantic.code_actions = None;

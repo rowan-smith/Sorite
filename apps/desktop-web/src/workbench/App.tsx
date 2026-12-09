@@ -56,7 +56,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
-import { languageBadge, schemaBadge } from "./languageStatus";
+import { editingBadge, generatedBadge, languageBadge, schemaBadge } from "./languageStatus";
 import { canIgnore, explainIgnore, owningRepository, repositorySummary } from "./vcs";
 import { TasksPanel } from "./TasksPanel";
 import { DebugPanel } from "./DebugPanel";
@@ -298,9 +298,11 @@ export function App({ transport }: { transport: Transport }) {
   const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
   // The user's [editor] settings; the editors read them on each key.
   const editorSettings = useRef<WireEditorSettings | null>(null);
+  // The active document's indentation (EditorConfig or settings).
+  const indentUnit = useRef<string | undefined>(undefined);
   const typingSettings = useCallback(() => {
     const e = editorSettings.current;
-    return { autoIndent: e?.autoIndent ?? true, autoClose: e?.autoClose ?? true };
+    return { autoIndent: e?.autoIndent ?? true, autoClose: e?.autoClose ?? true, indentUnit: indentUnit.current };
   }, []);
   const displaySettings = useCallback(() => {
     const e = editorSettings.current;
@@ -1806,6 +1808,9 @@ export function App({ transport }: { transport: Transport }) {
   const diskState = active ? disk[active] : undefined;
   const badge = language && language.doc === active ? languageBadge(language.status) : null;
   const schema = language && language.doc === active ? schemaBadge(language.status) : null;
+  const generated = language && language.doc === active ? generatedBadge(language.status) : null;
+  const editing = language && language.doc === active ? editingBadge(language.status) : null;
+  indentUnit.current = language && language.doc === active ? language.status.editing.indentUnit : undefined;
   const tabMenu = (doc: OpenedDocument): MenuItem[] => [
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
@@ -2518,6 +2523,12 @@ id === "problems" ? (
             {badge && (
               <span className={badge.problem ? "dirty" : ""} title={badge.title}>
                 {badge.text}
+              </span>
+            )}
+            {generated && <span title={generated.title}>{generated.text}</span>}
+            {editing && (
+              <span className={editing.problem ? "dirty" : ""} title={editing.title}>
+                {editing.text}
               </span>
             )}
             {schema &&

@@ -704,6 +704,11 @@ impl EditorSettings {
         ide_text::EditOptions {
             auto_indent: self.auto_indent,
             auto_close: self.auto_close_brackets,
+            indent_unit: if self.insert_spaces {
+                ide_text::IndentUnit::Spaces(u8::try_from(self.tab_size.clamp(1, 16)).unwrap_or(4))
+            } else {
+                ide_text::IndentUnit::Tab
+            },
         }
     }
 }

@@ -492,6 +492,8 @@ mod tests {
             sorite_session_host::languages::WireLanguageStatus,
             sorite_session_host::languages::WireSchemaStatus,
             sorite_session_host::languages::WireMarkdownPreview,
+            sorite_session_host::languages::WireGenerated,
+            sorite_session_host::languages::WireEditing,
             sorite_session_host::languages::WireService,
             sorite_session_host::disk::WireDiskState,
             sorite_session_host::search::QuickOpenReply,
