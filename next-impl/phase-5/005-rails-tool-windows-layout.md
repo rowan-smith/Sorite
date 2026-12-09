@@ -84,3 +84,7 @@ dock.ts VIEWS registry, App renderView, layout persistence in ide-core.
 - Append a section for P5-005 to the ledger /docs/docs/roadmap/phase-5-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase5(005): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** Design system and workbench frame (001–005): visual direction, accessibility of the shared components and regression infrastructure confirmed by the owner before the views are rebuilt on them. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Rails and tool windows present views registered in the core presentation registry (PF-010); layout stays in the workbench model.

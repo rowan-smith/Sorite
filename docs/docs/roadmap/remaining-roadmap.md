@@ -21,12 +21,13 @@ flowchart LR
 | Order | Phase | Purpose | Queue | Requirements |
 |---|---|---|---|---|
 | 1 | Phase 3, remaining | Language expansion, run and debug, artifacts, tests, packages, profiling, desktop maturity, AI, distribution preview; **shared toolchain management inserted first** | `phase-3/` | [Phase 3](./phase-3.md) |
+| 1A | Phase 3A, platform foundations (approved 2026-12-10) | Shared contract types, registries used by first-party features, core events, one access model, subsystem ownership, manifest format 4, AI registries and the interoperability seam. No user-facing feature | `platform-foundations/`, interleaved with Phase 3 in three stages | [Phase 3A](./phase-3a.md) |
 | 2 | Phase 4 | Indexing, project model, solution-wide navigation and refactoring, inspections, frameworks, differentiation, AI, extensions, reliability | `phase-4/` | [Phase 4](./phase-4.md) |
 | 3 | Phase 4H | Measured performance work, security and reliability hardening, distribution and rendering assessments | `phase-4h/` | [Phase 4H](./phase-4h.md) |
 | 4 | Phase 5 | Architect design system and UI and UX maturity | `phase-5/` | [Phase 5](./phase-5.md) |
 | 5 | Final | Integrated acceptance and daily-driver readiness | `phase-5-final/` | this page |
 
-Each phase starts only after the owner accepts the one before it.
+Each phase starts only after the owner accepts the one before it. Phase 3A is the exception: it runs inside Phase 3, executed by the Phase 3 queue owner (Stage A before 013D, Stage B directly after 013E, Stage C before 018).
 
 ## State of the repository at planning time
 
@@ -147,7 +148,10 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 | Shell-environment import: opt-in as proposed, or on by default | 013A |
 | Which differentiation features proceed after the competitor verification | P4-001 |
 | Adopt an analysis host for one ecosystem first, and which | P4-014 |
-| Executable extension runtime after the evaluation | P4-036 |
+| Executable extension runtime after the evaluation (written part now PF-003); separate approval required | P4-036 |
+| Formal acceptance of ADRs 0055, 0056 and 0057 (direction approved 2026-12-10) | 013E checkpoint |
+| The seven licensing questions (SDK, runtime, grammars, redistribution); no commitment made | owner or counsel, before any SDK |
+| An external AI agent or tool protocol; a remote transport | separate approval, each with its own ADR |
 | Remote development architecture; whether to build a WSL or SSH slice | P4-039 |
 | Access to physical Windows, macOS and Linux machines for validation and benchmarks | 013E onward; essential for P4H-003 and P5-017 |
 | Raise the 64 MiB document limit to benchmark up to 100 MB | P4H-005 |

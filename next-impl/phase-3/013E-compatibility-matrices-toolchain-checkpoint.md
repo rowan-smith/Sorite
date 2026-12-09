@@ -95,3 +95,7 @@ The checkpoint also reviews the ecosystem crate extraction from 013D (proposed A
 - **Decisions for the owner:** whether ADR 0042 moves to Accepted, and the outcome for `ide-structured`, `ide-lsp` and `ide-syntax`.
 
 Load the architecture skill in addition to those named above.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). This checkpoint additionally: reviews Phase 3A Stage A (PF-001 baseline, PF-002 `ide-contracts`, PF-003 written runtime evaluation); presents ADRs 0055, 0056 and 0057 for formal acceptance (their direction is approved; record the owner's decision and correct the dependent PF packages first if any ADR changes); includes an owner pass over the status of every proposed ADR; and reports build times before and after the ADR 0042 extraction. After the owner accepts this checkpoint the worker continues with Phase 3A Stage B (PF-004 to PF-010 with PF-006A) before 014. This is also the WebView parity freeze already recorded.

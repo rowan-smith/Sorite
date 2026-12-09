@@ -53,10 +53,25 @@ One sequential order covers all remaining work. Finish each queue before the nex
 | Order | Queue | Packages | Starts after |
 |---|---|---|---|
 | 1 | `phase-3/` | remaining 012–039, with 013A–013E inserted after 013 | in progress |
+| 1A | `platform-foundations/` | PF-001 to PF-016 with PF-006A (Phase 3A) | interleaved with Phase 3: see below |
 | 2 | `phase-4/` | P4-001 to P4-043 | owner accepts Phase 3 (039) |
 | 3 | `phase-4h/` | P4H-001 to P4H-017 | owner accepts Phase 4 (P4-043) |
 | 4 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4H (P4H-017) |
 | 5 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
+
+### Platform Foundations queue, Phase 3A (owner approval 2026-12-10)
+
+`platform-foundations/` holds PF-001 to PF-016 and PF-006A. It is executed **by the Phase 3 queue owner**, who owns `ide-core` and the shared crates below it, interleaved with Phase 3. The combined order is:
+
+1. The current Phase 3 package to a safe integration point, then 013B and 013C as queued.
+2. **Stage A:** PF-001, PF-002 (both before 013D starts), PF-003 (any time before 013E).
+3. 013D, 013E. The 013E checkpoint also reviews Stage A and decides the formal acceptance of ADRs 0055 to 0057.
+4. **Stage B:** PF-004, PF-005, PF-006, PF-006A, PF-007, PF-008, PF-009, PF-010. Checkpoint after PF-010.
+5. 014, 015, 016, 017.
+6. **Stage C:** PF-011 to PF-016. Checkpoint at PF-016; Phase 3 018 does not start before the owner accepts it.
+7. 018 onward as queued.
+
+Within each directory the lowest-remaining-file rule still applies; this list says which directory is current. The native frontend queue consumes the results (NF-007 uses PF-004, PF-007 and PF-010; NF-008 uses PF-002 and PF-006A) and defines no shared contract. Plan, traceability and owner requirements: /docs/docs/roadmap/phase-3a.md. No executable extension runtime, remote transport, external AI protocol or SDK licence is selected without the owner's separate approval.
 
 ### Native frontend migration queue (owner decision 2026-12-10)
 
@@ -68,7 +83,7 @@ One sequential order covers all remaining work. Finish each queue before the nex
 - Shared crates belong to the Phase 3 queue within the decisions of the foundational architecture review; see the ownership rules in `native-frontend/README.md`.
 - NF checkpoints: 010, 018, 026, 027 (default switch, explicit owner approval and mandatory hardware, accessibility and input-method verification) and 029.
 
-Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF.
+Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL; Phase 3A uses PF. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF.
 
 ### Checkpoint protocol
 
@@ -90,6 +105,9 @@ Do not continue until the owner approves. No critical correctness, security or d
 
 - 013E: Toolchain subsystem, compatibility matrices and the ecosystem crate split (ADR 0042, extracted in 013D) are reviewed here, before 014–017 consume them.
 - Phase 3 also keeps its existing stops after 018, 025, 030, 035, 036 and 039.
+- 013E additionally: Phase 3A Stage A (PF-001 to PF-003) and the formal acceptance of ADRs 0055 to 0057.
+- PF-010: Phase 3A Stage B (events, access, ownership, execution-target foundation, commands, proposals, capabilities, presentation) against the PF-001 baseline, before 014 and before the native frontend packages that consume it rely on the shapes.
+- PF-016: end of Phase 3A, before 018.
 - P4-006: Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus.
 - P4-010: Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices.
 - P4-015: Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting.

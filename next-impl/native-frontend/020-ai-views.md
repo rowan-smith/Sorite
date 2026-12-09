@@ -93,3 +93,7 @@ apps/desktop/src/ai_ui.rs, agent_ui.rs; apps/desktop-web/src/workbench/AiPanel.t
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for NF-020 to the ledger /docs/docs/roadmap/native-frontend-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with their conditions, parity lines closed, pending verification rows added or cleared, limitations and unverified behaviour.
 - Commit as `nf(020): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Shared contracts are defined by Phase 3A and built by the Phase 3 queue owner; this package consumes them and defines none. Presents run state, approvals and proposals owned by the core (PF-008, PF-015). Approvals are native and bound to the exact request; no view can grant one on an agent's behalf. No debugger control by AI.

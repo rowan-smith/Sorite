@@ -76,3 +76,7 @@ ADR 0005; ide-process supervision; bounded transports (ADR 0013).
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4-036 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(036): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). The written comparison in this package is superseded by PF-003 (/docs/docs/roadmap/extension-runtime-evaluation.md). This package becomes: measured prototypes following PF-003's measurement plan and requirements, and a recommendation for the owner. It selects nothing: an executable extension runtime needs the owner's separate approval. Untrusted extension content keeps an enforceable boundary on every platform (security model, custom content and preview surfaces).

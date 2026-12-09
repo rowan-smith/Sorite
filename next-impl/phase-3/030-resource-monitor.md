@@ -17,3 +17,7 @@ Run relevant locked Rust checks, WebView checks when affected, CI selection/clas
 ## Amendment 2026-12-09
 
 Include toolchain discovery, downloads and installs among the monitored jobs, and managed installations' disk use among the reported stores.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). The resource monitor reads the per-origin and per-caller counters of the registries (PF-007, PF-009) and the supervised-service status (PF-011) instead of adding its own accounting, registers its view in the presentation registry, and reports per layer as the performance budgets define. It does not pre-empt the separate investigation into language-service memory, indexing and background resource coordination.

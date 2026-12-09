@@ -21,3 +21,7 @@ Rust, .NET and Python discovery was moved to the shared toolchain service in 013
 ## Amendment 2026-12-09 (b): ecosystem crates
 
 Rust, .NET and Python now live in `ide-lang-rust`, `ide-lang-dotnet` and `ide-lang-python` (013D, proposed ADR 0042, /docs/docs/adr/0042-ecosystem-language-crates.md). Make the improvements there and keep the dependency rules; anything two ecosystems share goes into `ide-language-api` or shared infrastructure, never into a dependency between provider crates.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Runs after Phase 3A Stage B (the PF-010 checkpoint). Commands and settings added by this package are registered through the command registry (PF-007) and declared in the settings schema, not matched in the session; watched manifest names, lens commands and launch environments are declared by the provider (013D amendment); new state changes are reported as invalidations (PF-004). Shared types come from `ide-contracts`. Otherwise unchanged; core-first as the native frontend amendment says.
