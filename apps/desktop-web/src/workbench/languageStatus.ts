@@ -31,3 +31,25 @@ export function languageBadge(s: WireLanguageStatus): LanguageBadge | null {
       return { text: `${v.server}: failed`, title: v.message, problem: true };
   }
 }
+
+/** Status-bar text for a structured file's schema (`null`: no schema). */
+export interface SchemaBadge extends LanguageBadge {
+  /** Clicking downloads the schema (with a native confirmation). */
+  download: boolean;
+}
+
+export function schemaBadge(s: WireLanguageStatus): SchemaBadge | null {
+  const v = s.schema;
+  if (!v) return null;
+  if (v.downloading) return { text: "Schema: downloading…", title: v.downloadable ?? v.name, problem: false, download: false };
+  if (v.problem) {
+    const download = v.downloadable !== null && v.problem === "not downloaded";
+    return {
+      text: download ? "Schema: download" : "Schema: unavailable",
+      title: download ? `Download ${v.downloadable} (${v.provenance})` : `${v.name}: ${v.problem}`,
+      problem: !download,
+      download,
+    };
+  }
+  return { text: `Schema: ${v.name}`, title: `${v.name}, ${v.provenance}`, problem: false, download: false };
+}

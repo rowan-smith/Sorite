@@ -69,6 +69,24 @@ pub struct WireLanguageStatus {
     /// The language has a grammar but the document is too large for it.
     pub syntax_too_large: bool,
     pub service: WireService,
+    /// The schema a structured file (JSON, YAML, TOML) is checked with.
+    pub schema: Option<WireSchemaStatus>,
+}
+
+/// A structured file's schema and why it applies.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSchemaStatus {
+    /// Built-in schema name, URL or path.
+    pub name: String,
+    /// Why it applies ("built in for `Cargo.toml`", "referenced by the file").
+    pub provenance: String,
+    /// Why it is not used (not downloaded, outside the workspace, invalid).
+    pub problem: Option<String>,
+    /// A URL that `schema_download` can fetch (after a native confirmation).
+    pub downloadable: Option<String>,
+    pub downloading: bool,
 }
 
 impl From<SemanticStatus> for WireService {
@@ -109,7 +127,33 @@ impl Owner {
             parsed: s.grammar.is_some(),
             syntax_too_large: s.syntax_too_large,
             service: s.semantic.into(),
+            schema: self.ide.schema_status(id).map(|s| WireSchemaStatus {
+                name: s.name,
+                provenance: s.provenance,
+                problem: s.problem,
+                downloadable: s.downloadable,
+                downloading: s.downloading,
+            }),
         }
+    }
+
+    /// The URL `schema_download` would fetch for `doc`, for the host's
+    /// confirmation dialog (`None`: nothing to download).
+    pub fn schema_download_url(&self, doc: &str) -> Result<Option<String>, BridgeError> {
+        let id = self.document_id(doc)?;
+        Ok(self.ide.schema_status(id).and_then(|s| s.downloadable))
+    }
+
+    /// Download the document's schema. `confirmed` comes from the host's
+    /// native dialog only; the page cannot set it.
+    pub fn schema_download(&mut self, doc: &str, confirmed: bool) -> Result<String, BridgeError> {
+        let id = self.document_id(doc)?;
+        let url = self
+            .ide
+            .download_schema(id, confirmed)
+            .map_err(BridgeError::Refused)?;
+        self.report_language_changes();
+        Ok(url)
     }
 
     /// After a poll: `languageChanged` for open documents whose status moved.

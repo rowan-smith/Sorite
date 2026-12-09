@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-schema-download"
+description = "Enables the schema_download command without any pre-configured scope."
+commands.allow = ["schema_download"]
+
+[[permission]]
+identifier = "deny-schema-download"
+description = "Denies the schema_download command without any pre-configured scope."
+commands.deny = ["schema_download"]
