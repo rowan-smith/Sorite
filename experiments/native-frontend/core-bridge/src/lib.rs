@@ -7,3 +7,4 @@ pub mod doc;
 pub mod session;
 pub mod slice;
 pub mod term;
+pub mod workbench;
