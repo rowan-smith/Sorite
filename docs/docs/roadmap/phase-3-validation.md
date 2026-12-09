@@ -23,7 +23,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 009 | Shared history and annotations; Git commit graph | Done (limits listed) |
 | 010 | Shared three-way merge; Git submodules and worktrees | Done (limits listed; checkpoint review recorded) |
 | 011 | Desktop shell, shared commands, editor groups and docking | Done (limits listed) |
-| 012 | Advanced semantic intelligence, refactoring and inspections | Pending |
+| 012 | Advanced semantic intelligence, refactoring and inspections | In progress (slices recorded; task file kept) |
 | 013 | Supporting files, shared schemas and EditorConfig | Pending |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
@@ -732,6 +732,39 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 - Views move between the three docks; floating windows and tabbed groups inside a side bar are not offered.
 - Hidden views were checked not to mount by code path and the real app; there is no automated DOM test in a real WebView for it.
 - egui has no docks or right side bar (ADR 0029).
+
+## 012 — Advanced semantic intelligence, refactoring and inspections (in progress)
+
+012 is being built in slices. The task file stays until every requirement is met. Commits so far: `4833a82`, `bd47e6e`, `331dcc4`, `9d8be54` (outline, breadcrumbs, occurrences); `c9bcc2c`, `c7fa9d6` (folding ranges, inlay hints); `9eb519b`, `dd84734`, `26ba8fa` (semantic tokens).
+
+**Pattern for every slice:**
+- The LSP layer (`ide-languages` `semantic.rs`) adds a `SemanticOp` that is sent only when the server advertises it, and caps its answer.
+- The client now advertises the matching capabilities: hierarchical document symbols, document highlight, line-only folding ranges, inlay hints, and full semantic tokens with deltas.
+- The core (`ide-core` `semantics.rs`) stores one result tied to the document revision. Results are dropped when stale, and requests are cancelled by typing through the existing ticket rules.
+- The session host turns results into UTF-16 offsets: small results go in `semantic_state`, while the outline and tokens are fetched with their own commands (`semantic_outline`, `semantic_tokens`).
+- The editor maps each result through edits that are not yet confirmed.
+
+### Requirement coverage so far
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Document symbols, outline, breadcrumbs | `DocumentSymbols` flattened with depth (bounded to 5,000 symbols and depth 32); a new *Outline* view in the left dock (*Show Outline*); breadcrumbs above the editor follow the caret (`symbolsAt`); clicking either navigates | core `outline_and_occurrences_follow_the_document_revision`; src-tauri `outline_and_occurrences_reach_the_page_in_utf16` (emoji line); Vitest outline tests; real app (fake server) |
+| Occurrences | `DocumentHighlight` bound to the offset asked about (like hover), at most 1,000 sent to the page; read and write marks; asked after the caret rests on a word for 250 ms | the same tests; real app screenshot |
+| Folding | `FoldingRanges` (outermost per start line, bounded); the editor folds by the server's ranges when it has them, otherwise by indentation | core `folding_ranges_and_inlay_hints_follow_the_revision`; Vitest (server fold replaces indentation) |
+| Inlay hints | `InlayHints` for the visible lines with a 60-line margin; labels flattened, control characters removed, at most 120 chars; covered ranges are not asked again | core and bridge tests (UTF-16 after an emoji), real app |
+| Semantic tokens with deltas and cancellation | `SemanticTokens`/`SemanticTokensDelta`: deltas against the kept set from the same server generation; a delta that does not fit (out of range, overlapping) or fails falls back to the whole set; typing cancels the request in flight; at most 200,000 tokens; the page fetches visible lines with a 200-line margin and colours them with the theme's syntax classes | core `semantic_tokens_use_deltas_and_fall_back_to_the_whole_set`; `token_edits_apply_in_order_and_refuse_bad_ranges`; bridge test; Vitest `decodeTokens` |
+| No unsupported requests | Every new op is checked against the server's capabilities before sending (`supported_by`); background failures are quiet | `servers_without_a_capability_are_not_asked` (existing) plus the capability gates |
+
+Still to do in 012: CodeLens, sticky scroll, call and type hierarchy, implementations, provider-backed refactors (extract, change signature, safe delete, moves), imports and unused imports, completion snippets with linked tabstops and templates, format on save and format range, indentation settings per language, inspections with severity, profiles and suppressions, bulk fixes, and an allowlist for commands that servers request.
+
+### Commands so far (Linux x86_64 VM)
+
+| Command | Result |
+|---|---|
+| `cargo clippy -p ide-core -p ide-languages --all-targets -D warnings` | clean |
+| `cargo test -p ide-core --test semantics`, `cargo test -p ide-languages --lib` | 12 pass; 97 pass |
+| `src-tauri`: clippy, `cargo test --test language outline`, contract test | clean; pass; pass |
+| `npm run check`, `npm test`, `npm run build` | pass; 1,088 tests |
 
 ## Final acceptance
 
