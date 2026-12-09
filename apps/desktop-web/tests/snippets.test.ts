@@ -2,6 +2,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import type { TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { selectStop, setSnippet, snippetField, snippets } from "../src/editor/snippets";
+import { liveTemplateAt } from "../src/editor/semantics";
 
 // "for i in 0..n {  }" with stops: i (linked inside the braces), 0..n, exit.
 function setup() {
@@ -61,5 +62,20 @@ describe("snippet tab stops", () => {
     view.dispatch({ effects: setSnippet.of([[[3, 3]]]) });
     expect(view.state.field(snippetField)).toBeNull();
     view.destroy();
+  });
+});
+
+describe("live templates", () => {
+  const t = (index: number, prefix: string, surround = false) => ({ index, prefix, description: "", surround });
+  const list = [t(0, "for"), t(1, "fori"), t(2, "("), t(3, "é")];
+
+  it("the longest prefix at the caret wins, never the tail of a word", () => {
+    expect(liveTemplateAt("    fori", list)?.index).toBe(1);
+    expect(liveTemplateAt("x = for", list)?.index).toBe(0);
+    expect(liveTemplateAt("    before", list)).toBeNull();
+    expect(liveTemplateAt("    afori", list)).toBeNull();
+    expect(liveTemplateAt("call(", list)).toBeNull();
+    expect(liveTemplateAt(" é", list)?.index).toBe(3);
+    expect(liveTemplateAt("", list)).toBeNull();
   });
 });

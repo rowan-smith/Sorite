@@ -3,6 +3,7 @@
 // and shortcuts come from the core's registry; the layout and recent folders
 // are kept by the host (`workbench.toml`). React holds presentation state
 // only: document text lives in the core and in each editor's replica.
+import { setStickyScroll, stickyScrollOn } from "../editor/sticky";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { selectAll } from "@codemirror/commands";
@@ -126,6 +127,8 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
   localCommand("view.outline", "Show Outline"),
+  localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
+  localCommand("editor.surroundWith", "Surround With Template…", "Edit", ["selection"]),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
   localCommand("view.toggleLeftSideBar", "Toggle Left Side Bar", "View"),
   localCommand("view.toggleRightSideBar", "Toggle Right Side Bar", "View"),
@@ -302,6 +305,7 @@ export function App({ transport }: { transport: Transport }) {
   // The core's theme (CSS variables on the root) and the theme picker.
   const [appearance, setAppearance] = useState<Appearance | null>(null);
   const [themePicker, setThemePicker] = useState(false);
+  const [surroundPicker, setSurroundPicker] = useState<CommandInfo[] | null>(null);
   const breakpointEvents = useRef(new SemanticEvents()).current;
   const debugEvents = useRef(new SemanticEvents()).current;
   // Change marks: `vcsDiffChanged` names the documents read again.
@@ -969,6 +973,25 @@ export function App({ transport }: { transport: Transport }) {
         ? () => {
             const sel = editor.current?.view.state.selection.main;
             if (sel && !sel.empty) editor.current?.semantic?.request({ kind: "formatRange", from: sel.from, to: sel.to });
+          }
+        : undefined,
+    "view.toggleStickyScroll": active
+      ? () => {
+          const view = editor.current?.view;
+          if (view) setStickyScroll(view, !stickyScrollOn(view));
+        }
+      : undefined,
+    "editor.surroundWith":
+      active && host?.has("semantics")
+        ? () => {
+            const semantic = editor.current?.semantic;
+            if (!semantic || editor.current?.view.state.selection.main.empty) return;
+            const list = semantic.templates().filter((t) => t.surround);
+            if (list.length === 0) {
+              say("info", "No surround templates for this language");
+              return;
+            }
+            setSurroundPicker(list.map((t) => localCommand(String(t.index), t.description || t.prefix, "Templates")));
           }
         : undefined,
     "language.showIncomingCalls": hierarchyCommand("incomingCalls"),
@@ -2484,6 +2507,15 @@ id === "problems" ? (
             )
           }
           close={() => setTaskPicker(null)}
+        />
+      )}
+      {surroundPicker && (
+        <CommandPalette
+          label="Surround with"
+          placeholder="Select a template"
+          commands={surroundPicker}
+          run={(id) => editor.current?.semantic?.surround(Number(id))}
+          close={() => setSurroundPicker(null)}
         />
       )}
       {themePicker && appearance && (

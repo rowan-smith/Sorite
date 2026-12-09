@@ -129,6 +129,28 @@ pub enum WireSemanticAction {
     RunLens {
         index: usize,
     },
+    /// Replace UTF-16 `from..to` of the text at `revision` with template
+    /// `index` of `semantic_templates` (the typed prefix, or the selection
+    /// it surrounds). Refused when the text has moved on.
+    ExpandTemplate {
+        index: usize,
+        revision: String,
+        from: usize,
+        to: usize,
+    },
+}
+
+/// A live or surround template offered for a document.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireTemplate {
+    /// Index for `expandTemplate`.
+    pub index: usize,
+    pub prefix: String,
+    pub description: String,
+    /// Wraps the selection (uses the selected text).
+    pub surround: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -447,6 +469,31 @@ impl Owner {
                     .map_err(|e| BridgeError::Refused(bounded(&e)))?;
                 self.handle_ide_events(events);
             }
+            WireSemanticAction::ExpandTemplate {
+                index,
+                revision,
+                from,
+                to,
+            } => {
+                let revision = parse_u64(revision, "revision")?;
+                let text = &self.ide.document(id).expect("exists").text;
+                if text.revision().0 != revision {
+                    return Err(BridgeError::Refused(
+                        "the text changed before the template was inserted".into(),
+                    ));
+                }
+                let (Some(a), Some(b)) = (
+                    text.checked_utf16_offset_to_char(*from),
+                    text.checked_utf16_offset_to_char(*to),
+                ) else {
+                    return Err(BridgeError::invalid("template range"));
+                };
+                self.ide
+                    .expand_template(id, *index, a..b)
+                    .map_err(|e| BridgeError::Refused(bounded(&e)))?;
+                // The edit is the core's: send it (and the tab stops) now.
+                self.pump();
+            }
             WireSemanticAction::RunLens { index } => {
                 self.ide
                     .run_code_lens(id, *index)
@@ -459,6 +506,22 @@ impl Owner {
             }
         }
         Ok(())
+    }
+
+    /// The live and surround templates for `doc`'s language (bounded).
+    pub fn semantic_templates(&self, doc: &str) -> Result<Vec<WireTemplate>, BridgeError> {
+        let id = self.document_id(doc)?;
+        Ok(self
+            .ide
+            .templates_for(id)
+            .into_iter()
+            .map(|t| WireTemplate {
+                index: t.index,
+                prefix: t.prefix,
+                description: bounded(&t.description),
+                surround: t.surround,
+            })
+            .collect())
     }
 
     /// The outline of `doc` at its current revision (`None`: not ready or

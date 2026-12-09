@@ -225,6 +225,7 @@ commands! {
     semantic_action: SemanticActionArgs => ();
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
     semantic_outline: DocArgs => Option<sorite_session_host::semantics::WireOutline>;
+    semantic_templates: DocArgs => Vec<sorite_session_host::semantics::WireTemplate>;
     semantic_tokens: LinesArgs => Option<sorite_session_host::semantics::WireTokens>;
     locations: GenerationArgs => Option<sorite_session_host::navigation::LocationsReply>;
     location_action: LocationActionArgs => ();
@@ -557,6 +558,7 @@ mod tests {
             sorite_session_host::semantics::WireOccurrence,
             sorite_session_host::semantics::WireFold,
             sorite_session_host::semantics::WireLens,
+            sorite_session_host::semantics::WireTemplate,
             sorite_session_host::semantics::WireInlayHint,
             sorite_session_host::semantics::WireOutlineEntry,
             sorite_session_host::semantics::WireOutline,

@@ -1122,7 +1122,6 @@ impl Ide {
                 _ => None,
             })
             .sum();
-        let target = (range.start as isize + shift) as usize + caret_in_text;
         let doc_id = session.doc;
         let proposal = EditProposal {
             title: format!("Complete `{}`", item.label),
@@ -1140,30 +1139,46 @@ impl Ide {
         };
         self.apply_local(&proposal)?;
         let base = (range.start as isize + shift) as usize;
-        let fields = snippet_session(fields, caret_in_text, base);
-        if let Some(doc) = self.documents.get_mut(&doc_id) {
-            let len = doc.text.len_chars();
-            let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
-                anchor: r.start.min(len),
-                head: r.end.min(len),
-            });
-            doc.selection = ranges.next().unwrap_or(Selection::caret(target.min(len)));
-            doc.secondary_selections = ranges.collect();
-            self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
-                doc: doc_id,
-                revision: doc.revision(),
-                fields,
-            });
-        }
+        self.start_snippet(doc_id, base, caret_in_text, fields);
         if item.command.is_some() {
             log::debug!("completion command for `{}` not run", item.label);
         }
         Ok(())
     }
 
+    /// After inserting snippet text at `base`: select its first tab stop
+    /// (linked places as several selections) and offer the stops, or put
+    /// the caret at `caret` (within the text) when there are none.
+    pub(crate) fn start_snippet(
+        &mut self,
+        doc_id: DocumentId,
+        base: usize,
+        caret: usize,
+        fields: Vec<Vec<Range<usize>>>,
+    ) {
+        let fields = snippet_session(fields, caret, base);
+        let Some(doc) = self.documents.get_mut(&doc_id) else {
+            return;
+        };
+        let len = doc.text.len_chars();
+        let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
+            anchor: r.start.min(len),
+            head: r.end.min(len),
+        });
+        doc.selection = ranges
+            .next()
+            .unwrap_or(Selection::caret((base + caret).min(len)));
+        doc.secondary_selections = ranges.collect();
+        self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
+            doc: doc_id,
+            revision: doc.revision(),
+            fields,
+        });
+    }
+
     /// Apply a single-document proposal as one undo step, outside the
     /// multi-file journal (completion, formatting).
-    fn apply_local(&mut self, proposal: &EditProposal) -> Result<(), String> {
+    pub(crate) fn apply_local(&mut self, proposal: &EditProposal) -> Result<(), String> {
         let id = self
             .apply_proposal(proposal, &|_, _| true)
             .map_err(|conflicts| {

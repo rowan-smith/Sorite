@@ -30,6 +30,7 @@ import { indentFolding } from "./folding";
 import { indentGuides, rainbow } from "./guides";
 import { mergeSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
+import { stickyDefault, stickyScroll } from "./sticky";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
 import { createFollower, hasFollower, leaderMirror } from "./split";
 import { DocumentSync, type JournalStore, type StateTarget, type SyncObserver } from "./sync";
@@ -325,6 +326,7 @@ export function Editor({
           leaderMirror,
           ghost ? ghost.extensions : [],
           semantic ? semantic.extensions : [],
+          stickyScroll(stickyDefault()),
           coreKeys,
           // Multi-cursor: the core keeps every range (selections of record)
           // and one multi-range edit is one core undo step.

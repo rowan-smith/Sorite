@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-templates"
+description = "Enables the semantic_templates command without any pre-configured scope."
+commands.allow = ["semantic_templates"]
+
+[[permission]]
+identifier = "deny-semantic-templates"
+description = "Denies the semantic_templates command without any pre-configured scope."
+commands.deny = ["semantic_templates"]

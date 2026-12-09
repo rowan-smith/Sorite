@@ -591,7 +591,7 @@ impl Owner {
     }
 
     /// Poll the core and forward what the frontend needs.
-    fn pump(&mut self) {
+    pub(crate) fn pump(&mut self) {
         let events = self.ide.poll(Instant::now());
         // Diagnostics arrive with `Changed`; compare only then.
         if events.contains(&IdeEvent::Changed) {

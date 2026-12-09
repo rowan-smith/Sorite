@@ -1207,6 +1207,17 @@ async fn semantic_outline(
 }
 
 #[tauri::command]
+async fn semantic_templates(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Vec<sorite_session_host::semantics::WireTemplate>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.semantic_templates(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn semantic_tokens(
     host: State<'_, Host>,
     args: LinesArgs,
@@ -3307,6 +3318,7 @@ pub fn build<R: Runtime>(
             semantic_action,
             semantic_state,
             semantic_outline,
+            semantic_templates,
             semantic_tokens,
             locations,
             location_action,
