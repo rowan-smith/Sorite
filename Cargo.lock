@@ -1901,6 +1901,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-toolchains"
+version = "0.1.0"
+dependencies = [
+ "ide-process",
+ "log",
+ "regex",
+ "serde",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "ide-vcs"
 version = "0.1.0"
 dependencies = [
