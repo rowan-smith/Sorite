@@ -104,6 +104,7 @@
     "allow-task-toolchain",
     "allow-select-toolchain",
     "allow-language-status",
+    "allow-schema-download",
     "allow-check-external-changes",
     "allow-disk-state",
     "allow-keep-buffer",

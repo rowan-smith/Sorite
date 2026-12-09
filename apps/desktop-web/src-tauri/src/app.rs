@@ -2107,6 +2107,27 @@ async fn keep_buffer(host: State<'_, Host>, args: DocArgs) -> Result<(), BridgeE
 }
 
 #[tauri::command]
+async fn schema_download(host: State<'_, Host>, args: DocArgs) -> Result<String, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    let id = doc.clone();
+    let url = host
+        .owner
+        .call(&generation, move |o| o.schema_download_url(&id))
+        .await?
+        .ok_or_else(|| BridgeError::Refused("this file has no schema to download".into()))?;
+    let message = format!(
+        "Sorite will download the schema at {url} and the schemas it references, and keep them in its \
+         cache. Nothing from your files is sent."
+    );
+    if !confirm(&host, "Download Schema", message, "Download").await? {
+        return Err(BridgeError::Refused("Download Schema: cancelled".into()));
+    }
+    host.owner
+        .call(&generation, move |o| o.schema_download(&doc, true))
+        .await
+}
+
+#[tauri::command]
 async fn language_status(
     host: State<'_, Host>,
     args: DocArgs,
@@ -3261,6 +3282,7 @@ pub fn build<R: Runtime>(
             task_toolchain,
             select_toolchain,
             language_status,
+            schema_download,
             check_external_changes,
             disk_state,
             keep_buffer,

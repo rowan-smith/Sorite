@@ -291,6 +291,7 @@ commands! {
     task_toolchain: ProjectArgs => sorite_session_host::tasks::ToolchainReply;
     select_toolchain: SelectToolchainArgs => ();
     language_status: DocArgs => sorite_session_host::languages::WireLanguageStatus;
+    schema_download: DocArgs => String;
     check_external_changes: GenerationArgs => ();
     disk_state: DocArgs => sorite_session_host::disk::WireDiskState;
     keep_buffer: DocArgs => ();
@@ -486,6 +487,7 @@ mod tests {
             sorite_session_host::tasks::WireToolchainCandidate,
             sorite_session_host::tasks::WireResultKind,
             sorite_session_host::languages::WireLanguageStatus,
+            sorite_session_host::languages::WireSchemaStatus,
             sorite_session_host::languages::WireService,
             sorite_session_host::disk::WireDiskState,
             sorite_session_host::search::QuickOpenReply,

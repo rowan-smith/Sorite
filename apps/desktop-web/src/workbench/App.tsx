@@ -55,7 +55,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
-import { languageBadge } from "./languageStatus";
+import { languageBadge, schemaBadge } from "./languageStatus";
 import { canIgnore, explainIgnore, owningRepository, repositorySummary } from "./vcs";
 import { TasksPanel } from "./TasksPanel";
 import { DebugPanel } from "./DebugPanel";
@@ -129,6 +129,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("view.localHistory", "Show Local History"),
   localCommand("view.outline", "Show Outline"),
   localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
+  localCommand("schema.download", "Download Schema for This File", "File", ["editor"]),
   localCommand("editor.surroundWith", "Surround With Template…", "Edit", ["selection"]),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
   localCommand("view.toggleLeftSideBar", "Toggle Left Side Bar", "View"),
@@ -378,6 +379,17 @@ export function App({ transport }: { transport: Transport }) {
     setNotice(n);
     setOutput((o) => [...o.slice(-(MAX_OUTPUT - 1)), n]);
   }, []);
+  /** Download the active file's schema (the host confirms natively). */
+  const downloadSchema = () => {
+    const doc = activeRef.current;
+    const h = hostRef.current;
+    if (!doc || !h) return;
+    h.schemaDownload(doc)
+      .then((url) => say("info", `Downloading schema ${url}…`))
+      .catch((err) => {
+        if (!(isBridgeError(err) && "detail" in err && String(err.detail).endsWith("cancelled"))) fail("Download schema", err);
+      });
+  };
   const fail = (what: string, err: unknown) =>
     say("error", `${what}: ${isBridgeError(err) && "detail" in err ? String(err.detail) : JSON.stringify(err)}`);
 
@@ -975,6 +987,10 @@ export function App({ transport }: { transport: Transport }) {
             const sel = editor.current?.view.state.selection.main;
             if (sel && !sel.empty) editor.current?.semantic?.request({ kind: "formatRange", from: sel.from, to: sel.to });
           }
+        : undefined,
+    "schema.download":
+      active && host?.has("languageStatus") && language?.doc === active && language.status.schema?.downloadable
+        ? () => downloadSchema()
         : undefined,
     "view.toggleStickyScroll": active
       ? () => {
@@ -1579,7 +1595,7 @@ export function App({ transport }: { transport: Transport }) {
     () => commands.filter((c) => c.core || workbenchCommands[c.id]),
     // workbenchCommands changes with the state it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [commands, active, tabs.length, workspace, appearance, debugState, merge?.state],
+    [commands, active, tabs.length, workspace, appearance, debugState, merge?.state, language],
   );
   const availableRef = useRef(available);
   availableRef.current = available;
@@ -1781,6 +1797,7 @@ export function App({ transport }: { transport: Transport }) {
   const conflict = shown.conflict;
   const diskState = active ? disk[active] : undefined;
   const badge = language && language.doc === active ? languageBadge(language.status) : null;
+  const schema = language && language.doc === active ? schemaBadge(language.status) : null;
   const tabMenu = (doc: OpenedDocument): MenuItem[] => [
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
@@ -2492,6 +2509,16 @@ id === "problems" ? (
                 {badge.text}
               </span>
             )}
+            {schema &&
+              (schema.download ? (
+                <button type="button" className="status-button" title={schema.title} onClick={() => downloadSchema()}>
+                  {schema.text}
+                </button>
+              ) : (
+                <span className={schema.problem ? "dirty" : ""} title={schema.title}>
+                  {schema.text}
+                </span>
+              ))}
             <span className={dirty ? "dirty" : ""}>{dirty ? "Modified" : "Saved"}</span>
             <span title="Core revision">r{shown.core?.revision ?? tab.state.revision}</span>
             <span>{shown.status.kind === "pending" ? `syncing ${shown.status.updates}` : shown.status.kind}</span>

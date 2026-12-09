@@ -111,6 +111,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "task_toolchain",
         "select_toolchain",
         "language_status",
+        "schema_download",
         "check_external_changes",
         "disk_state",
         "keep_buffer",

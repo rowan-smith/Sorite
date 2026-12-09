@@ -615,7 +615,29 @@ parsed: boolean,
 /**
  * The language has a grammar but the document is too large for it.
  */
-syntaxTooLarge: boolean, service: WireService, };
+syntaxTooLarge: boolean, service: WireService, 
+/**
+ * The schema a structured file (JSON, YAML, TOML) is checked with.
+ */
+schema: WireSchemaStatus | null, };
+
+export type WireSchemaStatus = { 
+/**
+ * Built-in schema name, URL or path.
+ */
+name: string, 
+/**
+ * Why it applies ("built in for `Cargo.toml`", "referenced by the file").
+ */
+provenance: string, 
+/**
+ * Why it is not used (not downloaded, outside the workspace, invalid).
+ */
+problem: string | null, 
+/**
+ * A URL that `schema_download` can fetch (after a native confirmation).
+ */
+downloadable: string | null, downloading: boolean, };
 
 export type WireService = { "state": "noServer" } | { "state": "disabled", server: string, } | { "state": "restricted", server: string, } | { "state": "outside" } | { "state": "starting", server: string, } | { "state": "running", server: string, } | { "state": "stopping", server: string, } | { "state": "stopped", server: string, } | { "state": "crashed", server: string, message: string, } | { "state": "failed", server: string, message: string, };
 
@@ -1843,6 +1865,7 @@ export interface Commands {
   task_toolchain: { args: ProjectArgs; reply: ToolchainReply };
   select_toolchain: { args: SelectToolchainArgs; reply: null };
   language_status: { args: DocArgs; reply: WireLanguageStatus };
+  schema_download: { args: DocArgs; reply: string };
   check_external_changes: { args: GenerationArgs; reply: null };
   disk_state: { args: DocArgs; reply: WireDiskState };
   keep_buffer: { args: DocArgs; reply: null };
@@ -1913,4 +1936,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "f7b66b6f745cece6";
+export const CONTRACT_DIGEST = "76b6753eae37b67c";

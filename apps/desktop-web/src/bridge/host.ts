@@ -790,6 +790,12 @@ export class Host implements DocumentTransport {
     return this.transport.call("language_status", { generation: this.generation, doc });
   }
 
+  /** Download the document's remote schema (the host asks the user
+   * natively first; the page cannot skip that). Resolves to the URL. */
+  schemaDownload(doc: string): Promise<string> {
+    return this.transport.call("schema_download", { generation: this.generation, doc });
+  }
+
   /** Keep the buffer over the version on disk the core reported. */
   async keepBuffer(doc: string): Promise<void> {
     await this.transport.call("keep_buffer", { generation: this.generation, doc });
