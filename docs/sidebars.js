@@ -97,6 +97,7 @@ module.exports = {
         'roadmap/differentiation',
         'roadmap/frontend-architecture-review',
         'roadmap/frontend-feasibility',
+        'roadmap/frontend-feasibility-ledger',
       ],
     },
     {
