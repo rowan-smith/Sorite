@@ -176,8 +176,9 @@ use sorite_session_host::contract::{
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
     TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
     VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsOpenHistoryArgs,
-    VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
+    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs,
+    VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs,
+    VcsRevisionChangeArgs, VcsRunArgs,
 };
 
 commands! {
@@ -328,6 +329,13 @@ commands! {
     vcs_annotate_revision: VcsAnnotateRevisionArgs => String;
     vcs_revision_annotation: VcsHistoryIdArgs => sorite_session_host::vcs_history::WireRevisionAnnotation;
     vcs_close_revision_annotation: VcsHistoryIdArgs => ();
+    vcs_open_merge: PathArgs => ();
+    vcs_merge: PathArgs => sorite_session_host::vcs_merge::WireMerge;
+    vcs_merge_take: VcsMergeTakeArgs => ();
+    vcs_merge_reset: PathArgs => ();
+    vcs_merge_resolve: PathArgs => ();
+    vcs_close_merge: PathArgs => ();
+    vcs_open_folder: VcsOpenFolderArgs => ();
     set_history_enabled: HistoryEnabledArgs => ();
     history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
     history_restore: HistoryRestoreArgs => ();
@@ -521,6 +529,11 @@ mod tests {
             sorite_session_host::vcs_history::WireAnnotatedRevision,
             sorite_session_host::vcs_history::WireAnnotation,
             sorite_session_host::vcs_history::WireRevisionAnnotation,
+            sorite_session_host::vcs_merge::WireMergeSide,
+            sorite_session_host::vcs_merge::WireSideRanges,
+            sorite_session_host::vcs_merge::WireMergeBlock,
+            sorite_session_host::vcs_merge::WireReadyMerge,
+            sorite_session_host::vcs_merge::WireMerge,
             sorite_session_host::history::WireHistoryEntry,
             sorite_session_host::history::WireHistory,
             sorite_session_host::history::WireHistoryText,
@@ -622,6 +635,8 @@ mod tests {
             VcsOpenHistoryArgs,
             VcsRevisionArgs,
             VcsRevisionChangeArgs,
+            VcsMergeTakeArgs,
+            VcsOpenFolderArgs,
             HistoryEnabledArgs,
             HistoryIdArgs,
             HistoryRestoreArgs,

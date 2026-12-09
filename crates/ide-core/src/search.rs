@@ -739,7 +739,7 @@ impl Ide {
         Ok(count)
     }
 
-    fn replace_ranges(
+    pub(crate) fn replace_ranges(
         &mut self,
         id: DocumentId,
         edits: Vec<(Range<usize>, String)>,

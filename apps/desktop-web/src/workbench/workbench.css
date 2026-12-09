@@ -447,3 +447,24 @@ body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .cm-annotation.start { color: var(--fg, inherit); }
 .cm-annotation-uncommitted, .cm-annotation-unsaved { font-style: italic; cursor: default; }
 .cm-annotation-unsaved { color: var(--warning); }
+/* Merge editor: the sides above the file's own editor (the result). */
+.editors.merging .editor-slot { top: 42%; }
+.merge-pane { position: absolute; top: 0; left: 0; right: 0; height: 42%; z-index: 3; display: flex; flex-direction: column; background: var(--ed-bg); border-bottom: 2px solid var(--border); font: 12px var(--font-ui); }
+.merge-bar { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.merge-title { font-weight: 600; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 4em; }
+.merge-bar button { flex-shrink: 0; white-space: nowrap; }
+.merge-takes button { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.merge-counter { color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+.merge-takes { display: inline-flex; gap: 4px; }
+.merge-resolve { margin-left: auto; }
+.merge-hint { margin: 0; padding: 2px 8px; border-bottom: 1px solid var(--border); }
+.merge-sides { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; }
+.merge-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
+.merge-side:last-child { border-right: none; }
+.merge-side header { display: flex; gap: 6px; align-items: baseline; padding: 2px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
+.merge-side-text { flex: 1; min-height: 0; overflow: hidden; }
+.merge-side-text .cm-editor { height: 100%; }
+.merge-side-note { padding: 8px; margin: 0; }
+.merge-side-ours .merge-side-current { background: color-mix(in srgb, var(--info) 18%, transparent); }
+.merge-side-theirs .merge-side-current { background: color-mix(in srgb, var(--added) 18%, transparent); }
+.merge-side-base .merge-side-current { background: color-mix(in srgb, var(--warning) 14%, transparent); }

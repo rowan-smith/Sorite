@@ -199,6 +199,11 @@ impl Git<'_> {
         let Some((mode, oid)) = self.entry(rel, revision)? else {
             return Ok(Snapshot::missing());
         };
+        self.object(&mode, &oid)
+    }
+
+    /// The content of one object, bounded (a gitlink reads as Git shows it).
+    pub(super) fn object(&self, mode: &str, oid: &str) -> Result<Snapshot, VcsError> {
         let token = format!("{mode}:{oid}");
         if mode == "160000" {
             // A submodule: its recorded commit, as Git shows it.
@@ -207,7 +212,7 @@ impl Git<'_> {
                 token,
             });
         }
-        let size: u64 = String::from_utf8_lossy(&self.run(&["cat-file", "-s", &oid])?)
+        let size: u64 = String::from_utf8_lossy(&self.run(&["cat-file", "-s", oid])?)
             .trim()
             .parse()
             .map_err(|_| VcsError::Failed("Git reported no object size".into()))?;
@@ -217,7 +222,7 @@ impl Git<'_> {
                 token,
             });
         }
-        let bytes = self.run(&["cat-file", "blob", &oid])?;
+        let bytes = self.run(&["cat-file", "blob", oid])?;
         Ok(Snapshot {
             content: Content::from_bytes(bytes, size),
             token,

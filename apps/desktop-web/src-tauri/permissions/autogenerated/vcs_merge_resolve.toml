@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-merge-resolve"
+description = "Enables the vcs_merge_resolve command without any pre-configured scope."
+commands.allow = ["vcs_merge_resolve"]
+
+[[permission]]
+identifier = "deny-vcs-merge-resolve"
+description = "Denies the vcs_merge_resolve command without any pre-configured scope."
+commands.deny = ["vcs_merge_resolve"]

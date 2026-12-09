@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-merge-take"
+description = "Enables the vcs_merge_take command without any pre-configured scope."
+commands.allow = ["vcs_merge_take"]
+
+[[permission]]
+identifier = "deny-vcs-merge-take"
+description = "Denies the vcs_merge_take command without any pre-configured scope."
+commands.deny = ["vcs_merge_take"]

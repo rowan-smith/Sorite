@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::diff::Snapshot;
 use crate::history::{AnnotateTarget, Annotation, HistoryPage, HistoryQuery, RevisionDetail};
+use crate::merge::ConflictInfo;
 use crate::model::{
     ChangeAction, ChangeRequest, Comparison, IgnoreExplanation, IgnoreProposal, IgnoreStatus,
     Offer, Repository, StatusReport, VcsError,
@@ -181,6 +182,35 @@ pub trait VcsProvider: Send + Sync + Debug {
         _ctx: &StatusContext,
     ) -> Result<Annotation, VcsError> {
         Err(VcsError::Unsupported("annotation"))
+    }
+    /// The sides of a conflicted file, labelled for the operation in
+    /// progress (capability `conflicts`). Read-only.
+    fn conflict(
+        &self,
+        _repo: &Repository,
+        _path: &Path,
+        _ctx: &StatusContext,
+    ) -> Result<ConflictInfo, VcsError> {
+        Err(VcsError::Unsupported("conflicts"))
+    }
+    /// Mark a conflict resolved with the working tree file as the result
+    /// (a missing file resolves to a deletion). `token` is the
+    /// [`ConflictInfo::token`] the person reviewed: refused as stale when
+    /// the sides changed since. The core has already checked that the
+    /// file is saved and has no conflict markers left.
+    fn resolve_conflict(
+        &self,
+        _repo: &Repository,
+        _path: &Path,
+        _token: &str,
+        _ctx: &StatusContext,
+    ) -> Result<(), VcsError> {
+        Err(VcsError::Unsupported("conflicts"))
+    }
+    /// Other working folders of the same repository that the person may
+    /// open (Git: the main and linked worktrees). Files only.
+    fn related_folders(&self, _repo: &Repository) -> Vec<PathBuf> {
+        Vec::new()
     }
     /// Whether a changed file means `repo`'s status may have changed
     /// (beyond ordinary working tree edits, which always do).

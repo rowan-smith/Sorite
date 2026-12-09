@@ -20,6 +20,7 @@ import {
   type RecoverableBuffer,
   type WireState,
   type WorkspaceInfo,
+  type WireMerge,
 } from "../bridge/protocol";
 import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
@@ -60,6 +61,8 @@ import { AI_REQUESTS, nextAfterStart } from "./aiModel";
 import { ExtensionsDialog } from "./Extensions";
 import { type HistoryRequest, type HistoryTick, VcsHistoryView } from "./VcsHistory";
 import { VcsOperationsDialog } from "./VcsOperations";
+import { MergePane } from "./MergePane";
+import { currentBlock, stepBlock } from "./mergeModel";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 import { refresher } from "../bridge/refresh";
@@ -123,6 +126,9 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("vcs.history", "Show Repository History", "Version Control", ["workspace"]),
   localCommand("vcs.fileHistory", "Show File History", "Version Control", ["editor"]),
   localCommand("vcs.annotate", "Toggle Line Annotations (Blame)", "Version Control", ["editor"]),
+  localCommand("vcs.merge", "Open in Merge Editor", "Version Control", ["editor"]),
+  localCommand("vcs.nextConflict", "Go to Next Conflict", "Version Control", ["editor"]),
+  localCommand("vcs.previousConflict", "Go to Previous Conflict", "Version Control", ["editor"]),
   localCommand("vcs.openChanges", "Open Changes", "Version Control", ["editor"]),
   localCommand("vcs.compareWithRevision", "Compare with Revision…", "Version Control", ["editor"]),
   localCommand("vcs.nextChange", "Go to Next Change", "Version Control", ["editor"]),
@@ -181,6 +187,12 @@ export function App({ transport }: { transport: Transport }) {
   const [operationsTick, setOperationsTick] = useState(0);
   const [historyRequest, setHistoryRequest] = useState<HistoryRequest | null>(null);
   const [vcsHistoryTick, setVcsHistoryTick] = useState<HistoryTick>({ views: [], annotations: [], details: 0 });
+  // The merge editor: one conflicted file at a time, shown above its tab.
+  const [mergePath, setMergePath] = useState<string | null>(null);
+  const [merge, setMerge] = useState<WireMerge | null>(null);
+  const mergePathRef = useRef<string | null>(null);
+  mergePathRef.current = mergePath;
+  const mergeReload = useRef<() => void>(() => undefined);
   const [profile, setProfile] = useState<string | null>(null);
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
@@ -441,6 +453,10 @@ export function App({ transport }: { transport: Transport }) {
           for (const d of event.documents) annotationEvents.emit(d);
           if (event.views.length || event.annotations.length || event.details)
             setVcsHistoryTick((t) => ({ views: event.views, annotations: event.annotations, details: t.details + (event.details ? 1 : 0) }));
+          break;
+        case "vcsMergeChanged":
+          // This handler outlives renders: read the merge through a ref.
+          if (mergePathRef.current && event.paths.includes(mergePathRef.current)) mergeReload.current();
           break;
         case "vcsDiffChanged":
           for (const d of event.documents) changeEvents.emit(d);
@@ -884,6 +900,15 @@ export function App({ transport }: { transport: Transport }) {
             if (path) setHistoryRequest({ repository: null, path, isDir: false });
           }
         : undefined,
+    "vcs.merge":
+      active && host?.has("versionControlMerge")
+        ? () => {
+            const path = tabs.find((t) => t.doc === active)?.path;
+            if (path) void openMerge(path);
+          }
+        : undefined,
+    "vcs.nextConflict": merge?.state === "ready" ? () => stepConflict(1) : undefined,
+    "vcs.previousConflict": merge?.state === "ready" ? () => stepConflict(-1) : undefined,
     "vcs.annotate": active && host?.has("versionControlHistory") ? () => void toggleAnnotations(active) : undefined,
     "vcs.nextChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, true) : undefined,
     "vcs.previousChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, false) : undefined,
@@ -1255,6 +1280,52 @@ export function App({ transport }: { transport: Transport }) {
 
   comparisonReload.current = (id) => void loadComparison(id);
 
+  mergeReload.current = () => {
+    const path = mergePathRef.current;
+    if (!host || !path) return;
+    host
+      .vcsMerge(path)
+      .then((m) => {
+        if (mergePathRef.current !== path) return;
+        if (m.state === "off") {
+          // The core ended the session (the file was marked resolved).
+          mergePathRef.current = null;
+          setMergePath(null);
+          setMerge(null);
+        } else setMerge(m);
+      })
+      .catch((err: unknown) => fail("Could not read the conflict", err));
+  };
+
+  async function openMerge(path: string) {
+    if (!host) return;
+    try {
+      await open(path);
+      await host.vcsOpenMerge(path);
+      setMergePath(path);
+      mergePathRef.current = path;
+      setMerge({ state: "loading" });
+      mergeReload.current();
+    } catch (err) {
+      fail("Could not open the merge editor", err);
+    }
+  }
+
+  function closeMerge() {
+    const path = mergePathRef.current;
+    setMergePath(null);
+    setMerge(null);
+    if (host && path) void host.vcsCloseMerge(path).catch((err: unknown) => fail("Could not close the merge editor", err));
+    editor.current?.view.focus();
+  }
+
+  function stepConflict(dir: 1 | -1) {
+    if (merge?.state !== "ready" || !mergePath) return;
+    const i = stepBlock(merge.blocks, caret[0] - 1, dir);
+    const b = i === null ? undefined : merge.blocks[i];
+    if (b) void reveal(mergePath, b.lines[0], 0);
+  }
+
   function closeDiff() {
     const open = comparisonRef.current;
     comparisonRef.current = null;
@@ -1363,7 +1434,7 @@ export function App({ transport }: { transport: Transport }) {
     () => commands.filter((c) => c.core || workbenchCommands[c.id]),
     // workbenchCommands changes with the state it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [commands, active, tabs.length, workspace, appearance, debugState],
+    [commands, active, tabs.length, workspace, appearance, debugState, merge?.state],
   );
   const availableRef = useRef(available);
   availableRef.current = available;
@@ -1554,6 +1625,7 @@ export function App({ transport }: { transport: Transport }) {
   const shown = ui(active);
   const isDirty = (doc: string) => (ui(doc).core?.dirty ?? false) || ui(doc).status.kind === "pending";
   const dirty = active ? isDirty(active) : false;
+  const showMerge = mergePath !== null && merge !== null && tabs.some((t) => t.doc === active && t.path === mergePath);
   const conflict = shown.conflict;
   const diskState = active ? disk[active] : undefined;
   const badge = language && language.doc === active ? languageBadge(language.status) : null;
@@ -1612,6 +1684,9 @@ export function App({ transport }: { transport: Transport }) {
       }
       if (host?.has("versionControlOperations")) {
         items.push({ label: "Version Control…", run: () => setOperationsFor(entry.path) });
+      }
+      if (!entry.folder && entry.vcs?.change === "conflicted" && host?.has("versionControlMerge")) {
+        items.push({ label: "Open in Merge Editor", run: () => void openMerge(entry.path) });
       }
       if (host?.has("versionControlHistory") && owningRepository(vcs, entry.path)?.capabilities.includes("history")) {
         items.push({ label: "Show History", run: () => setHistoryRequest({ repository: null, path: entry.path, isDir: entry.folder }) });
@@ -2044,7 +2119,7 @@ export function App({ transport }: { transport: Transport }) {
           />
         )}
         <div
-          className="editors"
+          className={showMerge ? "editors merging" : "editors"}
           onKeyDown={(e) => {
             // The keyboard's menu key lists the editor's registry commands;
             // a right-click keeps the platform's own menu (cut, copy, paste).
@@ -2067,6 +2142,36 @@ export function App({ transport }: { transport: Transport }) {
             if (performance.now() - keyMenuAt.current < 500) e.preventDefault();
           }}
         >
+          {showMerge && merge?.state === "ready" && (
+            <MergePane
+              merge={merge}
+              block={currentBlock(merge.blocks, caret[0] - 1)}
+              dirty={dirty}
+              act={{
+                take: (block, take) => {
+                  if (host && mergePath) void host.vcsMergeTake(mergePath, block, take, merge.revision).catch((err: unknown) => fail("Could not take that side", err));
+                },
+                step: stepConflict,
+                reset: () => {
+                  if (host && mergePath) void host.vcsMergeReset(mergePath).catch((err: unknown) => fail("Could not merge automatically", err));
+                },
+                resolve: () => {
+                  if (host && mergePath) void host.vcsMergeResolve(mergePath).catch((err: unknown) => fail("Could not mark it resolved", err));
+                },
+                close: closeMerge,
+              }}
+            />
+          )}
+          {showMerge && merge && merge.state !== "ready" && (
+            <div className="merge-pane" role="region" aria-label="Merge conflict">
+              <div className="merge-bar">
+                <span className="merge-title">{merge.state === "failed" ? `No merge: ${merge.message}` : "Reading the conflict…"}</span>
+                <button type="button" onClick={closeMerge} aria-label="Close merge editor">
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
           {host &&
             tabs.map((t) => (
               <EditorSlot
@@ -2248,7 +2353,33 @@ export function App({ transport }: { transport: Transport }) {
         />
       )}
       {operationsFor !== null && host && (
-        <VcsOperationsDialog source={host} path={operationsFor} tick={operationsTick} close={() => setOperationsFor(null)} fail={fail} />
+        <VcsOperationsDialog
+            source={host}
+            path={operationsFor}
+            tick={operationsTick}
+            close={() => setOperationsFor(null)}
+            fail={fail}
+            {...(host.has("versionControlMerge")
+              ? {
+                  openMerge: (path: string) => {
+                    setOperationsFor(null);
+                    void openMerge(path);
+                  },
+                }
+              : {})}
+            {...(host.has("versionControlHistory")
+              ? {
+                  showHistory: (path: string) => {
+                    setOperationsFor(null);
+                    setHistoryRequest({ repository: null, path, isDir: true });
+                  },
+                }
+              : {})}
+            openFolder={(folder: string) => {
+              const at = operationsFor;
+              void host.vcsOpenFolder(at, folder).catch((err: unknown) => fail("Could not add the worktree", err));
+            }}
+          />
       )}
       {extensionsOpen && host && (
         <ExtensionsDialog

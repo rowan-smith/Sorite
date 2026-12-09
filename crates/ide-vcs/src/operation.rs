@@ -226,6 +226,8 @@ pub struct Choice {
     pub value: String,
     pub label: String,
     pub detail: Option<String>,
+    /// A folder the item names (a submodule, a worktree), for navigation.
+    pub path: Option<PathBuf>,
 }
 
 impl Choice {
@@ -234,7 +236,13 @@ impl Choice {
             value: value.into(),
             label: label.into(),
             detail: None,
+            path: None,
         }
+    }
+
+    pub fn at(mut self, path: impl Into<PathBuf>) -> Self {
+        self.path = Some(path.into());
+        self
     }
 
     pub fn detail(mut self, detail: impl Into<String>) -> Self {

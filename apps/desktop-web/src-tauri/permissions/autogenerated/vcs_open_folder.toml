@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-open-folder"
+description = "Enables the vcs_open_folder command without any pre-configured scope."
+commands.allow = ["vcs_open_folder"]
+
+[[permission]]
+identifier = "deny-vcs-open-folder"
+description = "Denies the vcs_open_folder command without any pre-configured scope."
+commands.deny = ["vcs_open_folder"]

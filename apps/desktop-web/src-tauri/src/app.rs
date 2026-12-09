@@ -43,8 +43,9 @@ use sorite_session_host::contract::{
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
     TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
     VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsOpenHistoryArgs,
-    VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
+    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs,
+    VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs,
+    VcsRevisionChangeArgs, VcsRunArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1787,6 +1788,80 @@ async fn vcs_revision_annotation(
 }
 
 #[tauri::command]
+async fn vcs_open_merge(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_open_merge(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<sorite_session_host::vcs_merge::WireMerge, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_merge(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge_reset(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_merge_reset(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge_resolve(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_merge_resolve(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_merge(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_merge(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge_take(host: State<'_, Host>, args: VcsMergeTakeArgs) -> Result<(), BridgeError> {
+    let VcsMergeTakeArgs {
+        generation,
+        path,
+        block,
+        take,
+        revision,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_merge_take(&path, block, &take, &revision)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_open_folder(
+    host: State<'_, Host>,
+    args: VcsOpenFolderArgs,
+) -> Result<(), BridgeError> {
+    let VcsOpenFolderArgs {
+        generation,
+        path,
+        folder,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_open_folder(&path, &folder))
+        .await
+}
+
+#[tauri::command]
 async fn vcs_close_revision_annotation(
     host: State<'_, Host>,
     args: VcsHistoryIdArgs,
@@ -3179,6 +3254,13 @@ pub fn build<R: Runtime>(
             vcs_annotate_revision,
             vcs_revision_annotation,
             vcs_close_revision_annotation,
+            vcs_open_merge,
+            vcs_merge,
+            vcs_merge_take,
+            vcs_merge_reset,
+            vcs_merge_resolve,
+            vcs_close_merge,
+            vcs_open_folder,
             vcs_ignore,
             set_history_enabled,
             history_text,

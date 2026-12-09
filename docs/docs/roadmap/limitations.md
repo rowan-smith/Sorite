@@ -43,7 +43,7 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 ## Version control
 
-- Git is the only provider. Version control shows status (Explorer badges, status bar), explains or proposes ignore rules, shows change marks and comparisons, stages or unstages files, hunks and lines, and runs repository, remote, branch, stash, tag, rebase and bisect operations from the operations dialog; shows history with the commit graph and line annotations; the merge editor arrives in Phase 3 task 010 (conflicts are listed, then resolved in the editor or a terminal before *Continue*).
+- Git is the only provider. Version control shows status (Explorer badges, status bar), explains or proposes ignore rules, shows change marks and comparisons, stages or unstages files, hunks and lines, and runs repository, remote, branch, stash, tag, rebase and bisect operations from the operations dialog; shows history with the commit graph and line annotations; merges conflicts in a three-way merge editor; manages submodules and linked worktrees.
 - A history view keeps the newest 5,000 revisions; older ones need a narrower filter. Message and author filters show no graph. Annotations are refused for files over 8 MiB or 200,000 lines.
 - Version control operations never ask for credentials: HTTPS remotes need a credential helper and SSH remotes an agent or key. Interactive rebase supports pick, reword, squash, fixup, drop and reordering (no `edit` or `exec`). Operations that may run repository hooks, filters or signing need the folder's execution permission.
 - Diffs compare lines without their line endings, so a file that only changed line endings shows no marked lines (the view says line endings differ). Content over 8 MiB, binary files and very large change sets are summarised or shown as one change.
@@ -51,6 +51,8 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 - Status needs Git on `PATH`. Repositories are looked for up to 20,000 folders and 24 levels deep per workspace folder, and at most 10,000 changes are listed per repository; beyond that the list is marked incomplete.
 - Changes in folders that are not expanded are picked up when the window regains focus, not immediately.
 - A submodule that was never initialised owns its folder but has no status; a bare repository is listed for inspection only.
+- The merge editor works on conflict marker blocks in the file. Git may join nearby conflicting changes into one block where Sorite's own merge sees two; then the sides are not highlighted per block. Non-textual conflicts (binary, deleted on one side) have no automatic merge: save or delete the file as wanted, then mark it resolved. At most 8 merge sessions are open at once.
+- Submodule update and add contact remotes with the user's Git (network consent and execution permission); recursion is limited to 8 levels. Worktrees can be added to the workspace only from the worktree list.
 - The egui fallback shows no version control (ADR 0029).
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).
 - Multi-root workspaces: the AI agent's workspace tools and multi-file edit plans work in the first folder only; custom tasks run in the first folder unless they belong to a discovered project. Folder ownership on case-insensitive file systems relies on the platform's canonical paths, verified on Linux only. The egui fallback shows the first folder only.

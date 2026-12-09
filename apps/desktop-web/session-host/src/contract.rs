@@ -841,3 +841,29 @@ pub struct VcsAnnotateRevisionArgs {
     pub path: String,
     pub revision: String,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsMergeTakeArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    /// Index of the block in the latest `vcs_merge` reply.
+    pub block: u32,
+    /// `ours`, `theirs`, `both` or `base`.
+    pub take: String,
+    /// The `revision` of that reply.
+    pub revision: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsOpenFolderArgs {
+    pub generation: String,
+    /// Workspace-relative path the operations were for.
+    pub path: String,
+    /// The `external` folder of an inspection item.
+    pub folder: String,
+}

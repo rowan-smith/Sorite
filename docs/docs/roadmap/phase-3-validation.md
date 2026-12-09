@@ -20,8 +20,8 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 006 | Version control foundation; Git discovery, status and ignore integration | Done (limits listed) |
 | 007 | Shared diffs and change decorations; Git staging | Done (limits listed) |
 | 008 | VCS operation framework; Git repository and branch operations | Done (limits listed) |
-| 009 | Shared history and annotations; Git commit graph | Done |
-| 010 | Shared three-way merge; Git submodules and worktrees | Pending |
+| 009 | Shared history and annotations; Git commit graph | Done (limits listed) |
+| 010 | Shared three-way merge; Git submodules and worktrees | Done (limits listed; awaiting review) |
 | 011 | Desktop shell, shared commands, editor groups and docking | Pending |
 | 012 | Advanced semantic intelligence, refactoring and inspections | Pending |
 | 013 | Supporting files, shared schemas and EditorConfig | Pending |
@@ -585,6 +585,64 @@ Not run here: macOS and Windows (extended CI after push).
 - File history follows one path (Git's `--follow`), not copies or a whole folder's renames.
 - Annotation uses Git's default rename detection, no `-C` copy detection or ignored revisions file.
 - The egui fallback has no history or annotation UI (ADR 0029).
+
+## 010 — Shared three-way merge; Git submodules and worktrees
+
+Commit `phase3(010): shared three-way merge; Git submodules and worktrees`. Design: [Version control § Conflicts and merge](../architecture/version-control.md#conflicts-and-merge) and [§ Submodules and worktrees](../architecture/version-control.md#submodules-and-worktrees-git), proposed [ADR 0039](../adr/0039-shared-conflicts-merge-submodules-worktrees.md). Dependencies 004, 006, 007, 008 and 009 are done.
+
+**Changed:** `crates/ide-vcs/src/{merge.rs (new), git/conflicts.rs (new), git/modules.rs (new), git/operations, git/changes, git/mod, operation, provider, model, lib}.rs`, `tests/{conflicts.rs, modules.rs}` (new); `crates/ide-core/src/{vcs_merge.rs (new), vcs, vcs_ops, search}.rs`, `tests/{vcs_merge.rs (new), vcs.rs}`; `crates/ide-extensions/src/contracts.rs` (`sorite.vcs.conflicts` Implemented); `session-host/src/{vcs_merge.rs (new), vcs_ops, contract, owner, protocol, lib}.rs`; `src-tauri/{src/app.rs, src/contract.rs, src/lib.rs, build.rs, capabilities, permissions (7 new), tests/vcs.rs}`; `hosts/tauri3-wry/capabilities`; generated `contract.ts`; `src/bridge/{host, protocol}.ts`, `src/workbench/{MergePane.tsx (new), mergeModel.ts (new), VcsOperations.tsx, App.tsx}`, `workbench.css`, `tests/merge.test.ts (new)`; `tools/ci/test-tiers.toml`; docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Provider-neutral conflict model | Capability `conflicts`; `VcsProvider::conflict` → `ConflictInfo` (operation, kind, sides with role, label, detail and content, opaque token); `resolve_conflict(token)` refuses with `Stale` when the token no longer matches | core `a_synthetic_conflict_is_resolved_through_the_shared_merge_editor` (synthetic provider, no Git concepts) |
+| Three-way editor: base/ours/theirs labelled for the operation, editable result | Merge pane above the file's own tab: three read-only side views with the provider's labels; the result is the document itself (language features, recovery, undo) | host `a_conflict_is_merged_and_resolved_through_the_host`; real app (below) |
+| Conflict navigation; accept either or both where meaningful | Blocks parsed from the current text (`merge::blocks`, diff3-style markers, at most 10,000); *Go to Next/Previous Conflict*; *Accept* ours, theirs, both, base (base only when the block has one); *Merge Automatically* from the shared line merge (touching or overlapping changes conflict, as in Git) | unit `separate_changes_merge_cleanly`, `overlapping_and_touching_changes_conflict`, `shifted_lines_stay_aligned`, `blocks_are_found_taken_and_checked`, `crlf_and_missing_final_newline_are_kept`; Vitest `merge.test.ts` (5) |
+| Manual edits and undo | A take is one undoable edit through the transaction path, keyed to the document revision (a stale revision is refused); manual typing needs nothing special | core synthetic test (take both, undo, reset) |
+| Validate before marking resolved through the provider | Refused while unsaved or with marker lines (stray `<<<<<<<`/`>>>>>>>` count, a lone `=======` does not); the worker re-reads the disk, refuses if it differs from the buffer or has markers, then calls the provider; `Stale` reloads the sides | core tests: markers refused, unsaved refused, disk changed externally → Stale, token changed → Stale, then resolved |
+| Git labels sides accurately in merge, rebase, cherry-pick | Merge: branch / `MERGE_MSG` name; rebase: *Upstream (onto X)* / *Your commit X*; cherry-pick: *Cherry-picked X*; revert: base *Reverted commit X*, theirs *Before X*; base *Common ancestor*; kind from the stages | ide-vcs `merge_conflicts_are_labelled_merged_and_resolved`, `rebase_and_cherry_pick_sides_say_what_they_are` |
+| Stale and unsaved conflict protection | Token = stage entries + head in progress; resolve with an old token → Stale; deleted-by-us resolves to a deletion; Git's markers agree with the shared merge on the fixture | ide-vcs conflict tests; core `a_git_merge_conflict_is_resolved_and_disk_changes_are_caught` (also: merge opened after resolution fails plainly) |
+| Submodules: `.gitmodules`, initialised/uninitialised, recorded vs checked-out, dirty/detached | `modules::declared` (unsafe paths dropped); `git.submodule-list` (recursive, ≤ 8 levels): recorded (`ls-files -s`) and checked-out (`rev-parse`) commits, modified and untracked from each submodule's hardened status, detached | `submodules_are_inspected_and_updated_only_when_asked`; unit `gitmodules_sections_are_read_and_unsafe_paths_dropped` |
+| Init/update/sync, recursive inspection and updates | `git.submodule-init` (hardened), `git.submodule-update` (network, `--init`, optional `--recursive` with a warning), `git.submodule-sync`; nothing runs on open | same test: nested submodules with local remotes; recursive update refused without consent, then run |
+| Add/remove with metadata review | `git.submodule-add` validates URL and path, refuses existing or declared paths, shows the `.gitmodules` entry; `git.submodule-remove` destructive (`deinit` + `rm`), refused while dirty | `submodules_are_added_and_removed_with_their_metadata_shown` |
+| Parent/submodule navigation; separate status/stage/history/blame | Each initialised submodule is its own registry repository; list items open its history; parent shows the gitlink, the submodule its own changes | modules test: parent gitlink vs submodule staging, per-submodule history |
+| Worktrees: list/branch, create/open/remove, branch already checked out, shared vs local state | `git.worktree-list` (also for bare/read-only; sharing note: refs, stashes, config shared, index and checkout own), `git.worktree-add` (refuses existing folder and a branch checked out elsewhere; `new_branch`), `git.worktree-remove` (destructive, never the current one), `git.worktree-prune`; `git.switch` also refuses a branch checked out elsewhere; *Add to Workspace* only for folders the provider lists (`related_folders`) | `worktrees_are_listed_created_and_branch_conflicts_refused`, unit `worktree_records_are_parsed`; host `a_listed_worktree_can_be_added_but_no_other_folder` |
+| Explicit network/execution/destructive consent; shared file safety | Operations run through the ADR 0037 framework (plan, re-check, native confirmation, execution permission); `protocol.file.allow` is only added by tests via `with_operation_config` | modules tests (refusals before consent) |
+
+Real app (Xvfb, debug build, Git 2.43): a merge conflict in `a.txt`; *Open in Merge Editor* shows *main / Ours*, *Common ancestor / Base*, *topic / Theirs* above the result with Git's markers and "2 conflict marker lines left"; *Go to Next Conflict*, *Accept topic*, save, *Mark Resolved* → notice "a.txt: marked resolved", the pane closes, `git status` shows `M  a.txt` with topic's text.
+
+### Corrective changes found while testing
+
+| Problem | Cause | Fix |
+|---|---|---|
+| *Go to Next Conflict* was missing from the palette while a merge was open | The palette's list of available commands was memoised without the merge state | The merge state is a dependency |
+| *Mark Resolved* wrapped onto a second toolbar row at 1200 px | The bar wrapped instead of shrinking the title | The bar does not wrap; the title and long side labels shrink with an ellipsis |
+| The pane stayed at "Reading the conflict…" after resolving | The core ends the session, and the page kept asking for it | An ended session closes the pane |
+| Submodule removal failed after an uncommitted add | Git's `deinit` refuses a submodule the parent has not committed | Test commits the addition first; the refusal is reported as Git's |
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Git 2.43.0, Node 22, WebKitGTK, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 702 passed, 0 failed (ide-vcs conflicts 2, modules 3, units 7; core `vcs_merge` 2) |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `RUSTFLAGS="-D warnings" cargo check --all-targets --target x86_64-pc-windows-gnu` (ide-vcs, ide-core, session-host) | no warnings |
+| `src-tauri`: fmt, clippy `-D warnings`, `cargo test` | clean; 85 passed |
+| `session-host`: clippy, `cargo test` | clean; pass |
+| `npm run check`, `npm test`, `npm run build` | pass; 1076 tests |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build) | pass; 42/42 |
+| `python3 -m unittest` in `tools/ci` | pass |
+| `npm run build` in `docs` | success |
+
+Not run here: macOS and Windows (extended CI after push).
+
+### Limitations
+
+- Git may join nearby conflicting changes into one marker block where the shared merge sees two; the blocks acted on are always the file's, and side highlights then do not apply per block.
+- Non-textual conflicts have no automatic merge: save or delete the file as wanted, then mark it resolved. At most 8 merge sessions.
+- Submodule recursion stops at 8 levels; update and add need network consent and execution permission.
+- The egui fallback has no merge, submodule or worktree UI (ADR 0029).
 
 ## Final acceptance
 

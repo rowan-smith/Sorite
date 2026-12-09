@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-merge-reset"
+description = "Enables the vcs_merge_reset command without any pre-configured scope."
+commands.allow = ["vcs_merge_reset"]
+
+[[permission]]
+identifier = "deny-vcs-merge-reset"
+description = "Denies the vcs_merge_reset command without any pre-configured scope."
+commands.deny = ["vcs_merge_reset"]

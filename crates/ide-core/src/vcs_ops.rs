@@ -175,6 +175,41 @@ fn error_text(e: &VcsError) -> String {
 }
 
 impl Ide {
+    /// Add a working folder of the repository owning `path` (one its
+    /// provider names, such as a Git worktree) as a workspace folder. Any
+    /// other folder is refused, so a page can never open arbitrary paths.
+    pub fn vcs_open_related_folder(&mut self, path: &Path, folder: &Path) -> Result<(), String> {
+        let repo = self
+            .vcs
+            .registry
+            .owner(path)
+            .cloned()
+            .ok_or("no repository owns this folder")?;
+        let provider = self
+            .vcs
+            .registry
+            .provider(&repo.provider)
+            .cloned()
+            .ok_or("its provider is not enabled")?;
+        let canon =
+            |p: &Path| crate::workspace::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let wanted = canon(folder);
+        if !provider
+            .related_folders(&repo)
+            .iter()
+            .any(|f| canon(f) == wanted)
+        {
+            return Err(format!(
+                "{} is not a working folder of this repository",
+                folder.display()
+            ));
+        }
+        if self.roots.iter().any(|r| canon(r.root()) == wanted) {
+            return Err(format!("{} is already open", wanted.display()));
+        }
+        self.add_roots(vec![wanted]).map_err(|e| e.to_string())
+    }
+
     /// Resolve a target to the provider and, for a repository, the
     /// registry's current record.
     fn vcs_resolve_target(

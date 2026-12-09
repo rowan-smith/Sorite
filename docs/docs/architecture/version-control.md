@@ -5,7 +5,7 @@ title: Version control
 # Version control
 
 :::info Built in stages
-Task 006 built the shared layer (provider contract, repository registry, status model, ignore rules) and the Git provider's discovery, status and ignore support. Diffs, operations, history, annotations and conflicts follow in tasks 007 to 010; their `sorite.vcs.*` contracts are listed as Unsupported until then. See proposed [ADR 0034](../adr/0034-provider-neutral-version-control.md) and [ADR 0035](../adr/0035-git-provider-cli-and-read-policy.md).
+Task 006 built the shared layer (provider contract, repository registry, status model, ignore rules) and the Git provider's discovery, status and ignore support. Tasks 007 to 010 added diffs and staging, operations, history and annotations, and conflicts with Git submodules and worktrees. See proposed ADRs [0034](../adr/0034-provider-neutral-version-control.md) to [0039](../adr/0039-shared-conflicts-merge-submodules-worktrees.md).
 :::
 
 Sorite's version control is **provider-neutral**. A shared layer owns repositories, status, diffs, history, annotations, conflicts and operations; **providers** plug in behind versioned contracts. Git is the first provider. Others (Subversion, Mercurial, Perforce) can be added later without changing the core, the UI or other consumers.
@@ -162,6 +162,34 @@ flowchart LR
 In the history list, arrows, Page Up/Down, Home and End move between revisions and the details follow; Escape closes the view.
 :::
 
+## Conflicts and merge
+
+Conflicts are merged in one editor for every provider ([ADR 0039](../adr/0039-shared-conflicts-merge-submodules-worktrees.md)).
+
+```mermaid
+flowchart LR
+  Provider["Provider: sides, labels,<br/>token"] --> Core["Core: merge session<br/>(at most 8)"]
+  Core --> Pane["Merge pane: ours, base,<br/>theirs (read-only)"]
+  Doc["The file's own document<br/>(result, undo, save)"] --> Core
+  Core -- "saved, no markers,<br/>disk = buffer, token" --> Resolve["Provider: mark resolved"]
+```
+
+- **Open** a conflicted file with *Open in Merge Editor* (palette, Explorer, or the conflicts list in the operations dialog). The pane above the file's tab shows each side with the provider's label, for example the branch names in a merge, *Upstream* and *Your commit* in a rebase, or the picked commit in a cherry-pick, and what kind of conflict it is.
+- **The result is the file itself**, in its normal tab: edit it freely, undo works as usual. *Go to Next/Previous Conflict* moves between marker blocks; *Accept* ours, theirs, both or the base replaces the current block in one undoable edit. *Merge Automatically* starts again from the merge of the three sides (conflicting parts keep markers).
+- **Mark Resolved** is refused while the file is unsaved or still has marker lines; then the file on disk is checked again and handed to the provider. If the conflict changed in the meantime (resolved elsewhere, the operation moved on) the sides are read again instead.
+- **Non-textual conflicts** (binary, or deleted on one side) show what each side holds; save or delete the file as wanted and mark it resolved.
+
+## Submodules and worktrees (Git)
+
+Each initialised submodule and each linked worktree is its own repository: its own status, staging, history and annotations, owned by the deepest repository as usual. Their management lives in the operations dialog as Git operations:
+
+| Area | What you can do |
+|---|---|
+| Submodules | List (recursive, at most 8 levels): recorded and checked-out commit, initialised, modified, untracked, detached; *Show History* for one; init, update (network; `--init`, optional `--recursive`), sync; add (URL and path validated, the `.gitmodules` entry shown first); remove (destructive, refused while the submodule has changes) |
+| Worktrees | List with branch, detached, locked and prunable state, and a note that refs, stashes and configuration are shared while each has its own index and checkout; add (existing or new branch, refused for a branch checked out in another worktree); *Add to Workspace* for a listed worktree only; remove (destructive, never the one you are in); prune |
+
+Nothing is initialised, updated or fetched when a folder opens.
+
 ## The Git provider
 
 | Part | How |
@@ -177,7 +205,9 @@ In the history list, arrows, Page Up/Down, Home and End move between revisions a
 | Running operations | The user's Git with argument vectors validated in Rust ([ADR 0037](../adr/0037-shared-vcs-operation-framework.md)). Ref-only operations run under the read policy below; the rest use the repository's configuration (hooks, filters, signing, credential helpers) and need the folder's execution permission. Git never prompts or opens an editor; SSH agent variables are passed on. Local steps time out after 10 minutes, network steps after 30 |
 | History | `log --topo-order --parents` a page at a time with the lane state in the cursor (repository and folders); `log --follow --name-status -M` for a file, from the last revision shown; `--grep`/`--author` as literal, case-insensitive filters; `show -s` and `diff-tree -M --name-status` against the first parent for details |
 | Annotation | `blame --porcelain --no-textconv`, with the editor's text on standard input (`--contents -`) or at a revision; files never committed are reported as not committed without running blame |
-| Capabilities | Shared: `status`, `ignore`, `content`, `operations`, `history`, `annotation`. Git-only: `git.index`, `git.refs`, `git.graph`, `git.submodule`, `git.worktree` |
+| Conflicts | `ls-files -u` stages give the sides (`cat-file` objects) and the kind; `MERGE_HEAD`, `MERGE_MSG`, `rebase-merge`/`rebase-apply`, `CHERRY_PICK_HEAD` and `REVERT_HEAD` give the operation and labels; the token is the stage entries plus the head in progress. Resolving runs the staging apply (`add`), or records a deletion |
+| Submodules and worktrees | `.gitmodules` read as a file (paths validated); `ls-files -s` and `rev-parse` for commits; `worktree list --porcelain -z`; branches checked out per worktree read from files. Operations as above |
+| Capabilities | Shared: `status`, `ignore`, `content`, `operations`, `history`, `annotation`, `conflicts`. Git-only: `git.index`, `git.refs`, `git.graph`, `git.submodule`, `git.worktree` |
 
 Git is found on `PATH` (absolute entries only, never a workspace folder). Without Git, discovery and ignore rules still work and the status bar says Git was not found.
 
@@ -203,7 +233,7 @@ Git's index and staging, HEAD and refs, branches, rebase, stash, reflog, bisect,
 
 ## Validation
 
-A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. Since 009 its linear history and annotations appear in the same views, without a graph. A provider written for a newer contract version is refused with a notice. Task 010 extends it with a conflict. No other real VCS is integrated in Phase 3.
+A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. Since 009 its linear history and annotations appear in the same views, without a graph. A provider written for a newer contract version is refused with a notice. Since 010 it reports a conflict that is resolved through the same merge editor, with its own labels and no Git concepts. No other real VCS is integrated in Phase 3.
 
 ## Hosted services
 
