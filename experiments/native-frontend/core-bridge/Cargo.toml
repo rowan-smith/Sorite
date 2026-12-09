@@ -1,0 +1,12 @@
+[package]
+name = "core-bridge"
+description = "Feasibility experiment: the shared core seen from the editor view, and the host-neutral session and slice model every candidate host uses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+editor-view = { path = "../editor-view" }
+ide-core = { path = "../../../crates/ide-core" }
