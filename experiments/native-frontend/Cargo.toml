@@ -2,7 +2,7 @@
 # Its own workspace: not part of the product, its lockfile or required CI.
 [workspace]
 resolver = "3"
-members = ["editor-view", "host-egui"]
+members = ["editor-view", "host-egui", "xlatency"]
 
 [workspace.package]
 version = "0.0.0"
