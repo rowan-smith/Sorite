@@ -4,34 +4,54 @@ title: Components and dependencies
 
 # Components and dependencies
 
-Library crates and two binaries. Each owns one kind of state; nothing is shared through globals.
+Eleven library crates in the root workspace, three applications and one benchmark tool. Each crate owns one kind of state; nothing is shared through globals. This page was checked against `cargo metadata` at the Phase 3A baseline ([PF-001](../roadmap/phase-3a-validation.md)).
 
-| Crate | Owns | Must not |
+| Crate (package) | Owns | Must not |
 |---|---|---|
 | `ide-text` | Document text (rope), revisions, undo/redo history, dirty state, coordinate conversion, caret movement. | Know about files, languages, widgets. |
 | `ide-process` | Supervised external processes: typed launch, minimal environment, owned process trees, bounded output, deadlines, reaping. | Decide whether something may run (callers check trust), know about protocols or the UI. |
-| `ide-languages` | Language registry, Tree-sitter grammars and syntax trees, the capability contract, LSP servers (run through `ide-process`) and their lifecycle. | Decide trust, own document text, depend on the UI. |
+| `ide-toolchains` | Toolchain discovery (probes, versions, requirement resolution) and managed tool installations ([toolchains](./toolchains.md)). | Decide trust or consent (the core does), depend on the UI. |
+| `ide-languages` | Language registry, Tree-sitter grammars and syntax trees, structured formats, the capability contract, LSP servers (run through `ide-process`) and their lifecycle. | Decide trust, own document text, depend on the UI. |
+| `ide-schemas` | Bundled JSON schemas, schema associations and the schema download cache ([supporting files](./supporting-files.md)). | Fetch without the core's consent, depend on the UI. |
 | `ide-debug` | Debug Adapter Protocol client: bounded framing and validation, one session's state machine, suspend generations, observed values ([debugging](./debugging.md)). | Know about languages, decide trust, depend on the UI. |
+| `ide-terminal` | Terminal emulation (vt100) over a supervised shell. | Decide trust, depend on the UI. |
 | `ide-vcs` | Version control: the provider contract and capability negotiation, the repository registry and path ownership across providers, the common status model, ignore rules, and the Git provider ([version control](./version-control.md)). | Decide trust, cache or schedule (the core does), depend on the UI, run repository code on a read. |
-| `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement. | Execute extension code (format 1 is declarative). |
-| `ide-ai` | AI request/context model, providers, cancellation. | Read files or documents; it receives explicit context. |
-| `ide-core` | The session: workspace and file tree, trust, open documents and their files, settings, profiles, themes, decorations, commands, and the bridge to language services. | Depend on egui or on `ide-ai`. |
-| `apps/desktop` | Window, layout, input, painting, tabs, explorer expansion, dialogs, wiring of AI to the UI. | Implement editing, file or language logic itself. |
-| `tools/perf` | Benchmarks of the core. | Ship to users. |
+| `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement, the contract table. | Execute extension code (manifests are declarative). |
+| `ide-ai` | AI request/context model, providers, cancellation, and the host trait the core implements. | Read files or documents (it receives explicit context), depend on the core. |
+| `ide-core` | The session: workspace roots and file tree, trust, open documents and their files, settings, profiles, themes, decorations, commands, history, tasks, version control, toolchains, and the bridge to language, debug and AI services. | Depend on a UI toolkit or on the WebView. |
+| `sorite-session-host` (`apps/desktop-web/session-host`) | The owner thread, wire types and change reporting shared by every WebView host. Own Cargo workspace. | Depend on Tauri or a WebView. |
+| `sorite-desktop-web` (`apps/desktop-web/src-tauri`, binary `sorite-web`) | The default desktop app: Tauri 2 + Wry host, typed bridge commands, native dialogs and confirmations. Own Cargo workspace. | Implement editing, file or language logic itself. |
+| `axiom-desktop` (`apps/desktop`, binary `axiom`) | The egui fallback app: window, layout, input, painting, tabs, dialogs. | Implement editing, file or language logic itself. |
+| `axiom-perf` (`tools/perf`) | Benchmarks of the core. | Ship to users. |
+
+The `axiom` names are historical (the project was renamed Sorite) and are kept until the native frontend queue renames application crates and binaries (NF-001).
 
 ```mermaid
 flowchart LR
-  desktop[apps/desktop] --> core[ide-core]
+  web[sorite-desktop-web] --> host[sorite-session-host]
+  web --> core
+  host --> core[ide-core]
+  host --> vcs
+  host --> ai
+  desktop[axiom-desktop] --> core
   desktop --> ai[ide-ai]
-  perf[tools/perf] --> core
+  perf[axiom-perf] --> core
   core --> text[ide-text]
   core --> languages[ide-languages]
+  core --> schemas[ide-schemas]
   core --> extensions[ide-extensions]
-  languages --> text
-  languages --> process[ide-process]
+  core --> ai
   core --> debug[ide-debug]
-  debug --> process
+  core --> terminal[ide-terminal]
   core --> vcs[ide-vcs]
+  core --> toolchains[ide-toolchains]
+  schemas --> languages
+  languages --> text
+  languages --> toolchains
+  languages --> process[ide-process]
+  toolchains --> process
+  debug --> process
+  terminal --> process
   vcs --> process
 ```
 

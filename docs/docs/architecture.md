@@ -10,9 +10,11 @@ Sorite's default desktop app is a Rust process hosting a WebView frontend (React
 flowchart TB
   subgraph Process["Sorite process"]
     UI["apps/desktop-web (default, via sorite-session-host)<br/>or apps/desktop (egui fallback)"]
-    Core["ide-core<br/>session, workspace, documents,<br/>trust, profiles, themes, commands"]
+    Core["ide-core<br/>session, workspace, documents, trust,<br/>settings, commands, VCS, tasks, toolchains"]
     Text["ide-text<br/>rope, edits, undo"]
-    Lang["ide-languages<br/>registry, Tree-sitter,<br/>LSP client + lifecycle"]
+    Lang["ide-languages + ide-schemas<br/>registry, Tree-sitter, structured formats,<br/>LSP client + lifecycle"]
+    Svc["ide-vcs, ide-debug, ide-terminal,<br/>ide-toolchains"]
+    Proc["ide-process<br/>supervised processes"]
     Ext["ide-extensions<br/>manifests, registry"]
     AI["ide-ai<br/>providers, routing,<br/>grants, scheduler"]
   end
@@ -23,13 +25,17 @@ flowchart TB
   Core --> AI
   Core --> Text
   Core --> Lang
+  Core --> Svc
   Core --> Ext
   Lang --> Text
+  Lang --> Svc
+  Lang --> Proc
+  Svc --> Proc
   Lang -- "JSON-RPC over stdio" --> LS
   AI -- "HTTPS, on user request" --> Model
 ```
 
-Arrows are compile-time dependencies (and, for the two external boxes, runtime communication). There are no cycles. The core does not depend on egui. It hosts AI through a trait that `ide-ai` defines, and `ide-ai` never depends on the core.
+Arrows are compile-time dependencies (and, for the two external boxes, runtime communication). There are no cycles. The core does not depend on any UI toolkit. It hosts AI through a trait that `ide-ai` defines, and `ide-ai` never depends on the core. The exact crate graph is in [components and dependencies](architecture/components.md).
 
 ## Principles in practice
 
@@ -37,7 +43,7 @@ Arrows are compile-time dependencies (and, for the two external boxes, runtime c
 |---|---|
 | Lazy resource use | Folders load one directory at a time; grammars compile on first use; language servers start when a document needs them and stop after an idle grace period. |
 | Bounded work | Syntax analysis runs on a worker, is limited to files up to 1 MiB and to a bounded window of highlights; file work runs on a small bounded pool; decorations are computed for visible lines only and capped per provider. |
-| No hidden cost | The status bar and `axiom-perf` report memory for the whole process tree, language servers included. |
+| No hidden cost | The status bar and the benchmark tool (`axiom-perf`, a historical name) report memory for the whole process tree, language servers included. |
 | No data loss | Saves refuse to overwrite files changed on disk; closing or quitting with unsaved changes asks first. |
 | Least privilege | Untrusted folders never start language servers; extensions are declarative; AI requests are previewed and user-initiated. |
 

@@ -31,6 +31,9 @@ struct Options {
     rust_analyzer: bool,
     /// Measure the polyglot fixture with real tools instead.
     polyglot: Option<PathBuf>,
+    /// Measure session memory with this many installed, inactive-code
+    /// declarative extensions instead (Phase 3A budget B-4).
+    extensions: Option<usize>,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -39,6 +42,7 @@ fn parse_options() -> Result<Options, String> {
         json: false,
         rust_analyzer: false,
         polyglot: None,
+        extensions: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -59,9 +63,16 @@ fn parse_options() -> Result<Options, String> {
                         .ok_or("--polyglot needs the fixture folder (fixtures/polyglot)")?,
                 );
             }
+            "--extensions" => {
+                options.extensions = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--extensions needs a number")?,
+                );
+            }
             "-h" | "--help" => {
                 println!(
-                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot]"
+                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N]"
                 );
                 std::process::exit(0);
             }
@@ -285,6 +296,9 @@ fn main() -> Result<(), String> {
         let mut notes = Vec::new();
         polyglot::run(fixture, n, &mut results, &mut memory, &mut notes)?;
         return report(&options, results, memory, notes);
+    }
+    if let Some(count) = options.extensions {
+        return extensions_memory(count);
     }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let root = dir.path().join("sample");
@@ -628,5 +642,49 @@ fn report(
             println!("note: {}", note.as_str().unwrap_or(""));
         }
     }
+    Ok(())
+}
+
+/// Phase 3A budget B-4: whole-tree memory of a session with `count`
+/// installed declarative extensions (one command and one decoration each,
+/// like the bundled TODO example). Run once per count in a fresh process;
+/// the difference between counts is the retained cost per extension.
+fn extensions_memory(count: usize) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let config = dir.path().join("config");
+    let root = dir.path().join("empty");
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    for i in 0..count {
+        let ext = config.join("extensions").join(format!("synthetic-{i:03}"));
+        fs::create_dir_all(&ext).map_err(|e| e.to_string())?;
+        fs::write(
+            ext.join("extension.toml"),
+            format!(
+                "manifest_version = 1\nid = \"perf.synthetic-{i:03}\"\nname = \"Synthetic {i}\"\n\
+                 version = \"0.1.0\"\nengine = \"^0.1\"\npublisher = \"perf\"\n\
+                 description = \"Synthetic declarative extension for memory measurement.\"\n\n\
+                 [[contributes.decorations]]\nid = \"markers\"\npattern = \"\\\\bMARK{i}\\\\b\"\nstyle = \"warning\"\n\n\
+                 [[contributes.commands]]\nid = \"insert\"\ntitle = \"Insert marker {i}\"\n\
+                 action = {{ insert_text = \"MARK{i}\" }}\n"
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let before = memory_json("process baseline (before Ide)");
+    let mut ide = new_ide(&config, None);
+    ide.open_workspace(&root).map_err(|e| e.to_string())?;
+    std::thread::sleep(Duration::from_millis(500));
+    let after = memory_json("session with an empty folder");
+    let installed = ide
+        .extensions()
+        .records()
+        .iter()
+        .filter(|e| e.id.starts_with("perf.synthetic-") && e.is_active())
+        .count();
+    println!(
+        "{}",
+        json!({"extensions": count, "installed": installed, "memory": [before, after]})
+    );
+    drop(ide);
     Ok(())
 }
