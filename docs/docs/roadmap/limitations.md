@@ -43,7 +43,9 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 ## Version control
 
-- Git is the only provider. Version control shows status (Explorer badges, status bar) and explains or proposes ignore rules; diffs, staging, commits, branches, history, blame and merges arrive in Phase 3 tasks 007 to 010.
+- Git is the only provider. Version control shows status (Explorer badges, status bar), explains or proposes ignore rules, shows change marks and comparisons, and stages or unstages files, hunks and lines; commits, branches, history, blame and merges arrive in Phase 3 tasks 008 to 010.
+- Diffs compare lines without their line endings, so a file that only changed line endings shows no marked lines (the view says line endings differ). Content over 8 MiB, binary files and very large change sets are summarised or shown as one change.
+- Staging part of a file is refused for paths a `filter` (for example Git LFS) or `working-tree-encoding` attribute converts; stage those whole in a terminal. Unsaved editor changes are never staged: save first.
 - Status needs Git on `PATH`. Repositories are looked for up to 20,000 folders and 24 levels deep per workspace folder, and at most 10,000 changes are listed per repository; beyond that the list is marked incomplete.
 - Changes in folders that are not expanded are picked up when the window regains focus, not immediately.
 - A submodule that was never initialised owns its folder but has no status; a bare repository is listed for inspection only.

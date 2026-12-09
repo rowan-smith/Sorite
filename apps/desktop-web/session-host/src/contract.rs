@@ -278,6 +278,40 @@ pub struct VcsRepoArgs {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsCompareArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    pub left: crate::vcs_diff::WireDiffSide,
+    pub right: crate::vcs_diff::WireDiffSide,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsComparisonArgs {
+    pub generation: String,
+    /// From `vcs_compare`.
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsApplyArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    /// A provider action id from `vcs_file_offer` (`git.stage`).
+    pub action: String,
+    /// With `selection`: the comparison the lines were chosen in.
+    pub comparison: Option<String>,
+    pub selection: Option<crate::vcs_diff::WireSelection>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PathArgs {
     pub generation: String,
     /// Workspace-relative, `/`-separated ("" is the folder itself).

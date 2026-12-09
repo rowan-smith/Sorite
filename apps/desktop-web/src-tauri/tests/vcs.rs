@@ -205,3 +205,133 @@ fn ignoring_a_file_is_a_reviewed_edit() {
         "nothing is written until saved"
     );
 }
+
+/// Phase 3 task 007: change marks for an open editor, a comparison read
+/// by the core with its hunks and Git's actions, and staging one hunk of
+/// it, checked with Git.
+#[test]
+fn change_marks_comparisons_and_staging_through_the_host() {
+    use sorite_web::vcs_diff::{WireComparison, WireDiffSide, WireSelection};
+    let s = session();
+    let text: String = (1..=12).map(|i| format!("line {i}\n")).collect();
+    fs::write(s.ws.join("src/lib.txt"), &text).unwrap();
+    git(&s.ws, &["add", "."]);
+    git(&s.ws, &["commit", "-q", "-m", "lib"]);
+    fs::write(
+        s.ws.join("src/lib.txt"),
+        text.replace("line 2\n", "line two\n")
+            .replace("line 11\n", "line eleven\n"),
+    )
+    .unwrap();
+    s.until("a ready repository", |s| {
+        s.state()
+            .repositories
+            .iter()
+            .any(|r| matches!(r.status, WireRepoStatus::Ready { .. }))
+            .then_some(())
+    });
+
+    // The editor's marks: two modified lines against the index.
+    let opened = s
+        .owner
+        .call_deferred_blocking(&s.g, |o, r| o.open_document("src/lib.txt", None, r))
+        .unwrap();
+    let doc = opened.doc.clone();
+    let marks = s.until("change marks", |s| {
+        let d = doc.clone();
+        s.call(move |o| o.vcs_document_changes(&d)).unwrap()
+    });
+    assert_eq!(marks.base_label, "Index (staged)");
+    assert_eq!(marks.revision, opened.state.revision);
+    assert_eq!(marks.hunks.len(), 2);
+    assert_eq!(marks.base_lines[0], vec!["line 2".to_owned()]);
+
+    // What the provider offers for the file.
+    let offer = s
+        .call(|o| o.vcs_file_offer("src/lib.txt"))
+        .unwrap()
+        .expect("an offer");
+    assert_eq!(offer.provider, "git");
+    assert_eq!(offer.comparisons[0].id, "git.index-working");
+    assert!(
+        offer
+            .actions
+            .iter()
+            .any(|a| a.id == "git.stage" && a.partial)
+    );
+
+    // Index ↔ disk, read by the core.
+    let preset = offer.comparisons[0].clone();
+    let id = s
+        .call(move |o| o.vcs_compare("src/lib.txt", &preset.left, &preset.right))
+        .unwrap();
+    let comparison = s.until("the comparison", |s| {
+        let id = id.clone();
+        match s.call(move |o| o.vcs_comparison(&id)).unwrap() {
+            WireComparison::Loading => None,
+            other => Some(other),
+        }
+    });
+    let WireComparison::Ready(ready) = comparison else {
+        panic!("{comparison:?}")
+    };
+    let sorite_web::vcs_diff::WireReadyComparison {
+        hunks,
+        actions,
+        left,
+        right,
+        unsaved,
+        ..
+    } = *ready;
+    assert_eq!(left.label, "Index (staged)");
+    assert_eq!(right.side, WireDiffSide::Disk);
+    assert!(!unsaved);
+    let hunks = hunks.unwrap();
+    assert_eq!(hunks.len(), 2);
+    assert_eq!(
+        actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        ["git.stage"]
+    );
+
+    // Stage the first hunk only.
+    let (cid, first) = (id.clone(), hunks[0].clone());
+    s.call(move |o| {
+        o.vcs_apply_change(
+            "src/lib.txt",
+            "git.stage",
+            Some(&cid),
+            Some(&WireSelection {
+                old_lines: (first.old_start..first.old_start + first.old_len).collect(),
+                new_lines: (first.new_start..first.new_start + first.new_len).collect(),
+            }),
+        )
+    })
+    .unwrap();
+    let staged = s.until("the staged hunk", |_| {
+        let out = Command::new("git")
+            .current_dir(&s.ws)
+            .args(["show", ":src/lib.txt"])
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+        shown.contains("line two").then_some(shown)
+    });
+    assert!(
+        staged.contains("line 11\n"),
+        "only the first hunk: {staged}"
+    );
+    // The marks follow the new index: one change left.
+    s.until("marks against the new index", |s| {
+        let d = doc.clone();
+        s.call(move |o| o.vcs_document_changes(&d))
+            .unwrap()
+            .filter(|m| m.hunks.len() == 1)
+    });
+    // Closing forgets the comparison.
+    let cid = id.clone();
+    s.call(move |o| o.vcs_close_comparison(&cid)).unwrap();
+    assert!(matches!(
+        s.call(move |o| o.vcs_comparison(&id)),
+        Err(BridgeError::NotFound(_))
+    ));
+}

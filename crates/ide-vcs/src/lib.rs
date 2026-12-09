@@ -4,7 +4,8 @@
 //! the provider contract with capability negotiation ([`provider`]), the
 //! repository registry that decides which repository owns each path across
 //! providers ([`registry`]), the common status model ([`model`]) and the
-//! ignore rules interface consumed by the exclusion service. Providers plug
+//! ignore rules interface consumed by the exclusion service, and the diff
+//! infrastructure ([`diff`]) that turns provider content into hunks. Providers plug
 //! in behind [`VcsProvider`]; Git ([`git`]) is the first. Git concepts
 //! (index, HEAD, refs, submodules, worktrees) stay inside the Git provider
 //! and reach consumers only as provider-defined labels and capabilities.
@@ -16,14 +17,16 @@
 //! UI-free and independent of `ide-core`; the core owns activation,
 //! refresh, caching and cancellation for every provider.
 
+pub mod diff;
 pub mod git;
 pub mod model;
 pub mod provider;
 pub mod registry;
 
 pub use model::{
-    CONTRACT_VERSION, Capability, Change, FileStatus, IgnoreExplanation, IgnoreProposal,
-    IgnoreStatus, Label, Offer, Repository, StatusReport, VcsError,
+    CONTRACT_VERSION, Capability, Change, ChangeAction, ChangeRequest, Comparison, FileStatus,
+    IgnoreExplanation, IgnoreProposal, IgnoreStatus, Label, Offer, PartialChange, Repository, Side,
+    StatusReport, VcsError,
 };
 pub use provider::{Cancel, IgnoreRules, StatusContext, VcsProvider};
 pub use registry::{Discovery, Limits, Refusal, Registry};

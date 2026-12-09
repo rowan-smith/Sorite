@@ -20,6 +20,9 @@ pub enum Capability {
     Status,
     /// Ignore rules: decisions, the matching rule and proposals.
     IgnoreRules,
+    /// Content of a file at a revision, so the core can diff it
+    /// (`sorite.vcs.diff`).
+    Content,
 }
 
 impl Capability {
@@ -28,6 +31,7 @@ impl Capability {
         match self {
             Capability::Status => "status",
             Capability::IgnoreRules => "ignore",
+            Capability::Content => "content",
         }
     }
 
@@ -35,6 +39,7 @@ impl Capability {
     pub fn contract(self) -> &'static str {
         match self {
             Capability::Status | Capability::IgnoreRules => "sorite.vcs.provider",
+            Capability::Content => "sorite.vcs.diff",
         }
     }
 }
@@ -215,6 +220,68 @@ pub struct IgnoreProposal {
     pub line: String,
 }
 
+/// One side of a comparison, as a provider names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Side {
+    /// The file in the working tree (on disk).
+    Working,
+    /// Content the provider keeps, by a provider-defined revision id
+    /// (Git: `:index`, `HEAD`, a branch or a commit).
+    Revision(String),
+}
+
+/// A comparison a provider offers for a file in one of its repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    /// Provider-qualified id (`git.index-working`).
+    pub id: String,
+    pub label: String,
+    /// The older side.
+    pub left: Side,
+    pub right: Side,
+}
+
+/// A provider action that applies some or all changes of a comparison
+/// (Git: stage and unstage). Shown only where a provider offers one; the
+/// shared layer has no staging concept of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeAction {
+    /// Provider-qualified id (`git.stage`).
+    pub id: String,
+    pub label: String,
+    /// The comparison whose changes it applies.
+    pub left: Side,
+    pub right: Side,
+    /// Which side receives the result.
+    pub apply: crate::diff::Apply,
+    /// Whether single hunks and lines can be applied, not only the file.
+    pub partial: bool,
+}
+
+/// A request to run a [`ChangeAction`] on one file. The tokens are those
+/// of the content the person reviewed; the provider refuses the request
+/// when either side has moved on since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeRequest {
+    pub action: String,
+    /// Absolute path in the working tree.
+    pub path: PathBuf,
+    /// The path before a rename, when the change is a rename.
+    pub old_path: Option<PathBuf>,
+    /// `None`: the whole file.
+    pub partial: Option<PartialChange>,
+}
+
+/// Part of a file's changes, as previewed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartialChange {
+    pub left_token: String,
+    pub right_token: String,
+    /// The hunks the person saw; refused if the provider computes others.
+    pub hunks: Vec<crate::diff::Hunk>,
+    pub selection: crate::diff::Selection,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VcsError {
     #[error("{0} was not found on PATH")]
@@ -231,6 +298,9 @@ pub enum VcsError {
     NotInitialised,
     #[error("the provider does not offer {0}")]
     Unsupported(&'static str),
+    /// The content changed since it was shown: show it again.
+    #[error("{0} changed since it was shown; review it again")]
+    Stale(String),
 }
 
 /// Ordered set helper used by providers to declare capabilities.

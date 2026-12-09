@@ -78,9 +78,34 @@ sequenceDiagram
 |---|---|
 | Explorer | A badge per entry (M, A, D, R, U, !, a dot for a folder with changes); ignored entries dimmed; *Why Is This Ignored?* and *Ignore in Version Control* where the provider offers ignore rules |
 | Status bar | The repository owning the active file: revision and number of changes; click to refresh |
-| Command registry | *Refresh Version Control* |
+| Command registry | *Refresh Version Control*, *Open Changes*, *Compare with Revision…*, *Go to Next/Previous Change* |
+| Editor | Change marks in the gutter (added, modified, deleted) against the provider's base, an inline preview with *Revert*, Alt+F5 / Shift+Alt+F5 |
+| Diff view | Side by side or unified, the core's hunks, binary and size summaries, provider actions |
 | Exclusions | Each provider's ignore rules, bounded by the registry's repositories |
 | Watcher | Each repository's metadata folders |
+
+## Diffs
+
+Providers supply **content**; the core computes every diff with `ide_vcs::diff` ([ADR 0036](../adr/0036-shared-diff-and-git-staging.md)).
+
+```mermaid
+flowchart LR
+  B[Editor buffer] --> C
+  D[File on disk] --> C
+  P["Provider revision<br/>(Git: index, HEAD, a commit)"] --> C
+  C["Core: bounded line diff<br/>on a thread, cancellable"] --> G[Gutter marks]
+  C --> V[Diff view]
+  C --> A["Provider actions<br/>(Git: stage, unstage)"]
+```
+
+- **Three kinds of content, always labelled**: the editor buffer (which may hold unsaved changes), the file on disk, and a provider revision. A comparison that does not show the buffer says when the editor has unsaved changes.
+- **Gutter marks** compare each open editor with the provider's base (Git: the index), 150 ms after typing stops, at most two reads or diffs at a time. Marks move with edits until the core sends new ones; the page draws only marks for the revision the core diffed.
+- **Comparisons** are read on a thread; at most 8 stay open; a later read drops an earlier one. Content over 8 MiB, binary content and missing files are summarised, not diffed. A diff beyond its bounds shows the changed part as one change and says so.
+- **Actions** belong to the provider. Each names the two sides it applies to and whether it applies in part. A selection is the changed lines chosen on either side; a cursor picks its whole hunk. The request carries the tokens of what was shown: if the index or the file changed since, it is refused and the view is read again.
+
+:::warning Unsaved changes are never staged
+An action that uses the working tree is refused while the editor holds unsaved changes to that file. Save first; staging always uses the file on disk.
+:::
 
 ## The Git provider
 
@@ -90,7 +115,10 @@ sequenceDiagram
 | Labels | `git.submodule`, `git.worktree`, `git.bare`, `git.detached`, `git.uninitialised` |
 | Status | The user's Git: `status --porcelain=v2 -z --branch --untracked-files=normal --ignored=no --ignore-submodules=dirty --find-renames`, mapped to the common changes; staged and unstaged become the `git.staged` and `git.unstaged` states, ahead/behind and upstream become details |
 | Ignore rules | In-process (no Git process): the rules described in [What is ignored](./files-and-search.md#what-is-ignored); an explanation names the file, line and pattern; a proposal appends an anchored, escaped rule to the repository's `.gitignore` as a reviewed edit |
-| Capabilities | Shared: `status`, `ignore`. Git-only (for Git commands in later tasks): `git.index`, `git.refs`, `git.submodule`, `git.worktree` |
+| Content | `ls-files -s` (index) or `rev-parse` + `ls-tree` (a revision), then `cat-file blob`: stored objects, no filters or text conversion. Revisions are validated (never an option, no whitespace); `:index` is the index. A submodule shows its recorded commit |
+| Comparisons | Unstaged (index ↔ working tree), staged (HEAD ↔ index), all (HEAD ↔ working tree), or a typed revision ↔ the file on disk |
+| Staging | `git.stage`, `git.unstage`, whole file or selected lines: see [ADR 0036](../adr/0036-shared-diff-and-git-staging.md). Paths a `filter` or `working-tree-encoding` attribute converts are refused |
+| Capabilities | Shared: `status`, `ignore`, `content`. Git-only (for Git commands in later tasks): `git.index`, `git.refs`, `git.submodule`, `git.worktree` |
 
 Git is found on `PATH` (absolute entries only, never a workspace folder). Without Git, discovery and ignore rules still work and the status bar says Git was not found.
 
@@ -116,7 +144,7 @@ Git's index and staging, HEAD and refs, branches, rebase, stash, reflog, bisect,
 
 ## Validation
 
-A small **synthetic provider** used only in tests proves the contract is not Git-shaped. In 006 it discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. A provider written for a newer contract version is refused with a notice. Later tasks extend it with diff bases, history, annotations and a conflict. No other real VCS is integrated in Phase 3.
+A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. A provider written for a newer contract version is refused with a notice. Later tasks extend it with history, annotations and a conflict. No other real VCS is integrated in Phase 3.
 
 ## Hosted services
 

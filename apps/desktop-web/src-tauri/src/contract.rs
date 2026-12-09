@@ -174,7 +174,8 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsRepoArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCompareArgs,
+    VcsComparisonArgs, VcsRepoArgs,
 };
 
 commands! {
@@ -300,6 +301,12 @@ commands! {
     vcs_changes: VcsRepoArgs => Vec<sorite_session_host::vcs::WireVcsChange>;
     vcs_explain_ignore: PathArgs => Option<sorite_session_host::vcs::WireIgnoreExplanation>;
     vcs_ignore: PathArgs => ();
+    vcs_file_offer: PathArgs => Option<sorite_session_host::vcs_diff::WireFileOffer>;
+    vcs_compare: VcsCompareArgs => String;
+    vcs_comparison: VcsComparisonArgs => sorite_session_host::vcs_diff::WireComparison;
+    vcs_close_comparison: VcsComparisonArgs => ();
+    vcs_apply_change: VcsApplyArgs => ();
+    vcs_document_changes: DocArgs => Option<sorite_session_host::vcs_diff::WireDocumentChanges>;
     set_history_enabled: HistoryEnabledArgs => ();
     history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
     history_restore: HistoryRestoreArgs => ();
@@ -461,6 +468,16 @@ mod tests {
             sorite_session_host::vcs::WireVcsBadge,
             sorite_session_host::vcs::WireVcsChange,
             sorite_session_host::vcs::WireIgnoreExplanation,
+            sorite_session_host::vcs_diff::WireDiffSide,
+            sorite_session_host::vcs_diff::WireComparisonPreset,
+            sorite_session_host::vcs_diff::WireChangeAction,
+            sorite_session_host::vcs_diff::WireFileOffer,
+            sorite_session_host::vcs_diff::WireHunk,
+            sorite_session_host::vcs_diff::WireSideView,
+            sorite_session_host::vcs_diff::WireReadyComparison,
+            sorite_session_host::vcs_diff::WireComparison,
+            sorite_session_host::vcs_diff::WireDocumentChanges,
+            sorite_session_host::vcs_diff::WireSelection,
             sorite_session_host::history::WireHistoryEntry,
             sorite_session_host::history::WireHistory,
             sorite_session_host::history::WireHistoryText,
@@ -546,6 +563,9 @@ mod tests {
             OpenSymbolArgs,
             HistoryPathArgs,
             VcsRepoArgs,
+            VcsCompareArgs,
+            VcsComparisonArgs,
+            VcsApplyArgs,
             HistoryEnabledArgs,
             HistoryIdArgs,
             HistoryRestoreArgs,

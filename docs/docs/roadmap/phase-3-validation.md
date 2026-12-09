@@ -18,7 +18,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 004 | Local history and extended document transactions | Done (limits listed) |
 | 005 | Versioned capability, schema and command contracts | Done (limits listed; awaiting review) |
 | 006 | Version control foundation; Git discovery, status and ignore integration | Done (limits listed) |
-| 007 | Shared diffs and change decorations; Git staging | Pending |
+| 007 | Shared diffs and change decorations; Git staging | Done (limits listed) |
 | 008 | VCS operation framework; Git repository and branch operations | Pending |
 | 009 | Shared history and annotations; Git commit graph | Pending |
 | 010 | Shared three-way merge; Git submodules and worktrees | Pending |
@@ -380,6 +380,59 @@ Not run here: macOS and Windows (CI on push), the sentinel test on Windows (Unix
 - Status needs Git on `PATH`; it runs one short `git config` before each status read.
 - Folders that are not expanded are not watched; their changes show after the window regains focus.
 - Not yet an AI context source (task 036). The egui fallback shows no version control.
+
+## 007 — Shared diffs and change decorations; Git staging
+
+Commit `phase3(007): shared diffs, editor change marks and Git staging`. Design: [Version control § Diffs](../architecture/version-control.md#diffs), proposed [ADR 0036](../adr/0036-shared-diff-and-git-staging.md). Dependencies 004 and 006 are done.
+
+**Changed:** `crates/ide-vcs/src/{diff.rs (new), git/changes.rs (new), model, provider, lib, git/mod, git/command}.rs`, `crates/ide-vcs/tests/staging.rs (new)`; `crates/ide-core/src/{vcs_diff.rs (new), vcs}.rs`, `crates/ide-core/tests/{vcs_diff.rs (new), vcs.rs}`; `crates/ide-extensions/src/contracts.rs` (`sorite.vcs.diff` Implemented); `session-host/src/{vcs_diff.rs (new), contract, owner, protocol, lib}.rs`; `src-tauri/{src/app.rs, src/contract.rs, src/lib.rs, build.rs, capabilities, tests/vcs.rs}`; `hosts/tauri3-wry/capabilities`; generated `contract.ts`; `src/bridge/{host, protocol}.ts`, `src/editor/{changes.ts (new), Editor.tsx}`, `src/workbench/{diffModel.ts (new), DiffView, App, Prompts}.tsx`, `workbench.css`, `tests/diff.test.ts (new)`; `tools/ci/test-tiers.toml`; docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Provider supplies base content; the core diffs the same way for every provider | `VcsProvider::content` / `base_revision` / `comparisons` (capability `content`); `ide_vcs::diff` (bounded Myers, interned lines, cancellation) used by gutter, comparisons and actions | `every_hunk_reproduces_the_other_side` (300 random edits: applying all hunks gives the right side, reverting gives the left), `hunks_cover_insertions_deletions_and_changes` |
+| Gutter indicators, change navigation, inline preview | Core `vcs_document_changes` (base per repository epoch, diff 150 ms after typing, two jobs at most); `editor/changes.ts` gutter marks (added, modified, deleted), Alt+F5 / Shift+Alt+F5, click a mark for the base lines with *Revert* | core `a_provider_without_actions_gets_marks…`, `buffer_disk_and_index_stay_apart…` (marks follow typing and the new index), Vitest `change marks in the editor`, real-app screenshot |
+| Unified and side-by-side, binary summary | `DiffView` draws the core's hunks through `@codemirror/merge` `diffConfig.override`; *Unified* toggle; binary, too-large and missing sides summarised | Vitest `diff model`; `renames_new_binary_and_line_ending_files`; real-app screenshot |
+| Buffer vs disk vs provider base kept apart | `DiffSide::{Buffer, Disk, Revision}`, each labelled (`Editor (unsaved)`, `On disk`, `Index (staged)`); a comparison without the buffer says when the editor has unsaved changes | `buffer_disk_and_index_stay_apart_and_staging_uses_the_saved_file` |
+| Git HEAD/index/working tree/branch/commit comparisons | Git presets (unstaged, staged, all) and *Compare with Revision…* (validated revision ↔ disk) | `revisions_are_validated_and_converted_paths_refused` (branch, `HEAD~1`, refused option-like and pathspec-magic input), core `comparisons_are_bounded_and_need_an_open_folder` |
+| Stage/unstage file, hunks and line selections; exact repo/index/file revision; stale patch rejected | `git.stage`, `git.unstage` provider actions; partial requests carry both sides' tokens and the hunks; Git recomputes and refuses on any difference, re-checks the index before writing | `hunks_and_lines_are_staged_and_unstaged_exactly` (exact index after each step checked with `git show` and `git diff`), `a_preview_that_moved_on_is_refused` (index changed during preview, file saved during preview, forged hunks, selection outside changes; nothing written) |
+| Staging is a Git capability; providers without it show no staging UI | Actions come only from `change_actions`; the synthetic provider supplies content and no actions | core `a_provider_without_actions_gets_marks_and_diffs_through_the_same_path` (marks and comparison through the same path, no actions, a Git action refused) |
+| Bounded diff and virtualised rendering | Diff bounds (2,000 edit cost, 50 M steps, 400,000 lines; then one coarse hunk, flagged), 8 MiB content cap, 8 open comparisons, 200 base lines per preview; CodeMirror draws only visible lines | `bounds_give_a_coarse_hunk_and_cancellation_stops`, `comparisons_are_bounded_and_need_an_open_folder` |
+| No external diff or arbitrary execution; mutation permission and review; no accidental staging of unsaved contents | Content via `ls-files`/`ls-tree`/`cat-file blob` under the trusted invocation policy; partial staging via `hash-object --no-filters` and `update-index`; filtered paths refused; actions only inside an open folder, from the diff the person reviewed; refused while the editor holds unsaved changes | `staging_runs_no_hook_or_filter` (control: plain Git runs the hook), `buffer_disk_and_index…` (`Save a.txt first`) |
+| Cancellation | Comparisons and gutter reads carry `Cancel`; closing a comparison or the document cancels; late results dropped by request number | core tests (close forgets), unit test |
+
+Host: `change_marks_comparisons_and_staging_through_the_host` (marks, offer, comparison, staging one hunk, marks follow, close). Real app (Xvfb): gutter marks on a modified Git file, *Open Changes* from the palette shows the core's hunks side by side, *Stage Selection* with the cursor on one change stages exactly that line (`git diff --cached --stat`: 1 insertion, 1 deletion), *Stage File* stages the rest.
+
+### Corrective changes found while testing
+
+| Problem | Cause | Fix |
+|---|---|---|
+| The diff view stayed closed when the comparison finished after the first read | The page's event handler is created once and saw no host | It reads the comparison through a ref |
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Git 2.43.0, Node 22, WebKitGTK, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 651 passed, 0 failed (ide-vcs diff 6 unit, staging 6; core `vcs_diff` 3) |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `RUSTFLAGS="-D warnings" cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` | no warnings |
+| `src-tauri`: fmt, clippy `-D warnings`, `cargo test` | clean; 81 passed, 3 ignored |
+| `session-host`: fmt, clippy | clean |
+| `npm run check`, `npm test`, `npm run build` | pass; 1059 tests |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build) | pass; 42/42 |
+| `python3 -m unittest discover -s tools/ci` | pass |
+| `npm run build` in `docs` | success |
+
+Not run here: macOS and Windows (CI on push); the hook/filter sentinel test is Unix only.
+
+### Limitations
+
+- Line-ending-only differences are not marked; the view says when line endings differ.
+- Partial staging refuses paths converted by `filter` or `working-tree-encoding` attributes (Git LFS among them).
+- A short window remains between the final index check and the index write (Git's index lock prevents a torn write).
+- Gutter marks compare with the index only; other bases are available in the diff view.
+- The egui fallback has no diff or staging UI (ADR 0029).
 
 ## Final acceptance
 

@@ -23,6 +23,8 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
+import type { WireChangeAction, WireDiffSide, WireSelection } from "../bridge/protocol";
+import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import type { ConvenienceOptions } from "../editor/conveniences";
@@ -115,6 +117,10 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
+  localCommand("vcs.openChanges", "Open Changes", "Version Control", ["editor"]),
+  localCommand("vcs.compareWithRevision", "Compare with Revision…", "Version Control", ["editor"]),
+  localCommand("vcs.nextChange", "Go to Next Change", "Version Control", ["editor"]),
+  localCommand("vcs.previousChange", "Go to Previous Change", "Version Control", ["editor"]),
 ];
 
 /** Notices kept in the Output panel. */
@@ -240,6 +246,11 @@ export function App({ transport }: { transport: Transport }) {
   const [themePicker, setThemePicker] = useState(false);
   const breakpointEvents = useRef(new SemanticEvents()).current;
   const debugEvents = useRef(new SemanticEvents()).current;
+  // Change marks: `vcsDiffChanged` names the documents read again.
+  const changeEvents = useRef(new SemanticEvents()).current;
+  // The open version control comparison, if the diff view shows one.
+  const comparisonRef = useRef<{ id: string; title: string } | null>(null);
+  const comparisonReload = useRef<(id: string) => void>(() => undefined);
   const inlineEvents = useRef(new SemanticEvents()).current;
   const tasksEvents = useRef(new SemanticEvents()).current;
   const [layout, setLayout] = useState<WireLayout>(DEFAULT_LAYOUT);
@@ -409,6 +420,11 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "vcsChanged":
           setVcsTick((t) => t + 1);
+          break;
+        case "vcsDiffChanged":
+          for (const d of event.documents) changeEvents.emit(d);
+          // This handler outlives renders: read the comparison through a ref.
+          if (comparisonRef.current && event.comparisons.includes(comparisonRef.current.id)) comparisonReload.current(comparisonRef.current.id);
           break;
         case "diskChanged":
           // The core's notice about it (just shown, kept in Output) gives
@@ -829,6 +845,10 @@ export function App({ transport }: { transport: Transport }) {
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout({ activity: "history", sidebarVisible: true }) : undefined,
+    "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
+    "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
+    "vcs.nextChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, true) : undefined,
+    "vcs.previousChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, false) : undefined,
     "vcs.refresh": workspace && host?.has("versionControl") ? () => void host.vcsRefresh().catch((err: unknown) => fail("Could not refresh version control", err)) : undefined,
     "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!(layout.sidebarVisible && layout.activity === "debug")) : undefined,
     "debug.startOrContinue":
@@ -1143,6 +1163,73 @@ export function App({ transport }: { transport: Transport }) {
     });
   }
 
+  /** Show a version control comparison of `path` (the core reads both
+   * sides and computes the changes; `vcsDiffChanged` says when). */
+  async function openComparison(path: string, left: WireDiffSide, right: WireDiffSide, title: string) {
+    if (!host) return;
+    try {
+      const old = comparisonRef.current;
+      if (old) void host.vcsCloseComparison(old.id).catch(() => undefined);
+      comparisonRef.current = null;
+      const id = await host.vcsCompare(path, left, right);
+      comparisonRef.current = { id, title };
+      await loadComparison(id);
+    } catch (err) {
+      fail("Could not compare", err);
+    }
+  }
+
+  async function loadComparison(id: string) {
+    if (!host) return;
+    try {
+      const c = await host.vcsComparison(id);
+      const open = comparisonRef.current;
+      if (open?.id !== id) return;
+      if (c.state === "ready") setDiff({ kind: "vcs", title: open.title, comparison: c });
+      else if (c.state === "failed") {
+        comparisonRef.current = null;
+        fail("Could not compare", c.message);
+      }
+    } catch (err) {
+      fail("Could not compare", err);
+    }
+  }
+
+  comparisonReload.current = (id) => void loadComparison(id);
+
+  function closeDiff() {
+    const open = comparisonRef.current;
+    comparisonRef.current = null;
+    if (open && host) void host.vcsCloseComparison(open.id).catch(() => undefined);
+    setDiff(null);
+    editor.current?.view.focus();
+  }
+
+  /** The provider's first comparison for a file (Git: unstaged changes). */
+  async function openChanges(path: string) {
+    if (!host) return;
+    try {
+      const offer = await host.vcsFileOffer(path);
+      const first = offer?.comparisons[0];
+      if (!offer || !first) {
+        say("info", "No version control comparison for this file");
+        return;
+      }
+      await openComparison(path, first.left, first.right, `${path}: ${first.label}`);
+    } catch (err) {
+      fail("Could not compare", err);
+    }
+  }
+
+  async function applyChange(path: string, action: WireChangeAction, selection: WireSelection | null) {
+    if (!host) return;
+    try {
+      await host.vcsApplyChange(path, action.id, selection ? (comparisonRef.current?.id ?? null) : null, selection);
+    } catch (err) {
+      fail(`Could not ${action.label.toLowerCase()}`, err);
+    }
+  }
+
   async function compareWithSaved(doc: string) {
     if (!host) return;
     const tab = tabs.find((t) => t.doc === doc);
@@ -1363,6 +1450,7 @@ export function App({ transport }: { transport: Transport }) {
     semanticEvents,
     breakpointEvents,
     debugEvents,
+    changeEvents,
     inlineEvents,
     debugMarks: (d) => debugMarks(debugStateRef.current, d),
     leader: (doc) => handles.get(doc),
@@ -1456,6 +1544,12 @@ export function App({ transport }: { transport: Transport }) {
         { label: "Delete…", run: () => setPrompt({ kind: "delete", path: entry.path, unsaved: null }), disabled: !fileOps },
         { label: "Copy Path", run: () => void navigator.clipboard.writeText(entry.path) },
       );
+      if (!entry.folder && host?.has("versionControlDiff") && owningRepository(vcs, entry.path)?.capabilities.includes("content")) {
+        items.push(
+          { label: "Open Changes", run: () => void openChanges(entry.path) },
+          { label: "Compare with Revision…", run: () => setPrompt({ kind: "compareRevision", path: entry.path }) },
+        );
+      }
       if (host?.has("versionControl") && canIgnore(vcs, entry.path)) {
         items.push(
           { label: "Why Is This Ignored?", run: () => void whyIgnored(entry.path) },
@@ -1777,6 +1871,9 @@ export function App({ transport }: { transport: Transport }) {
               quitWithoutSaving: () => void quit(true),
               saveAs: (path) => void saveAs(path),
               goToLine: (text) => goToLine(text),
+              compareRevision: (revision) =>
+                prompt.kind === "compareRevision" &&
+                void openComparison(prompt.path, { kind: "revision", revision }, { kind: "disk" }, `${prompt.path}: ${revision} ↔ on disk`),
               editSelection: (instruction) => prompt.kind === "aiInstruction" && void editSelection(prompt.doc, instruction),
               create: (name) => prompt.kind === "create" && void fileOp((h) => h.createEntry(prompt.dir, name, prompt.folder)),
               rename: (name) => prompt.kind === "rename" && void fileOp((h) => h.renameEntry(prompt.path, name)),
@@ -1916,7 +2013,13 @@ export function App({ transport }: { transport: Transport }) {
                 env={slotEnv}
               />
             ))}
-          {diff && <DiffView source={diff} close={() => { setDiff(null); editor.current?.view.focus(); }} />}
+          {diff && (
+            <DiffView
+              source={diff}
+              close={closeDiff}
+              {...(diff.kind === "vcs" ? { act: (action: WireChangeAction, selection: WireSelection | null) => void applyChange(diff.comparison.path, action, selection) } : {})}
+            />
+          )}
           {tabs.length === 0 && host && !workspace && (
             <Launcher recent={recent} openFolder={() => void switchWorkspace(false)} openRecent={(i) => void switchWorkspace(false, i)} />
           )}
@@ -2125,6 +2228,7 @@ interface SlotEnv {
   semanticEvents: SemanticEvents;
   breakpointEvents: SemanticEvents;
   debugEvents: SemanticEvents;
+  changeEvents: SemanticEvents;
   inlineEvents: SemanticEvents;
   debugMarks(doc: string): DebugMarks | null;
   leader(doc: string): EditorHandle | undefined;
@@ -2173,6 +2277,7 @@ const EditorSlot = memo(function EditorSlot({
             : undefined
         }
         debug={host.has("debugger") ? { marks: (d) => env.current.debugMarks(d), events: e.debugEvents } : undefined}
+        changes={host.has("versionControlDiff") ? { get: (d) => host.vcsDocumentChanges(d), events: e.changeEvents } : undefined}
         inline={
           host.has("ai")
             ? {
