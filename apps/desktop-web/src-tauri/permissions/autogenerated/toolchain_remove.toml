@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toolchain-remove"
+description = "Enables the toolchain_remove command without any pre-configured scope."
+commands.allow = ["toolchain_remove"]
+
+[[permission]]
+identifier = "deny-toolchain-remove"
+description = "Denies the toolchain_remove command without any pre-configured scope."
+commands.deny = ["toolchain_remove"]

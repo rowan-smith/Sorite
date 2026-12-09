@@ -175,9 +175,10 @@ use sorite_session_host::contract::{
     SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
     SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
     TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs, ToolchainSelectArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs,
-    VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs,
-    VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
+    ThemeArgs, ToolchainInstallArgs, ToolchainManageArgs, ToolchainPlanArgs, ToolchainRemoveArgs,
+    ToolchainSelectArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs,
+    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
+    VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
     VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
     VcsRunArgs,
 };
@@ -313,6 +314,11 @@ commands! {
     toolchain_rediscover: GenerationArgs => ();
     toolchain_requirements: GenerationArgs => sorite_session_host::toolchains::WireRequirements;
     toolchain_select: ToolchainSelectArgs => ();
+    toolchain_managed: GenerationArgs => sorite_session_host::managed::WireManaged;
+    toolchain_plan: ToolchainPlanArgs => sorite_session_host::managed::WireInstallPlan;
+    toolchain_install: ToolchainInstallArgs => u64;
+    toolchain_remove: ToolchainRemoveArgs => u64;
+    toolchain_manage: ToolchainManageArgs => ();
     vcs_changes: VcsRepoArgs => Vec<sorite_session_host::vcs::WireVcsChange>;
     vcs_explain_ignore: PathArgs => Option<sorite_session_host::vcs::WireIgnoreExplanation>;
     vcs_ignore: PathArgs => ();
@@ -691,6 +697,16 @@ mod tests {
             ProjectArgs,
             SelectToolchainArgs,
             ToolchainSelectArgs,
+            ToolchainPlanArgs,
+            ToolchainInstallArgs,
+            ToolchainRemoveArgs,
+            ToolchainManageArgs,
+            sorite_session_host::contract::WireManagedAction,
+            sorite_session_host::managed::WireManaged,
+            sorite_session_host::managed::WireManagedInstall,
+            sorite_session_host::managed::WireManagedJob,
+            sorite_session_host::managed::WireCatalogueTool,
+            sorite_session_host::managed::WireInstallPlan,
             SaveTaskArgs,
             TerminalOpenArgs,
             TerminalArgs,

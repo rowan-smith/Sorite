@@ -1843,6 +1843,7 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "dirs",
+ "flate2",
  "globset",
  "ide-ai",
  "ide-debug",
@@ -1861,6 +1862,8 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "toml",

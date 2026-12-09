@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "toolchainsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "toolchainsChanged" } | { "type": "managedToolchainsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -1803,6 +1803,67 @@ export type SelectToolchainArgs = { generation: string, project: string, index: 
 
 export type ToolchainSelectArgs = { generation: string, project: string, tool: string, index: number | null, executable: string | null, };
 
+export type ToolchainPlanArgs = { generation: string, tool: string, version: string | null, };
+
+export type ToolchainInstallArgs = { generation: string, tool: string, version: string | null, repair: boolean, remember: boolean, };
+
+export type ToolchainRemoveArgs = { generation: string, 
+/**
+ * The installation's folder as listed.
+ */
+folder: string, };
+
+export type ToolchainManageArgs = { generation: string, action: WireManagedAction, };
+
+export type WireManagedAction = { "kind": "cancel", job: bigint, } | { "kind": "forgetSource", source: string, };
+
+export type WireManaged = { root: string, installed: Array<WireManagedInstall>, jobs: Array<WireManagedJob>, 
+/**
+ * Sources downloads may come from (settings).
+ */
+enabledSources: Array<string>, 
+/**
+ * Sources the user said not to ask about again.
+ */
+rememberedSources: Array<string>, catalogue: Array<WireCatalogueTool>, };
+
+export type WireManagedInstall = { tool: string, version: string, arch: string, folder: string, source: string, url: string, sha256: string, licence: string, verification: string, 
+/**
+ * Seconds since the Unix epoch.
+ */
+installedAt: bigint, files: bigint, bytes: bigint, };
+
+export type WireManagedJob = { id: bigint, 
+/**
+ * `install`, `repair` or `remove`.
+ */
+action: string, tool: string, version: string, 
+/**
+ * `waiting`, `downloading`, `verifying`, `unpacking`, `placing`,
+ * `removing`; absent before the job starts.
+ */
+stage: string | null, bytes: bigint, total: bigint, done: boolean, 
+/**
+ * The outcome, or why it failed.
+ */
+message: string | null, failed: boolean, };
+
+export type WireCatalogueTool = { tool: string, ecosystem: string, 
+/**
+ * `download`, `guided`, `discover-only` or `bundle`.
+ */
+class: string, versions: Array<string>, licence: string, source: string | null, 
+/**
+ * The vendor's page for guided tools.
+ */
+guide: string | null, };
+
+export type WireInstallPlan = { tool: string, version: string, arch: string, source: string, host: string, url: string, size: bigint, licence: string, destination: string, verification: string, 
+/**
+ * No native confirmation will be shown (consent remembered).
+ */
+remembered: boolean, };
+
 export type SaveTaskArgs = { generation: string, draft: WireTaskDraft, };
 
 export type TerminalOpenArgs = { generation: string, rows: number, cols: number, };
@@ -2007,6 +2068,11 @@ export interface Commands {
   toolchain_rediscover: { args: GenerationArgs; reply: null };
   toolchain_requirements: { args: GenerationArgs; reply: WireRequirements };
   toolchain_select: { args: ToolchainSelectArgs; reply: null };
+  toolchain_managed: { args: GenerationArgs; reply: WireManaged };
+  toolchain_plan: { args: ToolchainPlanArgs; reply: WireInstallPlan };
+  toolchain_install: { args: ToolchainInstallArgs; reply: bigint };
+  toolchain_remove: { args: ToolchainRemoveArgs; reply: bigint };
+  toolchain_manage: { args: ToolchainManageArgs; reply: null };
   vcs_changes: { args: VcsRepoArgs; reply: Array<WireVcsChange> };
   vcs_explain_ignore: { args: PathArgs; reply: WireIgnoreExplanation | null };
   vcs_ignore: { args: PathArgs; reply: null };
@@ -2063,4 +2129,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "5619c326201e5265";
+export const CONTRACT_DIGEST = "89a92209256a5f81";

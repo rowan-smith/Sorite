@@ -20,6 +20,7 @@ pub mod extensions;
 pub mod files;
 pub mod history;
 pub mod languages;
+pub mod managed;
 pub mod navigation;
 pub mod owner;
 pub mod protocol;

@@ -88,6 +88,9 @@ pub enum Event {
     /// A newer toolchain snapshot (or discovery state): re-read
     /// `toolchain_list` if shown.
     ToolchainsChanged,
+    /// Managed installations, their jobs or remembered consent changed:
+    /// re-read `toolchain_managed` if shown.
+    ManagedToolchainsChanged,
     /// Comparisons or documents' change marks were read again: pull
     /// `vcs_comparison` and `vcs_document_changes` for those shown.
     VcsDiffChanged {

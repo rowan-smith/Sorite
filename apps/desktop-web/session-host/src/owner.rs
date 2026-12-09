@@ -180,6 +180,7 @@ impl OwnerHandle {
                     history_seen: (0, 0),
                     vcs_seen: 0,
                     toolchains_seen: 0,
+                    managed_seen: 0,
                     vcs_ops_seen: 0,
                     roots_seen: (0, 0),
                     search_seen: 0,
@@ -388,6 +389,7 @@ pub struct Owner {
     pub(crate) vcs_seen: u64,
     /// The toolchain snapshot version last reported.
     pub(crate) toolchains_seen: u64,
+    pub(crate) managed_seen: u64,
     pub(crate) vcs_ops_seen: u64,
     /// Workspace epoch and roots generation last reported.
     pub(crate) roots_seen: (u64, u64),
@@ -510,6 +512,7 @@ pub const CAPABILITIES: &[&str] = &[
     "versionControlHistory",
     "versionControlMerge",
     "toolchains",
+    "managedToolchains",
     "fileTransactions",
     "quickOpen",
     "workspaceSymbols",
@@ -632,6 +635,7 @@ impl Owner {
         self.report_vcs_history_changes();
         self.report_vcs_merge_changes();
         self.report_toolchains_changes();
+        self.report_managed_changes();
         self.report_search_changes();
         self.report_disk_changes();
         self.report_language_changes();
@@ -727,6 +731,7 @@ impl Owner {
             | Event::HistoryChanged
             | Event::VcsChanged
             | Event::ToolchainsChanged
+            | Event::ManagedToolchainsChanged
             | Event::SearchChanged
             | Event::LanguageChanged { .. }
             | Event::TasksChanged

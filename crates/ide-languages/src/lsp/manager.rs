@@ -368,6 +368,22 @@ impl LanguageServiceManager {
         statuses
     }
 
+    /// The executables of services with a live process (starting,
+    /// running or stopping), for "in use" checks.
+    pub fn live_commands(&self) -> Vec<(ServiceKey, PathBuf)> {
+        self.services
+            .iter()
+            .filter(|(_, s)| s.client.is_some())
+            .filter(|(_, s)| {
+                matches!(
+                    s.state,
+                    ServiceState::Starting | ServiceState::Running | ServiceState::Stopping
+                )
+            })
+            .map(|(k, s)| (k.clone(), s.config.command.clone()))
+            .collect()
+    }
+
     pub fn status(&self, key: &ServiceKey) -> Option<ServiceStatus> {
         self.statuses().into_iter().find(|s| &s.key == key)
     }

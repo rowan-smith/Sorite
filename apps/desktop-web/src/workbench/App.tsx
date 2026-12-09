@@ -53,6 +53,7 @@ import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Explorer, parentOf } from "./Explorer";
 import { HistoryPanel } from "./HistoryPanel";
+import { ToolchainsView } from "./Toolchains";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
@@ -128,6 +129,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.openFile", "Open Workspace…", "Workspace"),
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
+  localCommand("view.toolchains", "Show Toolchains"),
   localCommand("view.outline", "Show Outline"),
   localCommand("markdown.preview", "Open Markdown Preview", "View", ["editor"]),
   localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
@@ -201,6 +203,9 @@ export function App({ transport }: { transport: Transport }) {
   const [searchTick, setSearchTick] = useState(0);
   // Moves on historyChanged: the history panel re-reads what it shows.
   const [historyTick, setHistoryTick] = useState(0);
+  // Move on toolchainsChanged / managedToolchainsChanged (Toolchains view).
+  const [toolchainsTick, setToolchainsTick] = useState(0);
+  const [managedTick, setManagedTick] = useState(0);
   // Version control: the state, re-read on vcsChanged.
   const [vcs, setVcs] = useState<WireVcsState | null>(null);
   const [vcsTick, setVcsTick] = useState(0);
@@ -340,6 +345,8 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("debugger");
       case "history":
         return !!workspace && !!host?.has("localHistory");
+      case "toolchains":
+        return !!host?.has("toolchains") && !!host?.has("managedToolchains");
       case "outline":
         return !!host;
       case "preview":
@@ -529,6 +536,12 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "historyChanged":
           setHistoryTick((t) => t + 1);
+          break;
+        case "toolchainsChanged":
+          setToolchainsTick((t) => t + 1);
+          break;
+        case "managedToolchainsChanged":
+          setManagedTick((t) => t + 1);
           break;
         case "vcsChanged":
           setVcsTick((t) => t + 1);
@@ -1037,6 +1050,7 @@ export function App({ transport }: { transport: Transport }) {
         ? () => changeLayout(showView(layout, "preview"))
         : undefined,
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout(showView(layout, "history")) : undefined,
+    "view.toolchains": host?.has("managedToolchains") ? () => changeLayout(showView(layout, "toolchains")) : undefined,
     "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
     "vcs.history":
@@ -1920,6 +1934,9 @@ export function App({ transport }: { transport: Transport }) {
    * rendered: a hidden view draws nothing and subscribes to nothing. */
   const renderView = (id: string): React.ReactNode => {
     if (id === "outline") return <OutlineView handle={editor.current} caret={caret} />;
+    if (id === "toolchains" && host) {
+      return <ToolchainsView source={host} tick={toolchainsTick} managedTick={managedTick} fail={fail} />;
+    }
     if (id === "preview" && host) {
       return <MarkdownPreview source={host} doc={active} handle={editor.current} caret={caret} fail={fail} say={say} />;
     }

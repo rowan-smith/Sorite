@@ -1562,6 +1562,109 @@ async fn toolchain_select(
 }
 
 #[tauri::command]
+async fn toolchain_managed(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::managed::WireManaged, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_managed())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_plan(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainPlanArgs,
+) -> Result<sorite_session_host::managed::WireInstallPlan, BridgeError> {
+    let sorite_session_host::contract::ToolchainPlanArgs {
+        generation,
+        tool,
+        version,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_plan(&tool, version.as_deref())
+        })
+        .await
+}
+
+/// Install or repair a catalogued tool. The plan is shown in a native
+/// confirmation naming the download host, unless consent for its source
+/// was remembered; the page cannot confirm for the user.
+#[tauri::command]
+async fn toolchain_install(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainInstallArgs,
+) -> Result<u64, BridgeError> {
+    let sorite_session_host::contract::ToolchainInstallArgs {
+        generation,
+        tool,
+        version,
+        repair,
+        remember,
+    } = args;
+    let (t, v) = (tool.clone(), version.clone());
+    let plan = host
+        .owner
+        .call(&generation, move |o| o.toolchain_plan(&t, v.as_deref()))
+        .await?;
+    let confirmed = if plan.remembered {
+        false
+    } else {
+        let title = if repair {
+            "Repair Tool"
+        } else {
+            "Install Tool"
+        };
+        let message = sorite_session_host::managed::confirmation_text(&plan, repair);
+        let button = if repair { "Repair" } else { "Install" };
+        if !confirm(&host, title, message, button).await? {
+            return Err(BridgeError::Refused(format!("{title}: cancelled")));
+        }
+        true
+    };
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_install(&tool, version.as_deref(), repair, remember, confirmed)
+        })
+        .await
+}
+
+/// Remove a managed installation after a native confirmation.
+#[tauri::command]
+async fn toolchain_remove(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainRemoveArgs,
+) -> Result<u64, BridgeError> {
+    let sorite_session_host::contract::ToolchainRemoveArgs { generation, folder } = args;
+    let f = folder.clone();
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_installed_key(&f).map(|_| ())
+        })
+        .await?;
+    let message = format!("Sorite will delete the tool installed in {folder}.");
+    if !confirm(&host, "Remove Tool", message, "Remove").await? {
+        return Err(BridgeError::Refused("Remove Tool: cancelled".into()));
+    }
+    host.owner
+        .call(&generation, move |o| o.toolchain_remove(&folder, true))
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_manage(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainManageArgs,
+) -> Result<(), BridgeError> {
+    let sorite_session_host::contract::ToolchainManageArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_manage(action))
+        .await
+}
+
+#[tauri::command]
 async fn vcs_refresh(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
     let GenerationArgs { generation } = args;
     host.owner.call(&generation, move |o| o.vcs_refresh()).await
@@ -3382,6 +3485,11 @@ pub fn build<R: Runtime>(
             toolchain_rediscover,
             toolchain_requirements,
             toolchain_select,
+            toolchain_managed,
+            toolchain_plan,
+            toolchain_install,
+            toolchain_remove,
+            toolchain_manage,
             vcs_changes,
             vcs_explain_ignore,
             vcs_file_offer,

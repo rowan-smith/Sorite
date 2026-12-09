@@ -568,6 +568,10 @@ pub struct ToolchainsSettings {
     /// Explicit executables or installation folders (`[[toolchains.override]]`).
     #[serde(rename = "override")]
     pub overrides: Vec<ToolOverride>,
+    /// Catalogue sources Sorite may download tools from (`["nodejs",
+    /// "dotnet"]`). Empty by default: every download source is off until
+    /// enabled here, and each download still needs a confirmation.
+    pub sources: Vec<String>,
 }
 
 /// One `[[toolchains.override]]`.

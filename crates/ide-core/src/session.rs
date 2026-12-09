@@ -99,6 +99,8 @@ pub(crate) mod linefiles;
 pub mod project_requirements;
 #[path = "tool_discovery.rs"]
 pub mod tool_discovery;
+#[path = "toolchain_install.rs"]
+pub mod toolchain_install;
 
 #[path = "terminals.rs"]
 pub mod terminals;
@@ -289,6 +291,9 @@ pub struct IdeOptions {
     /// The machine toolchain discovery looks at; `None`: this process's
     /// (tests describe a synthetic one).
     pub toolchain_host: Option<ide_toolchains::Host>,
+    /// Managed installations: catalogue, network and platform (tests use
+    /// a fixture).
+    pub managed_toolchains: toolchain_install::ManagedOptions,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -319,6 +324,7 @@ impl IdeOptions {
             vcs_providers: Vec::new(),
             git: None,
             toolchain_host: None,
+            managed_toolchains: toolchain_install::ManagedOptions::default(),
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -489,6 +495,7 @@ pub struct Ide {
     /// Version control: providers, repositories and status.
     vcs: vcs::VcsState,
     tools: tool_discovery::ToolDiscovery,
+    managed: toolchain_install::ManagedState,
     /// The workspace symbol query.
     symbols: symbols::SymbolState,
     /// Local history (off until turned on per root).
@@ -689,6 +696,11 @@ impl Ide {
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
+                toolchain_install::layout_for(&paths.dir).root,
+            ),
+            managed: toolchain_install::ManagedState::new(
+                &paths.dir,
+                options.managed_toolchains.clone(),
             ),
             waker,
             tasks: tasks::TaskState::new(options.tasks),
@@ -2387,6 +2399,7 @@ impl Ide {
         self.watch_tick(now, &mut events);
         self.vcs_tick(now, &mut events);
         self.toolchains_tick(&mut events);
+        self.managed_tick();
         self.requirements_tick(&mut events);
         for event in self.services.poll(now) {
             match event {
