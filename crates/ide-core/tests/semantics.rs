@@ -324,6 +324,57 @@ fn hover_and_signature_help_follow_the_text() {
 }
 
 #[test]
+fn outline_and_occurrences_follow_the_document_revision() {
+    let source = "mod tools {\n    fn helper() {}\n    fn other() {}\n}\nfn main() {\n    let x = 1;\n    x = x + 2;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_outline(main).is_ok()
+    });
+    poll_until(&mut f.ide, "outline", |ide, _| ide.outline(main).is_some());
+    let outline = f.ide.outline(main).unwrap().clone();
+    let names: Vec<(&str, usize, u32)> = outline
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.depth, e.kind))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("tools", 0, 2),
+            ("helper", 1, 12),
+            ("other", 1, 12),
+            ("main", 0, 12)
+        ]
+    );
+    assert!(!outline.truncated);
+    let text = f.ide.document(main).unwrap().text.text();
+    let helper = &outline.entries[1];
+    assert_eq!(&text[helper.selection.clone()], "helper");
+    // The module spans its children (for breadcrumbs).
+    assert!(outline.entries[0].range.end >= helper.range.end);
+
+    // Occurrences of `x`: one read-only declaration, one write, one read.
+    let x = text.find("x = x").unwrap();
+    f.ide.request_occurrences(main, x).unwrap();
+    poll_until(&mut f.ide, "occurrences", |ide, _| {
+        ide.occurrences(main).is_some()
+    });
+    let occ = f.ide.occurrences(main).unwrap();
+    assert_eq!(occ.ranges.len(), 3, "{:?}", occ.ranges);
+    assert_eq!(occ.ranges.iter().filter(|(_, w)| *w).count(), 2);
+
+    // An edit makes both stale until asked again.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.outline(main).is_none() && f.ide.occurrences(main).is_none());
+    f.ide.request_outline(main).unwrap();
+    poll_until(&mut f.ide, "outline again", |ide, _| {
+        ide.outline(main).is_some()
+    });
+}
+
+#[test]
 fn references_formatting_rename_and_code_actions() {
     let main_text = "fn helper() {}   \nfn main() {\n    helper();\n    let bad = ERROR;\n}\n";
     let lib_text = "pub fn other() { helper(); }\n";

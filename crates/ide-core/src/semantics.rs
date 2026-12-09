@@ -115,6 +115,39 @@ pub struct HoverInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineEntry {
+    pub name: String,
+    pub detail: Option<String>,
+    /// LSP symbol kind number (1 = file ... 26 = type parameter).
+    pub kind: u32,
+    /// Char range of the whole symbol.
+    pub range: Range<usize>,
+    /// Char range of its name.
+    pub selection: Range<usize>,
+    pub depth: usize,
+}
+
+/// The outline of one document at one revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outline {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub entries: Vec<OutlineEntry>,
+    /// The server answered more than the bounds allow.
+    pub truncated: bool,
+}
+
+/// Occurrences of the symbol under the caret, for one document revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Occurrences {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub offset: usize,
+    /// Char ranges, with whether each is a write.
+    pub ranges: Vec<(Range<usize>, bool)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignatureInfo {
     pub doc: DocumentId,
     pub label: String,
@@ -240,6 +273,8 @@ pub(crate) struct SemanticState {
     locations: Option<LocationList>,
     code_actions: Option<CodeActionMenu>,
     rename: Option<RenameTarget>,
+    outline: Option<Outline>,
+    occurrences: Option<Occurrences>,
     pub(crate) diagnostics: DiagnosticStore,
     /// Finished locations requests made for AI tool calls, by call.
     tool_locations: HashMap<u64, Result<Vec<LocationItem>, String>>,
@@ -1046,6 +1081,81 @@ impl Ide {
         Ok(())
     }
 
+    // ---- outline and occurrences --------------------------------------------
+
+    /// Ask for the document's outline. Kept until the document changes;
+    /// asking again for the same revision is free.
+    pub fn request_outline(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self
+            .semantic
+            .outline
+            .as_ref()
+            .is_some_and(|o| o.doc == id && o.revision == revision)
+        {
+            return Ok(());
+        }
+        if self
+            .semantic
+            .pending
+            .get(&SemanticOp::DocumentSymbols)
+            .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::DocumentSymbols, Purpose::Plain)
+    }
+
+    /// The latest outline for `id`, if it matches the document's revision.
+    pub fn outline(&self, id: DocumentId) -> Option<&Outline> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .outline
+            .as_ref()
+            .filter(|o| o.doc == id && o.revision == revision)
+    }
+
+    /// Ask for the occurrences of the symbol at a char offset.
+    pub fn request_occurrences(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self
+            .semantic
+            .occurrences
+            .as_ref()
+            .is_some_and(|o| o.doc == id && o.revision == revision && o.offset == offset)
+        {
+            return Ok(());
+        }
+        let p = doc.text.char_to_utf16(offset.min(doc.text.len_chars()));
+        self.semantic.occurrences = None;
+        self.send_semantic(
+            id,
+            SemanticRequest::DocumentHighlight {
+                position: lsp_types::Position::new(p.line, p.character),
+            },
+            Purpose::Plain,
+        )?;
+        if let Some(p) = self
+            .semantic
+            .pending
+            .get_mut(&SemanticOp::DocumentHighlight)
+        {
+            p.ticket.caret = Some(offset);
+        }
+        Ok(())
+    }
+
+    /// Occurrences for `id`, if they match the document's revision.
+    pub fn occurrences(&self, id: DocumentId) -> Option<&Occurrences> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .occurrences
+            .as_ref()
+            .filter(|o| o.doc == id && o.revision == revision)
+    }
+
     pub fn hover(&self) -> Option<&HoverInfo> {
         self.semantic.hover.as_ref()
     }
@@ -1595,7 +1705,7 @@ impl Ide {
         let current = Current {
             epoch: self.permission_epoch,
             revision: doc.map(|d| d.revision()),
-            caret: if op == SemanticOp::Hover {
+            caret: if matches!(op, SemanticOp::Hover | SemanticOp::DocumentHighlight) {
                 pending.ticket.caret
             } else {
                 doc.map(|d| d.selection.head)
@@ -1898,6 +2008,56 @@ impl Ide {
             SemanticResponse::CodeAction(action) => {
                 self.semantic.code_actions = None;
                 self.propose_code_action(&pending.key, *action, events);
+            }
+            SemanticResponse::Outline { symbols, truncated } => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let range = |r: lsp_types::Range| {
+                    let s = doc.text.checked_utf16_to_char(to_utf16(r.start))?;
+                    let e = doc.text.checked_utf16_to_char(to_utf16(r.end))?;
+                    (s <= e).then_some(s..e)
+                };
+                let entries = symbols
+                    .into_iter()
+                    .filter_map(|s| {
+                        let whole = range(s.range)?;
+                        let name = range(s.selection).unwrap_or(whole.start..whole.start);
+                        Some(OutlineEntry {
+                            name: s.name,
+                            detail: s.detail,
+                            kind: s.kind,
+                            range: whole,
+                            selection: name,
+                            depth: s.depth,
+                        })
+                    })
+                    .collect();
+                self.semantic.outline = Some(Outline {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    entries,
+                    truncated,
+                });
+            }
+            SemanticResponse::Highlights(list) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let ranges = list
+                    .into_iter()
+                    .filter_map(|o| {
+                        let s = doc.text.checked_utf16_to_char(to_utf16(o.range.start))?;
+                        let e = doc.text.checked_utf16_to_char(to_utf16(o.range.end))?;
+                        (s < e).then_some((s..e, o.write))
+                    })
+                    .collect();
+                self.semantic.occurrences = Some(Occurrences {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    offset: pending.ticket.caret.unwrap_or_default(),
+                    ranges,
+                });
             }
             // Routed to `finish_symbols` before any document lookup.
             SemanticResponse::Symbols { .. } => {}
