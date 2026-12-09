@@ -1,0 +1,162 @@
+---
+title: Platform security model (proposed)
+sidebar_label: Security model
+---
+
+# Platform security model
+
+:::info[Status]
+
+Proposed in [ADR 0053](../../adr/0053-caller-identity-and-access-classes.md) and [ADR 0055](../../adr/0055-extension-platform.md). Workspace trust, epochs, the anchored reader, process supervision and AI grants are **Existing** ([security and workspace trust](../security.md)). This page extends that model to extensions, agents and remote hosts; it does not replace it.
+
+:::
+
+Opening Sorite to third parties adds three kinds of actor the current model does not name: extensions, AI agents with contributed tools, and remote hosts. The model stays the same in principle: everything outside the core is untrusted input, every call is authorised and then re-checked, and the user approves anything that executes, leaves the machine or changes files.
+
+## Trust boundaries
+
+```mermaid
+flowchart TB
+  subgraph T[Trusted computing base]
+    core[Core and platform host]
+    fp[First-party providers, statically linked]
+  end
+  fe[Frontends<br/>untrusted for permission decisions]
+  t0[Declarative extensions<br/>untrusted data]
+  t1[Declared adapters<br/>user-installed programs]
+  t2[Executable extensions<br/>untrusted code]
+  t3[Isolated custom views<br/>untrusted content]
+  ag[AI agents and model output<br/>untrusted text]
+  ext[External processes:<br/>servers, adapters, tasks, VCS]
+  ws[(Workspace content<br/>untrusted until trusted)]
+  rh[Remote workspace host<br/>separate machine]
+  fe -- validated commands --> core
+  t0 -- strict parse, limits --> core
+  t1 & t2 -- registry calls, access check --> core
+  t3 -. messages to its own extension only .-> t2
+  ag -- tool calls, access check --> core
+  core -- trusted root only, supervised --> ext
+  core -- anchored reads --> ws
+  core <-- bounded, validated --> rh
+```
+
+| Actor | Trust | What it can reach | Enforced by |
+|---|---|---|---|
+| Core, platform host | Trusted | Everything | Code review, `unsafe` forbidden, dependency policy |
+| First-party providers | Trusted, statically linked | Their subsystem context and the registries. Not other subsystems' state. | Rust visibility after the ownership change; the metadata test for crate rules |
+| Frontends | Untrusted for decisions | Validated commands and queries; they cannot assert workspace, trust or editor context | Existing: the core recomputes context; size, queue and schema limits; contract digest |
+| Declarative extensions | Untrusted data | Nothing; the host interprets their data | Existing: strict manifests, limits, linear-time patterns |
+| Declared adapters | A user-installed program | Whatever the user's account can. Started only in a trusted root, after per-tool consent | Trust, consent, supervision |
+| Executable extensions | Untrusted code | Only registry calls their permissions allow | Access check in the core; containment depends on the runtime |
+| Custom views | Untrusted content | A message channel to their own extension | Isolation of the surface; content policy |
+| AI agents and model output | Untrusted text | Only tools and queries the run's grant allows | Access check; approvals; proposals |
+| External processes | Run with the user's privileges | The machine | Workspace trust; minimal environment; owned process trees |
+| Workspace content | Untrusted until the root is trusted | Nothing by itself | Existing: restricted by default |
+| Remote workspace host | A different machine | What the platform host sends per call | Per-call authorisations; bounded, validated replies |
+
+## Fault isolation is not sandboxing
+
+These are different claims, and the interface and documentation must say which one applies.
+
+| Mechanism | Contains a crash or hang | Contains privilege |
+|---|---|---|
+| Declarative data | Yes | Yes |
+| A separate process | Yes | **No.** It has the user's privileges unless an OS sandbox is added. |
+| A separate process inside an OS sandbox | Yes | Yes, to the extent the sandbox is configured, per platform |
+| An in-process capability runtime | Depends on the runtime's correctness and limits | Yes, to the host functions exposed |
+| Code in the workbench page | No | No |
+
+Rules:
+
+- Consent text states the real containment. A declared adapter or a process-based extension is presented as "runs with your permissions", as language servers are today.
+- Sandboxing is never implied by the word "isolated".
+- The WebKitGTK web-process sandbox (Existing) protects the page, not extensions.
+
+## Extension identity and package integrity
+
+| Concern | Requirement | Status |
+|---|---|---|
+| Identity | One id format, `publisher.name`. An id is a security principal: permissions and grants attach to it. | Proposed (PF-013) |
+| Namespace | Built-in ids move to `sorite.*`; that prefix is reserved and refused for third-party packages | Proposed |
+| Integrity | A package lists a hash for every file; verified on install and on load; a mismatch disables the extension and says why | Proposed (P4-035) |
+| Authenticity | A signature field exists in the package format from the first version; verification needs publisher keys and a trust list | Open; needs the owner's approval |
+| Updates | Explicit; an update that adds permissions or changes the publisher needs consent again; versions are pinned in settings | Proposed (P4-035) |
+| Revocation | A local revocation list (ids, versions, hashes) checked at load. Where the list comes from is a distribution decision. | Open |
+| Workspace-supplied extensions | Never loaded. A workspace may only recommend ids. | Existing rule, kept |
+
+## Permission enforcement
+
+- **One enforcement point.** The access check sits inside the registries. There is no other entry to the core for an extension or an agent.
+- **Authorise, then re-check.** An authorisation names the caller, class, root and epoch, and is checked again before a result is applied or returned (Existing pattern).
+- **The more restrictive permission wins.** A command invoked by an extension runs with the intersection of the extension's permissions and the command's requirements.
+- **Two axes.** Workspace trust says whether this root may run code or share content. The caller's permissions say what this extension or run may do. Both must hold.
+- **Deny by omission.** The list of things no permission grants is published: reads outside workspace roots, unreviewed writes, arbitrary shell, trust or security settings, other extensions' data, provider credentials.
+- **Stored outside the workspace**, like trust decisions, and bound to epochs.
+
+## Resource exhaustion
+
+| Vector | Control |
+|---|---|
+| Slow or hung handler | Deadline on every call; cancellation; a time-out is a typed error |
+| Call flooding | Per-caller concurrency and rate limits at the registry; the owner queue stays bounded (Existing: 256 slots, payload cap) |
+| Large inputs or outputs | Per-entry budgets; over-limit is refused, not truncated silently |
+| Memory growth | A per-extension limit where the runtime can enforce it; otherwise supervision by process-tree accounting and stop on breach |
+| Restart loops | Backoff and a restart limit, then disabled with a notice |
+| Too many active extensions or services | A global cap; the longest-idle eligible one is stopped first (Existing policy for language servers) |
+| Event storms | Invalidations are coalesced and capped per turn (Existing) |
+| Start-up cost | Registration is data only; no extension code at start-up |
+
+## Prompt injection
+
+Model output and everything a model reads are untrusted text.
+
+| Path | Control |
+|---|---|
+| Repository content steers the model | Existing: content is framed as data; nothing a model says is executed; changes are proposals; privileged calls need approval of the exact plan |
+| A contributed tool's **description or schema** carries instructions | Treated as untrusted: length-limited, attributed to its contributor in the plan the user approves, unable to alter any other tool's class or authorisation |
+| A contributed tool's **output** carries instructions | Framed and bounded like repository content; attributed in the transcript |
+| A tool with a misleading name shadows a built-in | Ids are qualified by publisher; `sorite.*` is reserved; the plan shows the origin |
+| A model asks for a more powerful tool | A tool's class is assigned by the host from registration; approval prompts show the class and origin |
+| An external agent over an adapter | Same access check, limits and approvals as the built-in loop |
+
+## Data exfiltration
+
+| Path | Control |
+|---|---|
+| Content to a model provider | Existing: external sharing permission, sealed preview, scoped grants, redaction, HTTPS, no redirects |
+| Events as a side channel | Invalidations carry identity only; subscriptions are limited to what the caller could query |
+| An extension reads and sends content | Reads need `workspace.read` inside granted roots through the anchored reader; network needs `network:<host>`; both are shown at consent. Content read by an extension is subject to the sharing permission when it leaves the machine. |
+| Network requests | **One outbound client** for the whole product enforces allowed hosts, no redirects to other hosts, size limits and visibility. Today there are two (`ide-ai`, `ide-schemas`) and 013C adds downloads. |
+| Secrets in output | **One redaction module** at the boundary, replacing three local ones |
+| Environment variables to child processes | The allowlist is a generic base plus what the launching provider declares for that launch |
+| A contributed AI tool | Receives typed input only; cannot see the conversation, grants or credentials |
+| A remote host | Receives only what a call needs; never standing permissions or stored secrets |
+
+## Frontends
+
+- A frontend can call a large validated surface (181 bridge commands today). Extension code must never run with that surface.
+- Extension interfaces are data rendered by first-party components. Custom content runs in an isolated surface that can only message its own extension.
+- Trust, sharing, AI approvals and extension consent are confirmed outside any web content (Existing invariant: native dialog or core rule).
+
+## Licensing questions for the owner or counsel
+
+:::warning[No licensing commitment is made here]
+
+The project is AGPL-3.0-or-later with a contributor agreement and commercial relicensing constraints. The points below are questions. This specification does not answer them and no package may assume an answer.
+
+:::
+
+1. Under each candidate execution model (a process speaking a protocol, an in-process module runtime, an isolated view), is a third-party extension a separate work or a derivative of Sorite? Does the answer differ for a first-party SDK library that extensions link?
+2. Under what licence would the SDK, the contract descriptions, the manifest schema and the sample extensions be published? Does a more permissive licence for them fit the relicensing plan?
+3. May extensions be proprietary? May they be distributed with Sorite?
+4. Which licences are acceptable for a candidate runtime and its dependencies, given AGPL and relicensing (the frontend investigation raised the same question for a toolkit)?
+5. What contributor terms apply to extensions hosted in the main repository as opposed to elsewhere?
+6. If a registry is ever operated: terms for publishers, takedown and revocation, and liability. Not planned; listed so that the package format does not prejudge it.
+7. Bundled third-party grammars, schemas and adapters: provenance and licence recording (Existing practice for schemas in `ide-schemas`).
+
+## Residual risks stated plainly
+
+- Until an OS sandbox or capability runtime exists, any extension that runs code and any declared adapter has the user's privileges. Consent and supervision reduce the risk; they do not remove it.
+- Redaction is a heuristic (Existing limitation).
+- A trusted workspace can run arbitrary code through its own tooling, as in any IDE (Existing limitation).
+- Identity and revocation are Open, so no distribution beyond local packages should be offered before they are decided.
