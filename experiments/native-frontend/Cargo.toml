@@ -2,7 +2,7 @@
 # Its own workspace: not part of the product, its lockfile or required CI.
 [workspace]
 resolver = "3"
-members = ["editor-view", "core-bridge", "host-egui", "host-direct", "xlatency"]
+members = ["editor-view", "core-bridge", "host-egui", "host-direct", "host-iced", "xlatency"]
 # webview-lab loads GTK 3 through Wry and cannot share a lockfile with the
 # hosts (gtk-sys 0.19 comes in through the core's dialogs).
 exclude = ["webview-lab"]
