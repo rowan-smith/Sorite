@@ -54,6 +54,10 @@ Each phase starts only after the owner accepts the one before it.
 - **Performance evidence is from one software-rendered VM.** Open proposals from 2.5H (binary transfer, allocator, live-view limit, caret, stripped binaries) are unresolved.
 - **Startup grew by about 50 ms** between 2.5H and the 010 checkpoint; noted for Phase 4H.
 
+## Parallel track: frontend feasibility
+
+On 2026-12-09 the owner accepted the [frontend architecture review](./frontend-architecture-review.md) in principle and asked for a bounded [feasibility experiment](./frontend-feasibility.md) on a native workbench and editor with on-demand WebViews. It runs beside Phase 3 on its own branch. The rendering reassessment (P4H-016) is brought forward into that experiment, so the frontend direction is decided before Phase 3 package 035 and before Phase 5. Until then the WebView stays the default and ADR 0029 is unchanged. If a migration is later approved, Phase 5 and the frontend parts of the queues will be re-planned.
+
 ## Major changes to the earlier roadmap
 
 1. **Toolchain management moves forward into Phase 3** as packages 013A to 013E, before Java, JavaScript and TypeScript, and C and C++ (014 to 016), so those consume one service. The Phase 4 specification placed it late (workstream 4.13); Phase 4 keeps only the maturity work (P4-037). Design: [toolchain management](../architecture/toolchains.md).

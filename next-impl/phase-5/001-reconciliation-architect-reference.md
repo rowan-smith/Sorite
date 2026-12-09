@@ -78,3 +78,7 @@ apps/desktop-web/src/workbench (App.tsx, dock.ts, tabsModel.ts, commandModel.ts,
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P5-001 to the ledger /docs/docs/roadmap/phase-5-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase5(001): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-09
+
+Phase 5 must not start before the final decision gate of the frontend feasibility experiment (/docs/docs/roadmap/frontend-feasibility.md). If a migration is approved, this queue is re-planned for the chosen frontend first.
