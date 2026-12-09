@@ -421,6 +421,77 @@ fn folding_ranges_and_inlay_hints_follow_the_revision() {
     assert!(f.ide.folds(main).is_none() && f.ide.inlay_hints(main).is_none());
 }
 
+/// Decode relative tokens to (line, start, len, type name).
+fn decode_tokens(t: &ide_core::semantics::SemanticTokens) -> Vec<(u32, u32, u32, String)> {
+    let (mut line, mut start) = (0, 0);
+    t.data
+        .chunks(5)
+        .map(|c| {
+            line += c[0];
+            start = if c[0] == 0 { start + c[1] } else { c[1] };
+            (line, start, c[2], t.types[c[3] as usize].clone())
+        })
+        .collect()
+}
+
+#[test]
+fn semantic_tokens_use_deltas_and_fall_back_to_the_whole_set() {
+    let source = "fn main() {\n    let x = 1;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_semantic_tokens(main).is_ok()
+    });
+    poll_until(&mut f.ide, "tokens", |ide, _| {
+        ide.semantic_tokens(main).is_some()
+    });
+    let tokens = decode_tokens(f.ide.semantic_tokens(main).unwrap());
+    assert_eq!(
+        tokens,
+        [
+            (0, 0, 2, "keyword".into()),
+            (0, 3, 4, "function".into()),
+            (1, 4, 3, "keyword".into()),
+            (1, 8, 1, "variable".into()),
+        ]
+    );
+    assert_eq!(f.ide.semantic_token_requests(), (1, 0));
+
+    // An edit asks for a delta, applied to the kept set.
+    caret_after(&mut f.ide, main, "    let x = 1;");
+    type_text(&mut f.ide, main, "\n    let yy = 2;");
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "delta", |ide, _| {
+        ide.semantic_tokens(main).is_some()
+    });
+    assert_eq!(f.ide.semantic_token_requests(), (1, 1));
+    let tokens = decode_tokens(f.ide.semantic_tokens(main).unwrap());
+    assert_eq!(tokens.last().unwrap(), &(2, 8, 2, "variable".into()));
+    assert_eq!(tokens.len(), 6);
+
+    // Typing while a request runs cancels it; nothing stale is shown.
+    f.ide.request_semantic_tokens(main).unwrap(); // current: nothing sent
+    assert_eq!(f.ide.semantic_token_requests(), (1, 1));
+    type_text(&mut f.ide, main, " ");
+    f.ide.request_semantic_tokens(main).unwrap();
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.semantic_tokens(main).is_none());
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "after typing", |ide, _| {
+        ide.semantic_tokens(main).is_some()
+    });
+
+    // A delta that does not fit the kept set is refused: the whole set is
+    // asked for instead.
+    let (full, _) = f.ide.semantic_token_requests();
+    type_text(&mut f.ide, main, " // BAD_DELTA");
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "full again", |ide, _| {
+        ide.semantic_tokens(main).is_some() && ide.semantic_token_requests().0 == full + 1
+    });
+    assert_eq!(decode_tokens(f.ide.semantic_tokens(main).unwrap()).len(), 6);
+}
+
 #[test]
 fn references_formatting_rename_and_code_actions() {
     let main_text = "fn helper() {}   \nfn main() {\n    helper();\n    let bad = ERROR;\n}\n";

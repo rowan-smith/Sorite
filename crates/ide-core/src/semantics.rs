@@ -155,6 +155,21 @@ pub struct Folds {
     pub folds: Vec<ide_languages::lsp::semantic::Fold>,
 }
 
+/// Semantic tokens of one document revision, in the server's relative
+/// encoding (five numbers per token: line delta, start delta in UTF-16,
+/// length in UTF-16, type, modifiers) with the legend naming them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticTokens {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    /// The service generation that produced them (a delta needs the same).
+    pub generation: u64,
+    pub result_id: Option<String>,
+    pub data: Vec<u32>,
+    pub types: Vec<String>,
+    pub modifiers: Vec<String>,
+}
+
 /// One inlay hint at a char offset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InlayHint {
@@ -306,6 +321,10 @@ pub(crate) struct SemanticState {
     hints: Option<InlayHints>,
     /// The char range of the inlay-hint request in flight.
     hints_asked: Option<Range<usize>>,
+    /// The last semantic tokens (kept after edits as the base of a delta).
+    tokens: Option<SemanticTokens>,
+    /// Counts full and delta requests sent (diagnostics and tests).
+    pub(crate) token_requests: (u64, u64),
     pub(crate) diagnostics: DiagnosticStore,
     /// Finished locations requests made for AI tool calls, by call.
     tool_locations: HashMap<u64, Result<Vec<LocationItem>, String>>,
@@ -1264,6 +1283,81 @@ impl Ide {
         self.semantic.hints.as_ref().map(|h| h.doc)
     }
 
+    /// Ask for semantic tokens of the current revision: a delta against the
+    /// last set when the server offers deltas and the set is from the same
+    /// server run, otherwise the whole set.
+    pub fn request_semantic_tokens(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.semantic_tokens(id).is_some() {
+            return Ok(());
+        }
+        let in_flight = [SemanticOp::SemanticTokens, SemanticOp::SemanticTokensDelta]
+            .iter()
+            .any(|op| {
+                self.semantic
+                    .pending
+                    .get(op)
+                    .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+            });
+        if in_flight {
+            return Ok(());
+        }
+        self.cancel_semantic(SemanticOp::SemanticTokens);
+        self.cancel_semantic(SemanticOp::SemanticTokensDelta);
+        let previous = self
+            .semantic
+            .tokens
+            .as_ref()
+            .filter(|t| t.doc == id)
+            .and_then(|t| t.result_id.clone())
+            .filter(|_| {
+                self.semantic_target(id, SemanticOp::SemanticTokensDelta)
+                    .is_ok()
+            });
+        if let Some(previous) = previous {
+            self.semantic.token_requests.1 += 1;
+            self.send_semantic(
+                id,
+                SemanticRequest::SemanticTokensDelta { previous },
+                Purpose::Plain,
+            )
+        } else {
+            self.semantic.token_requests.0 += 1;
+            self.send_semantic(id, SemanticRequest::SemanticTokens, Purpose::Plain)
+        }
+    }
+
+    /// Semantic tokens for `id` at its current revision.
+    pub fn semantic_tokens(&self, id: DocumentId) -> Option<&SemanticTokens> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .tokens
+            .as_ref()
+            .filter(|t| t.doc == id && t.revision == revision)
+    }
+
+    pub fn tokens_document(&self) -> Option<DocumentId> {
+        self.semantic.tokens.as_ref().map(|t| t.doc)
+    }
+
+    /// (full, delta) semantic token requests sent so far.
+    pub fn semantic_token_requests(&self) -> (u64, u64) {
+        self.semantic.token_requests
+    }
+
+    /// Ask for the whole token set again (a delta could not be applied).
+    fn retry_full_tokens(&mut self, id: DocumentId) {
+        if let Some(t) = &mut self.semantic.tokens
+            && t.doc == id
+        {
+            t.result_id = None;
+        }
+        if let Err(err) = self.request_semantic_tokens(id) {
+            log::debug!("semantic tokens not asked again: {err}");
+        }
+    }
+
     /// Occurrences for `id`, if they match the document's revision.
     pub fn occurrences(&self, id: DocumentId) -> Option<&Occurrences> {
         let revision = self.documents.get(&id)?.revision();
@@ -1867,6 +1961,12 @@ impl Ide {
         }
         let response = match result {
             Ok(response) => response,
+            Err(message) if op == SemanticOp::SemanticTokensDelta && message != "cancelled" => {
+                // The server forgot the base (or refused the delta).
+                log::debug!("semantic tokens delta failed: {message}");
+                self.retry_full_tokens(pending.ticket.document);
+                return;
+            }
             Err(message) => {
                 if op == SemanticOp::Completion
                     && let Some(session) = &mut self.semantic.completion
@@ -1884,6 +1984,8 @@ impl Ide {
                         | SemanticOp::DocumentHighlight
                         | SemanticOp::FoldingRanges
                         | SemanticOp::InlayHints
+                        | SemanticOp::SemanticTokens
+                        | SemanticOp::SemanticTokensDelta
                 ) || message != "cancelled"
                 {
                     if matches!(
@@ -1893,6 +1995,8 @@ impl Ide {
                             | SemanticOp::DocumentHighlight
                             | SemanticOp::FoldingRanges
                             | SemanticOp::InlayHints
+                            | SemanticOp::SemanticTokens
+                            | SemanticOp::SemanticTokensDelta
                             | SemanticOp::SignatureHelp
                             | SemanticOp::Completion
                             | SemanticOp::CompletionResolve
@@ -2183,6 +2287,43 @@ impl Ide {
                     offset: pending.ticket.caret.unwrap_or_default(),
                     ranges,
                 });
+            }
+            SemanticResponse::Tokens { result_id, data } => {
+                let (types, modifiers) =
+                    self.services.token_legend(&pending.key).unwrap_or_default();
+                self.semantic.tokens = Some(SemanticTokens {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    generation: pending.ticket.generation,
+                    result_id,
+                    data,
+                    types,
+                    modifiers,
+                });
+            }
+            SemanticResponse::TokenEdits { result_id, edits } => {
+                let base = self
+                    .semantic
+                    .tokens
+                    .as_mut()
+                    .filter(|t| t.doc == id && t.generation == pending.ticket.generation);
+                let Some(base) = base else {
+                    self.retry_full_tokens(id);
+                    return;
+                };
+                let mut data = std::mem::take(&mut base.data);
+                match ide_languages::lsp::semantic::apply_token_edits(&mut data, edits) {
+                    Ok(()) => {
+                        base.data = data;
+                        base.revision = pending.ticket.revision;
+                        base.result_id = result_id;
+                    }
+                    Err(err) => {
+                        log::debug!("semantic tokens delta refused: {err}");
+                        self.retry_full_tokens(id);
+                        return;
+                    }
+                }
             }
             SemanticResponse::Folds(folds) => {
                 self.semantic.folds = Some(Folds {

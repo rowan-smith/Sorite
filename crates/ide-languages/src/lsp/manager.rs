@@ -592,6 +592,14 @@ impl LanguageServiceManager {
             .is_some_and(|caps| op.supported_by(caps))
     }
 
+    /// The running server's semantic token legend (type and modifier names).
+    pub fn token_legend(&self, key: &ServiceKey) -> Option<(Vec<String>, Vec<String>)> {
+        self.services
+            .get(key)
+            .and_then(|s| s.capabilities.as_ref())
+            .and_then(super::semantic::token_legend)
+    }
+
     /// Characters that start completion or signature help on this server.
     pub fn trigger_characters(&self, key: &ServiceKey) -> TriggerCharacters {
         self.services
@@ -1444,6 +1452,61 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             line_folding_only: Some(true),
             range_limit: Some(super::semantic::MAX_FOLDING_RANGES as u32),
             ..Default::default()
+        }),
+        semantic_tokens: Some(lsp_types::SemanticTokensClientCapabilities {
+            requests: lsp_types::SemanticTokensClientCapabilitiesRequests {
+                range: Some(false),
+                full: Some(lsp_types::SemanticTokensFullOptions::Delta { delta: Some(true) }),
+            },
+            token_types: [
+                "namespace",
+                "type",
+                "class",
+                "enum",
+                "interface",
+                "struct",
+                "typeParameter",
+                "parameter",
+                "variable",
+                "property",
+                "enumMember",
+                "event",
+                "function",
+                "method",
+                "macro",
+                "keyword",
+                "modifier",
+                "comment",
+                "string",
+                "number",
+                "regexp",
+                "operator",
+                "decorator",
+            ]
+            .into_iter()
+            .map(lsp_types::SemanticTokenType::new)
+            .collect(),
+            token_modifiers: [
+                "declaration",
+                "definition",
+                "readonly",
+                "static",
+                "deprecated",
+                "abstract",
+                "async",
+                "modification",
+                "documentation",
+                "defaultLibrary",
+            ]
+            .into_iter()
+            .map(lsp_types::SemanticTokenModifier::new)
+            .collect(),
+            formats: vec![lsp_types::TokenFormat::RELATIVE],
+            overlapping_token_support: Some(false),
+            multiline_token_support: Some(false),
+            server_cancel_support: Some(true),
+            augments_syntax_tokens: Some(true),
+            dynamic_registration: Some(false),
         }),
         inlay_hint: Some(lsp_types::InlayHintClientCapabilities {
             dynamic_registration: Some(false),
