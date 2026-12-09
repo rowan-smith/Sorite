@@ -10,6 +10,7 @@
 
 mod atlas;
 mod layout;
+pub mod raster;
 pub mod testing;
 mod view;
 
