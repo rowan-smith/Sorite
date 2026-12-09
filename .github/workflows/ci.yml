@@ -64,6 +64,12 @@ jobs:
           fetch-depth: 0
       - name: Test the selection rules
         run: python3 -m unittest discover -s tools/ci
+      # Every push: a renamed or removed test must not leave a language
+      # compatibility cell pointing at nothing (013E).
+      - name: Language compatibility matrices
+        run: |
+          python3 -m unittest discover -s tools/docs
+          python3 tools/docs/language_matrix.py --check
       - name: Select validation
         id: plan
         env:

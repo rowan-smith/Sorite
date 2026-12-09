@@ -99,6 +99,11 @@ class Impact(unittest.TestCase):
         self.assertFalse(p["rust"])
         self.assertTrue(p["docs"])
 
+    def test_docs_tooling_builds_docs_and_no_rust(self):
+        p = plan("push", ["tools/docs/language_matrix.py"], ref="refs/heads/x")
+        self.assertFalse(p["rust"])
+        self.assertTrue(p["docs"])
+
     def test_inert_files_select_nothing(self):
         p = plan("push", ["README.md", "next-impl/007-x.md", ".skills/a/SKILL.md"], ref="refs/heads/x")
         self.assertFalse(p["rust"] or p["docs"] or p["dependencies"])

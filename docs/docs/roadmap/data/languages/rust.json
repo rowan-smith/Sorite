@@ -1,0 +1,127 @@
+{
+  "$schema": "./schema.json",
+  "id": "rust",
+  "name": "Rust",
+  "order": 1,
+  "package": "existing",
+  "provisioning": "guided",
+  "cells": {
+    "syntax": {
+      "status": "verified",
+      "summary": "Tree-sitter highlighting, folding and indentation from the bundled grammar.",
+      "evidence": [
+        "test:crates/ide-languages/src/syntax.rs::highlights_rust"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
+    },
+    "language-versions": {
+      "status": "partial",
+      "summary": "The toolchain channel in rust-toolchain(.toml) is read; editions and rust-version (MSRV) are not tracked.",
+      "evidence": [
+        "test:crates/ide-lang-rust/src/providers.rs::toolchain_selection_is_read_not_run"
+      ]
+    },
+    "sdk-versions": {
+      "status": "verified",
+      "summary": "rustc and cargo resolved only through the toolchain service; rust-toolchain(.toml), .tool-versions and mise.toml honoured.",
+      "detail": "The real-tool suite passes with PATH reduced to /usr/bin:/bin.",
+      "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::cargo_tasks_build_check_run_and_test_with_structured_results",
+        "test:crates/ide-core/tests/project_requirements.rs::choices_are_saved_per_project_and_only_discovered_tools_can_be_chosen",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "targets-runtimes": {
+      "status": "partial",
+      "summary": "Host target only; cross-compilation targets and features are not modelled."
+    },
+    "project-build": {
+      "status": "partial",
+      "summary": "Static Cargo discovery of members, packages and targets; no cargo metadata (build scripts and macros run project code).",
+      "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::cargo_workspace_is_discovered_statically_with_its_targets",
+        "test:crates/ide-lang-rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions"
+      ]
+    },
+    "semantic": {
+      "status": "verified",
+      "summary": "rust-analyzer: completion, hover, diagnostics, definition, references, rename, one server per Cargo workspace.",
+      "detail": "Outline, tokens, hints, lenses and hierarchies (012) are checked with the fake server only.",
+      "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::rust_analyzer_serves_the_cargo_workspace_with_one_server",
+        "test:crates/ide-core/tests/semantics.rs::references_formatting_rename_and_code_actions",
+        "doc:docs/docs/roadmap/phase-3-validation.md#012--advanced-semantic-intelligence-refactoring-and-inspections"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "refactoring-inspections": {
+      "status": "implemented",
+      "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",
+      "detail": "Checked with the fake server; depth depends on the language server.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope",
+        "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings"
+      ]
+    },
+    "debugging-testing": {
+      "status": "verified",
+      "summary": "One lldb-dap session: stop, inspect, step, end; cargo test results structured; predictions match the run.",
+      "detail": "User-installed lldb-dap; no attach or conditional breakpoints (019); no Rust pretty-printing.",
+      "evidence": [
+        "test:crates/ide-core/tests/debug_real.rs::lldb_dap_stops_inspects_steps_and_ends",
+        "test:crates/ide-core/tests/debug_real.rs::lldb_dap_predictions_match_the_run",
+        "test:crates/ide-core/tests/rust_real.rs::cargo_tasks_build_check_run_and_test_with_structured_results"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "profiling-coverage": {
+      "status": "planned",
+      "summary": "Coverage (027) and profiling.",
+      "package": "027, 033"
+    },
+    "package-management": {
+      "status": "planned",
+      "summary": "Package views and updates.",
+      "package": "028, 029"
+    },
+    "framework-intelligence": {
+      "status": "planned",
+      "summary": "Framework-aware navigation and inspections.",
+      "package": "P4-022"
+    },
+    "os-architecture": {
+      "status": "partial",
+      "summary": "Real tools checked on Linux x86_64 only; fixture suites pass on macOS and Windows CI runners; no physical machine.",
+      "evidence": [
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
+      ]
+    },
+    "toolchain": {
+      "status": "verified",
+      "summary": "rustup toolchains, cargo, rust-analyzer and lldb-dap found by probes; no rustup run. Provisioning is guided (rustup's installer).",
+      "evidence": [
+        "test:crates/ide-languages/tests/toolchain_probes.rs::desktop_launch_still_finds_rustup_pyenv_nvm_and_user_dotnet",
+        "test:crates/ide-core/tests/rust_real.rs::missing_cargo_and_untrusted_folders_never_run",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    }
+  }
+}

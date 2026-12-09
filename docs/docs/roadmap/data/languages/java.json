@@ -1,0 +1,81 @@
+{
+  "$schema": "./schema.json",
+  "id": "java",
+  "name": "Java",
+  "order": 4,
+  "package": "014",
+  "provisioning": "discover-only",
+  "cells": {
+    "syntax": {
+      "status": "planned",
+      "summary": "Tree-sitter grammar.",
+      "package": "014"
+    },
+    "language-versions": {
+      "status": "planned",
+      "summary": "Language levels per project.",
+      "package": "014"
+    },
+    "sdk-versions": {
+      "status": "planned",
+      "summary": "SDK or compiler selection per project.",
+      "package": "014"
+    },
+    "targets-runtimes": {
+      "status": "planned",
+      "summary": "Targets and runtimes per project.",
+      "package": "014"
+    },
+    "project-build": {
+      "status": "planned",
+      "summary": "Project and build system import.",
+      "package": "014, P4-009"
+    },
+    "semantic": {
+      "status": "planned",
+      "summary": "Language service.",
+      "package": "014"
+    },
+    "refactoring-inspections": {
+      "status": "planned",
+      "summary": "Server refactorings and inspections.",
+      "package": "014"
+    },
+    "debugging-testing": {
+      "status": "planned",
+      "summary": "Debugging and test results.",
+      "package": "019, 026"
+    },
+    "profiling-coverage": {
+      "status": "planned",
+      "summary": "Coverage (027) and profiling.",
+      "package": "027, 032"
+    },
+    "package-management": {
+      "status": "planned",
+      "summary": "Package views and updates.",
+      "package": "028, 029"
+    },
+    "framework-intelligence": {
+      "status": "planned",
+      "summary": "Framework-aware navigation and inspections.",
+      "package": "P4-021"
+    },
+    "os-architecture": {
+      "status": "planned",
+      "summary": "Platform limits recorded with the package.",
+      "package": "014"
+    },
+    "toolchain": {
+      "status": "implemented",
+      "summary": "SDKMAN, jenv, asdf, mise, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read.",
+      "detail": "No JDK distribution is chosen for managed installs.",
+      "evidence": [
+        "test:crates/ide-toolchains/tests/discovery.rs::version_managers_are_found_with_path_reduced_to_system_folders",
+        "test:crates/ide-toolchains/tests/discovery.rs::vendor_locators_use_the_registry_and_fixed_programs",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013b--project-requirement-detection-and-version-resolution"
+      ]
+    }
+  }
+}
