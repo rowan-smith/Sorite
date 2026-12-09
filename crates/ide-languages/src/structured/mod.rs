@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 mod json;
+pub mod schema;
 mod service;
 mod toml;
 mod yaml;
