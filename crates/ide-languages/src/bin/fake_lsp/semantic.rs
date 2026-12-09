@@ -16,8 +16,50 @@
 //!   symbol in a file outside any workspace and one with a non-file URI;
 //! - codeAction: on an `ERROR` diagnostic, a quick fix with an edit, one that
 //!   needs `codeAction/resolve`, a command-only action and a disabled one.
+//! - semanticTokens/full(/delta): `fn`/`let` keywords, the names after them
+//!   (function, variable); deltas are one edit replacing the changed middle
+//!   (`BAD_DELTA` in the text sends an out-of-range edit); an unknown
+//!   previous result gets the whole set.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// The last token set sent per document (result id, data), for deltas.
+static TOKENS: Mutex<Option<HashMap<String, (u64, Vec<u32>)>>> = Mutex::new(None);
+static NEXT_RESULT: Mutex<u64> = Mutex::new(0);
+
+fn token_data(doc: &Document) -> Vec<u32> {
+    // Types: 0 function, 1 variable, 2 keyword.
+    let mut out = Vec::new();
+    let (mut last_line, mut last_start) = (0u32, 0u32);
+    let mut push = |line: u32, start: u32, len: u32, ty: u32| {
+        let delta_line = line - last_line;
+        let delta_start = if delta_line == 0 {
+            start - last_start
+        } else {
+            start
+        };
+        out.extend([delta_line, delta_start, len, ty, 0]);
+        (last_line, last_start) = (line, start);
+    };
+    for (n, line) in doc.text().lines().enumerate() {
+        for (kw, ty) in [("fn ", 0), ("let ", 1)] {
+            if let Some(at) = line.find(kw) {
+                let col = line[..at].encode_utf16().count() as u32;
+                push(n as u32, col, kw.len() as u32 - 1, 2);
+                let name: String = line[at + kw.len()..]
+                    .chars()
+                    .take_while(|c| is_word(*c))
+                    .collect();
+                if !name.is_empty() {
+                    let start = line[..at + kw.len()].encode_utf16().count() as u32;
+                    push(n as u32, start, name.encode_utf16().count() as u32, ty);
+                }
+            }
+        }
+    }
+    out
+}
 
 use ide_text::{Document, Utf16Position};
 use serde_json::{Value, json};
@@ -39,6 +81,10 @@ pub fn capabilities() -> Value {
         "workspaceSymbolProvider": true,
         "documentSymbolProvider": true,
         "documentHighlightProvider": true,
+        "semanticTokensProvider": {
+            "legend": { "tokenTypes": ["function", "variable", "keyword"], "tokenModifiers": [] },
+            "full": { "delta": true },
+        },
         "foldingRangeProvider": true,
         "inlayHintProvider": true,
     })
@@ -230,6 +276,48 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                 offset += chars;
             }
             Value::Array(top)
+        }
+        "textDocument/semanticTokens/full" | "textDocument/semanticTokens/full/delta" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let data = token_data(doc);
+            let id = {
+                let mut next = NEXT_RESULT.lock().unwrap();
+                *next += 1;
+                *next
+            };
+            let mut store = TOKENS.lock().unwrap();
+            let store = store.get_or_insert_with(HashMap::new);
+            let previous = params["previousResultId"]
+                .as_str()
+                .and_then(|p| p.parse::<u64>().ok());
+            let answer = match (method.ends_with("delta"), store.get(uri), previous) {
+                (true, Some((last, old)), Some(p)) if *last == p => {
+                    if doc.text().contains("BAD_DELTA") {
+                        json!({ "resultId": id.to_string(),
+                                "edits": [{ "start": old.len() + 5, "deleteCount": 1, "data": [] }] })
+                    } else {
+                        let prefix = old.iter().zip(&data).take_while(|(a, b)| a == b).count();
+                        let max_suffix = old.len().min(data.len()) - prefix;
+                        let suffix = old
+                            .iter()
+                            .rev()
+                            .zip(data.iter().rev())
+                            .take(max_suffix)
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        json!({ "resultId": id.to_string(), "edits": [{
+                            "start": prefix,
+                            "deleteCount": old.len() - prefix - suffix,
+                            "data": data[prefix..data.len() - suffix],
+                        }] })
+                    }
+                }
+                _ => json!({ "resultId": id.to_string(), "data": data }),
+            };
+            store.insert(uri.to_owned(), (id, data));
+            answer
         }
         "textDocument/foldingRange" => {
             // Each line ending in `{` folds to its matching `}` line.

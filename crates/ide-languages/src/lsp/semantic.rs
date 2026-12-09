@@ -45,6 +45,8 @@ pub const MAX_HIGHLIGHTS: usize = 5_000;
 pub const MAX_FOLDING_RANGES: usize = 5_000;
 /// Inlay hints kept from one answer (they are asked for the visible lines).
 pub const MAX_INLAY_HINTS: usize = 2_000;
+/// Semantic token data kept (five numbers per token).
+pub const MAX_SEMANTIC_TOKEN_DATA: usize = 5 * 200_000;
 /// Longest inlay hint label kept, in chars.
 pub const MAX_INLAY_LABEL: usize = 120;
 /// Most edits accepted from a formatting answer.
@@ -77,6 +79,10 @@ pub enum SemanticOp {
     FoldingRanges,
     /// `textDocument/inlayHint`: hints (types, parameter names) for a range.
     InlayHints,
+    /// `textDocument/semanticTokens/full`.
+    SemanticTokens,
+    /// `textDocument/semanticTokens/full/delta`: changes since a result.
+    SemanticTokensDelta,
 }
 
 impl SemanticOp {
@@ -98,6 +104,8 @@ impl SemanticOp {
             SemanticOp::DocumentHighlight => "textDocument/documentHighlight",
             SemanticOp::FoldingRanges => "textDocument/foldingRange",
             SemanticOp::InlayHints => "textDocument/inlayHint",
+            SemanticOp::SemanticTokens => "textDocument/semanticTokens/full",
+            SemanticOp::SemanticTokensDelta => "textDocument/semanticTokens/full/delta",
         }
     }
 
@@ -120,6 +128,7 @@ impl SemanticOp {
             SemanticOp::DocumentHighlight => "occurrences",
             SemanticOp::FoldingRanges => "folding",
             SemanticOp::InlayHints => "inlay hints",
+            SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => "semantic highlighting",
         }
     }
 
@@ -168,8 +177,91 @@ impl SemanticOp {
                 None | Some(lsp_types::FoldingRangeProviderCapability::Simple(false))
             ),
             SemanticOp::InlayHints => one_of(&caps.inlay_hint_provider),
+            SemanticOp::SemanticTokens => token_options(caps).is_some_and(|o| {
+                matches!(
+                    o.full,
+                    Some(lsp_types::SemanticTokensFullOptions::Bool(true))
+                        | Some(lsp_types::SemanticTokensFullOptions::Delta { .. })
+                )
+            }),
+            SemanticOp::SemanticTokensDelta => token_options(caps).is_some_and(|o| {
+                matches!(
+                    o.full,
+                    Some(lsp_types::SemanticTokensFullOptions::Delta { delta: Some(true) })
+                )
+            }),
         }
     }
+}
+
+fn token_options(caps: &ServerCapabilities) -> Option<&lsp_types::SemanticTokensOptions> {
+    match caps.semantic_tokens_provider.as_ref()? {
+        lsp_types::SemanticTokensServerCapabilities::SemanticTokensOptions(o) => Some(o),
+        lsp_types::SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(o) => {
+            Some(&o.semantic_tokens_options)
+        }
+    }
+}
+
+/// The server's token type and modifier names (the legend that token
+/// numbers index), if it offers semantic tokens.
+pub fn token_legend(caps: &ServerCapabilities) -> Option<(Vec<String>, Vec<String>)> {
+    let legend = &token_options(caps)?.legend;
+    Some((
+        legend
+            .token_types
+            .iter()
+            .map(|t| t.as_str().to_owned())
+            .collect(),
+        legend
+            .token_modifiers
+            .iter()
+            .map(|m| m.as_str().to_owned())
+            .collect(),
+    ))
+}
+
+/// Apply a semantic tokens delta to `data`. Refused (the caller asks for
+/// the whole set again) when an edit is out of range or overlaps another.
+pub fn apply_token_edits(
+    data: &mut Vec<u32>,
+    mut edits: Vec<lsp_types::SemanticTokensEdit>,
+) -> Result<(), String> {
+    edits.sort_by_key(|e| e.start);
+    let mut end = 0usize;
+    for e in &edits {
+        let (start, delete) = (e.start as usize, e.delete_count as usize);
+        if start < end || start + delete > data.len() {
+            return Err("a semantic tokens edit is out of range".into());
+        }
+        end = start + delete;
+    }
+    let inserted: usize = edits
+        .iter()
+        .map(|e| e.data.as_ref().map_or(0, Vec::len) * 5)
+        .sum();
+    if data.len() + inserted > MAX_SEMANTIC_TOKEN_DATA {
+        return Err("too many semantic tokens".into());
+    }
+    for e in edits.into_iter().rev() {
+        let flat: Vec<u32> = e
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|t| {
+                [
+                    t.delta_line,
+                    t.delta_start,
+                    t.length,
+                    t.token_type,
+                    t.token_modifiers_bitset,
+                ]
+            })
+            .collect();
+        let start = e.start as usize;
+        data.splice(start..start + e.delete_count as usize, flat);
+    }
+    Ok(())
 }
 
 /// How completion was started.
@@ -235,6 +327,10 @@ pub enum SemanticRequest {
     InlayHints {
         range: Range,
     },
+    SemanticTokens,
+    SemanticTokensDelta {
+        previous: String,
+    },
 }
 
 impl SemanticRequest {
@@ -256,6 +352,8 @@ impl SemanticRequest {
             SemanticRequest::DocumentHighlight { .. } => SemanticOp::DocumentHighlight,
             SemanticRequest::FoldingRanges => SemanticOp::FoldingRanges,
             SemanticRequest::InlayHints { .. } => SemanticOp::InlayHints,
+            SemanticRequest::SemanticTokens => SemanticOp::SemanticTokens,
+            SemanticRequest::SemanticTokensDelta { .. } => SemanticOp::SemanticTokensDelta,
         }
     }
 
@@ -373,6 +471,21 @@ impl SemanticRequest {
                     partial_result_params: Default::default(),
                 })
             }
+            SemanticRequest::SemanticTokens => {
+                serde_json::to_value(lsp_types::SemanticTokensParams {
+                    text_document: document(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::SemanticTokensDelta { previous } => {
+                serde_json::to_value(lsp_types::SemanticTokensDeltaParams {
+                    text_document: document(),
+                    previous_result_id: previous.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
             SemanticRequest::FoldingRanges => serde_json::to_value(lsp_types::FoldingRangeParams {
                 text_document: document(),
                 work_done_progress_params: Default::default(),
@@ -433,6 +546,16 @@ pub enum SemanticResponse {
     /// Line ranges (0-based, inclusive) that fold, sorted by start.
     Folds(Vec<Fold>),
     Hints(Vec<Hint>),
+    /// The whole token set: five numbers per token, as the server sent it.
+    Tokens {
+        result_id: Option<String>,
+        data: Vec<u32>,
+    },
+    /// Changes to the previous set (apply with [`apply_token_edits`]).
+    TokenEdits {
+        result_id: Option<String>,
+        edits: Vec<lsp_types::SemanticTokensEdit>,
+    },
 }
 
 /// One foldable region: `start_line` stays visible, the lines after it up
@@ -454,6 +577,28 @@ pub struct Hint {
     pub kind: Option<String>,
     pub pad_left: bool,
     pub pad_right: bool,
+}
+
+fn tokens_response(
+    result_id: Option<String>,
+    tokens: Vec<lsp_types::SemanticToken>,
+) -> Result<SemanticResponse, String> {
+    if tokens.len() * 5 > MAX_SEMANTIC_TOKEN_DATA {
+        return Err("too many semantic tokens".into());
+    }
+    let data = tokens
+        .into_iter()
+        .flat_map(|t| {
+            [
+                t.delta_line,
+                t.delta_start,
+                t.length,
+                t.token_type,
+                t.token_modifiers_bitset,
+            ]
+        })
+        .collect();
+    Ok(SemanticResponse::Tokens { result_id, data })
 }
 
 fn folds(list: Vec<lsp_types::FoldingRange>) -> Vec<Fold> {
@@ -670,6 +815,30 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
         SemanticOp::DocumentSymbols => {
             let (symbols, truncated) = outline(parse(op, value)?);
             SemanticResponse::Outline { symbols, truncated }
+        }
+        SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => {
+            let answer: Option<lsp_types::SemanticTokensFullDeltaResult> = parse(op, value)?;
+            match answer {
+                None => SemanticResponse::Tokens {
+                    result_id: None,
+                    data: Vec::new(),
+                },
+                Some(lsp_types::SemanticTokensFullDeltaResult::Tokens(t)) => {
+                    tokens_response(t.result_id, t.data)?
+                }
+                Some(lsp_types::SemanticTokensFullDeltaResult::PartialTokensDelta { edits }) => {
+                    SemanticResponse::TokenEdits {
+                        result_id: None,
+                        edits,
+                    }
+                }
+                Some(lsp_types::SemanticTokensFullDeltaResult::TokensDelta(d)) => {
+                    SemanticResponse::TokenEdits {
+                        result_id: d.result_id,
+                        edits: d.edits,
+                    }
+                }
+            }
         }
         SemanticOp::FoldingRanges => SemanticResponse::Folds(folds(
             parse::<Option<Vec<lsp_types::FoldingRange>>>(op, value)?.unwrap_or_default(),
@@ -1087,5 +1256,52 @@ mod tests {
         assert_eq!(h[0].label, "a[31m", "control characters are removed");
         assert_eq!(h[0].kind.as_deref(), Some("parameter"));
         assert_eq!(h[1].label.chars().count(), MAX_INLAY_LABEL);
+    }
+
+    #[test]
+    fn token_edits_apply_in_order_and_refuse_bad_ranges() {
+        let tok = |n: u32| lsp_types::SemanticToken {
+            delta_line: n,
+            delta_start: 0,
+            length: 1,
+            token_type: 0,
+            token_modifiers_bitset: 0,
+        };
+        let mut data: Vec<u32> = (0..15).collect();
+        let edits = vec![
+            lsp_types::SemanticTokensEdit {
+                start: 10,
+                delete_count: 5,
+                data: None,
+            },
+            lsp_types::SemanticTokensEdit {
+                start: 0,
+                delete_count: 0,
+                data: Some(vec![tok(9)]),
+            },
+        ];
+        apply_token_edits(&mut data, edits).unwrap();
+        assert_eq!(data, [9, 0, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let before = data.clone();
+        let out_of_range = vec![lsp_types::SemanticTokensEdit {
+            start: 14,
+            delete_count: 2,
+            data: None,
+        }];
+        assert!(apply_token_edits(&mut data, out_of_range).is_err());
+        let overlapping = vec![
+            lsp_types::SemanticTokensEdit {
+                start: 0,
+                delete_count: 4,
+                data: None,
+            },
+            lsp_types::SemanticTokensEdit {
+                start: 2,
+                delete_count: 1,
+                data: None,
+            },
+        ];
+        assert!(apply_token_edits(&mut data, overlapping).is_err());
+        assert_eq!(data, before, "a refused delta leaves the set alone");
     }
 }
