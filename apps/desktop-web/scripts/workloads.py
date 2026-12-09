@@ -176,13 +176,22 @@ class Provider:
 
 # ---- configuration -----------------------------------------------------------
 
-def make_config(cfg: Path, folder: Path, provider: Provider, trusted: bool) -> None:
+def make_config(cfg: Path, folder: Path, provider: Provider, trusted: bool,
+                server: Path | None = None) -> None:
     cfg.mkdir(parents=True)
+    # Since 013D the language server comes from the toolchain service,
+    # which ranks rustup's rust-analyzer above one on PATH: the fake
+    # server is an explicit override (older builds still find it on PATH).
+    override = (
+        f'\n[[toolchains.override]]\ntool = "rust-analyzer"\npath = {json.dumps(str(server))}\n'
+        if server else ""
+    )
     (cfg / "settings.toml").write_text(
         'profile = "perf"\n\n'
         "[editor]\nindent_guides = true\nrainbow_brackets = true\n\n"
         f'[ai]\n[[ai.providers]]\nid = "local"\nkind = "local"\nbase_url = "{provider.url}"\nmodels = ["m"]\n\n'
         '[ai.routes]\nchat = "local/m"\ninline = "local/m"\nedit = "local/m"\n'
+        + override
     )
     (cfg / "profiles").mkdir()
     (cfg / "profiles" / "perf.toml").write_text(
@@ -194,6 +203,16 @@ def make_config(cfg: Path, folder: Path, provider: Provider, trusted: bool) -> N
     (cfg / "workbench.toml").write_text(f"recent = [{json.dumps(str((folder.parent / 'ws2').resolve()))}]\n")
     if trusted:
         (cfg / "trust.toml").write_text(f"trusted = [{json.dumps(str(folder.resolve()))}]\n")
+
+
+def toolchain_settings(binary: str) -> bool:
+    """Whether `binary` reads `[toolchains]` settings (013C and later, which
+    also added the managedToolchains capability):
+    older builds refuse unknown settings tables."""
+    try:
+        return b"managedToolchains" in Path(binary).read_bytes()
+    except OSError:
+        return False
 
 
 # ---- process sampling --------------------------------------------------------
@@ -269,8 +288,8 @@ def approve(frontend: str, pid: int, provider: Provider, before: int, click: lis
 def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: Provider,
             fake_lsp: str | None, tmp: Path, web_diag: str | None = None) -> dict:
     cfg = tmp / f"cfg-{frontend}-{workload}-{time.monotonic_ns()}"
-    make_config(cfg, folder, provider, workload in TRUSTED)
     env = dict(os.environ)
+    wrapper = None
     if fake_lsp:
         bin_dir = tmp / "bin"
         bin_dir.mkdir(exist_ok=True)
@@ -280,6 +299,8 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         wrapper.write_text(f"#!/bin/sh\nexec {target} \"$@\"\n")
         wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
         env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    make_config(cfg, folder, provider, workload in TRUSTED,
+                wrapper if workload == "language" and toolchain_settings(binary) else None)
     if frontend == "egui":
         env["AXIOM_CONFIG_DIR"] = str(cfg)
         argv = [binary, "--perf-workload", workload, str(folder)]
