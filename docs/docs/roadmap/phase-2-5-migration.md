@@ -684,3 +684,7 @@ Keep egui as the default and fallback until then. The decision belongs to the ow
 ### 013 done
 
 Task 013 is complete: both apps run the same workload matrix, the baseline was re-measured, and the parity matrix and recommendation above are ready for the final architectural and feature-parity review. Deep CI run 48052083495 on `5094d87` passed on Linux, macOS and Windows. Migration work stops here. Task 014 (default frontend, retiring egui) needs separate approval.
+
+## 014: closed as superseded
+
+On 2026-12-10 the owner closed task 014 (final integration and hand-over) as superseded. The parts of it that were done: the WebView workbench became the default frontend in documentation and builds ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)), and the Phase 3 hand-over happened through the Phase 3 queue. The part that will not be done: retiring egui. Under [ADR 0044](../adr/0044-native-workbench-and-editor.md) egui is the initial toolkit of the native workbench. The WebView workbench stays the production default until the owner approves the switch described in the [native frontend migration specification](./native-frontend-migration.md).
