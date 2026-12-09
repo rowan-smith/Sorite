@@ -260,6 +260,45 @@ fn equal_candidates_are_not_picked_silently_and_shims_come_last() {
         !any.chosen().unwrap().shim,
         "a real toolchain before the proxy"
     );
+
+    // `stable` currently is 1.97.0 too: the toolchain named for the
+    // version the file pins is the one it means (found by the 013E
+    // real-app check), not a tie.
+    let toolchains = |names: &[&str]| {
+        snapshot(
+            names
+                .iter()
+                .map(|n| {
+                    inst(
+                        "rustc",
+                        Some("1.97.0"),
+                        &format!("/home/.rustup/toolchains/{n}-x86_64-unknown-linux-gnu"),
+                        Origin::VersionManager("rustup".into()),
+                    )
+                })
+                .collect(),
+        )
+    };
+    let exact = req("rustc", Constraint::Exact("1.97.0".into()));
+    let r = resolve(&exact, &toolchains(&["stable", "1.97.0"]), None);
+    assert!(
+        chosen_root(&r).ends_with("1.97.0-x86_64-unknown-linux-gnu"),
+        "{r:#?}"
+    );
+    // Not a prefix match: `1.97.01` is not named for 1.97.0, and two
+    // toolchains named for it are still a real choice.
+    let r = resolve(&exact, &toolchains(&["stable", "1.97.01"]), None);
+    assert!(matches!(r.outcome, Outcome::Ambiguous(_)), "{r:#?}");
+    let twins = snapshot(vec![
+        inst("node", Some("22.0.0"), "/a/v22.0.0", Origin::System),
+        inst("node", Some("22.0.0"), "/b/v22.0.0", Origin::System),
+    ]);
+    let r = resolve(
+        &req("node", Constraint::Exact("22.0.0".into())),
+        &twins,
+        None,
+    );
+    assert!(matches!(r.outcome, Outcome::Ambiguous(_)), "{r:#?}");
 }
 
 fn chosen_root(r: &Resolution) -> PathBuf {
