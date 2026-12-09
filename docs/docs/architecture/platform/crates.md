@@ -1,0 +1,243 @@
+---
+title: Crate architecture (proposed)
+sidebar_label: Crates
+---
+
+# Crate architecture
+
+:::info[Status]
+
+The current structure is **Existing** at `1045520`. The proposed structure combines [ADR 0042](../../adr/0042-ecosystem-language-crates.md) (Proposed, endorsed in direction by the owner) with proposed ADRs [0050](../../adr/0050-platform-contracts-crate.md) and [0054](../../adr/0054-subsystem-ownership.md).
+
+:::
+
+The proposal adds one small crate (`ide-contracts`), applies the ecosystem split already planned in ADR 0042, and fixes ownership inside `ide-core` without splitting it. Nothing is removed.
+
+## Current structure
+
+```mermaid
+flowchart TD
+  web[sorite-desktop-web + sorite-session-host] --> core[ide-core]
+  egui[axiom-desktop] --> core
+  perf[axiom-perf] --> core
+  core --> lang[ide-languages]
+  core --> schemas[ide-schemas] --> lang
+  core --> vcs[ide-vcs]
+  core --> debug[ide-debug]
+  core --> term[ide-terminal]
+  core --> ext[ide-extensions]
+  core --> ai[ide-ai]
+  core --> text[ide-text]
+  lang --> text
+  lang --> proc[ide-process]
+  vcs --> proc
+  debug --> proc
+  term --> proc
+  tc[ide-toolchains] --> proc
+```
+
+`ide-toolchains` exists since 013A and is not yet used by the core (013D connects it).
+
+## Proposed structure
+
+```mermaid
+flowchart TD
+  subgraph L4[Frontends and adapters]
+    web[sorite-desktop-web]
+    sh[sorite-session-host]
+    egui[sorite-desktop-egui]
+  end
+  subgraph L3[Composition]
+    core[ide-core]
+  end
+  subgraph L2[Language composition and ecosystems]
+    lang[ide-languages]
+    rust[ide-lang-rust]
+    net[ide-lang-dotnet]
+    py[ide-lang-python]
+    more[ide-lang-java, -javascript, -cpp]
+    schemas[ide-schemas]
+  end
+  subgraph L1[Domain leaves]
+    lapi[ide-language-api]
+    tc[ide-toolchains]
+    vcs[ide-vcs]
+    debug[ide-debug]
+    term[ide-terminal]
+    ext[ide-extensions]
+    ai[ide-ai]
+  end
+  subgraph L0[Foundations]
+    con[ide-contracts]
+    text[ide-text]
+    proc[ide-process]
+  end
+  web --> sh --> core
+  egui --> core
+  core --> lang & schemas & vcs & debug & term & ext & ai & tc
+  lang --> rust & net & py & more
+  rust & net & py & more --> lapi & tc
+  lang --> lapi
+  schemas --> lang
+  lapi --> con & text
+  tc & vcs & debug & term --> proc
+  vcs & debug & ext & ai & tc --> con
+  proc --> con
+```
+
+Arrows point down only. A crate may depend on its own layer only where an arrow is shown.
+
+## Every change, with its reason
+
+| Change | Kind | Reason | When |
+|---|---|---|---|
+| `ide-contracts` | **Addition** | One home for types that four leaves currently duplicate (cancellation exists four times; ids three; see audit A-5). Needed on the wire by any isolated extension and by a remote host. | PF-002 |
+| `ide-language-api` | **Extraction** from `ide-languages` | ADR 0042: the provider contract becomes a crate boundary. Amended: cancellation, ids and the capability header come from `ide-contracts` instead of living in a language-named crate. | 013D |
+| `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python` | **Extraction** from `ide-languages::provider` | ADR 0042: one crate per ecosystem, statically linked. Amended: named server constructors (`ServerConfig::rust_analyzer` and others) move here. | 013D |
+| `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp` | **Addition** | ADR 0042: new ecosystems are written in their own crates. | 014 to 016 |
+| `ide-toolchains` | **Existing** since 013A | Becomes a dependency of the core and of the ecosystem crates. | 013D |
+| `ide-languages` | **Narrowed** | Keeps the registry, bundled composition (one Cargo feature per ecosystem), the LSP client, syntax and structured documents. | 013D |
+| `ide-lsp`, `ide-syntax`, `ide-structured` | **Deferred extraction** | Only when a consumer needs the part without the rest, as ADR 0042 says. `ide-schemas` needing `structured` is the first candidate; 013D measures and decides. | Open |
+| `ide-process` gains a dependency on `ide-contracts` | **Dependency change** | For the shared cancellation token, deadline and `ExecutionTarget`. Its ecosystem environment prefixes are removed (audit A-4, S-9). | PF-002, PF-011 |
+| `ide-vcs`, `ide-debug`, `ide-ai`, `ide-extensions`, `ide-toolchains` gain `ide-contracts` | **Dependency change** | Each drops its private cancellation, id validation or version type. `ide-extensions::contracts` keeps the contract table; shared types move down. | PF-002 |
+| `ide-core` stops exposing `lsp_types` in its public types | **Dependency change** (visibility) | The proposal model becomes plain data in `ide-contracts`; LSP conversion stays at the LSP edge (audit D-6). | PF-008 |
+| `axiom-desktop`, `axiom-perf` renamed to `sorite-desktop-egui`, `sorite-perf` | **Rename** | One product namespace before ids become public (audit A-6). Deferred until the owner decides on ADR 0044, because that decision may change what the egui app is. | PF-013 (ids), Open (crates) |
+| Fake servers (`ide-fake-lsp`, `ide-fake-dap`, `ide-fake-proc`) | **Unchanged** | They stay beside the code they test (ADR 0042). | |
+| No crate is removed | | | |
+
+### Crates that are deliberately not created
+
+| Not created | Why |
+|---|---|
+| A crate per core subsystem (`ide-tasks`, `ide-search`, `ide-history` and so on) | They share documents, trust, the background pool and the waker. Ownership is fixed inside the core first ([below](#core-subsystem-ownership)). A subsystem becomes a crate only when a dependency reason appears, as `ide-vcs` and `ide-toolchains` did. |
+| `ide-test`, `ide-packages`, `ide-artifacts`, `ide-profiler` | [ADR 0033](../../adr/0033-capability-and-command-contracts.md): created by the package that first needs them (026, 028, 021, 031). |
+| An extension host or SDK crate | Depends on the execution model, which is Open. |
+| A remote agent crate | Remote development is assessed in P4-039. |
+| A workbench model crate | Proposed by ADR 0044 on the feasibility branch; not part of this plan. |
+
+## `ide-contracts` or `ide-api`?
+
+Three placements were weighed.
+
+| Option | For | Against |
+|---|---|---|
+| Grow `ide-extensions::contracts` | No new crate | Every leaf would depend on manifest parsing, `toml`, `semver` and `regex` to get a cancellation token. Wrong direction: extension loading is a consumer of contracts, not their owner. |
+| Broaden `ide-language-api` | Already planned | Version control, AI, debugging and extensions would depend on a language crate for non-language types. |
+| A new leaf, **`ide-contracts`** (recommended) | Dependency-free except `serde` and `thiserror`; each leaf takes only shared primitives | One more manifest |
+
+The name `ide-contracts` is preferred to `ide-api`. "API" suggests the surface an extension author programs against, which will be a generated, versioned description for whichever runtime is chosen. This crate is the internal vocabulary that description is generated from.
+
+**Contents (types and validation only):** qualified ids and contract ids; contract version and range; capability header; `CancelToken` and `Deadline`; `Caller`; `AccessClass` and `Sensitivity`; `Scope` (root and epoch); `Invalidation`; the plain-data `Proposal`; `ContractError`; `ExecutionTarget`; `Budget`. Shapes are in [interface definitions](./interfaces.md).
+
+**Size guard:** no registries with behaviour, no I/O, no threads, no dependency on another Sorite crate. A test over `cargo metadata` enforces it. If logic appears here, it belongs somewhere else.
+
+## Permitted dependencies
+
+| Crate | May depend on (Sorite crates) | Must never depend on |
+|---|---|---|
+| `ide-contracts` | none | anything |
+| `ide-text` | none | anything |
+| `ide-process` | `ide-contracts` | any language, protocol or UI |
+| `ide-extensions` | `ide-contracts` | `ide-core`, languages, a runtime |
+| `ide-ai` | `ide-contracts` | `ide-core`, files, processes |
+| `ide-vcs`, `ide-debug`, `ide-terminal`, `ide-toolchains` | `ide-contracts`, `ide-process` | each other, languages, `ide-core` |
+| `ide-language-api` | `ide-contracts`, `ide-text` | `ide-languages`, `ide-core`, an LSP or Tree-sitter implementation |
+| `ide-lang-*` | `ide-language-api`, `ide-toolchains`, `ide-process`, `ide-contracts` | another `ide-lang-*`, `ide-languages`, `ide-core`, a frontend |
+| `ide-languages` | `ide-language-api`, `ide-lang-*` (by feature), `ide-text`, `ide-process`, `ide-contracts` | `ide-core`, a frontend |
+| `ide-schemas` | `ide-languages` (or `ide-structured` if extracted), `ide-contracts` | `ide-core` |
+| `ide-core` | all of the above | egui, Tauri, Wry, a WebView, `tokio` |
+| `sorite-session-host` | `ide-core`, `ide-contracts`, leaf crates for wire types | Tauri, a WebView |
+| Frontends | `ide-core`, session host | implementing editing, file or language logic |
+
+The metadata test planned in ADR 0042 is extended to this whole table.
+
+## Core subsystem ownership
+
+### The problem
+
+`pub struct Ide` has about 70 fields and roughly 390 public methods in 27 `impl` blocks. Feature files are child modules of `session.rs` through `#[path]`, so each can touch every field. There is nothing to confine a contribution to (audit A-2).
+
+### The rule (proposed ADR 0054)
+
+`Ide` is a **composition root**. It holds subsystems; it does not hold their state.
+
+```mermaid
+flowchart LR
+  subgraph Ide
+    platform[Platform: registries, events, access]
+    kernel[Kernel: documents, roots, trust, settings, background, clock]
+    s1[Languages and semantics]
+    s2[Tasks]
+    s3[Debugging and prediction]
+    s4[Version control]
+    s5[Search and symbols]
+    s6[History and resources]
+    s7[Terminals]
+    s8[Toolchains]
+    s9[AI]
+    s10[Extensions]
+  end
+  s1 & s2 & s3 & s4 & s5 & s6 & s7 & s8 & s9 & s10 -- narrow context --> kernel
+  s1 & s2 & s3 & s4 & s5 & s6 & s7 & s8 & s9 & s10 -- register, mark --> platform
+```
+
+- **Kernel.** The state everything needs: open documents, workspace roots, the trust store and epochs, settings, the background pools, the waker and the clock. Small and stable.
+- **Platform.** The registries, the invalidation set and the access check.
+- **Subsystems.** One struct each. It owns its fields privately, exposes typed methods, and receives a context that borrows only kernel parts and the event sink. It cannot reach another subsystem's fields. Where two subsystems must cooperate (debugging needs tasks to build), the composition root passes one a narrow trait or a value from the other.
+
+| Subsystem | Owns | Today |
+|---|---|---|
+| Documents (kernel) | Open documents, revisions, replicas, change feeds, recovery | `documents`, `replica.rs`, `recovery.rs` fields on `Ide` |
+| Workspace (kernel) | Roots, trust, exclusions, watcher | `roots`, `trust`, `exclusions`, `watch` |
+| Languages | Language registry, providers, projects, LSP services, syntax, structured documents, schemas, semantics, inspections, templates | about 20 fields |
+| Tasks | Task state and runs | `tasks::TaskState` |
+| Debugging | Debug sessions, prediction | `debug::DebugState`, `prediction::PredictionState` |
+| Version control | Repositories, status, diffs, history, operations, merge | `vcs::VcsState` |
+| Search | Find in files, quick open, symbols | `search`, `symbols` |
+| History and resources | Local history, resource transactions, the journal | `history`, `resources`, `journal` |
+| Terminals | Terminal sessions | `terminals` |
+| Toolchains | Selections, discovery snapshots | `selections`; `ide-toolchains` from 013D |
+| AI | Service, sessions, agent runs, scans | held by each frontend today (`AiSession`); moves into the core |
+| Extensions | Registry of records, activation state, contributions | `extensions`, `settings_contributions`, `capability_states` |
+| Presentation | Themes, decorators, layout, view and status registries | `themes`, `theme`, `decorators` |
+
+Several state holders already exist (`VcsState`, `TaskState`, `DebugState`). The step is moving their behaviour off `impl Ide` and narrowing what they can borrow.
+
+### A small lifecycle trait
+
+A common trait is justified for the few things the root must do to every subsystem, and currently does by hand:
+
+- `poll`: take finished background results and mark invalidations;
+- `permission_changed`: stop work in a root whose trust or sharing changed;
+- `roots_changed`: drop state for a removed root;
+- `shutdown`: stop workers and child processes.
+
+Forgetting one of these calls for a new subsystem is a security or leak bug, so the root iterates. Everything else stays as typed methods on the concrete struct. This is not a generic service interface: nothing looks a subsystem up by name.
+
+### Migration without a big bang
+
+1. New subsystems (from 014 onward) are written this way.
+2. Existing ones move when a package next changes them, one at a time, with behaviour unchanged and their tests as the safety net.
+3. `impl Ide` methods remain as thin forwards while frontends migrate, then are deprecated in groups.
+4. No new `#[path]` child modules of `session.rs`.
+
+## State ownership, concurrency and lifecycle
+
+| Rule | Status |
+|---|---|
+| All mutable session state lives on one owner thread | Existing |
+| Background work uses bounded pools; one-shot named threads are replaced by pool jobs (audit A-8) | Proposed, PF-006 |
+| Results return as tagged jobs checked against revision, epoch and generation before they apply | Existing ([ADR 0014](../../adr/0014-revision-safe-async-core.md)) |
+| Subsystems start their workers on first use, not at session construction | Proposed, PF-006 |
+| Bulk reads for background callers use immutable snapshots handed out by the owner thread | Proposed, PF-009 |
+| Child processes are owned trees with deadlines and whole-tree kill | Existing ([ADR 0012](../../adr/0012-process-supervision.md)) |
+| Supervised services share one lifecycle policy: on demand, leased, idle grace, capped, backoff | Existing for language servers; generalised in PF-011 |
+| No async runtime in the core | Existing; kept |
+
+## Frontend and session host boundary
+
+- The core exposes commands, queries, proposals and invalidations. It never renders.
+- `sorite-session-host` is an adapter: it validates untrusted input, converts to wire types and forwards events. It stops deriving state: its sixteen fingerprint reporters are replaced by core invalidations (PF-004).
+- AI orchestration moves from the frontends into the core session (PF-015), so each frontend only renders it.
+- View, status and command metadata come from the core's presentation registry, so the WebView page, the egui fallback and a workbench model (if ADR 0044 is accepted) list the same things.
+- The bridge contract digest and generated types stay (Existing, ADR 0033).
