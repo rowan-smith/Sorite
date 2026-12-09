@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockAt, blockOffsets, charsToUtf16, linkTarget, utf16ToChars } from "../src/workbench/markdownPreview";
+import { blockAt, blockOffsets, charsToUtf16, linkTarget, utf16ToChars } from "../src/workbench/markdownPreviewModel";
 
 describe("markdown preview helpers", () => {
   it("finds the caret's block", () => {

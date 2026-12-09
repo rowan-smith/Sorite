@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WireMarkdownPreview } from "../bridge/protocol";
 import type { EditorHandle } from "../editor/Editor";
-import { blockAt, blockOffsets, charsToUtf16, linkTarget, utf16ToChars } from "./markdownPreview";
+import { blockAt, blockOffsets, charsToUtf16, linkTarget, utf16ToChars } from "./markdownPreviewModel";
 
 export interface PreviewSource {
   markdownPreview(doc: string): Promise<WireMarkdownPreview | null>;
