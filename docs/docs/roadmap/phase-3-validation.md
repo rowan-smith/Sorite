@@ -17,7 +17,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 003 | Shared filesystem monitoring, exclusions and incremental search | Done (limits listed) |
 | 004 | Local history and extended document transactions | Done (limits listed) |
 | 005 | Versioned capability, schema and command contracts | Done (limits listed; awaiting review) |
-| 006 | Version control foundation; Git discovery, status and ignore integration | Pending |
+| 006 | Version control foundation; Git discovery, status and ignore integration | Done (limits listed) |
 | 007 | Shared diffs and change decorations; Git staging | Pending |
 | 008 | VCS operation framework; Git repository and branch operations | Pending |
 | 009 | Shared history and annotations; Git commit graph | Pending |
@@ -322,6 +322,64 @@ The owner asked for every build warning, CI failure, dependency issue and cross-
 | `cargo deny check` (three workspaces), `npm audit` (docs, app) | clean |
 
 Not fixed here, with reasons: Dependabot alerts for `glib` 0.18 (Tauri 3 alpha reference host; 3.0.0-alpha.6 is the latest and pins gtk 0.18) and `glib`, `rsa`, `cookie` in the Servo record host (not maintained under ADR 0028). Neither host is built into any shipped artifact. They need an owner decision (keep, or remove the reference hosts' lockfiles).
+
+## 006 — Version control foundation; Git discovery, status and ignore integration
+
+Commit `phase3(006): provider-neutral version control with Git discovery, status and ignore rules`. Design: [Version control](../architecture/version-control.md), proposed [ADR 0034](../adr/0034-provider-neutral-version-control.md) and [ADR 0035](../adr/0035-git-provider-cli-and-read-policy.md).
+
+**Changed:** new crate `crates/ide-vcs` (`model`, `provider`, `registry`, `git/{mod, command, status, ignore, index, files}`; tests `git.rs`, `synthetic.rs`); `crates/ide-core/src/{vcs.rs (new), exclusions, watch, session, search, lib}.rs`, `crates/ide-core/tests/{vcs.rs (new), exclusions.rs}`; `crates/ide-extensions/src/contracts.rs`; `session-host/src/{vcs.rs (new), files, owner, protocol, contract, lib}.rs`; `src-tauri/{src/app.rs, src/contract.rs, src/lib.rs, build.rs, capabilities, tests/vcs.rs (new), tests/documents.rs}`; `hosts/tauri3-wry/capabilities`; generated `contract.ts`; `src/bridge/{host, protocol}.ts`, `src/workbench/{vcs.ts (new), Explorer, App}.tsx`, `workbench.css`, `tests/{vcs.test.ts (new), explorer.test.ts}`; `tools/ci/{test-tiers.toml, test_selection.py}`; lockfiles (new path crate only); docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Versioned provider contract with capability negotiation | `VcsProvider` (`offer()`: contract version, shared capabilities `status`/`ignore`, provider capabilities); `Registry::new` refuses a newer contract version or a duplicate id, with a notice; `sorite.vcs.provider` v1 Implemented, the other `sorite.vcs.*` still Unsupported | `a_newer_contract_is_refused_and_a_provider_can_be_turned_off`, `the_provider_contract_is_listed_at_the_version_this_build_implements` |
+| Repository registry, deepest owner across providers, mixed workspaces | Bounded walk of every root plus the enclosing repository; deepest working tree owns a path whatever its provider; consumers filter a provider's report by owner | `a_mixed_workspace_has_one_owner_per_path_across_providers` (synthetic in Git in synthetic-root workspace and Git inside synthetic), core `nothing_runs_until_activated_…` |
+| Provider-neutral status model and change events | `Change` (modified, added, deleted, renamed, copied, type changed, untracked, ignored, conflicted) plus provider `Label` states; `vcs_version` and `vcsChanged` | `status_reports_every_kind_of_change`, `porcelain_v2_records_become_shared_changes` |
+| One lazy activation, watcher refresh, bounded cache, cancellation | `ide-core` `vcs.rs`: activation on first request; discovery and status on threads with `Cancel`; generation drops stale results; dirty set with 300 ms debounce from the watcher, metadata folders watched, focus marks all dirty; limits on folders, repositories, changes, concurrent reads | `discovery_is_bounded_and_cancellable`, `nothing_runs_until_activated_then_status_is_indexed_and_refreshed` (staging in a terminal and a new file are picked up; an unwatched folder on focus) |
+| Consumers use only the shared interfaces | Explorer badges, status bar, *Refresh Version Control*, watcher folders and exclusions all go through `ide_vcs` views; Git ignore matching moved from `ide-core` into the Git provider behind `IgnoreRules` | code review; existing `exclusions`, `search_scope`, `watch` tests unchanged and passing |
+| Git discovery: root, nested, submodule (incl. uninitialised), worktree, pointer file, detached HEAD, bare | File-only `probe` | `discovery_finds_nested_submodule_worktree_and_bare_repositories` |
+| Status staged/unstaged/untracked/ignored/conflicted/renamed/deleted and Explorer indicators | Porcelain v2 mapping; Explorer badges and folder summaries; ignored entries dimmed | `status_reports_every_kind_of_change`, host `status_reaches_the_explorer_and_status_bar_after_the_page_asks`, real-app screenshot (badges, status bar `⎇ main · 2 changed` in a restricted folder) |
+| Explain the matching rule, navigate, propose a rule, reveal ignored | `IgnoreRules::explain` (file, line, pattern, negation, parent folder) and `propose` (anchored, escaped); *Why Is This Ignored?* opens the rule; *Ignore in Version Control* is a reviewed edit; ignored files stay listed (dimmed) | `ignore_explanations_match_git_check_ignore` (every decision and rule compared with `git check-ignore -v --no-index`; the proposed rule verified with Git), core and host review tests, real-app check of the notice and navigation |
+| Real Git semantics, tracked files and nested boundaries | Tracked files over rules; a nested repository of another provider stops the outer rules | existing `decisions_match_git_check_ignore`, `nested_repositories_and_case_are_their_own`; `ignore_rules_are_explained_proposed_and_stop_at_other_repositories` |
+| Reads never run hooks, filters, external diff/textconv, helpers, signing or monitor | Trusted invocation policy (ADR 0035) | `reading_status_runs_nothing_the_repository_configures`: control `git status` trips the monitor and filter sentinels; the provider's read leaves none; removing the monitor or filter override makes the test fail (checked) |
+| Close/revoke/root removal cleanup | Root change or permission change cancels and forgets; deactivation clears; no live processes after | `closing_or_removing_folders_cancels_and_forgets` |
+| Synthetic provider (tests only) | `tests/synthetic.rs` (crate) and `tests/vcs.rs` (core): no ignore rules, no provider capabilities, so no ignore items, staging or branch UI for it | as above; Vitest `finds the deepest repository across providers` |
+| Evaluate Git CLI, gix, alternatives and licences | ADR 0035 | — |
+
+### Corrective changes found while testing
+
+| Problem | Cause | Fix | Evidence |
+|---|---|---|---|
+| A file created while a folder was first listed never appeared in the Explorer | 003: a folder is watched only after it is listed; a change in between produced no event | Newly watched folders that were already listed are listed once more, right after the watch is added (folder refresh only; it does not re-read status) | host `vcs` tests failed without it (checked by reverting) and pass with it |
+| macOS WebView CI: `events_of_one_turn_are_coalesced_and_bounded` failed on run 48212847019 | The test counted events from the workspace's own initial load, which a slow runner delivers after the measured turn | The test waits for the owner to go quiet before the measured turn; the coalescing assertions are unchanged | passes locally; CI on this commit |
+
+The rest of extended run 48212847019 (on `060c0b1`) was green on Linux, macOS and Windows: Rust, WebView candidate (Linux, Windows), real toolchains, .NET 10 and 11, licences, documentation.
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Git 2.43.0, Node 22, WebKitGTK, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 636 passed, 0 failed (ide-vcs: 7 unit, 5 Git, 2 synthetic; core `vcs`: 4) |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `RUSTFLAGS="-D warnings" cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` | no warnings |
+| `src-tauri`: fmt, clippy `-D warnings`, `cargo test` | clean; 80 passed, 3 ignored |
+| `session-host`: fmt, clippy, tests | clean; pass |
+| `npm run check`, `npm test`, `npm run build` | pass; 1053 tests |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build) | pass; 42/42 |
+| Real app on a Git folder (Xvfb screenshots) | badges, dimmed ignored files, status bar, explanation notice and navigation to `.gitignore` line 1 |
+| `cargo deny check` (root, `src-tauri`) | ok |
+| `python3 -m unittest discover -s tools/ci` | pass (`ide-vcs` tests classified fast) |
+| `npm run build` in `docs` | success |
+
+Not run here: macOS and Windows (CI on push), the sentinel test on Windows (Unix only: it needs executable scripts; the policy itself is platform-independent), the Tauri 3 reference host.
+
+### Limitations
+
+- Status, ignore explanations and proposals only; diffs, staging and the rest follow in 007–010.
+- Status needs Git on `PATH`; it runs one short `git config` before each status read.
+- Folders that are not expanded are not watched; their changes show after the window regains focus.
+- Not yet an AI context source (task 036). The egui fallback shows no version control.
 
 ## Final acceptance
 

@@ -1,0 +1,239 @@
+//! The provider-neutral model: what a provider offers, the repositories it
+//! finds and the status it reports.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+/// Major version of the VCS provider contract implemented by this build
+/// (`sorite.vcs.provider`). A provider written for a newer version is
+/// refused; older ones are accepted.
+pub const CONTRACT_VERSION: u32 = 1;
+
+/// What a provider can do. Consumers hide what a provider does not offer.
+///
+/// Only the capabilities that exist in this build are listed; later tasks
+/// add content at a revision, history, annotation, conflicts and
+/// operations when they implement them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Capability {
+    /// Working tree status ([`StatusReport`]).
+    Status,
+    /// Ignore rules: decisions, the matching rule and proposals.
+    IgnoreRules,
+}
+
+impl Capability {
+    /// Stable id, used on the wire.
+    pub fn id(self) -> &'static str {
+        match self {
+            Capability::Status => "status",
+            Capability::IgnoreRules => "ignore",
+        }
+    }
+
+    /// The capability contract this belongs to.
+    pub fn contract(self) -> &'static str {
+        match self {
+            Capability::Status | Capability::IgnoreRules => "sorite.vcs.provider",
+        }
+    }
+}
+
+/// A provider-defined state or kind, with a label for people. Ids are
+/// qualified by the provider (`git.staged`, `git.submodule`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Label {
+    pub id: String,
+    pub label: String,
+}
+
+impl Label {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+}
+
+/// What a provider declares (capability negotiation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The contract version the provider was written for.
+    pub contract_version: u32,
+    pub capabilities: BTreeSet<Capability>,
+    /// Provider-specific capabilities (for example `git.staging`), shown
+    /// only by provider commands. Shared consumers never look at these.
+    pub provider_capabilities: Vec<Label>,
+}
+
+impl Offer {
+    pub fn has(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+}
+
+/// One repository found by a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    /// The provider that found it.
+    pub provider: String,
+    /// The working tree root (for a repository without one, its storage).
+    pub root: PathBuf,
+    /// Where the provider keeps this repository's metadata (Git: the
+    /// `.git` folder, or the folder a `.git` file points to).
+    pub storage: PathBuf,
+    /// Metadata shared with other working trees (Git: the common
+    /// directory of linked worktrees); equal to `storage` otherwise.
+    pub common_storage: PathBuf,
+    /// Whether it has a working tree whose files it owns.
+    pub working_tree: bool,
+    /// Present but not set up (Git: a declared submodule never
+    /// initialised). It owns its folder but has no status.
+    pub initialised: bool,
+    /// Inspection only: no operation may change it.
+    pub read_only: bool,
+    /// Provider-defined kinds (`git.submodule`, `git.worktree`,
+    /// `git.bare`, `git.detached`).
+    pub labels: Vec<Label>,
+    /// The current revision for people (a branch name, or "detached at
+    /// 1a2b3c4"), when the provider knows it without running anything.
+    pub revision: Option<String>,
+}
+
+impl Repository {
+    pub fn has_label(&self, id: &str) -> bool {
+        self.labels.iter().any(|l| l.id == id)
+    }
+}
+
+/// The common change kinds. Provider detail goes in
+/// [`FileStatus::states`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Change {
+    Modified,
+    Added,
+    Deleted,
+    Renamed { from: PathBuf },
+    Copied { from: PathBuf },
+    TypeChanged,
+    Untracked,
+    Ignored,
+    Conflicted,
+}
+
+impl Change {
+    /// Stable id, used on the wire and for decorations.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Change::Modified => "modified",
+            Change::Added => "added",
+            Change::Deleted => "deleted",
+            Change::Renamed { .. } => "renamed",
+            Change::Copied { .. } => "copied",
+            Change::TypeChanged => "typechanged",
+            Change::Untracked => "untracked",
+            Change::Ignored => "ignored",
+            Change::Conflicted => "conflicted",
+        }
+    }
+
+    /// Precedence when a folder summarises its children (higher wins).
+    pub fn weight(&self) -> u8 {
+        match self {
+            Change::Ignored => 0,
+            Change::Untracked => 1,
+            Change::Copied { .. } => 2,
+            Change::Renamed { .. } => 3,
+            Change::TypeChanged => 4,
+            Change::Modified => 5,
+            Change::Added => 6,
+            Change::Deleted => 7,
+            Change::Conflicted => 8,
+        }
+    }
+}
+
+/// The status of one path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileStatus {
+    /// Absolute path in the working tree. A folder when the provider
+    /// summarises an untracked folder instead of listing its files.
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub change: Change,
+    /// Provider-defined states (Git: `git.staged`, `git.unstaged`).
+    pub states: Vec<Label>,
+}
+
+/// The status of one repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusReport {
+    pub files: Vec<FileStatus>,
+    /// More changes than the limit: `files` is incomplete.
+    pub truncated: bool,
+    /// The current revision for people, if known.
+    pub revision: Option<String>,
+    /// Provider-defined facts about the repository (Git: ahead/behind).
+    pub details: Vec<Label>,
+}
+
+/// Why a path is ignored (or re-included).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreExplanation {
+    /// The rule file.
+    pub source: PathBuf,
+    /// 1-based line of the rule in `source`.
+    pub line: usize,
+    /// The rule as written.
+    pub pattern: String,
+    /// A re-including rule (Git: `!pattern`): the path is not ignored.
+    pub negated: bool,
+    /// The rule matched a folder above the path, not the path itself.
+    pub via_parent: Option<PathBuf>,
+}
+
+/// What a provider's ignore rules say about a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreStatus {
+    /// The repository root whose rules decided.
+    pub repo_root: PathBuf,
+    /// A rule matches the path or a folder above it.
+    pub ignored_by_rule: bool,
+    /// The repository tracks the path (or, for a folder, a file below it),
+    /// which overrides any rule.
+    pub tracked: bool,
+}
+
+/// A rule the provider would add so a path is ignored. The caller turns it
+/// into a reviewed edit; nothing is written here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreProposal {
+    /// The rule file (created if missing).
+    pub file: PathBuf,
+    /// The line to append.
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum VcsError {
+    #[error("{0} was not found on PATH")]
+    ToolMissing(String),
+    #[error("cancelled")]
+    Cancelled,
+    #[error("timed out")]
+    TimedOut,
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    Failed(String),
+    #[error("this repository has not been set up")]
+    NotInitialised,
+    #[error("the provider does not offer {0}")]
+    Unsupported(&'static str),
+}
+
+/// Ordered set helper used by providers to declare capabilities.
+pub fn capabilities(list: &[Capability]) -> BTreeSet<Capability> {
+    list.iter().copied().collect()
+}

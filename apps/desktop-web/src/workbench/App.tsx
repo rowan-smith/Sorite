@@ -23,7 +23,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import type { AiStart, RootInfo, RootsReply, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
+import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
 import type { ConvenienceOptions } from "../editor/conveniences";
 import type { DebugMarks } from "../editor/debugView";
@@ -47,6 +47,7 @@ import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
 import { languageBadge } from "./languageStatus";
+import { canIgnore, explainIgnore, owningRepository, repositorySummary } from "./vcs";
 import { TasksPanel } from "./TasksPanel";
 import { DebugPanel } from "./DebugPanel";
 import { debugMarks, startOrContinue, stopKey } from "./debugModel";
@@ -113,6 +114,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.openFile", "Open Workspace…", "Workspace"),
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
+  localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
 ];
 
 /** Notices kept in the Output panel. */
@@ -140,6 +142,9 @@ export function App({ transport }: { transport: Transport }) {
   const [searchTick, setSearchTick] = useState(0);
   // Moves on historyChanged: the history panel re-reads what it shows.
   const [historyTick, setHistoryTick] = useState(0);
+  // Version control: the state, re-read on vcsChanged.
+  const [vcs, setVcs] = useState<WireVcsState | null>(null);
+  const [vcsTick, setVcsTick] = useState(0);
   const [languageTick, setLanguageTick] = useState(0);
   const languageCache = useRef(new Map<string, WireLanguageStatus>()).current;
   // Moves per document on languageChanged, so an answer asked before the
@@ -184,6 +189,22 @@ export function App({ transport }: { transport: Transport }) {
   const [caret, setCaret] = useState<[number, number]>([1, 1]);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  useEffect(() => {
+    if (!host || !workspace || !host.has("versionControl")) {
+      setVcs(null);
+      return;
+    }
+    let live = true;
+    const read = () => void host.vcsState().then((s) => live && setVcs(s), () => live && setVcs(null));
+    // The first read turns version control on (discovery and status run in
+    // the core's background): after startup work, when the page is idle.
+    const idle = (window as { requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+    const handle = vcsTick === 0 && idle ? idle(read, { timeout: 2000 }) : (read(), undefined);
+    return () => {
+      live = false;
+      if (handle !== undefined) (window as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback?.(handle);
+    };
+  }, [host, workspace, vcsTick]);
   const [recoverable, setRecoverable] = useState<RecoverableBuffer[]>([]);
   const [recent, setRecent] = useState<RecentFolder[]>([]);
   // Diagnostics: a tick the editors watch, and the folder's problems.
@@ -385,6 +406,9 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "historyChanged":
           setHistoryTick((t) => t + 1);
+          break;
+        case "vcsChanged":
+          setVcsTick((t) => t + 1);
           break;
         case "diskChanged":
           // The core's notice about it (just shown, kept in Output) gives
@@ -805,6 +829,7 @@ export function App({ transport }: { transport: Transport }) {
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout({ activity: "history", sidebarVisible: true }) : undefined,
+    "vcs.refresh": workspace && host?.has("versionControl") ? () => void host.vcsRefresh().catch((err: unknown) => fail("Could not refresh version control", err)) : undefined,
     "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!(layout.sidebarVisible && layout.activity === "debug")) : undefined,
     "debug.startOrContinue":
       workspace && host?.has("debugger")
@@ -1431,10 +1456,28 @@ export function App({ transport }: { transport: Transport }) {
         { label: "Delete…", run: () => setPrompt({ kind: "delete", path: entry.path, unsaved: null }), disabled: !fileOps },
         { label: "Copy Path", run: () => void navigator.clipboard.writeText(entry.path) },
       );
+      if (host?.has("versionControl") && canIgnore(vcs, entry.path)) {
+        items.push(
+          { label: "Why Is This Ignored?", run: () => void whyIgnored(entry.path) },
+          { label: "Ignore in Version Control", run: () => void host.vcsIgnore(entry.path).catch((err: unknown) => fail("Could not ignore it", err)), disabled: entry.ignored },
+        );
+      }
     }
     if (entry === null) items.push(addFolder);
     if (entry) items.push(...contributedItems("explorerContext", { explorerFile: !entry.folder, explorerFolder: entry.folder }));
     return items;
+  };
+
+  /** Say which rule decides whether an entry is ignored, and open it. */
+  const whyIgnored = async (path: string) => {
+    if (!host) return;
+    try {
+      const why = await host.vcsExplainIgnore(path);
+      say("info", explainIgnore(path, why));
+      if (why?.source) void reveal(why.source, Math.max(0, why.line - 1), 0, true);
+    } catch (err) {
+      fail("Could not explain it", err);
+    }
   };
 
   /** Create, rename or delete in the explorer. The core checks names and
@@ -1936,6 +1979,16 @@ export function App({ transport }: { transport: Transport }) {
       <footer className="status">
         {workspace && <PermissionButtons root={isMultiRoot(workspace) ? (rootOfPath(workspace, tab?.path ?? "") ?? workspace.roots[0] ?? null) : null} workspace={workspace} set={(root, permission, granted) => void (root ? setRootPermission(root, permission, granted) : setPermission(permission, granted))} />}
         {profile && <span title="Active profile">Profile: {profile}</span>}
+        {(() => {
+          const repo = owningRepository(vcs, tab?.path ?? "");
+          if (!repo || !host) return null;
+          const summary = repositorySummary(repo);
+          return (
+            <button type="button" className="status-button vcs-status" title={summary.title} onClick={() => void host.vcsRefresh().catch((err: unknown) => fail("Could not refresh version control", err))}>
+              {summary.text}
+            </button>
+          );
+        })()}
         {tab && (
           <>
             <span>

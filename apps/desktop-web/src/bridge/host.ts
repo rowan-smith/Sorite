@@ -2,6 +2,9 @@
 // the transport underneath (see transport.ts).
 import type {
   WireHistory,
+  WireVcsState,
+  WireVcsChange,
+  WireIgnoreExplanation,
   WireHistoryText,
   WireDeletedFiles,
   WireFileOperation,
@@ -271,6 +274,32 @@ export class Host implements DocumentTransport {
   /** Delete permanently; documents inside close (`documentClosed`). */
   deleteEntry(path: string, discard: boolean): Promise<FileOpReply> {
     return this.transport.call("delete_entry", { generation: this.generation, path, discard });
+  }
+
+  /** Version control repositories and providers. The first call turns
+   * version control on; `vcsChanged` follows discovery and each status. */
+  vcsState(): Promise<WireVcsState> {
+    return this.transport.call("vcs_state", { generation: this.generation });
+  }
+
+  /** Look for repositories and read every status again. */
+  async vcsRefresh(): Promise<void> {
+    await this.transport.call("vcs_refresh", { generation: this.generation });
+  }
+
+  /** A repository's changes (id from `vcsState`). */
+  vcsChanges(id: string): Promise<WireVcsChange[]> {
+    return this.transport.call("vcs_changes", { generation: this.generation, id });
+  }
+
+  /** The ignore rule that decides for an entry, if any. */
+  vcsExplainIgnore(path: string): Promise<WireIgnoreExplanation | null> {
+    return this.transport.call("vcs_explain_ignore", { generation: this.generation, path });
+  }
+
+  /** Propose a rule ignoring an entry; the review follows. */
+  async vcsIgnore(path: string): Promise<void> {
+    await this.transport.call("vcs_ignore", { generation: this.generation, path });
   }
 
   /** A file's local history (newest first); `historyChanged` follows a

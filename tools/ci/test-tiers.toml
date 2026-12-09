@@ -10,11 +10,12 @@
 [fast]
 ide-ai = ["adapters", "agent", "context", "service", "transport"]
 ide-debug = ["sessions"]
-ide-core = ["agent_scans", "ai", "ai_privacy", "ai_tools", "contracts", "debugger", "exclusions", "files", "history", "languages", "multi_root", "nested_trust", "prediction", "replica", "resources", "search", "search_scope", "semantics", "session", "tasks", "toolchains", "transactions", "watch"]
+ide-core = ["agent_scans", "ai", "ai_privacy", "ai_tools", "contracts", "debugger", "exclusions", "files", "history", "languages", "multi_root", "nested_trust", "prediction", "replica", "resources", "search", "search_scope", "semantics", "session", "tasks", "toolchains", "transactions", "vcs", "watch"]
 ide-languages = ["lsp_semantic"]
 ide-process = ["supervisor"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
+ide-vcs = ["git", "synthetic"]
 
 [deep]
 # rust_real, dotnet_real, python_real, debug_real: opt-in (#[ignore])

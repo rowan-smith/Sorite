@@ -28,4 +28,5 @@ pub mod search;
 pub mod semantics;
 pub mod tasks;
 pub mod terminal;
+pub mod vcs;
 pub mod workbench;

@@ -82,6 +82,9 @@ pub enum Event {
     /// Local history or the recent file operations changed: re-read what
     /// the history panel shows.
     HistoryChanged,
+    /// Repositories or their status changed: re-read the version control
+    /// state (explorer badges follow with `explorerChanged`).
+    VcsChanged,
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {

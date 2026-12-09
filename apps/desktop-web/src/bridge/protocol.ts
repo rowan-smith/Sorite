@@ -15,6 +15,14 @@ import type {
 } from "./generated/contract";
 
 export type {
+  WireLabel,
+  WireVcsProvider,
+  WireRepoStatus,
+  WireRepository,
+  WireVcsState,
+  WireVcsBadge,
+  WireVcsChange,
+  WireIgnoreExplanation,
   WireHistory,
   WireHistoryEntry,
   WireHistoryText,

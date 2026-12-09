@@ -1,0 +1,29 @@
+//! Provider-neutral version control.
+//!
+//! The shared layer owns the parts every version control system needs:
+//! the provider contract with capability negotiation ([`provider`]), the
+//! repository registry that decides which repository owns each path across
+//! providers ([`registry`]), the common status model ([`model`]) and the
+//! ignore rules interface consumed by the exclusion service. Providers plug
+//! in behind [`VcsProvider`]; Git ([`git`]) is the first. Git concepts
+//! (index, HEAD, refs, submodules, worktrees) stay inside the Git provider
+//! and reach consumers only as provider-defined labels and capabilities.
+//!
+//! Read-only work never runs code a repository controls (hooks, filters,
+//! external diff or text conversion, credential or remote helpers, signing
+//! or monitor commands): see `docs/architecture/version-control.md`.
+//!
+//! UI-free and independent of `ide-core`; the core owns activation,
+//! refresh, caching and cancellation for every provider.
+
+pub mod git;
+pub mod model;
+pub mod provider;
+pub mod registry;
+
+pub use model::{
+    CONTRACT_VERSION, Capability, Change, FileStatus, IgnoreExplanation, IgnoreProposal,
+    IgnoreStatus, Label, Offer, Repository, StatusReport, VcsError,
+};
+pub use provider::{Cancel, IgnoreRules, StatusContext, VcsProvider};
+pub use registry::{Discovery, Limits, Refusal, Registry};

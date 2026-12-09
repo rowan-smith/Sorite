@@ -358,5 +358,12 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
 /* Benchmark only (src/perf/workloads.ts): a paint-only change. */
 body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .sidebar .tree-row.ignored { opacity: 0.6; }
+/* Version control badges: one letter per change, a dot for a folder with
+   changes below it. Colours come from the theme variables. */
+.vcs-badge { float: right; margin-left: 6px; font-size: 0.85em; font-weight: 600; color: var(--warning); }
+.vcs-badge.vcs-added, .vcs-badge.vcs-untracked, .vcs-badge.vcs-copied { color: var(--added); }
+.vcs-badge.vcs-deleted, .vcs-badge.vcs-conflicted { color: var(--error); }
+.vcs-badge.vcs-ignored { color: var(--muted); }
+.vcs-badge.inherited { font-weight: normal; }
 .search-scope { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 4px; }
 .search-scope label { font-size: 12px; }

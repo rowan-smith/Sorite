@@ -1,0 +1,846 @@
+//! Version control in the core: one activation, refresh, cache and
+//! cancellation path for every provider (`ide_vcs`).
+//!
+//! Nothing runs until a consumer asks ([`Ide::vcs_activate`]). Then the
+//! repository registry is discovered on a background thread (files only),
+//! and the status of each repository with a working tree is read through
+//! its provider, a few at a time, with a cancellation flag each. The
+//! watcher marks repositories dirty (a working tree change or a change in
+//! their metadata); a short debounce later their status is read again. A
+//! change of folders, permissions or the workspace cancels everything in
+//! flight and results of the old generation are dropped.
+//!
+//! Consumers (explorer badges, status bar, commands, AI) read the cached,
+//! provider-neutral views below; Git-only facts reach them as labels.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use ide_vcs::{
+    Cancel, Change, Discovery, IgnoreExplanation, Label, Limits, Registry, Repository,
+    StatusContext, StatusReport, VcsError, VcsProvider,
+};
+
+use super::Ide;
+use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
+
+/// Bounds of the version control subsystem.
+#[derive(Debug, Clone, Copy)]
+pub struct VcsLimits {
+    /// Changes kept per repository.
+    pub max_files: usize,
+    /// Status reads running at once.
+    pub max_running: usize,
+    /// Quiet time after a change before status is read again.
+    pub debounce: Duration,
+    pub discovery: Limits,
+}
+
+impl Default for VcsLimits {
+    fn default() -> Self {
+        Self {
+            max_files: 10_000,
+            max_running: 2,
+            debounce: Duration::from_millis(300),
+            discovery: Limits::default(),
+        }
+    }
+}
+
+type RepoKey = (String, PathBuf);
+
+/// What is known about one repository's status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoStatus {
+    /// Being read for the first time.
+    Loading,
+    Ready(StatusReport),
+    /// The provider could not read it (Git missing, refused, failed).
+    Failed(String),
+    /// No status: not set up, no working tree, or the provider offers none.
+    Unavailable(String),
+}
+
+/// One repository for consumers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcsRepositoryView {
+    pub provider: String,
+    pub provider_label: String,
+    pub root: PathBuf,
+    pub labels: Vec<Label>,
+    pub revision: Option<String>,
+    pub read_only: bool,
+    pub initialised: bool,
+    pub working_tree: bool,
+    /// Shared capabilities the provider offers (`status`, `ignore`).
+    pub capabilities: Vec<&'static str>,
+    /// Provider-only capabilities (`git.index`), for provider commands.
+    pub provider_capabilities: Vec<Label>,
+    pub status: RepoStatus,
+    /// Changes owned by this repository (nested ones excluded).
+    pub changes: usize,
+    /// A status read is running or due.
+    pub refreshing: bool,
+}
+
+/// The status of one path for consumers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcsPathStatus {
+    pub provider: String,
+    pub repo_root: PathBuf,
+    pub change: Change,
+    pub states: Vec<Label>,
+    /// For a folder: the strongest change below it, not its own.
+    pub inherited: bool,
+}
+
+/// A provider for consumers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcsProviderView {
+    pub id: String,
+    pub label: String,
+    pub capabilities: Vec<&'static str>,
+    pub provider_capabilities: Vec<Label>,
+}
+
+enum Message {
+    Discovered {
+        generation: u64,
+        discovery: Discovery,
+    },
+    Status {
+        generation: u64,
+        key: RepoKey,
+        result: Result<StatusReport, VcsError>,
+    },
+}
+
+pub(crate) struct VcsState {
+    registry: Registry,
+    limits: VcsLimits,
+    active: bool,
+    /// Bumped when folders, permissions or the workspace change.
+    generation: u64,
+    /// `(roots_generation, workspace_epoch)` last seen.
+    seen: (u64, u64),
+    discovering: Option<Cancel>,
+    statuses: BTreeMap<RepoKey, RepoStatus>,
+    dirty: BTreeSet<RepoKey>,
+    refresh_at: Option<Instant>,
+    running: HashMap<RepoKey, Cancel>,
+    /// Owner-filtered changes, by path.
+    files: HashMap<PathBuf, VcsPathStatus>,
+    /// Strongest change below each folder.
+    folders: HashMap<PathBuf, VcsPathStatus>,
+    tx: Sender<Message>,
+    rx: Receiver<Message>,
+    supervisor: ide_process::Supervisor,
+    waker: Arc<dyn Fn() + Send + Sync>,
+    /// Bumped whenever a view changed.
+    version: u64,
+}
+
+impl std::fmt::Debug for VcsState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VcsState")
+            .field("active", &self.active)
+            .field("repositories", &self.registry.repositories().len())
+            .finish()
+    }
+}
+
+impl VcsState {
+    pub(crate) fn new(
+        providers: Vec<Arc<dyn VcsProvider>>,
+        limits: VcsLimits,
+        waker: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let (tx, rx) = channel();
+        Self {
+            registry: Registry::new(providers),
+            limits,
+            active: false,
+            generation: 0,
+            seen: (0, 0),
+            discovering: None,
+            statuses: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            refresh_at: None,
+            running: HashMap::new(),
+            files: HashMap::new(),
+            folders: HashMap::new(),
+            tx,
+            rx,
+            supervisor: ide_process::Supervisor::new(),
+            waker,
+            version: 0,
+        }
+    }
+
+    /// Ignore rules of every enabled provider, for the exclusion service.
+    pub(crate) fn ignore_rules(&self) -> Vec<(String, Arc<dyn ide_vcs::IgnoreRules>)> {
+        self.registry
+            .providers()
+            .iter()
+            .filter_map(|p| p.ignore_rules().map(|r| (p.id().to_owned(), r)))
+            .collect()
+    }
+
+    pub(crate) fn refused(&self) -> &[ide_vcs::Refusal] {
+        self.registry.refused()
+    }
+
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        self.refresh_at
+    }
+
+    fn cancel_all(&mut self) {
+        if let Some(cancel) = self.discovering.take() {
+            cancel.cancel();
+        }
+        for (_, cancel) in self.running.drain() {
+            cancel.cancel();
+        }
+    }
+
+    fn rebuild_index(&mut self) {
+        self.files.clear();
+        self.folders.clear();
+        for ((provider, root), status) in &self.statuses {
+            let RepoStatus::Ready(report) = status else {
+                continue;
+            };
+            let Some(repo) = self.registry.repository(provider, root) else {
+                continue;
+            };
+            for file in &report.files {
+                if !self.registry.owns(repo, &file.path) {
+                    continue;
+                }
+                let view = VcsPathStatus {
+                    provider: provider.clone(),
+                    repo_root: root.clone(),
+                    change: file.change.clone(),
+                    states: file.states.clone(),
+                    inherited: false,
+                };
+                let mut folder = file.path.parent();
+                while let Some(dir) = folder {
+                    if !dir.starts_with(root) {
+                        break;
+                    }
+                    let stronger = self
+                        .folders
+                        .get(dir)
+                        .is_none_or(|known| file.change.weight() > known.change.weight());
+                    if stronger {
+                        self.folders.insert(
+                            dir.to_path_buf(),
+                            VcsPathStatus {
+                                inherited: true,
+                                states: Vec::new(),
+                                ..view.clone()
+                            },
+                        );
+                    }
+                    if dir == root {
+                        break;
+                    }
+                    folder = dir.parent();
+                }
+                self.files.insert(file.path.clone(), view);
+            }
+        }
+    }
+}
+
+fn offered(provider: &dyn VcsProvider) -> (Vec<&'static str>, Vec<Label>) {
+    let offer = provider.offer();
+    (
+        offer.capabilities.iter().map(|c| c.id()).collect(),
+        offer.provider_capabilities,
+    )
+}
+
+impl Ide {
+    /// Turn version control on for this session (lazy activation): the
+    /// first consumer that shows it calls this. Cheap when already on.
+    pub fn vcs_activate(&mut self) {
+        if self.vcs.active {
+            return;
+        }
+        self.vcs.active = true;
+        self.vcs.seen = (self.roots_generation, self.workspace_epoch);
+        self.vcs_discover();
+    }
+
+    pub fn vcs_active(&self) -> bool {
+        self.vcs.active
+    }
+
+    /// Bumped whenever repositories or statuses changed.
+    pub fn vcs_version(&self) -> u64 {
+        self.vcs.version
+    }
+
+    /// Whether discovery is running.
+    pub fn vcs_discovering(&self) -> bool {
+        self.vcs.discovering.is_some()
+    }
+
+    /// Enabled providers and what they offer.
+    pub fn vcs_providers(&self) -> Vec<VcsProviderView> {
+        self.vcs
+            .registry
+            .providers()
+            .iter()
+            .map(|p| {
+                let (capabilities, provider_capabilities) = offered(p.as_ref());
+                VcsProviderView {
+                    id: p.id().to_owned(),
+                    label: p.label().to_owned(),
+                    capabilities,
+                    provider_capabilities,
+                }
+            })
+            .collect()
+    }
+
+    /// Providers that were not enabled, and why.
+    pub fn vcs_refused(&self) -> Vec<ide_vcs::Refusal> {
+        self.vcs.registry.refused().to_vec()
+    }
+
+    /// Known repositories, outermost first.
+    pub fn vcs_repositories(&self) -> Vec<VcsRepositoryView> {
+        let mut views: Vec<VcsRepositoryView> = self
+            .vcs
+            .registry
+            .repositories()
+            .iter()
+            .map(|repo| self.repository_view(repo))
+            .collect();
+        views.sort_by(|a, b| {
+            a.root
+                .components()
+                .count()
+                .cmp(&b.root.components().count())
+                .then_with(|| a.root.cmp(&b.root))
+        });
+        views
+    }
+
+    fn repository_view(&self, repo: &Repository) -> VcsRepositoryView {
+        let key = (repo.provider.clone(), repo.root.clone());
+        let provider = self.vcs.registry.provider(&repo.provider);
+        let (capabilities, provider_capabilities) =
+            provider.map(|p| offered(p.as_ref())).unwrap_or_default();
+        let status = self
+            .vcs
+            .statuses
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| unavailable(repo, provider.map(|p| p.as_ref())));
+        let revision = match &status {
+            RepoStatus::Ready(report) => report.revision.clone().or(repo.revision.clone()),
+            _ => repo.revision.clone(),
+        };
+        let changes = self
+            .vcs
+            .files
+            .values()
+            .filter(|f| f.provider == repo.provider && f.repo_root == repo.root)
+            .count();
+        VcsRepositoryView {
+            provider: repo.provider.clone(),
+            provider_label: provider.map(|p| p.label().to_owned()).unwrap_or_default(),
+            root: repo.root.clone(),
+            labels: repo.labels.clone(),
+            revision,
+            read_only: repo.read_only,
+            initialised: repo.initialised,
+            working_tree: repo.working_tree,
+            capabilities,
+            provider_capabilities,
+            status,
+            changes,
+            refreshing: self.vcs.running.contains_key(&key) || self.vcs.dirty.contains(&key),
+        }
+    }
+
+    /// The repository that owns `path`, if any.
+    pub fn vcs_owner(&self, path: &Path) -> Option<VcsRepositoryView> {
+        self.vcs
+            .registry
+            .owner(path)
+            .map(|repo| self.repository_view(repo))
+    }
+
+    /// The status of a path: its own change, or for a folder the strongest
+    /// change below it.
+    pub fn vcs_path_status(&self, path: &Path) -> Option<VcsPathStatus> {
+        if let Some(own) = self.vcs.files.get(path) {
+            return Some(own.clone());
+        }
+        if let Some(below) = self.vcs.folders.get(path) {
+            return Some(below.clone());
+        }
+        // Inside an untracked folder that the provider summarised.
+        let mut folder = path.parent();
+        while let Some(dir) = folder {
+            if let Some(f) = self.vcs.files.get(dir)
+                && f.change == Change::Untracked
+            {
+                return Some(VcsPathStatus {
+                    inherited: true,
+                    ..f.clone()
+                });
+            }
+            folder = dir.parent();
+        }
+        None
+    }
+
+    /// Every change owned by a repository (sorted by path).
+    pub fn vcs_changes(&self, provider: &str, root: &Path) -> Vec<(PathBuf, VcsPathStatus)> {
+        let mut changes: Vec<(PathBuf, VcsPathStatus)> = self
+            .vcs
+            .files
+            .iter()
+            .filter(|(_, f)| f.provider == provider && f.repo_root == root)
+            .map(|(p, f)| (p.clone(), f.clone()))
+            .collect();
+        changes.sort_by(|a, b| a.0.cmp(&b.0));
+        changes
+    }
+
+    /// Why a path is ignored (or re-included), from the provider that
+    /// decides for it.
+    pub fn vcs_explain_ignore(&self, path: &Path, is_dir: bool) -> Option<IgnoreExplanation> {
+        self.exclusions.explain(path, is_dir)
+    }
+
+    /// A reviewed edit adding a rule that ignores `path` (the provider
+    /// picks the file and the rule). Nothing is written until the user
+    /// applies it.
+    pub fn vcs_propose_ignore(&self, path: &Path, is_dir: bool) -> Result<EditProposal, String> {
+        if self.owner_root(path).is_none() {
+            return Err("The path is outside the workspace.".into());
+        }
+        let proposal = self
+            .exclusions
+            .propose(path, is_dir)
+            .ok_or("No version control provider can ignore this path.")?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file_name = proposal
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (target, edit) =
+            if let Some(doc) = self.documents.values().find(|d| d.path == proposal.file) {
+                let text = doc.text.text().to_string();
+                let prefix = if text.is_empty() || text.ends_with('\n') {
+                    ""
+                } else {
+                    "\n"
+                };
+                let end = doc.text.len_chars();
+                (
+                    ChangeTarget::Document {
+                        id: doc.id,
+                        revision: doc.revision(),
+                    },
+                    TextChange::chars(end..end, format!("{prefix}{}\n", proposal.line)),
+                )
+            } else if proposal.file.exists() {
+                let text = read_small(&proposal.file)?;
+                let prefix = if text.is_empty() || text.ends_with('\n') {
+                    ""
+                } else {
+                    "\n"
+                };
+                let end = text.chars().count();
+                (
+                    ChangeTarget::File {
+                        path: proposal.file.clone(),
+                        version: None,
+                    },
+                    TextChange::chars(end..end, format!("{prefix}{}\n", proposal.line)),
+                )
+            } else {
+                (
+                    ChangeTarget::NewFile {
+                        path: proposal.file.clone(),
+                    },
+                    TextChange::chars(0..0, format!("{}\n", proposal.line)),
+                )
+            };
+        Ok(EditProposal {
+            title: format!("Ignore {name}"),
+            source: ProposalSource::User,
+            explanation: format!("Add `{}` to {file_name}.", proposal.line),
+            evidence: Vec::new(),
+            resources: Vec::new(),
+            changes: vec![FileChange {
+                target,
+                edits: vec![edit],
+            }],
+        })
+    }
+
+    /// Read every repository's status again now.
+    pub fn vcs_refresh(&mut self) {
+        if !self.vcs.active {
+            self.vcs_activate();
+            return;
+        }
+        self.vcs_discover();
+    }
+
+    /// Turn version control off: cancel everything and forget it.
+    pub fn vcs_deactivate(&mut self) {
+        self.vcs.cancel_all();
+        self.vcs.active = false;
+        self.vcs.generation += 1;
+        self.vcs.registry.clear();
+        self.vcs.statuses.clear();
+        self.vcs.dirty.clear();
+        self.vcs.refresh_at = None;
+        self.vcs.files.clear();
+        self.vcs.folders.clear();
+        self.exclusions.set_boundaries(Vec::new());
+        self.vcs.version += 1;
+    }
+
+    /// Processes the subsystem still owns (tests: clean-up).
+    pub fn vcs_live_processes(&self) -> usize {
+        self.vcs.supervisor.live().len()
+    }
+
+    fn vcs_discover(&mut self) {
+        self.vcs.cancel_all();
+        self.vcs.generation += 1;
+        let cancel = Cancel::new();
+        self.vcs.discovering = Some(cancel.clone());
+        let registry = self.vcs.registry.clone();
+        let roots: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
+        let limits = self.vcs.limits.discovery;
+        let exclusions = self.exclusions.clone();
+        let tx = self.vcs.tx.clone();
+        let waker = self.vcs.waker.clone();
+        let generation = self.vcs.generation;
+        let spawned = std::thread::Builder::new()
+            .name("vcs-discovery".into())
+            .spawn(move || {
+                let skip = |dir: &Path| {
+                    dir.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| exclusions.is_excluded_name(n))
+                };
+                let discovery = registry.discover(&roots, limits, &skip, &cancel);
+                let _ = tx.send(Message::Discovered {
+                    generation,
+                    discovery,
+                });
+                waker();
+            });
+        if let Err(err) = spawned {
+            log::warn!("could not start version control discovery: {err}");
+            self.vcs.discovering = None;
+        }
+        self.vcs.version += 1;
+    }
+
+    /// From the watcher: these paths changed. Marks the repositories whose
+    /// status may have changed; new metadata rediscovers.
+    pub(super) fn vcs_paths_changed(&mut self, paths: &[PathBuf], rescan: bool) {
+        if !self.vcs.active {
+            return;
+        }
+        if rescan {
+            self.vcs_discover();
+            return;
+        }
+        let metadata = self.vcs.registry.metadata_names();
+        let mut rediscover = false;
+        let mut dirty = BTreeSet::new();
+        for path in paths {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // A repository appeared, disappeared or declared submodules.
+            if metadata.iter().any(|m| m == name) || name == ".gitmodules" {
+                rediscover = true;
+            }
+            for repo in self.vcs.registry.repositories() {
+                let provider = self.vcs.registry.provider(&repo.provider);
+                let changed = provider.is_some_and(|p| p.metadata_changed(repo, path));
+                if changed || (repo.working_tree && self.vcs.registry.owns(repo, path)) {
+                    dirty.insert((repo.provider.clone(), repo.root.clone()));
+                }
+            }
+        }
+        if rediscover {
+            self.vcs_discover();
+            return;
+        }
+        if !dirty.is_empty() {
+            self.vcs.dirty.extend(dirty);
+            self.vcs.refresh_at = Some(Instant::now() + self.vcs.limits.debounce);
+        }
+    }
+
+    /// Read every status again after a short pause (the window regained
+    /// focus: anything may have changed, watched or not).
+    pub(super) fn vcs_mark_all_dirty(&mut self) {
+        if !self.vcs.active {
+            return;
+        }
+        for repo in self.vcs.registry.repositories() {
+            let provider = self.vcs.registry.provider(&repo.provider);
+            if can_read_status(repo, provider.map(|p| p.as_ref())) {
+                self.vcs
+                    .dirty
+                    .insert((repo.provider.clone(), repo.root.clone()));
+            }
+        }
+        if !self.vcs.dirty.is_empty() {
+            self.vcs.refresh_at = Some(Instant::now() + self.vcs.limits.debounce);
+        }
+    }
+
+    /// Metadata folder names of every enabled provider (`.git`).
+    pub(super) fn vcs_metadata_names(&self) -> Vec<String> {
+        self.vcs.registry.metadata_names()
+    }
+
+    /// Metadata folders of known repositories, for the watcher.
+    pub(super) fn vcs_watch_folders(&self) -> Vec<PathBuf> {
+        let mut folders = Vec::new();
+        for repo in self.vcs.registry.repositories() {
+            if repo.working_tree && repo.initialised {
+                folders.push(repo.storage.clone());
+                if repo.common_storage != repo.storage {
+                    folders.push(repo.common_storage.clone());
+                }
+            }
+        }
+        folders.sort();
+        folders.dedup();
+        folders
+    }
+
+    /// From [`Ide::poll`]: apply results, follow folder changes, start due
+    /// status reads.
+    pub(super) fn vcs_tick(&mut self, now: Instant, events: &mut Vec<super::IdeEvent>) {
+        if !self.vcs.active {
+            return;
+        }
+        let mut changed = false;
+        if self.vcs.seen != (self.roots_generation, self.workspace_epoch) {
+            self.vcs.seen = (self.roots_generation, self.workspace_epoch);
+            let roots: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
+            self.vcs.registry.retain_roots(&roots);
+            self.vcs
+                .statuses
+                .retain(|(p, r), _| self.vcs.registry.repository(p, r).is_some());
+            self.vcs.rebuild_index();
+            if roots.is_empty() {
+                self.vcs.cancel_all();
+                self.vcs.generation += 1;
+                self.vcs.version += 1;
+                events.push(super::IdeEvent::Changed);
+                return;
+            }
+            self.vcs_discover();
+            changed = true;
+        }
+        while let Ok(message) = self.vcs.rx.try_recv() {
+            match message {
+                Message::Discovered {
+                    generation,
+                    discovery,
+                } => {
+                    if generation != self.vcs.generation || discovery.cancelled {
+                        continue;
+                    }
+                    self.vcs.discovering = None;
+                    self.vcs.registry.apply(discovery);
+                    let boundaries = self
+                        .vcs
+                        .registry
+                        .repositories()
+                        .iter()
+                        .filter(|r| r.working_tree)
+                        .map(|r| crate::exclusions::Boundary {
+                            root: r.root.clone(),
+                            provider: r.provider.clone(),
+                        })
+                        .collect();
+                    self.exclusions.set_boundaries(boundaries);
+                    let known: BTreeSet<RepoKey> = self
+                        .vcs
+                        .registry
+                        .repositories()
+                        .iter()
+                        .map(|r| (r.provider.clone(), r.root.clone()))
+                        .collect();
+                    self.vcs.statuses.retain(|k, _| known.contains(k));
+                    for repo in self.vcs.registry.repositories().to_vec() {
+                        let key = (repo.provider.clone(), repo.root.clone());
+                        let provider = self.vcs.registry.provider(&repo.provider).cloned();
+                        if can_read_status(&repo, provider.as_deref()) {
+                            self.vcs
+                                .statuses
+                                .entry(key.clone())
+                                .or_insert(RepoStatus::Loading);
+                            self.vcs.dirty.insert(key);
+                        } else {
+                            self.vcs
+                                .statuses
+                                .insert(key, unavailable(&repo, provider.as_deref()));
+                        }
+                    }
+                    self.vcs.refresh_at = Some(now);
+                    self.vcs.rebuild_index();
+                    changed = true;
+                }
+                Message::Status {
+                    generation,
+                    key,
+                    result,
+                } => {
+                    if generation != self.vcs.generation {
+                        continue;
+                    }
+                    self.vcs.running.remove(&key);
+                    if self.vcs.registry.repository(&key.0, &key.1).is_none() {
+                        continue;
+                    }
+                    let status = match result {
+                        Ok(report) => RepoStatus::Ready(report),
+                        Err(VcsError::Cancelled) => continue,
+                        Err(VcsError::NotInitialised) => {
+                            RepoStatus::Unavailable(VcsError::NotInitialised.to_string())
+                        }
+                        Err(err) => RepoStatus::Failed(err.to_string()),
+                    };
+                    self.vcs.statuses.insert(key, status);
+                    self.vcs.rebuild_index();
+                    changed = true;
+                }
+            }
+        }
+        if self.vcs.refresh_at.is_some_and(|t| now >= t) {
+            self.vcs.refresh_at = None;
+            let due: Vec<RepoKey> = self
+                .vcs
+                .dirty
+                .iter()
+                .filter(|k| !self.vcs.running.contains_key(*k))
+                .cloned()
+                .collect();
+            for key in due {
+                if self.vcs.running.len() >= self.vcs.limits.max_running {
+                    // The rest start as these finish.
+                    self.vcs.refresh_at = Some(now + self.vcs.limits.debounce);
+                    break;
+                }
+                self.vcs.dirty.remove(&key);
+                self.vcs_start_status(key);
+                changed = true;
+            }
+        }
+        if !self.vcs.dirty.is_empty()
+            && self.vcs.refresh_at.is_none()
+            && self.vcs.running.len() < self.vcs.limits.max_running
+        {
+            self.vcs.refresh_at = Some(now);
+        }
+        if changed {
+            self.vcs.version += 1;
+            events.push(super::IdeEvent::Changed);
+        }
+    }
+
+    fn vcs_start_status(&mut self, key: RepoKey) {
+        let Some(repo) = self.vcs.registry.repository(&key.0, &key.1).cloned() else {
+            return;
+        };
+        let Some(provider) = self.vcs.registry.provider(&key.0).cloned() else {
+            return;
+        };
+        let workspace = self
+            .owner_root(&repo.root)
+            .map(|w| w.root().to_path_buf())
+            .or_else(|| {
+                self.roots
+                    .iter()
+                    .find(|r| r.root().starts_with(&repo.root))
+                    .map(|r| r.root().to_path_buf())
+            })
+            .unwrap_or_else(|| repo.root.clone());
+        let cancel = Cancel::new();
+        let ctx = StatusContext {
+            supervisor: self.vcs.supervisor.clone(),
+            workspace,
+            max_files: self.vcs.limits.max_files,
+            cancel: cancel.clone(),
+        };
+        let tx = self.vcs.tx.clone();
+        let waker = self.vcs.waker.clone();
+        let generation = self.vcs.generation;
+        let thread_key = key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("vcs-status".into())
+            .spawn(move || {
+                let result = provider.status(&repo, &ctx);
+                let _ = tx.send(Message::Status {
+                    generation,
+                    key: thread_key,
+                    result,
+                });
+                waker();
+            });
+        match spawned {
+            Ok(_) => {
+                self.vcs.running.insert(key, cancel);
+            }
+            Err(err) => {
+                log::warn!("could not start a version control status read: {err}");
+                self.vcs.dirty.insert(key);
+            }
+        }
+    }
+}
+
+fn can_read_status(repo: &Repository, provider: Option<&dyn VcsProvider>) -> bool {
+    repo.working_tree
+        && repo.initialised
+        && provider.is_some_and(|p| p.offer().has(ide_vcs::Capability::Status))
+}
+
+fn unavailable(repo: &Repository, provider: Option<&dyn VcsProvider>) -> RepoStatus {
+    if !repo.initialised {
+        RepoStatus::Unavailable("Not set up".into())
+    } else if !repo.working_tree {
+        RepoStatus::Unavailable("No working tree".into())
+    } else if !provider.is_some_and(|p| p.offer().has(ide_vcs::Capability::Status)) {
+        RepoStatus::Unavailable("The provider reports no status".into())
+    } else {
+        RepoStatus::Loading
+    }
+}
+
+fn read_small(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > 1024 * 1024 {
+        return Err(format!("{} is too large to edit here", path.display()));
+    }
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}

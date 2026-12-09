@@ -26,11 +26,11 @@ flowchart LR
 
 | Question | Source | Used by |
 |---|---|---|
-| Git-ignored? | `.gitignore` files of the repository (root and nested), `.git/info/exclude`, the user's global excludes file; matched with the `ignore` crate's Git matcher, honouring `core.ignorecase` | Explorer (dimmed), search, scans |
-| Tracked? | The repository's index (`.git/index`, versions 2 to 4) | A tracked file that matches a rule is **not** treated as ignored, as in Git |
+| Ignored by version control? | The ignore rules of the provider whose repository contains the path. For Git: `.gitignore` files (root and nested), `.git/info/exclude`, the user's global excludes file, matched in-process with the `ignore` crate's Git matcher, honouring `core.ignorecase` | Explorer (dimmed), search, scans |
+| Tracked? | The provider's record of tracked files (Git: the index, versions 2 to 4) | A tracked file that matches a rule is **not** treated as ignored, as in Git |
 | Excluded? | Folder names from the profile (`target`, `node_modules`, …) | Explorer and scans skip them; search can include them on request |
 
-Repository boundaries follow Git: a nested repository has its own rules, a worktree reads its common directory, and a parent folder that is ignored cannot have children re-included. Rule files are read with a size limit and never through links.
+The rules live with their provider (`ide_vcs::IgnoreRules`; Git's are in `ide_vcs::git::ignore`), and the service asks the provider whose repository is deepest. Once [version control](./version-control.md) has found the repositories, a nested repository of another provider is a boundary: the outer rules stop there, and a provider without ignore rules ignores nothing. Within Git, a nested repository has its own rules, a worktree reads its common directory, and a parent folder that is ignored cannot have children re-included. Rule files are read with a size limit and never through links. *Why is this ignored?* in the Explorer names the deciding file, line and pattern.
 
 :::warning[Not a security boundary]
 
@@ -44,7 +44,7 @@ Consumers ask through `Consumer`: the Explorer lists ignored files (marked), sea
 
 `watch.rs` owns one watcher (`notify`) for the whole session. It watches **folders, not trees**: one non-recursive watch per folder that something looks at.
 
-- Root folders, `.git` and `.git/info`, folders of open documents, discovered project folders, and every folder loaded in the Explorer.
+- Root folders, the version control metadata folders (Git: `.git` and `.git/info` of each known repository, or of each root before version control is on), folders of open documents, discovered project folders, and every folder loaded in the Explorer.
 - Ignored and excluded folders (build output, dependencies) are **polled** at a slow interval instead, and only while they are open in the Explorer.
 - Folders reached through a link that leads out of the workspace are not watched at all.
 - Budgets: 2048 native folders, 256 polled; beyond that a folder is checked when the window regains focus. Without a platform watcher everything within the polling budget is polled.
@@ -57,7 +57,10 @@ Events are coalesced. The first one wakes the owner thread; the batch is applied
 | An open document | A background check; a clean document reloads, a dirty one is marked *changed on disk* and never replaced |
 | `.gitignore`, `info/exclude`, Git config | Cached decisions are dropped, the tree is re-marked, the file list is rebuilt |
 | A project manifest | Project discovery runs again on its next request |
-| `.git` metadata, EditorConfig, schemas | A version counter moves for later consumers (Git, task 006; supporting files, task 013) |
+| Version control metadata (Git: index, `HEAD`, refs) or a working tree file | The owning repository's status is read again after a short pause; a new `.git` or `.gitmodules` looks for repositories again |
+| EditorConfig, schemas | A version counter moves for later consumers (supporting files, task 013) |
+
+A folder that has just started being watched is listed once more, because a change between its first listing and the watch produced no event.
 
 A full event queue, too many changed paths, or the platform reporting lost events turns the batch into a **rescan**: every loaded folder is listed again, every open document is checked and every cached decision is dropped. Reads (including the IDE's own) are not events.
 

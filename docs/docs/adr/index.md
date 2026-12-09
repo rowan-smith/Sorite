@@ -51,6 +51,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0032](./0032-local-history-and-resource-transactions.md) | Local history and checked resource transactions | Proposed |
 | [0033](./0033-capability-and-command-contracts.md) | Versioned capability contracts and one command path | Proposed |
 | [0034](./0034-provider-neutral-version-control.md) | Provider-neutral version control with Git as the first provider | Proposed |
+| [0035](./0035-git-provider-cli-and-read-policy.md) | Git provider: the user's Git for status, in-process reads, no repository code on read | Proposed |
 
 ## Template
 

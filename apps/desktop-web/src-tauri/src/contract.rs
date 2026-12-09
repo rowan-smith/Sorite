@@ -174,7 +174,7 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsRepoArgs,
 };
 
 commands! {
@@ -295,6 +295,11 @@ commands! {
     symbol_results: GenerationArgs => Option<sorite_session_host::search::WireSymbols>;
     open_symbol: OpenSymbolArgs => ();
     history_state: HistoryPathArgs => sorite_session_host::history::WireHistory;
+    vcs_state: GenerationArgs => sorite_session_host::vcs::WireVcsState;
+    vcs_refresh: GenerationArgs => ();
+    vcs_changes: VcsRepoArgs => Vec<sorite_session_host::vcs::WireVcsChange>;
+    vcs_explain_ignore: PathArgs => Option<sorite_session_host::vcs::WireIgnoreExplanation>;
+    vcs_ignore: PathArgs => ();
     set_history_enabled: HistoryEnabledArgs => ();
     history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
     history_restore: HistoryRestoreArgs => ();
@@ -448,6 +453,14 @@ mod tests {
             sorite_session_host::search::WireSearch,
             sorite_session_host::search::WireSymbol,
             sorite_session_host::search::WireSymbols,
+            sorite_session_host::vcs::WireLabel,
+            sorite_session_host::vcs::WireVcsProvider,
+            sorite_session_host::vcs::WireRepoStatus,
+            sorite_session_host::vcs::WireRepository,
+            sorite_session_host::vcs::WireVcsState,
+            sorite_session_host::vcs::WireVcsBadge,
+            sorite_session_host::vcs::WireVcsChange,
+            sorite_session_host::vcs::WireIgnoreExplanation,
             sorite_session_host::history::WireHistoryEntry,
             sorite_session_host::history::WireHistory,
             sorite_session_host::history::WireHistoryText,
@@ -532,6 +545,7 @@ mod tests {
             SymbolQueryArgs,
             OpenSymbolArgs,
             HistoryPathArgs,
+            VcsRepoArgs,
             HistoryEnabledArgs,
             HistoryIdArgs,
             HistoryRestoreArgs,

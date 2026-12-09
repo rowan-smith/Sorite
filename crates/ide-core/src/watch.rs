@@ -79,8 +79,9 @@ pub struct WatchStatus {
     /// Batches applied, and how many of them were rescans.
     pub batches: u64,
     pub rescans: u64,
-    /// Bumped when Git metadata changed (`.git/HEAD`, index, refs).
-    pub git_version: u64,
+    /// Bumped when version control metadata changed (Git: `HEAD`, the
+    /// index, refs).
+    pub vcs_version: u64,
     /// Bumped when an EditorConfig or JSON schema file changed.
     pub config_version: u64,
 }
@@ -99,6 +100,9 @@ pub(crate) struct WatchState {
     watched: BTreeSet<PathBuf>,
     polled: BTreeMap<PathBuf, Option<Stamp>>,
     pending: BTreeSet<PathBuf>,
+    /// Folders newly watched: a change between their listing and the
+    /// subscription had no event, so they are read once more.
+    relist: BTreeSet<PathBuf>,
     rescan: bool,
     deadline: Option<Instant>,
     next_poll: Option<Instant>,
@@ -131,6 +135,7 @@ impl WatchState {
             watched: BTreeSet::new(),
             polled: BTreeMap::new(),
             pending: BTreeSet::new(),
+            relist: BTreeSet::new(),
             rescan: false,
             deadline: None,
             next_poll: None,
@@ -208,12 +213,17 @@ impl WatchState {
                 let _ = watcher.unwatch(gone);
             }
             for dir in native.difference(&self.watched) {
-                if let Err(err) = watcher.watch(dir, notify::RecursiveMode::NonRecursive) {
-                    log::debug!("not watching {}: {err}", dir.display());
-                    if dir.is_dir() && polled.len() < self.limits.max_polled_dirs {
-                        polled.insert(dir.clone());
-                    } else {
-                        unwatched += 1;
+                match watcher.watch(dir, notify::RecursiveMode::NonRecursive) {
+                    Ok(()) => {
+                        self.relist.insert(dir.clone());
+                    }
+                    Err(err) => {
+                        log::debug!("not watching {}: {err}", dir.display());
+                        if dir.is_dir() && polled.len() < self.limits.max_polled_dirs {
+                            polled.insert(dir.clone());
+                        } else {
+                            unwatched += 1;
+                        }
                     }
                 }
             }
@@ -336,6 +346,7 @@ impl Ide {
             report.projects.len().hash(&mut h);
         }
         self.exclusions.version().hash(&mut h);
+        self.vcs_watch_folders().hash(&mut h);
         let inputs = h.finish();
         if inputs == self.watch.inputs {
             return;
@@ -343,6 +354,22 @@ impl Ide {
         self.watch.inputs = inputs;
         let wanted = self.wanted_folders();
         self.watch.subscribe(wanted);
+        // Newly watched folders that are already listed are read once more
+        // (a change between their listing and the watch had no event).
+        let relist = std::mem::take(&mut self.watch.relist);
+        let mut reread: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();
+        for dir in &relist {
+            for root in &self.roots {
+                if let Some(id) = root.tree.find(dir)
+                    && root.tree.node(id).children.is_some()
+                {
+                    reread.push((root.id(), id));
+                }
+            }
+        }
+        for (root, node) in reread {
+            self.refresh_folder(root, node);
+        }
     }
 
     /// Folders to watch, most important first, each with whether it may
@@ -350,13 +377,25 @@ impl Ide {
     fn wanted_folders(&self) -> Vec<(PathBuf, bool)> {
         let mut wanted = Vec::new();
         let inside_roots = |path: &Path| self.roots.iter().any(|r| path.starts_with(r.root()));
+        // Version control metadata: of every known repository once version
+        // control is on, else the providers' folders at each root (ignore
+        // rules read `info/exclude` and the index from there).
+        let metadata = self.vcs_watch_folders();
         for root in &self.roots {
             wanted.push((root.root().to_path_buf(), true));
-            let git = root.root().join(".git");
-            if git.is_dir() {
-                wanted.push((git.join("info"), true));
-                wanted.push((git, true));
+            if metadata.is_empty() {
+                for name in self.vcs_metadata_names() {
+                    let dir = root.root().join(name);
+                    if dir.is_dir() {
+                        wanted.push((dir.join("info"), true));
+                        wanted.push((dir, true));
+                    }
+                }
             }
+        }
+        for dir in metadata {
+            wanted.push((dir.join("info"), true));
+            wanted.push((dir, true));
         }
         for doc in self.documents.values() {
             if let Some(dir) = doc.path.parent() {
@@ -440,6 +479,7 @@ impl Ide {
             return;
         }
         self.watch.status.batches += 1;
+        let metadata = self.vcs_metadata_names();
         let mut refresh: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();
         let mut docs: HashSet<DocumentId> = HashSet::new();
         let mut rules = false;
@@ -449,7 +489,7 @@ impl Ide {
             self.exclusions.invalidate_all();
             rules = true;
             manifests = true;
-            self.watch.status.git_version += 1;
+            self.watch.status.vcs_version += 1;
             self.watch.status.config_version += 1;
             for root in &self.roots {
                 for (id, _) in root.tree.loaded_folders() {
@@ -461,8 +501,11 @@ impl Ide {
             for path in &paths {
                 rules |= self.exclusions.file_changed(path);
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if path.components().any(|c| c.as_os_str() == ".git") || name == ".git" {
-                    self.watch.status.git_version += 1;
+                if metadata
+                    .iter()
+                    .any(|m| name == m || path.components().any(|c| c.as_os_str() == m.as_str()))
+                {
+                    self.watch.status.vcs_version += 1;
                 }
                 if name == ".editorconfig" || name.ends_with(".schema.json") {
                     self.watch.status.config_version += 1;
@@ -484,6 +527,8 @@ impl Ide {
                 }
             }
         }
+        let changed: Vec<PathBuf> = paths.iter().cloned().collect();
+        self.vcs_paths_changed(&changed, rescan);
         if rules {
             for root in &mut self.roots {
                 root.tree.remark_ignored();

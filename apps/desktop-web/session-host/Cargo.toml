@@ -18,6 +18,7 @@ path = "src/lib.rs"
 
 [dependencies]
 ide-core = { path = "../../../crates/ide-core" }
+ide-vcs = { path = "../../../crates/ide-vcs" }
 ide-ai = { path = "../../../crates/ide-ai" }
 serde = { version = "1.0", features = ["derive"] }
 tokio = { version = "1", default-features = false, features = ["sync"] }

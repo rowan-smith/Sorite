@@ -1587,6 +1587,7 @@ dependencies = [
  "ide-process",
  "ide-terminal",
  "ide-text",
+ "ide-vcs",
  "ignore",
  "log",
  "notify",
@@ -1674,6 +1675,17 @@ dependencies = [
  "ropey",
  "thiserror 2.0.21",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "ide-vcs"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "ide-process",
+ "ignore",
+ "log",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3438,6 +3450,7 @@ dependencies = [
  "getrandom 0.3.4",
  "ide-ai",
  "ide-core",
+ "ide-vcs",
  "serde",
  "thiserror 2.0.21",
  "tokio",

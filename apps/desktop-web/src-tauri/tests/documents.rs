@@ -350,6 +350,17 @@ fn events_of_one_turn_are_coalesced_and_bounded() {
             Ok(())
         })
         .unwrap();
+    // Let the workspace finish loading first (its listing and diagnostics
+    // emit events of their own in later turns; slow runners are still
+    // busy here), so only the turn below is counted.
+    let quiet = Duration::from_millis(750);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while rx.recv_timeout(quiet).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the owner never went quiet"
+        );
+    }
     owner
         .call_blocking(&g, |o| {
             for _ in 0..3 {
