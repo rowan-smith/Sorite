@@ -60,6 +60,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0041](./0041-advanced-semantic-intelligence.md) | Advanced language features stay server-backed, revision-bound and reviewed | Proposed |
 | [0042](./0042-ecosystem-language-crates.md) | Language ecosystems move into their own crates, statically linked | Proposed |
 | [0043](./0043-supporting-files-in-the-core.md) | Supporting files are understood in the core, without servers | Proposed |
+| [0044](./0044-native-workbench-and-editor.md) | Native workbench (egui) and host-independent editor, with WebViews on demand in separate processes | Proposed |
 
 ## Template
 

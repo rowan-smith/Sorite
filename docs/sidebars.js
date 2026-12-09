@@ -100,6 +100,7 @@ module.exports = {
         'roadmap/frontend-feasibility',
         'roadmap/frontend-feasibility-ledger',
         'roadmap/frontend-feasibility-stage-c',
+        'roadmap/native-frontend-migration',
       ],
     },
     {
