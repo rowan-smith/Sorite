@@ -589,6 +589,44 @@ fn remote_authentication_failure_is_reported_without_prompting() {
     let _ = server.join();
 }
 
+/// SSH is told never to prompt on a terminal: it asks a program that
+/// declines (`SSH_ASKPASS_REQUIRE=force`), so a passphrase or host-key
+/// question fails at once instead of stopping the process.
+#[cfg(unix)]
+#[test]
+fn ssh_never_prompts_on_a_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let seen = f.ws.parent().unwrap().join("ssh-env.txt");
+    let fake = f.ws.parent().unwrap().join("fake-ssh");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho \"require=$SSH_ASKPASS_REQUIRE askpass=$SSH_ASKPASS\" > '{}'\n\"$SSH_ASKPASS\" 'passphrase?' && exit 0\necho 'Permission denied (publickey).' >&2\nexit 255\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &f.ws,
+        &["config", "core.sshCommand", fake.to_str().unwrap()],
+    );
+    git(
+        &f.ws,
+        &["remote", "add", "far", "ssh://git@example.invalid/x.git"],
+    );
+    let started = Instant::now();
+    let err = f.run(op("git.fetch").arg("remote", "far")).unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(60), "{err}");
+    let env = std::fs::read_to_string(&seen).expect("ssh ran");
+    assert!(env.contains("require=force"), "{env}");
+    assert!(
+        env.contains("askpass=/usr/bin/false") || env.contains("askpass=/bin/false"),
+        "{env}"
+    );
+}
+
 #[test]
 fn a_hanging_remote_can_be_cancelled() {
     let f = fixture();
