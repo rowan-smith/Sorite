@@ -91,10 +91,11 @@ impl GitProvider {
         self
     }
 
-    /// Git from this process's `PATH`.
-    pub fn from_path(global: GlobalExcludes) -> Self {
+    /// Git as the shared toolchain service finds it on this machine (a
+    /// quick discovery of Git's probes: nothing runs).
+    pub fn discovered(global: GlobalExcludes) -> Self {
         Self::new(
-            command::find_git(crate::provider::process_path().as_deref()),
+            command::find_git(&ide_toolchains::Host::current(), &[]),
             global,
         )
     }

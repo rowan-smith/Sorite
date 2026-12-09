@@ -15,15 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use ide_toolchains::find_on_path;
-
 use crate::read_small_toml;
 use ide_language_api::prelude::{
     CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId, LanguageProvider, LaunchPlan,
     OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget, ProviderError,
-    ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic,
-    TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainCandidate, ToolchainRequest,
-    ToolchainStatus, WorkspaceSnapshot,
+    ProviderId, ProviderRole, ResolvedTools, RootMarker, TargetKind, TaskAction, TaskDescriptor,
+    TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainCandidate,
+    ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
 
 /// Conventional environment folders, in order of preference.
@@ -384,7 +382,7 @@ impl LanguageProvider for PythonToolchain {
     fn toolchain_candidates(
         &self,
         project: &ProjectDescriptor,
-        path_var: Option<&std::ffi::OsStr>,
+        tools: &ResolvedTools,
     ) -> Vec<ide_language_api::prelude::ToolchainCandidate> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -409,13 +407,16 @@ impl LanguageProvider for PythonToolchain {
                 }
             }
         }
-        for name in ["python3", "python"] {
-            if let Some(path) = find_on_path(name, path_var)
-                && seen.insert(path.clone())
-            {
+        for tool in tools.all("python") {
+            if seen.insert(tool.path.clone()) {
+                let name = tool
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 out.push(ToolchainCandidate {
-                    label: format!("{name} on PATH"),
-                    path,
+                    label: format!("{name} ({})", tool.label),
+                    path: tool.path.clone(),
                     problem: None,
                 });
             }
@@ -492,9 +493,7 @@ impl LanguageProvider for PythonToolchain {
                 }),
             });
         }
-        let found = [default_python(), "python"]
-            .iter()
-            .find_map(|name| find_on_path(name, request.path_var.as_deref()));
+        let found = request.tools.get("python").map(Path::to_path_buf);
         let hint = project
             .and_then(|p| {
                 VENV_DIRS
@@ -507,12 +506,12 @@ impl LanguageProvider for PythonToolchain {
             Some(path) => ToolchainStatus::Found {
                 name: "python".into(),
                 path,
-                version: Some(format!("from PATH, not selected.{hint}")),
+                version: Some(format!("found by discovery, not selected.{hint}")),
             },
             None => ToolchainStatus::Missing {
                 name: "python".into(),
                 guidance: format!(
-                    "Python 3 was not found on PATH. Install it (https://www.python.org/downloads/) or select an interpreter.{hint} Sorite never creates environments or installs packages."
+                    "Python 3 was not found. Install it (https://www.python.org/downloads/) or select an interpreter.{hint} Sorite never creates environments or installs packages."
                 ),
             },
         })
@@ -1021,9 +1020,9 @@ impl LanguageProvider for PythonDebug {
         let interpreter = config
             .toolchain
             .clone()
-            .or_else(|| find_on_path(default_python(), std::env::var_os("PATH").as_deref()))
+            .or_else(|| config.tools.get("python").map(Path::to_path_buf))
             .ok_or_else(|| {
-                ProviderError::Failed("no Python interpreter is selected or on PATH".into())
+                ProviderError::Failed("no Python interpreter is selected or found".into())
             })?;
         if let Some(venv) = venv_of(&interpreter)
             && venv_has(&venv, "debugpy") == Some(false)

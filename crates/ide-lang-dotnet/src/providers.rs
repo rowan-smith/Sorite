@@ -19,7 +19,6 @@ use ide_language_api::prelude::{
     TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
     ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
-use ide_toolchains::find_on_path;
 
 /// Largest solution or project file read.
 const MAX_PROJECT_FILE: u64 = 1024 * 1024;
@@ -703,9 +702,9 @@ impl LanguageProvider for DotnetToolchain {
                 guidance: format!("{guidance} Sorite never installs SDKs."),
             })
         };
-        let Some(dotnet) = find_on_path("dotnet", request.path_var.as_deref()) else {
+        let Some(dotnet) = request.tools.get("dotnet").map(Path::to_path_buf) else {
             return missing(format!(
-                "The .NET SDK was not found on PATH. Install it from {SDK_DOWNLOAD}, then reopen the workspace."
+                "The .NET SDK was not found. Install it from {SDK_DOWNLOAD} (or from the Development Environment view), then rediscover."
             ));
         };
         let installed = installed_sdks(&dotnet);
@@ -1221,12 +1220,15 @@ impl LanguageProvider for DotnetDebug {
         &[ProviderRole::Debug]
     }
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
-        let path_var = std::env::var_os("PATH");
-        let adapter = find_on_path("netcoredbg", path_var.as_deref()).ok_or_else(|| {
-            ProviderError::Failed(
-                "netcoredbg was not found on PATH. Install it from https://github.com/Samsung/netcoredbg/releases; Sorite does not download it.".into(),
-            )
-        })?;
+        let adapter = config
+            .tools
+            .get("netcoredbg")
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                ProviderError::Failed(
+                    "netcoredbg was not found. Install it from https://github.com/Samsung/netcoredbg/releases, or set an override in the Development Environment view; Sorite does not download it.".into(),
+                )
+            })?;
         let cwd = match &config.request {
             DebugRequest::Launch { program, .. } => {
                 let assembly = program.extension().is_some_and(|e| {

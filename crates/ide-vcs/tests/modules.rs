@@ -41,7 +41,7 @@ fn new_repo(dir: &Path, file: &str) {
 /// Local remotes need file transport, which Git disables for submodules
 /// unless the person allows it.
 fn provider() -> GitProvider {
-    GitProvider::from_path(GlobalExcludes::None)
+    GitProvider::discovered(GlobalExcludes::None)
         .with_operation_config(&["protocol.file.allow=always"])
 }
 

@@ -97,6 +97,8 @@ pub(crate) mod supporting;
 pub(crate) mod linefiles;
 #[path = "project_requirements.rs"]
 pub mod project_requirements;
+#[path = "resolved_tools.rs"]
+pub mod resolved_tools;
 #[path = "tool_discovery.rs"]
 pub mod tool_discovery;
 #[path = "toolchain_install.rs"]
@@ -656,10 +658,25 @@ impl Ide {
         }
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
-        let git = options
-            .git
-            .clone()
-            .or_else(|| ide_vcs::git::command::find_git(std::env::var_os("PATH").as_deref()));
+        let git = options.git.clone().or_else(|| {
+            // Through the toolchain service's Git probes (a quick
+            // discovery that runs nothing); the full snapshot follows.
+            let host = options
+                .toolchain_host
+                .clone()
+                .unwrap_or_else(ide_toolchains::Host::current);
+            let overrides: Vec<ide_toolchains::Override> = settings
+                .toolchains
+                .overrides
+                .iter()
+                .map(|o| ide_toolchains::Override {
+                    tool: o.tool.clone(),
+                    scope: ide_toolchains::OverrideScope::User,
+                    path: o.path.clone(),
+                })
+                .collect();
+            ide_vcs::git::command::find_git(&host, &overrides)
+        });
         let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(
             ide_vcs::git::GitProvider::new(git, options.global_excludes.clone()),
         )];

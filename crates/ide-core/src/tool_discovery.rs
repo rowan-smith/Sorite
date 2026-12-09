@@ -428,6 +428,16 @@ impl Ide {
         self.tools.running.is_some()
     }
 
+    /// The machine discovery describes (tests replace it).
+    pub(crate) fn tools_host(&self) -> Option<Host> {
+        self.tools.host.clone()
+    }
+
+    /// Where Sorite-managed installations live.
+    pub(crate) fn managed_toolchains_root(&self) -> &Path {
+        &self.tools.managed_root
+    }
+
     pub fn launch_environment(&self) -> &LaunchEnvironment {
         &self.tools.launch
     }

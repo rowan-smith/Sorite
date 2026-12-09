@@ -19,7 +19,7 @@ fn setup() -> (tempfile::TempDir, PathBuf, GitProvider) {
     let (t, base) = temp();
     let ws = base.join("ws");
     repo(&ws);
-    (t, ws, GitProvider::from_path(GlobalExcludes::None))
+    (t, ws, GitProvider::discovered(GlobalExcludes::None))
 }
 
 fn probe(ws: &Path) -> Repository {

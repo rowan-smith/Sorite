@@ -339,7 +339,8 @@ fn missing_cargo_and_untrusted_folders_never_run() {
     assert!(ide.task_runs().is_empty());
     assert!(!f.root.join("target").exists());
 
-    // Trusted, but Cargo cannot be found on the task's PATH.
+    // Trusted, but the task sets its own PATH without Cargo: the program
+    // is looked up there, so the run fails before anything starts.
     ide.set_workspace_trust(true).unwrap();
     let empty = f._dir.path().join("empty-bin");
     fs::create_dir_all(&empty).unwrap();
@@ -350,11 +351,45 @@ fn missing_cargo_and_untrusted_folders_never_run() {
         secret: false,
     });
     ide.update_task(config).unwrap();
-    // The toolchain check refuses with setup guidance before anything runs.
-    let err = ide.run_task(&build).unwrap_err();
+    let run = ide.run_task(&build).unwrap();
+    wait(
+        &mut ide,
+        "the run to fail",
+        Duration::from_secs(30),
+        |ide| {
+            ide.task_run(run)
+                .is_some_and(|r| matches!(r.state, RunState::Failed(_)))
+        },
+    );
+    let RunState::Failed(reason) = ide.task_run(run).unwrap().state else {
+        unreachable!()
+    };
+    assert!(reason.contains("was not found on PATH"), "{reason}");
+    assert!(!f.root.join("target").exists());
+
+    // A machine where the toolchain service finds no Cargo: the toolchain
+    // check refuses with setup guidance before anything runs.
+    let machine = f._dir.path().join("machine");
+    fs::create_dir_all(&machine).unwrap();
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".to_owned(), empty.to_string_lossy().into_owned());
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(machine.clone()),
+        env,
+    );
+    host.system_root = Some(machine);
+    let mut options = IdeOptions::new(ConfigPaths::at(f._dir.path().join("config2")));
+    options.toolchain_host = Some(host);
+    let mut bare = Ide::new(options);
+    bare.open_workspace(&f.root).unwrap();
+    bare.set_workspace_trust(true).unwrap();
+    discover(&mut bare);
+    let err = bare.run_task(&build).unwrap_err();
     assert!(err.contains("Install Rust with rustup"), "{err}");
     assert!(err.contains("never installs"), "{err}");
-    assert!(ide.task_runs().is_empty());
+    assert!(bare.task_runs().is_empty());
     assert!(!f.root.join("target").exists());
 }
 

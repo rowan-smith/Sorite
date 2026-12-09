@@ -63,7 +63,7 @@ fn fixture() -> Fixture {
         base,
         ws,
         remote,
-        provider: GitProvider::from_path(GlobalExcludes::None),
+        provider: GitProvider::discovered(GlobalExcludes::None),
     }
 }
 

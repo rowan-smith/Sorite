@@ -319,7 +319,16 @@ fn status(project_dir: &Path, path: std::ffi::OsString, tfm: &str) -> ToolchainS
         .discover_toolchain(
             &ToolchainRequest {
                 project: Some(project),
-                path_var: Some(path),
+                tools: {
+                    // The host resolved the `dotnet` in this folder.
+                    let mut tools = ide_language_api::prelude::ResolvedTools::new();
+                    let exe =
+                        Path::new(&path).join(format!("dotnet{}", std::env::consts::EXE_SUFFIX));
+                    if exe.is_file() {
+                        tools.push("dotnet", exe, "test");
+                    }
+                    tools
+                },
             },
             &CancelToken::new(),
         )
@@ -386,7 +395,7 @@ fn toolchain_reports_the_selected_sdk_and_explains_mismatches() {
     std::fs::create_dir_all(&empty).unwrap();
     match status(&work, empty.into_os_string(), "net8.0") {
         ToolchainStatus::Missing { guidance, .. } => {
-            assert!(guidance.contains("not found on PATH"))
+            assert!(guidance.contains("The .NET SDK was not found."))
         }
         other => panic!("{other:?}"),
     }
@@ -633,6 +642,7 @@ fn debug_plans_need_a_built_assembly() {
     let dir = tempfile::tempdir().unwrap();
     let missing = DebugConfig {
         toolchain: None,
+        tools: Default::default(),
         name: "App".into(),
         project: None,
         request: DebugRequest::Launch {

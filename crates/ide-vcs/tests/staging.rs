@@ -31,7 +31,7 @@ fn setup(
     }
     git(&ws, &["add", "."]);
     git(&ws, &["commit", "-q", "-m", "files"]);
-    let provider = GitProvider::from_path(GlobalExcludes::None);
+    let provider = GitProvider::discovered(GlobalExcludes::None);
     let repo = ide_vcs::git::probe(&ws).remove(0);
     (t, ws, provider, repo)
 }
@@ -341,7 +341,7 @@ fn an_unborn_branch_has_no_head_content() {
     fs::create_dir_all(&ws).unwrap();
     git(&ws, &["init", "-q"]);
     write(&ws.join("f.txt"), "a\nb\n");
-    let provider = GitProvider::from_path(GlobalExcludes::None);
+    let provider = GitProvider::discovered(GlobalExcludes::None);
     let repo = ide_vcs::git::probe(&ws).remove(0);
     let ctx = ctx(&ws);
     assert_eq!(
