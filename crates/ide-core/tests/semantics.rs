@@ -1002,3 +1002,87 @@ fn workspace_symbols_stream_from_running_servers_and_go_stale() {
     f.ide.poll(Instant::now());
     assert!(f.ide.workspace_symbols().is_none(), "nothing stale appears");
 }
+
+#[test]
+fn live_and_surround_templates_expand_with_tab_stops_and_undo_as_one_step() {
+    let settings = r#"
+[editor]
+tab_size = 2
+
+[[template]]
+prefix = "iflet"
+body = "if let ${1:Some(x)} = ${2:value} {\n\t$1$0\n}"
+description = "if let"
+languages = ["rust"]
+
+[[template]]
+prefix = "pyonly"
+body = "pass"
+languages = ["python"]
+
+[[template]]
+prefix = "dbg"
+body = "dbg!(${TM_SELECTED_TEXT:expr})"
+"#;
+    let source = "fn main() {\n    iflet\n    a + b;\n}\n";
+    let mut f = fixture_with_settings(&[], &[("src/main.rs", source)], settings);
+    let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let list = f.ide.templates_for(main);
+    let prefixes: Vec<&str> = list.iter().map(|t| t.prefix.as_str()).collect();
+    assert_eq!(
+        &prefixes[..2],
+        ["iflet", "dbg"],
+        "other languages' templates are left out"
+    );
+    assert!(list[1].surround && !list[0].surround);
+    assert!(
+        list.iter().any(|t| t.prefix == "(" && t.surround),
+        "built-in surrounds"
+    );
+
+    // Live: the typed prefix becomes the template, indented like its line,
+    // tabs as two spaces; the first stop is selected and linked with `$1`.
+    let doc = f.ide.document(main).unwrap();
+    let start = doc.text.byte_to_char(source.find("iflet").unwrap());
+    f.ide.expand_template(main, 0, start..start + 5).unwrap();
+    let after = text(&f.ide, main);
+    assert_eq!(
+        after,
+        "fn main() {\n    if let Some(x) = value {\n      Some(x)\n    }\n    a + b;\n}\n"
+    );
+    let doc = f.ide.document(main).unwrap();
+    let first = doc.text.byte_to_char(after.find("Some(x) =").unwrap());
+    let linked = doc
+        .text
+        .byte_to_char(after.find("      Some(x)").unwrap() + 6);
+    assert_eq!(
+        (doc.selection.anchor, doc.selection.head),
+        (first, first + 7)
+    );
+    assert_eq!(
+        doc.secondary_selections
+            .iter()
+            .map(|s| (s.anchor, s.head))
+            .collect::<Vec<_>>(),
+        [(linked, linked + 7)]
+    );
+    let fields = &f.ide.snippet_fields(main).unwrap().fields;
+    assert_eq!(fields.len(), 3, "$1, $2 and the final stop");
+    f.ide.undo(main);
+    assert_eq!(text(&f.ide, main), source);
+
+    // Surround: the selection becomes the variable's value.
+    let doc = f.ide.document(main).unwrap();
+    let a = doc.text.byte_to_char(source.find("a + b").unwrap());
+    f.ide.expand_template(main, 1, a..a + 5).unwrap();
+    assert!(text(&f.ide, main).contains("    dbg!(a + b);\n"));
+    let doc = f.ide.document(main).unwrap();
+    assert_eq!(doc.selection.head, a + 11, "caret after the template");
+    assert!(f.ide.snippet_fields(main).is_none(), "no stops to visit");
+
+    // Bad indexes and ranges are refused without edits.
+    let before = text(&f.ide, main);
+    assert!(f.ide.expand_template(main, 99, 0..0).is_err());
+    assert!(f.ide.expand_template(main, 1, 5..usize::MAX).is_err());
+    assert_eq!(text(&f.ide, main), before);
+}

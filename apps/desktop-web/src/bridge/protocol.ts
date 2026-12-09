@@ -151,6 +151,7 @@ export type {
   SemanticReply,
   SemanticState,
   WireOutline,
+  WireTemplate,
   WireTokens,
   WireFold,
   WireInlayHint,

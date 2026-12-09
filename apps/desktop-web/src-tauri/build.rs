@@ -176,6 +176,7 @@ fn sorite_commands() -> &'static [&'static str] {
         "semantic_action",
         "semantic_state",
         "semantic_outline",
+        "semantic_templates",
         "semantic_tokens",
         "locations",
         "location_action",

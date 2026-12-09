@@ -540,6 +540,9 @@ pub struct Settings {
     pub history: crate::history::HistorySettings,
     /// Per-language editor overrides, by language id (at most 64).
     pub language: BTreeMap<String, LanguageSettings>,
+    /// Live and surround templates (`[[template]]`), see
+    /// [`crate::templates`].
+    pub template: Vec<crate::templates::Template>,
 }
 
 /// Typing conveniences; both default to on.
@@ -623,6 +626,7 @@ impl Default for Settings {
             prediction: crate::prediction::PredictionSettings::default(),
             history: crate::history::HistorySettings::default(),
             language: BTreeMap::new(),
+            template: Vec::new(),
         }
     }
 }

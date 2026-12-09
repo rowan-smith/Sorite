@@ -1059,7 +1059,7 @@ export type WireHierarchy = "incomingCalls" | "outgoingCalls" | "supertypes" | "
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
-export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" } | { "kind": "runLens", index: number, };
+export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" } | { "kind": "runLens", index: number, } | { "kind": "expandTemplate", index: number, revision: string, from: number, to: number, };
 
 export type WireCompletionEntry = { label: string, kind: string | null, detail: string | null, documentation: string | null, deprecated: boolean, };
 
@@ -1159,6 +1159,16 @@ at: number, title: string,
  * Clicking does something (an allowlisted client command).
  */
 runnable: boolean, };
+
+export type WireTemplate = { 
+/**
+ * Index for `expandTemplate`.
+ */
+index: number, prefix: string, description: string, 
+/**
+ * Wraps the selection (uses the selected text).
+ */
+surround: boolean, };
 
 export type WireInlayHint = { 
 /**
@@ -1755,6 +1765,7 @@ export interface Commands {
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };
   semantic_outline: { args: DocArgs; reply: WireOutline | null };
+  semantic_templates: { args: DocArgs; reply: Array<WireTemplate> };
   semantic_tokens: { args: LinesArgs; reply: WireTokens | null };
   locations: { args: GenerationArgs; reply: LocationsReply | null };
   location_action: { args: LocationActionArgs; reply: null };
@@ -1889,4 +1900,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "52ee1275180bce4d";
+export const CONTRACT_DIGEST = "5bed41c01402ae52";

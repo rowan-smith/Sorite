@@ -87,6 +87,9 @@ pub mod semantics;
 #[path = "tasks.rs"]
 pub mod tasks;
 
+#[path = "templates.rs"]
+pub mod templates;
+
 #[path = "terminals.rs"]
 pub mod terminals;
 
