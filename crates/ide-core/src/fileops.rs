@@ -315,7 +315,7 @@ impl Ide {
                 }
             }
         }
-        self.invalidate_file_list();
+        self.refresh_file_list();
         if let Err(err) = self.refresh_tree() {
             log::warn!("explorer refresh after a file operation: {err}");
         }

@@ -228,11 +228,15 @@ fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
         use ide_core::ai::host::{AiHost, ContextRequest};
         ide.set_workspace_sharing(true).unwrap();
         let graph = ide.ai_context(&ContextRequest::Projects).unwrap().text;
+        // Workspace paths are shown `/`-separated on every platform.
+        let shown: Vec<_> = venv
+            .strip_prefix(&f.root)
+            .unwrap()
+            .iter()
+            .map(|c| c.to_string_lossy().into_owned())
+            .collect();
         assert!(
-            graph.contains(&format!(
-                "selected toolchain: {}",
-                venv.strip_prefix(&f.root).unwrap().display()
-            )),
+            graph.contains(&format!("selected toolchain: {}", shown.join("/"))),
             "{graph}"
         );
         assert!(

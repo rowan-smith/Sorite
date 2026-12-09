@@ -292,6 +292,37 @@ Not run here: `cargo deny` (no new dependencies), macOS and Windows (CI), the Ta
 - No main menu bar in the WebView yet (task 011); the editor's registry menu opens from the keyboard, right-click keeps the platform menu.
 - The egui fallback keeps its palette and runs commands without the new context checks (ADR 0029: no new UI there).
 
+## Corrective changes after 005 (before 006)
+
+The owner asked for every build warning, CI failure, dependency issue and cross-platform regression from 001–005 to be fixed at the cause before 006. Commit `phase3(fix): cross-platform, real-toolchain, dependency and warning fixes for 001-005`. The extended CI run on `cea7ecf` (48197824706) had failed on Linux real toolchains, macOS and Windows Rust tests, the Windows WebView tests and licences.
+
+| Problem | Cause | Fix | Evidence |
+|---|---|---|---|
+| Real toolchains: Cargo tasks failed with "the task's provider or project is no longer available"; the desktop polyglot test ran the C# test task for a Rust file | 003: a build writes `Cargo.lock`, the watcher treated it as a manifest change and dropped the project report; a run queued meanwhile found no project, and the active file's project could not be chosen | Provider tasks wait in the queue for the new report (discovery is requested if needed); the previous report is kept for choosing the active file's project while discovery re-runs | `a_task_queued_while_a_manifest_change_rediscovers_waits_for_the_new_report`, `the_active_files_project_is_chosen_while_discovery_re_runs` (both failed before the fix); `rust_real` cargo tests pass locally |
+| Windows: no `.gitignore` rule applied (exclusions, search scope, watcher, quick open) | 003: the "not through a link" check compared `fs::canonicalize` (Windows `\\?\` form) with the drive-form path, so rule files were never read | Compare with `workspace::canonicalize`, which the roots use | Windows CI (local Windows cross-build compiles; tests need Windows) |
+| macOS and Windows: AI file context refused files under the workspace | 002: multi-root ownership compared paths lexically, so `/var/...` (macOS) or a short name (Windows) did not match the canonical root | `respell_under` / `owner_root_respelled`: canonicalise ancestors shortest first, the rest stays lexical | `a_file_named_through_another_spelling_of_the_root_is_inside` (Unix link as the alias; failed before the fix) |
+| Windows WebView: quick open sometimes empty | 003: every file change dropped the cached list, so a late watcher event between two queries emptied quick open | The list is kept and marked stale while a new listing runs; the page is told when it arrives | src-tauri `search` tests |
+| Tests with platform-specific expectations | `git init` turns on `core.ignorecase` on macOS and Windows; shortcuts show `Cmd` on macOS; results are spelled under the canonical root; AI text uses `/` paths everywhere | Tests now set or compute the platform value; no assertion was removed | `exclusions`, `contracts`, `semantics`, `toolchains` |
+| Licences job | `serde` 1.0.229 was yanked upstream | 1.0.230 in all five lockfiles | `cargo deny check` clean for the root, `src-tauri` and `session-host` |
+| 19 Dependabot alerts in the docs site's npm tree (tinypool, websocket-driver, serialize-javascript, uuid via sockjs, katex) | Docusaurus 3.10.2 (latest) still depends on the vulnerable ranges | `overrides` in `docs/package.json` to patched versions | `npm audit`: 0; docs build and dev server work |
+| Warnings on Windows and macOS (unused imports and variables, never-used test helpers and enum variants) | Code used only behind `cfg(unix)` or Linux-only conditions | The items moved behind the same conditions, or the test now covers the platform (Windows kills the crashed server with `taskkill`) | `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu`: no warnings; macOS and Windows CI builds now run with `-D warnings` |
+| Vendored Wry warnings | `run_javascript` deprecated since WebKitGTK 2.40; a `v2_42` branch named a feature that does not exist | Scripts run through `evaluate_javascript` (Tauri already requires 2.40); the dead branch is gone; patch file updated | WebView build has no warnings; selftest, compat 42/42 and input checks pass |
+| ts-rs notes "failed to parse serde attribute" | ts-rs does not model `deny_unknown_fields` on enums (it does on structs) | `no-serde-warnings` for ts-rs only, plus `tagged_inputs_refuse_unknown_fields`, which checks that the six tagged input enums still refuse extra fields | src-tauri `ipc_fuzz` |
+
+### Commands (Linux x86_64 VM)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace --locked --no-fail-fast` | 622 passed, 0 failed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo fmt --check` | clean |
+| `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` (and `src-tauri`) | no warnings |
+| `RUSTUP_TOOLCHAIN=1.97.0 cargo test -p ide-core --test rust_real -- --include-ignored` | Cargo task tests pass; the rust-analyzer test cannot run here (the container's toolchain lacks the component; it passes in CI) |
+| `src-tauri`: clippy, `cargo test --no-fail-fast` | clean; 78 passed, 3 ignored |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build, Xvfb) | pass; 42/42 |
+| `cargo deny check` (three workspaces), `npm audit` (docs, app) | clean |
+
+Not fixed here, with reasons: Dependabot alerts for `glib` 0.18 (Tauri 3 alpha reference host; 3.0.0-alpha.6 is the latest and pins gtk 0.18) and `glib`, `rsa`, `cookie` in the Servo record host (not maintained under ADR 0028). Neither host is built into any shipped artifact. They need an owner decision (keep, or remove the reference hosts' lockfiles).
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.

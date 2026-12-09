@@ -6,8 +6,6 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use ide_core::languages::provider::TaskAction;
-use ide_core::tasks::TaskConfig;
 use sorite_web::owner::{Owner, OwnerHandle, OwnerOptions};
 use sorite_web::protocol::{BridgeError, Event};
 use sorite_web::tasks::{
@@ -228,6 +226,8 @@ fn a_failed_build_reports_navigable_problems_and_its_output() {
 #[cfg(unix)]
 #[test]
 fn large_output_arrives_in_bounded_chunks_and_runs_can_be_cancelled() {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::TaskConfig;
     let s = session(true);
     let add = |s: &Session, label: &str, script: &str| {
         let (label, script) = (label.to_owned(), script.to_owned());

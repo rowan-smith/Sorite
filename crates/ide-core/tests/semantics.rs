@@ -576,7 +576,10 @@ fn workspace_symbols_stream_from_running_servers_and_go_stale() {
     let names: Vec<_> = search.items.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["helper", "util_helper"]);
     let helper = &search.items[0];
-    assert_eq!(helper.path, f.root.join("src/main.rs"));
+    // The core holds roots canonical (macOS `/private/var`, Windows long
+    // names), so results are spelled that way.
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
+    assert_eq!(helper.path, root.join("src/main.rs"));
     assert_eq!(helper.kind, "function");
     assert_eq!(
         helper.position,

@@ -285,13 +285,17 @@ pub(crate) enum SaveStage {
     /// The temporary file is complete; nothing is published yet.
     BeforePublish,
     /// Exchange publish: the new file is at the target and the displaced
-    /// file at the temporary name, not yet verified.
+    /// file at the temporary name, not yet verified. (Exchange publishing
+    /// exists only where the platform can swap two names atomically.)
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     AfterExchange,
     /// The displaced file was not an allowed version; about to put it
     /// back.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     BeforeRollback,
     /// The displaced file was put back; the temporary name holds what was
     /// at the target.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     AfterRollback,
 }
 
@@ -1485,12 +1489,14 @@ mod tests {
 
     /// Replace `path` atomically with a file holding `text`, as an editor
     /// saving with rename would.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn replace_with(path: &Path, text: &str) -> io::Result<()> {
         let other = path.with_extension("other-writer");
         fs::write(&other, text)?;
         fs::rename(&other, path)
     }
 
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn kept_versions(dir: &Path) -> Vec<String> {
         let mut versions: Vec<String> = fs::read_dir(dir)
             .unwrap()

@@ -187,6 +187,10 @@ fn nested_repositories_and_case_are_their_own() {
     }
     // With core.ignorecase, case does not matter (as Git on macOS and
     // Windows); the change is seen once the configuration is reported.
+    // `git init` turns it on by itself on case-insensitive file systems
+    // (macOS, Windows), so start from an explicit `false`.
+    git(&t.root, &["config", "core.ignorecase", "false"]);
+    let service = Exclusions::new([], GlobalExcludes::File(t.global.clone()));
     let upper = t.root.join("upper.txt");
     assert!(!service.status(&upper, false).ignored());
     git(&t.root, &["config", "core.ignorecase", "true"]);

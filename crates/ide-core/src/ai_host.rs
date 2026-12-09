@@ -406,11 +406,11 @@ impl Ide {
             return Err(HostError::NoWorkspace);
         }
         let (root, path) = if path.is_absolute() {
-            let root = self
-                .owner_root(path)
-                .map(|w| w.root().to_path_buf())
+            let (root, path) = self
+                .owner_root_respelled(path)
+                .map(|(w, path)| (w.root().to_path_buf(), path))
                 .ok_or_else(|| HostError::Unavailable("outside the workspace".into()))?;
-            (root, path.to_path_buf())
+            (root, path)
         } else {
             let labelled = path
                 .components()

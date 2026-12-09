@@ -755,3 +755,34 @@ fn commands_explain_missing_capabilities_and_the_caret_window_is_marked() {
         Err(HostError::Unavailable(_))
     ));
 }
+
+/// Regression (Phase 3 002): a root opened through another spelling of its
+/// folder (macOS `/var` for `/private/var`, a Windows short name) still owns
+/// paths spelled that way. A link to the parent folder stands in for the
+/// alias here.
+#[cfg(unix)]
+#[test]
+fn a_file_named_through_another_spelling_of_the_root_is_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    fs::create_dir_all(real.join("project/src")).unwrap();
+    fs::write(real.join("project/src/lib.rs"), "pub fn lib() {}\n").unwrap();
+    fs::write(dir.path().join("private.rs"), "outside").unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("alias")).unwrap();
+    let alias = dir.path().join("alias/project");
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&alias).unwrap();
+    ide.set_workspace_sharing(true).unwrap();
+    let file = |path: PathBuf| ContextRequest::File { path };
+    let item = ide.ai_context(&file(alias.join("src/lib.rs"))).unwrap();
+    assert_eq!(item.text, "pub fn lib() {}\n");
+    // Leaving the root through the alias is still refused.
+    assert!(
+        ide.ai_context(&file(alias.join("../../private.rs")))
+            .is_err()
+    );
+    assert!(
+        ide.ai_context(&file(dir.path().join("alias/private.rs")))
+            .is_err()
+    );
+}

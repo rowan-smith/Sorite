@@ -305,12 +305,18 @@ fn contributed_commands_have_contexts_default_keys_and_permissions() {
     let command = ide.commands().get("test.cmd/wrap").unwrap().clone();
     assert_eq!(command.meta.category, "Edit");
     assert_eq!(command.meta.description, "Wraps the selection.");
-    assert_eq!(command.shortcut.as_deref(), Some("Ctrl+Alt+W"));
+    // `Ctrl` in a manifest is the primary modifier: shown as Cmd on macOS.
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    assert_eq!(command.shortcut, Some(format!("{primary}+Alt+W")));
     // A default key that a built-in already uses gives way.
     assert_eq!(ide.commands().get("test.cmd/clash").unwrap().shortcut, None);
     assert_eq!(
-        ide.commands().get("file.save").unwrap().shortcut.as_deref(),
-        Some("Ctrl+S")
+        ide.commands().get("file.save").unwrap().shortcut,
+        Some(format!("{primary}+S"))
     );
 
     let doc = ide.open_file(&f.root.join("a.slow")).unwrap();

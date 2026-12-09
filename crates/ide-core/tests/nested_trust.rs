@@ -13,7 +13,7 @@ use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::ServerConfig;
 use ide_core::languages::provider::TaskAction;
-use ide_core::tasks::{RunState, TaskCommand, TaskConfig};
+use ide_core::tasks::{TaskCommand, TaskConfig};
 use ide_core::trust::Permission;
 use ide_core::{Ide, IdeOptions};
 
@@ -139,11 +139,13 @@ fn a_restricted_child_inside_a_trusted_parent_runs_nothing_that_reaches_it() {
     let _ = (doc, child_doc);
 }
 
+// Links need Unix here (Windows symlinks need a privilege CI lacks).
+#[cfg(unix)]
 #[test]
 fn an_alias_of_the_restricted_child_is_refused_at_launch() {
+    use ide_core::tasks::RunState;
     let mut f = fixture(true, false);
     // A sibling folder is trusted; a link inside it leads to the child.
-    #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&f.child, f.root.join("sibling/alias")).unwrap();
         let task = custom_task(&mut f.ide, Some("sibling/alias"));

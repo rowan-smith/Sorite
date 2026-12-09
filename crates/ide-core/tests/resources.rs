@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::languages::lsp::lsp_types;
-use ide_core::resources::{ResourceOp, ResourceTxnId, duplicate_name};
+use ide_core::resources::{ResourceOp, ResourceTxnId};
 use ide_core::text::EditCommand;
 use ide_core::transaction::Conflict;
 use ide_core::{BackgroundLimits, Ide, IdeOptions};
@@ -341,7 +341,7 @@ fn undo_leaves_changed_results_alone_and_links_are_not_followed() {
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("secret.txt"), "s").unwrap();
         std::os::unix::fs::symlink(&outside, f.root.join("src/link")).unwrap();
-        let to = duplicate_name(&f.root.join("src")).unwrap();
+        let to = ide_core::resources::duplicate_name(&f.root.join("src")).unwrap();
         assert_eq!(to, f.root.join("src copy"));
         let id = f
             .ide
@@ -361,7 +361,7 @@ fn undo_leaves_changed_results_alone_and_links_are_not_followed() {
             "the link is neither followed nor copied"
         );
         assert_eq!(
-            duplicate_name(&f.root.join("src/a.txt")).unwrap(),
+            ide_core::resources::duplicate_name(&f.root.join("src/a.txt")).unwrap(),
             f.root.join("src/a copy.txt")
         );
     }

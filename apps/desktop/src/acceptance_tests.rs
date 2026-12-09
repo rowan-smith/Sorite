@@ -1419,10 +1419,16 @@ fn the_mixed_workspace_through_the_desktop_app() {
     let analyzer = service_of(&h.state().ide.service_statuses(), "rust-analyzer")
         .and_then(|s| s.pid)
         .unwrap();
-    #[cfg(unix)]
     {
+        // Killed from outside, as a crash would end it.
+        #[cfg(unix)]
         let status = Command::new("kill")
             .args(["-9", &pyright.to_string()])
+            .status()
+            .unwrap();
+        #[cfg(windows)]
+        let status = Command::new("taskkill")
+            .args(["/F", "/PID", &pyright.to_string()])
             .status()
             .unwrap();
         assert!(status.success());

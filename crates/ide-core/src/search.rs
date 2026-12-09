@@ -904,7 +904,7 @@ impl Ide {
     /// Start listing the folder's files for quick open (cached until the
     /// folder changes).
     pub fn request_file_list(&mut self) -> Result<(), Busy> {
-        if self.search.files.is_some() || self.search.listing {
+        if (self.search.files.is_some() && !self.search.files_stale) || self.search.listing {
             return Ok(());
         }
         self.search.listing = true;
@@ -960,10 +960,28 @@ impl Ide {
             .collect()
     }
 
-    /// Forget cached files (after file operations or a folder change).
+    /// Whether the folder changed since the quick-open list was made (it
+    /// is still served; [`Ide::request_file_list`] lists again).
+    pub fn file_list_stale(&self) -> bool {
+        self.search.files_stale
+    }
+
+    /// Forget cached files (a different set of folders).
     pub(super) fn invalidate_file_list(&mut self) {
         self.search.files = None;
+        self.search.files_stale = false;
+        self.search.relist = false;
         self.search.listing = false;
+    }
+
+    /// Files were created, renamed or deleted: keep serving the current
+    /// list, marked stale, until a new listing replaces it.
+    pub(super) fn refresh_file_list(&mut self) {
+        if self.search.listing {
+            self.search.relist = true;
+        } else if self.search.files.is_some() {
+            self.search.files_stale = true;
+        }
     }
 
     /// Put the caret at a one-based line (and column), clamped to the
@@ -1061,6 +1079,7 @@ impl Ide {
             SearchOutput::Files(files, _) => {
                 self.search.listing = false;
                 self.search.files = Some(files);
+                self.search.files_stale = std::mem::take(&mut self.search.relist);
             }
             SearchOutput::Text(results) => {
                 if results.cancelled || self.search.state != SearchState::Running {
@@ -1089,6 +1108,12 @@ pub(crate) struct SearchStateHolder {
     state: SearchState,
     cancel: Option<Arc<AtomicBool>>,
     files: Option<Vec<PathBuf>>,
+    /// The folder changed since `files` was listed: still served (quick
+    /// open stays usable) while a new listing runs.
+    files_stale: bool,
+    /// A change arrived while a listing was running: the result it brings
+    /// may predate the change.
+    relist: bool,
     listing: bool,
     generation: u64,
     progress: Option<Arc<SearchProgress>>,

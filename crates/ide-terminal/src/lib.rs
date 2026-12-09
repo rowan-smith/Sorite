@@ -27,7 +27,7 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ide_process::session::{Reaped, SessionTree};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -592,6 +592,7 @@ fn tty_name(_master: &(dyn MasterPty + Send)) -> Option<PathBuf> {
 fn drain_input(shared: &Shared) {
     use rustix::fs::{Mode, OFlags};
     use std::sync::atomic::Ordering;
+    use std::time::Instant;
     if shared.pending.load(Ordering::SeqCst) == 0 {
         return;
     }
