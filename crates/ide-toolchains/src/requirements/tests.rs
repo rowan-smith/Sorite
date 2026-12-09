@@ -15,6 +15,7 @@ fn inst(tool: &str, version: Option<&str>, root: &str, origin: Origin) -> Instal
         origin,
         health: Health::Ok,
         shim: false,
+        path_order: None,
     }
 }
 

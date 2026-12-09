@@ -346,6 +346,27 @@ impl Run<'_> {
                 }
             }
         }
+        // Where each folder sits on the launch PATH (then the login
+        // shell's): system folders and PATH are ordered by it.
+        let order: Vec<&PathBuf> = self
+            .host
+            .path
+            .iter()
+            .chain(
+                self.host
+                    .login_path
+                    .iter()
+                    .filter(|d| !self.host.path.contains(d)),
+            )
+            .collect();
+        for i in &mut found {
+            if let Some(dir) = i.executable.parent() {
+                i.path_order = order
+                    .iter()
+                    .position(|d| d.as_path() == dir)
+                    .map(|n| n as u32);
+            }
+        }
         // One entry per executable (after links) and version, the best
         // origin kept. Several versions behind one executable (the .NET
         // host and its SDKs) stay; a copy without a version goes.
@@ -609,6 +630,7 @@ impl Run<'_> {
             origin,
             health,
             shim,
+            path_order: None,
         }
     }
 

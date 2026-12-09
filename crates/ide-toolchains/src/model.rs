@@ -220,14 +220,30 @@ pub struct Installation {
     /// A launcher that forwards to another installation (rustup proxies,
     /// pyenv shims, `.cmd` wrappers).
     pub shim: bool,
+    /// Position of the executable's folder on the launch `PATH` (then the
+    /// login shell's), when it is on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_order: Option<u32>,
 }
 
 impl Installation {
-    /// Precedence: origin, then newer versions, then path (stable order).
+    /// The precedence tier: the origin's rank, except that system folders
+    /// and `PATH` form one tier ordered by the launch `PATH`, as a terminal
+    /// would (a folder the user put before `/usr/bin` wins), with system
+    /// folders that are not on `PATH` after it.
+    pub fn tier(&self) -> (u8, u32) {
+        match self.origin {
+            Origin::System | Origin::Path => {
+                (Origin::System.rank(), self.path_order.unwrap_or(u32::MAX))
+            }
+            _ => (self.origin.rank(), 0),
+        }
+    }
+
+    /// Precedence: tier, then newer versions, then path (stable order).
     pub fn precedence(&self, other: &Self) -> Ordering {
-        self.origin
-            .rank()
-            .cmp(&other.origin.rank())
+        self.tier()
+            .cmp(&other.tier())
             .then_with(|| compare_versions(other.version.as_deref(), self.version.as_deref()))
             .then_with(|| self.executable.cmp(&other.executable))
     }
