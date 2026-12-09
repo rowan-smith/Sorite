@@ -1053,7 +1053,7 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "codeLenses" } | { "kind": "semanticTokens" };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "formatRange", from: number, to: number, } | { "kind": "codeLenses" } | { "kind": "semanticTokens" };
 
 export type WireHierarchy = "incomingCalls" | "outgoingCalls" | "supertypes" | "subtypes";
 
@@ -1883,4 +1883,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "5881c7134e7bfce6";
+export const CONTRACT_DIGEST = "f886f25c51486fb3";

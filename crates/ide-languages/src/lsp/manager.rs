@@ -1468,6 +1468,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         formatting: Some(Default::default()),
+        range_formatting: Some(Default::default()),
         document_symbol: Some(lsp_types::DocumentSymbolClientCapabilities {
             hierarchical_document_symbol_support: Some(true),
             ..Default::default()

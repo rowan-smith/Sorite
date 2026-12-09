@@ -77,6 +77,7 @@ pub fn capabilities() -> Value {
         "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
         "referencesProvider": true,
         "documentFormattingProvider": true,
+        "documentRangeFormattingProvider": true,
         "renameProvider": { "prepareProvider": true },
         "codeActionProvider": { "resolveProvider": true },
         "workspaceSymbolProvider": true,
@@ -682,12 +683,26 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             }
             Value::Array(out)
         }
-        "textDocument/formatting" => {
+        "textDocument/formatting" | "textDocument/rangeFormatting" => {
             let Some(Open { doc, .. }) = open else {
                 return Some(Value::Null);
             };
             let mut edits = Vec::new();
-            for line in 0..doc.len_lines() {
+            let lines = match params.get("range") {
+                Some(r) => {
+                    let line = |p: &Value| p["line"].as_u64().unwrap_or(0) as usize;
+                    line(&r["start"])..line(&r["end"]) + 1
+                }
+                None => 0..doc.len_lines(),
+            };
+            // `TAB_SIZE` becomes the options it was asked with.
+            if let Some(i) = doc.text().find("TAB_SIZE") {
+                let c = doc.text()[..i].chars().count();
+                let o = &params["options"];
+                edits.push(json!({ "range": range(doc, c, c + 8),
+                    "newText": format!("tab={} spaces={}", o["tabSize"], o["insertSpaces"]) }));
+            }
+            for line in lines.clone().filter(|l| *l < doc.len_lines()) {
                 let text = doc.line(line).map(|l| l.to_string()).unwrap_or_default();
                 let body = text.trim_end_matches(['\n', '\r']);
                 let trimmed = body.trim_end_matches([' ', '\t']);
