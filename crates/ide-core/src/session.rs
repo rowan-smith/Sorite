@@ -487,6 +487,9 @@ pub struct Ide {
     structured: ide_languages::structured::StructuredService,
     /// Outline or folds asked for before an analysis was ready.
     wanted: supporting::Wanted,
+    /// Events produced outside a poll (a Markdown link followed from a
+    /// command), delivered by the next [`Ide::poll`].
+    pub(crate) pending_events: Vec<IdeEvent>,
     /// Structured documents edited since the last poll.
     structured_pending: BTreeSet<DocumentId>,
     /// Compiled `[schemas]` and built-in associations.
@@ -642,6 +645,7 @@ impl Ide {
                 Arc::clone(&waker),
             ),
             wanted: supporting::Wanted::default(),
+            pending_events: Vec::new(),
             structured_pending: BTreeSet::new(),
             schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
             schema_cache: supporting::SchemaCache::default(),
@@ -2306,6 +2310,7 @@ impl Ide {
             .into_iter()
             .map(IdeEvent::Notice)
             .collect();
+        events.append(&mut self.pending_events);
         let done = self.background.take();
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);

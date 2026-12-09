@@ -13,6 +13,7 @@ use std::ops::Range;
 
 pub mod context;
 mod json;
+pub mod markdown;
 pub mod schema;
 mod service;
 mod toml;
@@ -30,6 +31,9 @@ pub enum Format {
     Jsonc,
     Yaml,
     Toml,
+    /// Markdown: headings, links and fences, with YAML or TOML front
+    /// matter analysed as structure (see [`markdown`]).
+    Markdown,
 }
 
 impl Format {
@@ -40,6 +44,7 @@ impl Format {
             crate::formats::ids::JSONC => Self::Jsonc,
             crate::formats::ids::YAML => Self::Yaml,
             crate::formats::ids::TOML => Self::Toml,
+            crate::formats::ids::MARKDOWN => Self::Markdown,
             _ => return None,
         })
     }
@@ -51,6 +56,7 @@ impl Format {
             Self::Jsonc => "jsonc",
             Self::Yaml => "yaml",
             Self::Toml => "toml",
+            Self::Markdown => "markdown",
         }
     }
 }
@@ -196,6 +202,9 @@ pub struct Analysis {
     pub problems: Vec<Problem>,
     /// A bound was reached: the tree is incomplete.
     pub truncated: bool,
+    /// The Markdown model ([`Format::Markdown`] only); `nodes` then hold
+    /// the front matter.
+    pub markdown: Option<Box<markdown::MarkdownDoc>>,
 }
 
 /// One outline entry (LSP symbol kinds).
@@ -221,6 +230,7 @@ pub fn analyze(format: Format, text: &str, limits: Limits) -> Analysis {
         Format::Jsonc => json::parse(text, true, limits),
         Format::Yaml => yaml::parse(text, limits),
         Format::Toml => toml::parse(text, limits),
+        Format::Markdown => markdown::parse(text, limits),
     };
     analysis.problems.truncate(limits.max_problems);
     analysis
@@ -296,6 +306,9 @@ impl Analysis {
     /// Outline: every keyed member (and array element that is a
     /// container), bounded by [`MAX_SYMBOLS`] and [`MAX_SYMBOL_DEPTH`].
     pub fn symbols(&self) -> Vec<Symbol> {
+        if let Some(md) = &self.markdown {
+            return md.symbols();
+        }
         let mut out = Vec::new();
         let many = self.documents.len() > 1;
         for (d, &root) in self.documents.iter().enumerate() {
@@ -357,6 +370,16 @@ impl Analysis {
     /// Char ranges of containers that can be folded (callers keep the
     /// ones that span lines).
     pub fn folds(&self) -> Vec<Range<usize>> {
+        let mut out = self
+            .markdown
+            .as_ref()
+            .map(|m| m.folds())
+            .unwrap_or_default();
+        out.extend(self.structure_folds());
+        out
+    }
+
+    fn structure_folds(&self) -> Vec<Range<usize>> {
         self.nodes
             .iter()
             .filter(|n| n.kind.is_container() && !n.children.is_empty())

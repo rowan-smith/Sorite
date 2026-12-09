@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use ide_text::Rope;
 
+use super::markdown::{LinkBase, lint};
 use super::schema::{SchemaLimits, SchemaProblem, SchemaSet, validate};
 use super::{Analysis, Format, Limits, MAX_ANALYSIS_BYTES, Severity, analyze};
 
@@ -26,7 +27,13 @@ pub struct Analysed {
     pub schema_problems: Vec<SchemaProblem>,
 }
 
-type Job = (Format, u64, Rope, Option<Arc<SchemaSet>>);
+struct Job {
+    format: Format,
+    revision: u64,
+    rope: Rope,
+    schema: Option<Arc<SchemaSet>>,
+    links: Option<LinkBase>,
+}
 
 #[derive(Default)]
 struct State {
@@ -83,7 +90,8 @@ impl StructuredService {
     }
 
     /// Analyse `snapshot` (revision `revision` of `doc`). Texts over
-    /// [`MAX_ANALYSIS_BYTES`] are refused (returns `false`).
+    /// [`MAX_ANALYSIS_BYTES`] are refused (returns `false`). `links` lets
+    /// Markdown lint check local link targets (on the worker).
     pub fn post(
         &self,
         doc: u64,
@@ -91,13 +99,21 @@ impl StructuredService {
         revision: u64,
         snapshot: Rope,
         schema: Option<Arc<SchemaSet>>,
+        links: Option<LinkBase>,
     ) -> bool {
         if snapshot.len_bytes() > MAX_ANALYSIS_BYTES || self.worker.is_none() {
             return false;
         }
-        lock(&self.shared)
-            .pending
-            .insert(doc, (format, revision, snapshot, schema));
+        lock(&self.shared).pending.insert(
+            doc,
+            Job {
+                format,
+                revision,
+                rope: snapshot,
+                schema,
+                links,
+            },
+        );
         self.shared.work.notify_one();
         true
     }
@@ -145,7 +161,16 @@ impl Drop for StructuredService {
 
 fn worker_loop(shared: &Shared) {
     loop {
-        let (doc, (format, revision, rope, schema)) = {
+        let (
+            doc,
+            Job {
+                format,
+                revision,
+                rope,
+                schema,
+                links,
+            },
+        ) = {
             let mut state = lock(shared);
             loop {
                 if state.stop {
@@ -162,7 +187,13 @@ fn worker_loop(shared: &Shared) {
             }
         };
         let text = rope.to_string();
-        let analysis = Arc::new(analyze(format, &text, shared.limits));
+        let mut analysis = analyze(format, &text, shared.limits);
+        if let Some(md) = &analysis.markdown {
+            let found = lint(md, links.as_ref());
+            analysis.problems.extend(found);
+            analysis.problems.truncate(shared.limits.max_problems);
+        }
+        let analysis = Arc::new(analysis);
         let schema_problems = match &schema {
             Some(set)
                 if !analysis

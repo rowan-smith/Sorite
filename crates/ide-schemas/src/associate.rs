@@ -212,6 +212,16 @@ pub fn document_reference(format: Format, text: &str) -> Option<String> {
         Format::Toml => TOML
             .get_or_init(|| Regex::new(r"(?m)^#:schema\s+(\S{1,2048})").expect("valid"))
             .captures(text),
+        // Front matter: YAML between `---` lines or TOML between `+++`.
+        Format::Markdown => {
+            return if text.starts_with("+++") {
+                document_reference(Format::Toml, text)
+            } else if text.starts_with("---") {
+                document_reference(Format::Yaml, text)
+            } else {
+                None
+            };
+        }
     }?;
     let reference = found.get(1)?.as_str().to_owned();
     (!reference.contains("json-schema.org/")).then_some(reference)
