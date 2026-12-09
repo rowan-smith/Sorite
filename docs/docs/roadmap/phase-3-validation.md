@@ -24,7 +24,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 010 | Shared three-way merge; Git submodules and worktrees | Done (limits listed; checkpoint review recorded) |
 | 011 | Desktop shell, shared commands, editor groups and docking | Done (limits listed) |
 | 012 | Advanced semantic intelligence, refactoring and inspections | Done |
-| 013 | Supporting files, shared schemas and EditorConfig | Pending |
+| 013 | Supporting files, shared schemas and EditorConfig | Done (limits listed) |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -802,6 +802,68 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 - Sticky scroll headers are plain text, without syntax colours.
 - Suppressions are settings, not inline comments; inline comments come from the server's quick fixes.
 - Performance was not measured for 012 (advisory). New work is bounded per visible range or per revision, and runs after a rest.
+
+## 013 — Supporting files, shared schemas and EditorConfig
+
+**Result:** done. The shared core detects, parses, checks and navigates configuration, documentation, lockfiles, Git files and EditorConfig. No language server, toolchain or AI is needed. Schemas come from one registry with provenance, and nothing is downloaded without a native confirmation. Design: [ADR 0043](../adr/0043-supporting-files-in-the-core.md) (proposed); [Supporting files](../architecture/supporting-files.md).
+
+**Commits:**
+- `ec46675`, `adcddae`: detection and highlighting
+- `db0be14`: structured model
+- `2565220`, `4caa686`, `b546b6f`, `aee90f7`: schemas
+- `e4b31b9`, `31db36c`: Markdown and preview
+- `ab6b4b6`: CI lockfile fix
+- `1bf6181`: line formats and lockfiles
+- `9382e4a`: Git files, EditorConfig, JSON formatting, YAML anchors
+- `2cd8b9c`: schema quick fixes, project associations
+- this commit: contracts, docs, ADR
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Detection by name, glob, extension, convention, override, bounded content; unknown = plain text | `formats.rs`; `[files.associations]`; first 1,024 bytes | core `supporting_files_are_detected_by_name_convention_override_and_content` |
+| Lazy parsing and highlighting independent of schemas, toolchains, AI | Worker `StructuredService` posts at poll; tree-sitter grammars; no server needed | core `structured_files_get_diagnostics_outline_and_folds_without_a_server` (no server, AI off) |
+| Diagnostics incl. duplicate keys; stale results rejected | Analysis per revision; problems cleared when fixed | same test ("nothing stale survives"); `json_syntax_errors_and_duplicates_are_located` |
+| Completion, values, enums, hover, required properties | Schema caret contexts; required first | `schemas_validate_complete_describe_and_download_only_when_asked`; `github_actions_completion_offers_job_keys_and_values` |
+| Outline, folding, breadcrumbs, indentation, brackets | From the analysis (breadcrumbs use the outline); EditorConfig indentation; CodeMirror brackets | core tests above; `editorconfig_is_applied_to_typing_formatting_and_saving` |
+| Format, references, reviewable fixes | JSON/JSONC formatter; YAML anchor references; schema value quick fixes reviewed as code actions | `yaml_anchors_navigate_and_json_formats_in_the_core`; `schema_values_get_reviewable_quick_fixes` |
+| YAML: sequences, maps, scalars, block scalars, anchors/aliases/tags, multi-document, version; no construction; bounded aliases and depth | `yaml.rs` on saphyr events; one node per alias | `yaml_structure_types_anchors_and_documents`; `yaml_errors_duplicates_and_alias_bombs_are_bounded` |
+| TOML: tables, array tables, dotted keys, inline, types, dates, conflicts; types kept | `toml.rs` on `toml_edit` spans | `toml_types_tables_and_conflicts` |
+| Strict JSON vs JSONC | Comments and trailing commas only in JSONC | `strict_json_and_jsonc_differ_on_comments_and_trailing_commas` |
+| Markdown: structure, fenced code injection, links/images, outline, anchors, path completion, broken links, lint, safe preview with source sync, front matter by schema | `markdown.rs`, `syntax.rs` injections, `render_preview`, Markdown Preview view | `markdown_links_outline_front_matter_and_preview_without_a_server`; `markdown_highlights_embedded_code_inline_runs_and_front_matter`; bridge `markdown_preview_is_inert_and_links_open_inside_the_workspace`; Vitest `markdownPreview.test.ts` |
+| No active HTML or script, no silent remote fetch | Escaped HTML, raw HTML as code, image placeholders, `data-href` links, page CSP | same tests (script/HTML fixtures) |
+| Lockfiles by actual format; generated warning; structure, version, source; navigation hook; no regeneration; bounded | `lockfile.rs` (10 formats), `locked_package_at`, status-bar badge, first-edit warning | `lockfiles_and_line_formats_without_a_server` (one fixture per dialect); Vitest `languageStatus.test.ts` |
+| Git files: highlighting, suggestions, explain and navigate matches with the shared matcher, no false invalid or redundant; attributes docs; `.gitmodules` navigation | `lines.rs`, `linefiles.rs` | `git_files_explain_document_and_complete`; `nested_ignore_patterns_agree_with_git` (real `git ls-files`) |
+| EditorConfig hierarchy and precedence; indent style/size, tab width, EOL, final newline, trailing whitespace; unsupported reported | `editorconfig.rs`; applied on typing, formatting and save | `editorconfig::tests`; core `editorconfig_is_applied_to_typing_formatting_and_saving`; typing vectors (tabs); Vitest |
+| Schema registry: exact, glob, project, user, local, document reference; provenance; bundled, offline cache; explicit refresh and override | `ide-schemas` `Associations` + `ProjectAssociations` (`.sorite/schemas.toml`); status-bar schema badge; *Download Schema* | `document_reference_user_bundled_and_content_in_order`; `project_schema_associations_rank_below_the_users_and_follow_edits` |
+| Initial verified schemas; recognised .NET/C++/Rust files; nothing invented | 19 upstream schemas with source, licence and SHA-256; files without a schema get syntax features only | `every_bundled_schema_parses_and_is_recorded`; `repository_files_validate_cleanly` (this repository's workflows, manifests, tsconfig, package.json) |
+| JSON Schema validation for YAML and TOML; syntax vs schema errors | `schema.rs`; code `schema` vs `syntax` | `broken_files_get_real_problems`; core schema test |
+| Explicit download permission; no upload; HTTPS, destination and path checks; bounded refs, cycles, size, depth, time, problems, cache; cancel | `fetch.rs` policy and limits; native confirmation in `schema_download`; validation bounds | `destination_policy`; `downloads_follow_references_and_redirects_within_bounds`; `oversized_non_json_and_redirects_to_refused_places_fail`; `recursive_references_and_huge_inputs_are_bounded`; core test with an authorised local HTTP fixture |
+| Upstream schema and grammar redistribution verified | Licences recorded; notices in Supporting files; `cargo deny` | docs table; `cargo deny` in CI |
+| No unrelated language server activation | The core serves these files itself; no server is started for them | core tests run without any server configured |
+
+**Contracts.** `sorite.files.format`, `sorite.files.embeddedRegions` and `sorite.files.schema` are now implemented.
+
+### Commands run (Linux x86_64 VM)
+
+| Command | Result |
+|---|---|
+| `cargo clippy --workspace --all-targets -D warnings`; session-host and `src-tauri` clippy | clean |
+| `cargo test --workspace` (at `9382e4a`); `cargo test -p ide-core -p ide-schemas` (at `2cd8b9c`) | all pass |
+| `cargo test -p ide-core --test supporting_files` | 12 pass |
+| session-host `cargo test`; `src-tauri` `cargo test` (Xvfb) | all pass |
+| `npx tsc --noEmit`, `npx vitest run` | pass; 1,411 tests |
+| `docs` `npm run build` | success (existing CSS minimizer warning only) |
+
+### Limitations
+
+- YAML and TOML are not reformatted; there is no lossless formatter for them yet. JSON and JSONC are.
+- Quick fixes cover schema value replacements only. Missing required properties are completed, not inserted by a fix.
+- The CodeMirror indentation facets are not reconfigured per document. The core's typing, conveniences and formatting follow EditorConfig.
+- Errors in the project association file are reported when it is read from disk, not while it is being edited.
+- Dependency navigation from lockfiles and manifests is completed in task 028. Schema cache accounting is task 030.
+- Performance was not measured for 013 (advisory). All analysis is bounded and runs on a worker after edits.
 
 ## Final acceptance
 

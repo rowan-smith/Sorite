@@ -36,16 +36,17 @@ use sorite_session_host::contract::{
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
     FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
     HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
-    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs,
-    ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs,
-    ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
-    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs,
-    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
-    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs,
-    VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs,
-    VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs,
-    VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs,
-    VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, MarkdownLinkArgs, OpenArgs, OpenSymbolArgs,
+    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
+    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs,
+    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
+    VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
+    VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
+    VcsRunArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -2107,6 +2108,53 @@ async fn keep_buffer(host: State<'_, Host>, args: DocArgs) -> Result<(), BridgeE
 }
 
 #[tauri::command]
+async fn schema_download(host: State<'_, Host>, args: DocArgs) -> Result<String, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    let id = doc.clone();
+    let url = host
+        .owner
+        .call(&generation, move |o| o.schema_download_url(&id))
+        .await?
+        .ok_or_else(|| BridgeError::Refused("this file has no schema to download".into()))?;
+    let message = format!(
+        "Sorite will download the schema at {url} and the schemas it references, and keep them in its \
+         cache. Nothing from your files is sent."
+    );
+    if !confirm(&host, "Download Schema", message, "Download").await? {
+        return Err(BridgeError::Refused("Download Schema: cancelled".into()));
+    }
+    host.owner
+        .call(&generation, move |o| o.schema_download(&doc, true))
+        .await
+}
+
+#[tauri::command]
+async fn markdown_preview(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::languages::WireMarkdownPreview>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.markdown_preview(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn markdown_follow_link(
+    host: State<'_, Host>,
+    args: MarkdownLinkArgs,
+) -> Result<(), BridgeError> {
+    let MarkdownLinkArgs {
+        generation,
+        doc,
+        dest,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.markdown_follow_link(&doc, &dest))
+        .await
+}
+
+#[tauri::command]
 async fn language_status(
     host: State<'_, Host>,
     args: DocArgs,
@@ -3261,6 +3309,9 @@ pub fn build<R: Runtime>(
             task_toolchain,
             select_toolchain,
             language_status,
+            schema_download,
+            markdown_preview,
+            markdown_follow_link,
             check_external_changes,
             disk_state,
             keep_buffer,

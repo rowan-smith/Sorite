@@ -78,6 +78,11 @@ impl ConfigPaths {
     }
 
     /// Workbench state between sessions: layout and recent folders.
+    /// Downloaded schemas (one file per URL).
+    pub fn schema_cache(&self) -> PathBuf {
+        self.dir.join("schemas")
+    }
+
     pub fn workbench_state(&self) -> PathBuf {
         self.dir.join("workbench.toml")
     }
@@ -547,6 +552,29 @@ pub struct Settings {
     pub inspections: crate::inspections::InspectionSettings,
     /// File handling (`[files]`), such as explicit language associations.
     pub files: FilesSettings,
+    /// Schema associations (`[schemas]`).
+    pub schemas: SchemasSettings,
+}
+
+/// `[schemas]` settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SchemasSettings {
+    /// Glob → schema: a bundled schema id (`cargo`), an `https://` URL,
+    /// or a path relative to the file's folder. Wins over the built-in
+    /// patterns; a reference inside the file wins over this.
+    pub associations: BTreeMap<String, String>,
+    /// Validate, complete and describe files with their schemas.
+    pub enabled: bool,
+}
+
+impl Default for SchemasSettings {
+    fn default() -> Self {
+        Self {
+            associations: BTreeMap::new(),
+            enabled: true,
+        }
+    }
 }
 
 /// `[files]` settings.
@@ -676,6 +704,11 @@ impl EditorSettings {
         ide_text::EditOptions {
             auto_indent: self.auto_indent,
             auto_close: self.auto_close_brackets,
+            indent_unit: if self.insert_spaces {
+                ide_text::IndentUnit::Spaces(u8::try_from(self.tab_size.clamp(1, 16)).unwrap_or(4))
+            } else {
+                ide_text::IndentUnit::Tab
+            },
         }
     }
 }
@@ -696,6 +729,7 @@ impl Default for Settings {
             template: Vec::new(),
             inspections: Default::default(),
             files: FilesSettings::default(),
+            schemas: SchemasSettings::default(),
         }
     }
 }

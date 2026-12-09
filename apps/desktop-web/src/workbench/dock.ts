@@ -22,6 +22,7 @@ export const VIEWS: readonly ViewDef[] = [
   { id: "history", title: "Local History", dock: "left" },
   { id: "outline", title: "Outline", dock: "left" },
   { id: "ai", title: "AI", dock: "right" },
+  { id: "preview", title: "Markdown Preview", dock: "right" },
   { id: "problems", title: "Problems", dock: "bottom" },
   { id: "locations", title: "References", dock: "bottom" },
   { id: "tasks", title: "Tasks", dock: "bottom" },

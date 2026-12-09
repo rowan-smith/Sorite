@@ -17,13 +17,16 @@ Owner requested Phase 3 and both addenda on 2026-12-09. Baseline 77b2f9398066446
 
 The owner asked for shared toolchain management before the remaining language work. Packages 013A–013E are inserted after 013 and before 014; the lowest-remaining-file rule already orders them correctly. They use the fuller package format of the later queues; their requirements are also summarised in the canonical spec under the same ids. 014–017 now depend on 013E and must use the shared toolchain service instead of their own discovery; each remaining package that the change touches carries an "Amendment 2026-12-09" section. The whole remaining programme and the checkpoint protocol are in /next-impl/README.md.
 
+## Amendment 2026-12-09 (b): ecosystem language crates
+
+The owner endorsed splitting language implementations into ecosystem crates before 014 (proposed ADR 0042, /docs/docs/adr/0042-ecosystem-language-crates.md). 013D extracts `ide-language-api` and moves Rust, .NET and Python into `ide-lang-rust`, `ide-lang-dotnet` and `ide-lang-python`; 013E reviews the boundaries; 014–016 create `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp`. It is an extraction, not a rewrite. `ide-lsp`, `ide-syntax` and `ide-structured` are extracted only where the dependency graph justifies it. No DLL loading and no custom Rust plugin ABI. For every later package (017–033 and later queues): ecosystem-specific code goes into that ecosystem's crate, shared code into `ide-language-api` or shared infrastructure, and provider crates never depend on each other. Affected packages carry an "Amendment 2026-12-09 (b)" section: 013A, 013D, 013E, 014, 015, 016, 017.
+
 ## Order
 
 - 001 — Phase 2 and 2.5 handoff review (depends baseline)
 - 002 — Multi-root workspace ownership and trust (depends 001)
 - 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
 - 004 — Local history and extended document transactions (depends 002, 003)
-- 013 — Supporting files, shared schemas and EditorConfig (depends 003, 005, 012)
 - 013A — Shared toolchain model, discovery and launch environment (depends 005, 013)
 - 013B — Project requirement detection and version resolution (depends 013A)
 - 013C — Sorite-managed tool installations with verified acquisition (depends 013A, 013B)
