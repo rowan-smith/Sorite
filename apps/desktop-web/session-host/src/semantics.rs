@@ -64,6 +64,10 @@ pub enum WireSemanticRequest {
     Folds,
     /// Inlay hints for UTF-16 `[from, to)` (the visible lines).
     InlayHints { from: usize, to: usize },
+    /// Format UTF-16 `[from, to)` (the selection) with the server.
+    FormatRange { from: usize, to: usize },
+    /// Code lenses (resolved a few at a time; they arrive in `lenses`).
+    CodeLenses,
     /// Semantic tokens (a delta when the server offers it); fetch them
     /// with `semantic_tokens` once `tokensRevision` matches.
     SemanticTokens,
@@ -121,6 +125,10 @@ pub enum WireSemanticAction {
         index: usize,
     },
     CloseCodeActions,
+    /// Run code lens `index` (allowlisted client commands only).
+    RunLens {
+        index: usize,
+    },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -188,6 +196,19 @@ pub struct WireOccurrence {
     pub from: usize,
     pub to: usize,
     pub write: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireLens {
+    /// Index for `runLens`.
+    pub index: usize,
+    /// UTF-16 offset of the lens's range start (drawn above its line).
+    pub at: usize,
+    pub title: String,
+    /// Clicking does something (an allowlisted client command).
+    pub runnable: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -276,6 +297,13 @@ pub struct SemanticState {
     pub hints: Vec<WireInlayHint>,
     /// Set when semantic tokens for this revision are ready (`semantic_tokens`).
     pub tokens_revision: Option<String>,
+    /// Code lenses with a title, for this revision (`None`: not ready).
+    pub lenses: Option<Vec<WireLens>>,
+    /// Tab stops of the snippet a completion just inserted at this
+    /// revision, in visiting order (each stop lists every place it
+    /// appears, as UTF-16 ranges; the last is the exit).
+    #[cfg_attr(feature = "ts", ts(type = "Array<Array<[number, number]>> | null"))]
+    pub snippet: Option<Vec<Vec<(usize, usize)>>>,
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -339,6 +367,16 @@ impl Owner {
                 self.ide.request_occurrences(id, offset)
             }
             WireSemanticRequest::Folds => self.ide.request_folds(id),
+            WireSemanticRequest::CodeLenses => self.ide.request_code_lenses(id),
+            WireSemanticRequest::FormatRange { from, to } => {
+                let (Some(a), Some(b)) = (
+                    text.checked_utf16_offset_to_char(*from),
+                    text.checked_utf16_offset_to_char(*to),
+                ) else {
+                    return Err(BridgeError::invalid("format range"));
+                };
+                self.ide.format_range(id, a..b)
+            }
             WireSemanticRequest::SemanticTokens => self.ide.request_semantic_tokens(id),
             WireSemanticRequest::InlayHints { from, to } => {
                 let (Some(a), Some(b)) = (
@@ -408,6 +446,11 @@ impl Owner {
                     .choose_code_action(*index)
                     .map_err(|e| BridgeError::Refused(bounded(&e)))?;
                 self.handle_ide_events(events);
+            }
+            WireSemanticAction::RunLens { index } => {
+                self.ide
+                    .run_code_lens(id, *index)
+                    .map_err(|e| BridgeError::Refused(bounded(&e)))?;
             }
             WireSemanticAction::CloseCodeActions => {
                 if self.ide.code_actions_document() == Some(id) {
@@ -593,7 +636,29 @@ impl Owner {
             .ide
             .semantic_tokens(id)
             .map(|t| t.revision.0.to_string());
+        let lenses = self.ide.code_lenses(id).map(|items| {
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, l)| {
+                    Some(WireLens {
+                        index,
+                        at: at(l.range.start),
+                        title: bounded(l.title.as_deref()?),
+                        runnable: l.runnable,
+                    })
+                })
+                .collect()
+        });
+        let snippet = self.ide.snippet_fields(id).map(|f| {
+            f.fields
+                .iter()
+                .map(|stop| stop.iter().map(|r| (at(r.start), at(r.end))).collect())
+                .collect()
+        });
         SemanticState {
+            snippet,
+            lenses,
             tokens_revision,
             folds,
             hints_range,
@@ -622,6 +687,8 @@ impl Owner {
             self.ide.folds_document(),
             self.ide.hints_document(),
             self.ide.tokens_document(),
+            self.ide.lenses_document(),
+            self.ide.snippet_document(),
         ];
         let mut any = false;
         for id in docs.into_iter().flatten() {

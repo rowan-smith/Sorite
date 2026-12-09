@@ -964,6 +964,13 @@ export function App({ transport }: { transport: Transport }) {
     "language.gotoDefinition": semanticCommand("definition"),
     "language.findReferences": semanticCommand("references"),
     "language.goToImplementations": semanticCommand("implementations"),
+    "language.formatSelection":
+      active && host?.has("semantics")
+        ? () => {
+            const sel = editor.current?.view.state.selection.main;
+            if (sel && !sel.empty) editor.current?.semantic?.request({ kind: "formatRange", from: sel.from, to: sel.to });
+          }
+        : undefined,
     "language.showIncomingCalls": hierarchyCommand("incomingCalls"),
     "language.showOutgoingCalls": hierarchyCommand("outgoingCalls"),
     "language.showSupertypes": hierarchyCommand("supertypes"),

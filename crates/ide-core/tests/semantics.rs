@@ -39,7 +39,13 @@ struct Fixture {
 const MAIN: &str = "fn helper(a: i32, b: &str) {}\nfn main() {\n    hel\n}\n";
 
 fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
+    fixture_with_settings(args, files, "")
+}
+
+fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("config")).unwrap();
+    fs::write(dir.path().join("config").join("settings.toml"), settings).unwrap();
     let root = dir.path().join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     for (name, text) in files {
@@ -213,7 +219,21 @@ fn resolved_import_edits_snippets_and_refused_edits() {
     poll_until(&mut f.ide, "the snippet", |ide, _| {
         text(ide, main).contains("    snippet_call(arg)\n")
     });
+    // The placeholder is selected and the tab stops are offered: `arg`,
+    // then `$0` after the parenthesis.
+    let after = text(&f.ide, main);
+    let doc = f.ide.document(main).unwrap();
+    let arg = doc
+        .text
+        .byte_to_char(after.find("snippet_call(arg)").unwrap() + 13);
+    assert_eq!((doc.selection.anchor, doc.selection.head), (arg, arg + 3));
+    let fields = f.ide.snippet_fields(main).expect("snippet fields");
+    assert_eq!(
+        fields.fields,
+        vec![vec![arg..arg + 3], vec![arg + 4..arg + 4]]
+    );
     f.ide.undo(main);
+    assert!(f.ide.snippet_fields(main).is_none(), "an edit ends them");
 
     // An edit outside the document and an overlapping additional edit are
     // refused; nothing changes.
@@ -542,6 +562,92 @@ fn implementations_and_call_and_type_hierarchies_become_location_lists() {
         ide.show_hierarchy(main, Hierarchy::Supertypes)
     });
     assert_eq!((title.as_str(), lines), ("1 supertypes", vec![2]));
+}
+
+#[test]
+fn code_lenses_resolve_and_only_allowlisted_commands_run() {
+    let source = "fn helper() {}\nfn main() {\n    helper();\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_code_lenses(main).is_ok()
+    });
+    poll_until(&mut f.ide, "resolved lenses", |ide, _| {
+        ide.code_lenses(main)
+            .is_some_and(|l| l.iter().filter(|l| l.title.is_some()).count() == 3)
+    });
+    let lenses = f.ide.code_lenses(main).unwrap().to_vec();
+    let titles: Vec<(Option<&str>, bool)> = lenses
+        .iter()
+        .map(|l| (l.title.as_deref(), l.runnable))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (Some("2 references"), true),
+            (Some("0 references"), true),
+            (Some("Run"), false),
+        ]
+    );
+    // An allowlisted command shows its locations; a server command is refused.
+    f.ide.run_code_lens(main, 0).unwrap();
+    let list = f.ide.locations().unwrap();
+    assert_eq!(list.title, "2 references");
+    assert_eq!(
+        list.items
+            .iter()
+            .map(|i| i.position.line)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    let err = f.ide.run_code_lens(main, 2).unwrap_err();
+    assert!(
+        err.contains("rust-analyzer.runSingle") && err.contains("not run"),
+        "{err}"
+    );
+    // Out of date after an edit.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.code_lenses(main).is_none());
+    assert!(f.ide.run_code_lens(main, 0).is_err());
+}
+
+#[test]
+fn format_on_save_range_formatting_and_language_indentation() {
+    let source = "fn main() {   \n    let x = 1;   \n}   \n// TAB_SIZE\n";
+    let mut f = fixture_with_settings(
+        &["--semantic"],
+        &[("src/main.rs", source)],
+        "[editor]\nformat_on_save = true\n[language.rust]\ntab_size = 2\ninsert_spaces = false\n",
+    );
+    let main = open(&mut f, "src/main.rs");
+    let path = f.root.join("src/main.rs");
+    // Range formatting touches only the selected lines.
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.format_range(main, 0..5).is_ok()
+    });
+    poll_until(&mut f.ide, "range formatted", |ide, _| {
+        text(ide, main).starts_with("fn main() {\n")
+    });
+    let after_range = text(&f.ide, main);
+    assert!(after_range.contains("let x = 1;   \n"), "{after_range}");
+    // Saving formats the whole file first, with the language's indentation.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    f.ide.save_formatted_async(main).unwrap();
+    assert!(f.ide.formatting_before_save(main));
+    poll_until(&mut f.ide, "saved", |ide, _| {
+        !ide.formatting_before_save(main)
+            && !ide.is_saving(main)
+            && !ide.document(main).unwrap().is_dirty()
+    });
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved,
+        "fn main() {\n    let x = 1;\n}\n// tab=2 spaces=false\n"
+    );
+    // The buffer is what was saved.
+    assert_eq!(text(&f.ide, main), saved);
 }
 
 #[test]

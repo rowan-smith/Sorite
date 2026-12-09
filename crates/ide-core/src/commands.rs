@@ -74,6 +74,7 @@ pub mod ids {
     pub const SUBTYPES: &str = "language.showSubtypes";
     pub const RENAME_SYMBOL: &str = "language.renameSymbol";
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
+    pub const FORMAT_SELECTION: &str = "language.formatSelection";
     pub const QUICK_FIX: &str = "language.quickFix";
     pub const RUN_TASK: &str = "tasks.runTask";
     pub const BUILD_TASK: &str = "tasks.build";
@@ -240,6 +241,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::SUBTYPES,
         ids::RENAME_SYMBOL,
         ids::FORMAT_DOCUMENT,
+        ids::FORMAT_SELECTION,
         ids::QUICK_FIX,
         ids::TOGGLE_BREAKPOINT,
         ids::AI_INLINE_SUGGEST,
@@ -280,7 +282,13 @@ fn builtin_meta(id: &str) -> CommandMeta {
         meta.when.push(C::Trusted);
         meta.permission = CommandPermission::Trusted;
     }
-    if [ids::EXPLAIN_SELECTION, ids::AI_EDIT_SELECTION].contains(&id) {
+    if [
+        ids::EXPLAIN_SELECTION,
+        ids::AI_EDIT_SELECTION,
+        ids::FORMAT_SELECTION,
+    ]
+    .contains(&id)
+    {
         meta.when.extend([C::Editor, C::Selection]);
     }
     if [
@@ -333,6 +341,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::SUBTYPES
         | ids::RENAME_SYMBOL
         | ids::FORMAT_DOCUMENT
+        | ids::FORMAT_SELECTION
         | ids::QUICK_FIX
         | ids::TRIGGER_SUGGEST
         | ids::SIGNATURE_HELP
@@ -390,6 +399,7 @@ impl CommandRegistry {
             (ids::SUBTYPES, "Show Subtypes"),
             (ids::RENAME_SYMBOL, "Rename Symbol…"),
             (ids::FORMAT_DOCUMENT, "Format Document"),
+            (ids::FORMAT_SELECTION, "Format Selection"),
             (ids::QUICK_FIX, "Quick Fix…"),
             (ids::RESTART_SERVERS, "Restart Language Servers"),
             (ids::RUN_TASK, "Run Task…"),

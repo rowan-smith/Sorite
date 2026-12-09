@@ -735,7 +735,7 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 
 ## 012 — Advanced semantic intelligence, refactoring and inspections (in progress)
 
-012 is being built in slices. The task file stays until every requirement is met. Commits so far: `4833a82`, `bd47e6e`, `331dcc4`, `9d8be54` (outline, breadcrumbs, occurrences); `c9bcc2c`, `c7fa9d6` (folding ranges, inlay hints); `9eb519b`, `dd84734`, `26ba8fa` (semantic tokens).
+012 is being built in slices. The task file stays until every requirement is met. Commits so far: `b29ed21` (hierarchies), `0fa8a58` (code lenses), `4833a82`, `bd47e6e`, `331dcc4`, `9d8be54` (outline, breadcrumbs, occurrences); `c9bcc2c`, `c7fa9d6` (folding ranges, inlay hints); `9eb519b`, `dd84734`, `26ba8fa` (semantic tokens).
 
 **Pattern for every slice:**
 - The LSP layer (`ide-languages` `semantic.rs`) adds a `SemanticOp` that is sent only when the server advertises it, and caps its answer.
@@ -753,9 +753,11 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 | Folding | `FoldingRanges` (outermost per start line, bounded); the editor folds by the server's ranges when it has them, otherwise by indentation | core `folding_ranges_and_inlay_hints_follow_the_revision`; Vitest (server fold replaces indentation) |
 | Inlay hints | `InlayHints` for the visible lines with a 60-line margin; labels flattened, control characters removed, at most 120 chars; covered ranges are not asked again | core and bridge tests (UTF-16 after an emoji), real app |
 | Semantic tokens with deltas and cancellation | `SemanticTokens`/`SemanticTokensDelta`: deltas against the kept set from the same server generation; a delta that does not fit (out of range, overlapping) or fails falls back to the whole set; typing cancels the request in flight; at most 200,000 tokens; the page fetches visible lines with a 200-line margin and colours them with the theme's syntax classes | core `semantic_tokens_use_deltas_and_fall_back_to_the_whole_set`; `token_edits_apply_in_order_and_refuse_bad_ranges`; bridge test; Vitest `decodeTokens` |
+| Implementations, call hierarchy, type hierarchy | Commands *Go to Implementations* (one result navigates), *Show Incoming/Outgoing Calls*, *Show Supertypes/Subtypes*: the server's item at the caret (`prepare…`), then the second request; results are a location list in References. `typeHierarchyProvider` is missing from the typed capabilities used here, so the manager records it from the raw initialize answer | core `implementations_and_call_and_type_hierarchies_become_location_lists` (`b29ed21`) |
+| CodeLens; server commands allowlisted, never generic | `CodeLens` + `CodeLensResolve` (one at a time, at most 200 per revision); lenses are a line of text above their line; only client commands in `CLIENT_LENS_COMMANDS` (show references or locations) run, as a location list; every other command is shown but refused with a message and never sent back to the server (no `workspace/executeCommand`) | core `code_lenses_resolve_and_only_allowlisted_commands_run`; bridge test (refused `RunLens`); real app (`0fa8a58`) |
 | No unsupported requests | Every new op is checked against the server's capabilities before sending (`supported_by`); background failures are quiet | `servers_without_a_capability_are_not_asked` (existing) plus the capability gates |
 
-Still to do in 012: CodeLens, sticky scroll, call and type hierarchy, implementations, provider-backed refactors (extract, change signature, safe delete, moves), imports and unused imports, completion snippets with linked tabstops and templates, format on save and format range, indentation settings per language, inspections with severity, profiles and suppressions, bulk fixes, and an allowlist for commands that servers request.
+Still to do in 012: sticky scroll, provider-backed refactors (extract, change signature, safe delete, moves), imports and unused imports, completion snippets with linked tabstops and templates, format on save and format range, indentation settings per language, inspections with severity, profiles and suppressions, bulk fixes, and an allowlist for commands that servers request.
 
 ### Commands so far (Linux x86_64 VM)
 

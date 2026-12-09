@@ -3013,6 +3013,11 @@ impl Ide {
             ids::SUPERTYPES => self.show_hierarchy(need()?, semantics::Hierarchy::Supertypes)?,
             ids::SUBTYPES => self.show_hierarchy(need()?, semantics::Hierarchy::Subtypes)?,
             ids::FORMAT_DOCUMENT => self.format_document(need()?)?,
+            ids::FORMAT_SELECTION => {
+                let id = need()?;
+                let sel = self.documents[&id].selection;
+                self.format_range(id, sel.start()..sel.end())?
+            }
             ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
             ids::QUICK_FIX => self.request_code_actions(need()?)?,
             ids::TRIGGER_SUGGEST => self.request_completion(
