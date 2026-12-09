@@ -21,6 +21,8 @@ use crate::doc::{self, CoreSource, DecoCache};
 #[derive(Debug, Clone)]
 pub struct Args {
     pub files: Vec<PathBuf>,
+    /// Configuration directory; the platform default when absent.
+    pub config: Option<PathBuf>,
     pub wrap: bool,
     pub split: bool,
     pub blink: bool,
@@ -36,6 +38,7 @@ impl Default for Args {
     fn default() -> Self {
         Self {
             files: Vec::new(),
+            config: None,
             wrap: false,
             split: false,
             blink: true,
@@ -97,7 +100,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
-        let mut options = IdeOptions::new(ConfigPaths::discover());
+        let mut options = IdeOptions::new(args.config.clone().map_or_else(ConfigPaths::discover, ConfigPaths::at));
         options.waker = Box::new(move || ctx.request_repaint());
         let mut ide = Ide::new(options);
         let mut tabs = Vec::new();
@@ -178,6 +181,29 @@ impl App {
             view.set_folds(vec![f]);
         }
         view.set_ghost(Some("// inline completion".into()));
+    }
+
+    pub fn ide(&self) -> &Ide {
+        &self.ide
+    }
+
+    /// The view a pane shows.
+    pub fn view(&self, pane: usize) -> Option<&View> {
+        let p = self.panes.get(pane)?;
+        p.views.get(&p.doc?)
+    }
+
+    pub fn view_mut(&mut self, pane: usize) -> Option<&mut View> {
+        let p = self.panes.get_mut(pane)?;
+        p.views.get_mut(&p.doc?)
+    }
+
+    pub fn document(&self, pane: usize) -> Option<DocumentId> {
+        self.panes.get(pane)?.doc
+    }
+
+    pub fn set_wrap(&mut self, wrap: bool) {
+        self.wrap = wrap;
     }
 
     fn poll_core(&mut self) {

@@ -1,0 +1,202 @@
+//! B2 and B7: long lines, and the architectural checks for folding, inlay
+//! hints, inline completion, soft wrap. These are not full features.
+
+use editor_view::testing::Lines;
+use editor_view::{Action, Colors, Inlay, Intent, LineDeco, Motion, Pos, Scene, Sel, Shared, Source, Style, View};
+
+fn setup(text: &str) -> (Lines, Shared, View) {
+    (Lines::new(text), Shared::new(Style::new(15.0), Colors::default()), View::new())
+}
+
+/// A document that counts what is read from it.
+struct Counting<'a>(&'a Lines, std::cell::Cell<usize>);
+impl Source for Counting<'_> {
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+    fn len_lines(&self) -> usize {
+        self.0.len_lines()
+    }
+    fn line_len(&self, line: usize) -> usize {
+        self.0.line_len(line)
+    }
+    fn floor_boundary(&self, line: usize, byte: usize) -> usize {
+        self.0.floor_boundary(line, byte)
+    }
+    fn read(&self, line: usize, range: std::ops::Range<usize>, out: &mut String) {
+        self.1.set(self.1.get() + range.len());
+        self.0.read(line, range, out);
+    }
+    fn decorate(&self, line: usize, range: std::ops::Range<usize>, out: &mut LineDeco) {
+        self.0.decorate(line, range, out);
+    }
+}
+
+#[test]
+fn a_very_long_line_is_read_and_laid_out_in_bounded_pieces() {
+    let long = "abcdefghi ".repeat(10_000);
+    let (lines, mut sh, mut view) = setup(&format!("first\n{long}\nlast"));
+    let src = Counting(&lines, std::cell::Cell::new(0));
+    view.set_size(900.0, 300.0);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    // 100,000 bytes in the line; a frame reads a screen of it.
+    assert!(src.1.get() < 8_000, "read {} bytes", src.1.get());
+    assert!(scene.glyphs.len() < 400);
+    // Jump to the end of the line: still bounded, and the caret is there.
+    view.set_selections(vec![Sel::caret(Pos::new(1, 0))]);
+    src.1.set(0);
+    view.act(&mut sh, &src, Action::Move(Motion::LineEnd, false));
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.selections()[0].head, Pos::new(1, 100_000));
+    assert!(src.1.get() < 16_000, "read {} bytes", src.1.get());
+    assert_eq!(scene.carets.len(), 1);
+    assert!(scene.carets[0].x > 0.0 && scene.carets[0].x < 900.0);
+    // Walking left crosses piece borders one character at a time.
+    for want in (99_990..100_000).rev() {
+        view.act(&mut sh, &src, Action::Move(Motion::Left, false));
+        assert_eq!(view.selections()[0].head.byte, want);
+    }
+    for _ in 0..3000 {
+        view.act(&mut sh, &src, Action::Move(Motion::Left, false));
+    }
+    assert_eq!(view.selections()[0].head.byte, 96_990);
+    // Wrapped, the same line is many rows; a click lands where it should.
+    view.set_wrap(true);
+    view.set_selections(vec![Sel::caret(Pos::new(1, 50_000))]);
+    view.reveal(&mut sh, &src);
+    view.paint(&mut sh, &src, &mut scene);
+    let caret = scene.carets[0];
+    view.act(&mut sh, &src, Action::Press { x: caret.x + 1.0, y: caret.y + 3.0, extend: false, add: false, clicks: 1 });
+    assert_eq!(view.selections()[0].head, Pos::new(1, 50_000));
+    // The cache stays within its bound however far we go.
+    for _ in 0..200 {
+        view.act(&mut sh, &src, Action::Move(Motion::PageDown, false));
+        view.paint(&mut sh, &src, &mut scene);
+    }
+    assert!(sh.cached() <= sh.capacity + 64, "{} pieces cached", sh.cached());
+}
+
+#[test]
+fn folded_lines_are_skipped_by_painting_and_motion() {
+    let (src, mut sh, mut view) = setup("a {\n  b\n  c\n}\ne");
+    view.set_folds(vec![1..3]);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let tree = view.a11y(&mut sh, &src);
+    assert_eq!(tree.lines.iter().map(|l| l.line).collect::<Vec<_>>(), [0, 3, 4]);
+    assert!(tree.lines[0].text.starts_with("a {") && tree.lines[0].text.contains('⋯'));
+    view.act(&mut sh, &src, Action::Move(Motion::Down, false));
+    assert_eq!(view.selections()[0].head.line, 3);
+    view.act(&mut sh, &src, Action::Move(Motion::Up, false));
+    view.act(&mut sh, &src, Action::Move(Motion::LineEnd, false));
+    view.act(&mut sh, &src, Action::Move(Motion::Right, false));
+    assert_eq!(view.selections()[0].head, Pos::new(3, 0));
+    // A caret inside a new fold moves out of it; unfolding shows all lines.
+    view.set_selections(vec![Sel::caret(Pos::new(2, 1))]);
+    view.set_folds(vec![1..3]);
+    assert_eq!(view.selections()[0].head.line, 0);
+    view.set_folds(Vec::new());
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.a11y(&mut sh, &src).lines.len(), 5);
+}
+
+#[test]
+fn inlay_hints_are_drawn_but_are_not_positions() {
+    let (mut src, mut sh, mut view) = setup("let x = 1;");
+    let hint = Inlay { at: 5, text: ": i32".into(), color: [9, 9, 9, 255], caret_before: false, underline: false };
+    src.deco.push((0, LineDeco { inlays: vec![hint], ..Default::default() }));
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.a11y(&mut sh, &src).lines[0].text, "let x: i32 = 1;");
+    assert!(scene.glyphs.iter().any(|g| g.color == [9, 9, 9, 255]));
+    // The hint is crossed in one step and is never entered.
+    let mut xs = Vec::new();
+    for _ in 0..7 {
+        view.act(&mut sh, &src, Action::Move(Motion::Right, false));
+        view.paint(&mut sh, &src, &mut scene);
+        xs.push((view.selections()[0].head.byte, scene.carets[0].x));
+    }
+    assert_eq!(xs.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7]);
+    let step = xs[1].1 - xs[0].1;
+    assert!((xs[5].1 - xs[4].1 - step * 6.0).abs() < 1.5, "one character and the five of the hint: {xs:?}");
+    // A click in the middle of the hint lands on a document position.
+    view.act(&mut sh, &src, Action::Press { x: xs[4].1 + step * 2.0, y: 5.0, extend: false, add: false, clicks: 1 });
+    assert_eq!(view.selections()[0].head.byte, 5);
+}
+
+#[test]
+fn inline_completion_is_shown_after_the_caret_and_accepted_as_one_edit() {
+    let (src, mut sh, mut view) = setup("fn a() {}");
+    view.set_selections(vec![Sel::caret(Pos::new(0, 9))]);
+    view.set_ghost(Some(" // done\nsecond line".into()));
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.a11y(&mut sh, &src).lines[0].text, "fn a() {} // done");
+    // The caret stays before the suggestion.
+    let before = scene.carets[0].x;
+    view.set_ghost(None);
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(scene.carets[0].x, before);
+    view.set_ghost(Some(" // done".into()));
+    assert_eq!(view.act(&mut sh, &src, Action::AcceptGhost), Some(Intent::Paste(" // done".into())));
+    assert_eq!(view.ghost(), None);
+    // Typing something else drops it.
+    view.set_ghost(Some("x".into()));
+    assert_eq!(view.act(&mut sh, &src, Action::Text("y".into())), Some(Intent::Type("y".into())));
+    assert_eq!(view.ghost(), None);
+}
+
+#[test]
+fn soft_wrap_breaks_rows_and_keeps_both_ends_of_a_row_reachable() {
+    let (src, mut sh, mut view) = setup(&format!("{}\nnext", "word ".repeat(60)));
+    view.set_size(400.0, 600.0);
+    view.set_wrap(true);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let row = sh.style.row_h;
+    // Line 2 starts several rows down.
+    let ys: Vec<f32> = scene.glyphs.iter().map(|g| g.y).collect();
+    let rows = (ys.iter().fold(0.0f32, |a, b| a.max(*b)) / row) as usize;
+    assert!(rows >= 5, "{rows} rows");
+    // Down stays in the first line; End is the end of the row, drawn on it.
+    view.act(&mut sh, &src, Action::Move(Motion::Down, false));
+    assert_eq!(view.selections()[0].head.line, 0);
+    assert!(view.selections()[0].head.byte > 10);
+    view.act(&mut sh, &src, Action::Move(Motion::LineEnd, false));
+    view.paint(&mut sh, &src, &mut scene);
+    let end = (view.selections()[0], scene.carets[0]);
+    assert!(end.1.y >= row && end.1.y < 2.0 * row && end.1.x > 200.0, "{end:?}");
+    view.act(&mut sh, &src, Action::Move(Motion::LineStart, false));
+    view.paint(&mut sh, &src, &mut scene);
+    let start = (view.selections()[0], scene.carets[0]);
+    assert!(start.1.y >= row && start.1.y < 2.0 * row && start.1.x < 100.0, "{start:?}");
+    assert!(start.0.head.byte < end.0.head.byte);
+    // Without wrap the same text is one row and scrolls sideways.
+    view.set_wrap(false);
+    view.act(&mut sh, &src, Action::Move(Motion::LineEnd, false));
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.selections()[0].head, Pos::new(0, 300));
+    assert!(scene.carets[0].x < 400.0 && scene.carets[0].y < row);
+}
+
+#[test]
+fn an_edit_lays_out_only_the_lines_it_changed() {
+    let text = (0..200).map(|i| format!("line number {i}")).collect::<Vec<_>>().join("\n");
+    let (mut src, mut sh, mut view) = setup(&text);
+    view.set_size(900.0, 600.0);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let shown = view.stats.lines;
+    assert!(shown > 20);
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.stats.built, 0);
+    src.apply(&[editor_view::Change { start: Pos::new(3, 0), end: Pos::new(3, 0), text: "x".into() }]);
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.stats.built, 1);
+    // A second view of the same document reuses the same layouts.
+    let mut other = View::new();
+    other.set_size(900.0, 600.0);
+    other.paint(&mut sh, &src, &mut scene);
+    assert_eq!(other.stats.built, 0);
+}

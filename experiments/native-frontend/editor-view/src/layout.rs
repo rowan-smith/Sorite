@@ -35,7 +35,9 @@ impl Style {
         Self {
             font_px,
             row_h: (font_px * 1.45).round(),
-            family: "JetBrains Mono, DejaVu Sans Mono, monospace".into(),
+            // Emoji before the generic family: a system's monospace set can hold
+            // a monochrome font that covers emoji.
+            family: "JetBrains Mono, emoji, monospace".into(),
             tab_width: 4,
         }
     }
@@ -201,7 +203,10 @@ impl Laid {
             cur = next;
             let at = self.to_doc(cur.index());
             let up = cur.affinity() == Affinity::Upstream;
-            if at != doc || up != upstream {
+            // Inside inserted text is not a place for the caret; either
+            // side of it is (the same position, upstream and downstream).
+            let place = if up { self.to_disp_end(at) } else { self.to_disp(at) };
+            if cur.index() == place && (at != doc || up != upstream) {
                 return Some((at, up));
             }
         }

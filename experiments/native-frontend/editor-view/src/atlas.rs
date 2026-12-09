@@ -176,8 +176,15 @@ impl Atlas {
             let to = (((y + row) * self.width + x) * 4) as usize;
             let out = &mut self.pixels[to..to + (w * 4) as usize];
             if color {
+                // Colour bitmaps come with straight alpha.
                 let from = (row * w * 4) as usize;
-                out.copy_from_slice(&image.data[from..from + (w * 4) as usize]);
+                for (px, src) in out.chunks_exact_mut(4).zip(image.data[from..from + (w * 4) as usize].chunks_exact(4)) {
+                    let a = src[3] as u32;
+                    for k in 0..3 {
+                        px[k] = (src[k] as u32 * a / 255) as u8;
+                    }
+                    px[3] = src[3];
+                }
             } else {
                 let from = (row * w) as usize;
                 for (px, a) in out.chunks_exact_mut(4).zip(&image.data[from..from + w as usize]) {
