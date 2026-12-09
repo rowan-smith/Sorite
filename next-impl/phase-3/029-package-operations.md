@@ -13,3 +13,7 @@ Package search/available versions, add/update/remove/restore/fetch, outdated, pr
 Controlled local registries/offline fixtures and real tool operations per ecosystem, permission denial/hook sentinel/failed mutation/cancel/manifest change, audit unavailable vs finding, no personal creds. Record missing preview capabilities truthfully.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
+
+## Amendment 2026-12-09
+
+Package managers are resolved through the shared toolchain service. Package operations stay separate from tool installation (013C): they change the project, need their own permission and never use the managed tool catalogue.

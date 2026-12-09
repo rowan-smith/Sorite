@@ -1,0 +1,86 @@
+# P4-023 — Advanced editor capabilities
+
+**Task identifier:** P4-023. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P1.
+
+## Objective
+
+Complete the functional editor: structural selection, templates and postfix completion, advanced folding and comparison, large documents and international text, on the authoritative Rust document model.
+
+## Relevant architectural context
+
+Phase 4 spec 9. Multiple carets, rectangular selection, folding and bracket matching already work in the WebView; Phase 3 011 and 012 add line operations, semantic tokens, inlay hints, code lenses, snippets, format on save and sticky scroll. This package delivers only what remains after P4-001's reconciliation. Visual redesign belongs to Phase 5.
+
+## Dependencies and prerequisites
+
+P4-001, P4-013; Phase 3 012.
+
+## Existing implementation to inspect or reuse
+
+apps/desktop-web editor modules and CodeMirror extensions; ide-text; ide-core edit transactions and local history; DiffView and MergePane.
+
+## Functional requirements
+
+- Structural selection: expand and shrink by syntax node, with provider selection ranges where offered.
+- Live templates and snippets with user-defined sets; postfix completion where the provider offers it; signature assistance and inline documentation gaps closed.
+- Advanced folding (regions, imports, comments, provider ranges) persisted per document.
+- Advanced comparison: side-by-side and inline, ignore-whitespace modes, compare with clipboard, with local history and with any revision.
+- Split editor correctness: one document, several views, independent selections and scroll, shared undo.
+- Large-document mode with stated feature reductions and limits.
+- Unicode correctness: grapheme movement, bidirectional text, combining sequences, width; IME composition in every editor input.
+
+## Architectural and integration requirements
+
+- Rust stays the authority for text, revisions and undo; CodeMirror remains a replica without its own history.
+- Every new command goes through the single command path.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No visual redesign.
+- No binary transport (Phase 4H 005).
+
+## Required automated and manual tests
+
+- Vitest and in-page checks per feature.
+- Unicode and IME scripts from the existing keyboard and IME checks, extended.
+- Split-view undo and revision property tests.
+- Native IME evidence recorded as physical or not available.
+
+## Measurable acceptance criteria
+
+- Each listed capability has a test and a matrix or limitations entry.
+- No capability regresses the 2.5H typing budgets on the recorded fixtures, or the difference is explained.
+
+## Required documentation and ADR updates
+
+- guides for editing.
+- limitations.md editing section.
+
+## Known risks and limitations
+
+- IME and shaping depend on each platform's web engine; evidence must be per platform.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: end-to-end-testing, accessibility-testing, unit-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-023 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(023): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

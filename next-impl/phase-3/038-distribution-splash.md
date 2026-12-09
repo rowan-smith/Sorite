@@ -13,3 +13,7 @@ Sorite branded splash/logo/version/channel/high-DPI/theme, actual startup stages
 Splash skip/disable/startup restore/CLI precedence, no eager services, DPI/native launch, packaging smoke on actual supported OS and checksum/license validation when approved; unsigned/unverified status honest. Do not delete package on unresolved mandatory approval.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
+
+## Amendment 2026-12-09
+
+First-launch toolchain detection and guidance use the shared toolchain service and its consent rules: nothing is downloaded without approval. Whether any third-party tool is bundled inside Sorite's own archives is decided per tool from the 013C licence review and needs the owner's approval. Stripped binaries, installer architecture and the production distribution strategy are assessed in Phase 4H (P4H-012, P4H-015); keep this package to preview archives and the non-publishing packaging plan.

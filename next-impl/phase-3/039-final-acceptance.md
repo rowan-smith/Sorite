@@ -13,3 +13,7 @@ Independent requirement-by-requirement audit, no placeholder acceptance. Mixed m
 Run applicable fast/deep/extended real tools and native workflows; record commands, exact outcomes, environmental limits and open blockers; no deleting task until acceptance and independent approval. Preserve permanent spec/ledger and unrelated Phase 2.5 queue.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.
+
+## Amendment 2026-12-09
+
+Also trace 013A–013E and every "Amendment 2026-12-09" section, and verify the language compatibility matrices cell by cell against evidence. Phase 4 starts with its own reconciliation (P4-001), which relies on this report.

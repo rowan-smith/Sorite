@@ -1,0 +1,82 @@
+# P4H-001 — Benchmark methodology, workloads and post-Phase 4 baseline
+
+**Task identifier:** P4H-001. **Phase:** Phase 4H — Performance, reliability and hardening. **Priority:** P0.
+
+## Objective
+
+Fix the method, workloads and environment records for all Phase 4H measurements, and capture the baseline of the post-Phase 4 build before anything is optimised.
+
+## Relevant architectural context
+
+Phase 4H spec 8, 10 and 11. The 2.5H suite (compare.py, idle_cpu.py, memory_cycles.py, startup_breakdown.py, native_bench.py, tools/perf) and its raw data are the reference; the Phase 4 corpus and runner add real repositories. All existing numbers come from a software-rendered VM.
+
+## Dependencies and prerequisites
+
+Phase 4 accepted by the owner (P4-043).
+
+## Existing implementation to inspect or reuse
+
+docs/docs/roadmap/phase-2-5h.md and data; docs/docs/development/benchmarking.md and native-benchmarks.md; apps/desktop-web/scripts; tools/perf; dogfooding corpus.
+
+## Functional requirements
+
+- Workload definitions for every item in spec section 8: large monorepository, polyglot workspace, large .NET solution, Java and Gradle, JS/TS dependency trees, Rust workspace, C and C++ project, initial and incremental indexing, solution-wide navigation and refactoring, concurrent language services, package operations, Git on large histories, decompilation, predictive debugging, AI streaming against the local fixture, multiple windows and splits, large-document editing, extended active and idle sessions.
+- Metrics: cold and warm startup, time to usable editor, time to semantic readiness, process-tree memory (PSS or platform equivalent, peak and retained), idle and active CPU, input latency p50, p95, p99 and maximum, frame pacing where measurable, indexing throughput, incremental latency, navigation and refactoring latency, reclamation after close.
+- Attribution that separates the IDE's own processes from external toolchain processes.
+- A result schema recording commit, build profile, OS, hardware, renderer, configuration and raw samples.
+- The baseline run on the development VM, stored as raw data.
+
+## Architectural and integration requirements
+
+- Extend the existing scripts and runner; one harness.
+- Benchmark-only code paths are lazy-loaded and absent from normal sessions.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No optimisation.
+
+## Required automated and manual tests
+
+- Harness self-tests on tiny fixtures in the fast tier.
+- Repeatability check: run-to-run variation recorded per metric.
+
+## Measurable acceptance criteria
+
+- Every workload has a script, a fixture pin and at least one recorded baseline run, or a stated reason it could not run.
+- Variation is quantified so later differences can be judged.
+
+## Required documentation and ADR updates
+
+- development/benchmarking.md.
+- New ledger docs/docs/roadmap/phase-4h-validation.md.
+- performance.md baseline section.
+
+## Known risks and limitations
+
+- VM noise hides small effects; use paired runs and report distributions.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4h.md. Load only the skills named here: performance, ci-cd.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4H-001 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(001): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

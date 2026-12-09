@@ -1,0 +1,80 @@
+# P4H-009 — Background work, indexing and search at scale, watcher efficiency
+
+**Task identifier:** P4H-009. **Phase:** Phase 4H — Performance, reliability and hardening. **Priority:** P1.
+
+## Objective
+
+Verify and tune scheduling, cancellation, indexing, search and file watching on large repositories and long sessions.
+
+## Relevant architectural context
+
+Owner brief section 7. Coordinator and indexes come from Phase 4; the watcher has fixed budgets (2048 watched, 256 polled folders).
+
+## Dependencies and prerequisites
+
+P4H-001.
+
+## Existing implementation to inspect or reuse
+
+Index coordinator; watch.rs budgets; search service; background pools.
+
+## Functional requirements
+
+- Measure initial and incremental indexing, search and idle CPU on the large and monorepository workloads.
+- Review priorities, yielding and cancellation latency under input.
+- Tune watcher budgets and coalescing from measurements; assess recursive native watching where the OS provides it efficiently.
+- Remove any polling found at idle.
+
+## Architectural and integration requirements
+
+- Bounds stay explicit; tuning changes defaults, not guarantees.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No new index types.
+
+## Required automated and manual tests
+
+- Cancellation latency tests.
+- Event-storm and overflow tests at scale.
+- Idle activity assertions.
+
+## Measurable acceptance criteria
+
+- Input latency during indexing on the large workload is within the advisory budget or explained.
+- Idle CPU after indexing completes returns to the idle baseline.
+
+## Required documentation and ADR updates
+
+- performance.md.
+- architecture/indexing.md.
+
+## Known risks and limitations
+
+- Filesystem behaviour differs widely across platforms.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4h.md. Load only the skills named here: performance, concurrency-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4H-009 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(009): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

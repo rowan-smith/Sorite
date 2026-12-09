@@ -1,0 +1,82 @@
+# P4-033 — Repository-aware AI: semantic context and native tools
+
+**Task identifier:** P4-033. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P1.
+
+## Objective
+
+Let AI features draw precise, bounded, permission-checked context from Sorite's indexes and act only through Sorite's own capabilities.
+
+## Relevant architectural context
+
+Phase 4 spec 14.1, 14.3 and 14.4. Phase 3 036 adds VCS, dependency, test, profiler and artifact context and typed provider tools. This package adds index-backed retrieval and the new Phase 4 services.
+
+## Dependencies and prerequisites
+
+P4-006, P4-007, P4-011, P4-016, P4-024; Phase 3 036.
+
+## Existing implementation to inspect or reuse
+
+ide-ai context engine, tools and privacy (ADR 0024–0026); ai_exclusion; tool registry.
+
+## Functional requirements
+
+- Context sources from the symbol and reference indexes, project graph, inspections, impacted tests, framework metadata and user-selected database metadata, each with provenance, revision and confidence class.
+- Retrieval that selects by relevance within a token budget, de-duplicates, and shows the user what will be shared before it is sent.
+- Agent tools that call existing services: search, navigation, reviewed edits and refactorings, test runs, debugger inspection, VCS and dependency inspection; no tool reimplements a service.
+- Permissions per tool and scope, bounded steps and time, cancellation, review for every change, native approval for privileged or destructive actions.
+
+## Architectural and integration requirements
+
+- Provider independence is preserved; nothing depends on one model vendor.
+- AI stays optional; no core feature requires it.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Content from the workspace, tools and web is untrusted input: it is delimited, cannot grant permissions, and cannot trigger tools that the user has not allowed.
+- Ignored and sensitive files stay excluded unless explicitly granted, and non-grantable restrictions hold.
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No paid API use in CI.
+- No embedding index.
+
+## Required automated and manual tests
+
+- Local HTTP fixtures; hostile tool output and prompt-injection corpus; budget and de-duplication tests; permission revocation mid-run.
+
+## Measurable acceptance criteria
+
+- Every shared context item is listed to the user with its source.
+- The injection corpus triggers no unapproved tool call.
+
+## Required documentation and ADR updates
+
+- architecture/ai.md.
+- guides/ai.md.
+
+## Known risks and limitations
+
+- Retrieval quality without embeddings may be limited; measured on a question set and recorded.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: ai-integration, security, integration-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-033 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(033): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

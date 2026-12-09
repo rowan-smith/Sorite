@@ -13,3 +13,7 @@ Rust richer Cargo discovery/targets/features, explicit trusted cargo metadata wh
 Real Cargo multi-target/features, .NET multi-solution/conditional project and test runner, Python env variants and tests; static discovery executes nothing, explicit richer evaluation gated, missing tools clear. Run existing real fixtures and regressions.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
+
+## Amendment 2026-12-09
+
+Rust, .NET and Python discovery was moved to the shared toolchain service in 013D; this package must build on it and not reintroduce provider-private discovery. `global.json`, `rust-toolchain.toml` and Python environment selection are resolved by 013B. The trusted MSBuild evaluation started here is completed and generalised in Phase 4 package P4-008; keep its process protocol versioned so it can be reused. Update the Rust, .NET and Python compatibility data in the same commit.

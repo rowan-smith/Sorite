@@ -13,3 +13,7 @@ Java standalone, Maven multi-module and Gradle multi-project; JDK discovery/sele
 Real Maven and representative Gradle projects; multi-module completion and definition, build/run/test structured errors, missing JDK/trust/cancel, launch plan. Record provider/version/license and deferred integration package IDs; don't claim real debugger until 019.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
+
+## Amendment 2026-12-09
+
+JDK discovery, selection and language level come from the shared toolchain service (013A, 013B): contribute probes (JAVA_HOME, `/usr/libexec/java_home`, SDKMAN, jenv, asdf and mise, vendor and package-manager locations, registry) and requirement readers (`.java-version`, `.sdkmanrc`, Maven and Gradle toolchain declarations as declared). The JDK that runs the Java language server is a `service` requirement and must not change the project's JDK or language level. Catalogue entries for a JDK distribution, the language server and the debug adapter need the licence review of 013C. Do not add any private `PATH` search. Update `docs/docs/roadmap/data` compatibility entries for Java in the same commit.

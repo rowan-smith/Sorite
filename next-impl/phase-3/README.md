@@ -10,8 +10,12 @@ Owner requested Phase 3 and both addenda on 2026-12-09. Baseline 77b2f9398066446
 - Add relevant unit/integration/regression/UI and real-tool tests. Run cargo fmt --all -- --check, cargo clippy --locked -D warnings and cargo test --locked for affected workspace/crates (actual flags per CI); for WebView npm ci, npm run check, npm test, npm run build and applicable locked cargo checks/tests in src-tauri and session-host. Follow tools/ci classification and docs/testing/ci-strategy; deeper cross-platform and real tools at milestones. Docs npm ci && npm run build; no generated output. No hard performance gates.
 - Append ledger entry with task ID, changed files, commit subject, requirements/evidence, exact commands/outcomes/tool versions/OS, fixes, unverified cases and blockers. Never fabricate or claim unsupported feature. Update canonical architecture/guides/limitations, record tests not run.
 - Delete only completed current numbered task in same commit as code/tests/docs/ledger (phase3(NNN): ...). Blocked task stays; record blocker and stop dependent work. P2 deferral requires owner approval. No merges, force pushes, tags, publishing or security setting changes. Push only if authorised by owner. Do not erase other queues.
-- Stop for independent owner review after 005, 010, 018, 025, 030, 035, 036 and 039. At checkpoint record actual extended results, outstanding issues and wait for approval; correct accepted findings before proceeding. 038 separately gated installer/signing/publication decisions per ADR 0029.
+- Stop for independent owner review after 005, 010, 013E, 018, 025, 030, 035, 036 and 039. At checkpoint record actual extended results, outstanding issues and wait for approval; correct accepted findings before proceeding. 038 separately gated installer/signing/publication decisions per ADR 0029.
 - 039 must independently trace all requirements including supporting files and application shell. Remove Phase 3 README only with final approval, leave canonical spec and ledger and Phase 2.5 files intact.
+
+## Amendment 2026-12-09: toolchain management brought forward
+
+The owner asked for shared toolchain management before the remaining language work. Packages 013A–013E are inserted after 013 and before 014; the lowest-remaining-file rule already orders them correctly. They use the fuller package format of the later queues; their requirements are also summarised in the canonical spec under the same ids. 014–017 now depend on 013E and must use the shared toolchain service instead of their own discovery; each remaining package that the change touches carries an "Amendment 2026-12-09" section. The whole remaining programme and the checkpoint protocol are in /next-impl/README.md.
 
 ## Order
 
@@ -21,10 +25,15 @@ Owner requested Phase 3 and both addenda on 2026-12-09. Baseline 77b2f9398066446
 - 004 — Local history and extended document transactions (depends 002, 003)
 - 012 — Advanced semantic intelligence, refactoring and inspections (depends 004, 005, 011)
 - 013 — Supporting files, shared schemas and EditorConfig (depends 003, 005, 012)
-- 014 — Java bundled vertical slice (depends 005, 012, 013)
-- 015 — JavaScript and TypeScript bundled vertical slice (depends 005, 012, 013)
-- 016 — C and C++ bundled vertical slice (depends 005, 012, 013)
-- 017 — Rust, .NET and Python integration improvements (depends 005, 012, 013, 014, 015, 016)
+- 013A — Shared toolchain model, discovery and launch environment (depends 005, 013)
+- 013B — Project requirement detection and version resolution (depends 013A)
+- 013C — Sorite-managed tool installations with verified acquisition (depends 013A, 013B)
+- 013D — Development-environment settings and migration of existing providers (depends 011, 013A, 013B, 013C)
+- 013E — Language compatibility matrices and toolchain checkpoint (depends 013A, 013B, 013C, 013D)
+- 014 — Java bundled vertical slice (depends 013E, 005, 012, 013)
+- 015 — JavaScript and TypeScript bundled vertical slice (depends 013E, 005, 012, 013)
+- 016 — C and C++ bundled vertical slice (depends 013E, 005, 012, 013)
+- 017 — Rust, .NET and Python integration improvements (depends 013E, 005, 012, 013, 014, 015, 016)
 - 018 — Persistent run/debug profiles and global execution toolbar (depends 005, 011, 014, 015, 016, 017)
 - 019 — Advanced shared debugger (depends 005, 014, 015, 016, 017, 018)
 - 020 — Predictive debugging across six ecosystems (depends 017, 019)

@@ -13,3 +13,7 @@ Separate run/debug configuration from application and language profiles. Named r
 Persist/restart multiple profiles, private override and malformed settings, invalid/untrusted refusal, distinct Run vs Debug, stop/rerun correct session, .NET API + TS frontend compound with failure/cancel, cross-language switching and secret redaction; toolbar and command parity.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.
+
+## Amendment 2026-12-09
+
+The toolchain field of a run or debug configuration refers to a requirement or an installation of the shared toolchain service, never to a raw path taken from a shared file. The invocation preview shows the resolved installation and environment.

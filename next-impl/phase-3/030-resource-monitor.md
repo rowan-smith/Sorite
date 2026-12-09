@@ -13,3 +13,7 @@ Monitor core/desktop/WebView processes (including web/network/sandbox), language
 Synthetic and actual owned tree accounting, shared memory handling/unknowns, restart/unload correct service, no unrelated kill, hidden panel no sample, measured monitor overhead advisory.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.
+
+## Amendment 2026-12-09
+
+Include toolchain discovery, downloads and installs among the monitored jobs, and managed installations' disk use among the reported stores.

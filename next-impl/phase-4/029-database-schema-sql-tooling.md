@@ -1,0 +1,82 @@
+# P4-029 — Database schema intelligence and SQL tooling
+
+**Task identifier:** P4-029. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P1 (gated).
+
+## Objective
+
+Provide lazy schema discovery and dialect- and schema-aware SQL editing and execution with bounded results.
+
+## Relevant architectural context
+
+Phase 4 spec 13.2 and 13.3. Gated with P4-028.
+
+## Dependencies and prerequisites
+
+P4-028.
+
+## Existing implementation to inspect or reuse
+
+Supporting-file intelligence; virtual documents; bounded result handling in search and HTTP client.
+
+## Functional requirements
+
+- Lazy metadata: databases, schemas, tables, views, columns, keys, indexes, constraints, routines and engine-specific objects, refreshed on request.
+- SQL highlighting and dialect-aware, schema-aware completion bound to a connection.
+- Execution with parameters, cancellation, paging, bounded result sets and history; query plan where the engine offers it.
+- Filtering and sorting of results.
+- Destructive statements (data definition, unbounded update or delete) need explicit confirmation; read-only mode is enforced at the connection where the engine supports it.
+- A written investigation of EF Core and Hibernate mapping links, feeding P4-015.
+
+## Architectural and integration requirements
+
+- Results stream in pages through bounded bridge payloads.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Statement classification is a safety aid, not a guarantee; the confirmation text says so.
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No visual explorer (Phase 5 011).
+- No data editing grid beyond what is specified here.
+
+## Required automated and manual tests
+
+- Real engines from P4-028.
+- Large results, long-running query cancel, malformed metadata.
+
+## Measurable acceptance criteria
+
+- A million-row result pages with bounded memory, shown by a measurement.
+
+## Required documentation and ADR updates
+
+- guides for databases.
+- limitations.md.
+
+## Known risks and limitations
+
+- SQL dialect breadth; completion is best-effort and labelled.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: integration-testing, security, performance.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-029 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(029): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

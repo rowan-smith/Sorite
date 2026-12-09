@@ -43,3 +43,53 @@ The owner accepted 005–013 functionally but not their performance, and authori
 ## Phase 3 queue (owner request 2026-12-09)
 
 The owner has requested the Phase 3 requirements and addenda be prepared for sequential implementation. Begin at `phase-3/README.md`, then `phase-3/001-phase2-review.md`. This does not retire egui or reverse ADR 0029. The old 014 remains separately gated and intact; Phase 3 task 001 reconciles technical prerequisites without assuming separate 014 approval. No automatic signing, installers or publication; see ADR 0029 and Phase 3 task 038. Do not mix the two queues or delete this Phase 2.5 record when closing Phase 3.
+
+## Remaining programme: Phases 3 to 5 (owner request 2026-12-09)
+
+One sequential order covers all remaining work. Finish each queue before the next one starts, and start a queue only with the owner's approval at the checkpoint that ends the previous one. Within a queue, always take the lowest remaining numbered file. The plan and its reasoning are in /docs/docs/roadmap/remaining-roadmap.md.
+
+| Order | Queue | Packages | Starts after |
+|---|---|---|---|
+| 1 | `phase-3/` | remaining 012–039, with 013A–013E inserted after 013 | in progress |
+| 2 | `phase-4/` | P4-001 to P4-043 | owner accepts Phase 3 (039) |
+| 3 | `phase-4h/` | P4H-001 to P4H-017 | owner accepts Phase 4 (P4-043) |
+| 4 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4H (P4H-017) |
+| 5 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
+
+Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL. The Phase 2.5 file `014-integration-handoff.md` stays separately gated and untouched.
+
+### Checkpoint protocol
+
+At every package marked as a checkpoint, stop and record in the phase ledger:
+
+- a review of the implementation completed since the last checkpoint;
+- the full applicable CI and regression results, including the extended tier on Linux, macOS and Windows;
+- a security and correctness assessment;
+- cross-platform validation, labelled CI runner, virtual machine or physical hardware;
+- the updated language compatibility matrices;
+- performance measurements where relevant, with environment, compared with the previous checkpoint;
+- experimental archives built from the checkpoint commit (run artefacts only);
+- documented limitations and unresolved findings;
+- the owner decisions needed for any material deferral or architectural change.
+
+Do not continue until the owner approves. No critical correctness, security or data-loss issue may be carried past a checkpoint.
+
+### Checkpoints
+
+- 013E: Toolchain subsystem and compatibility matrices are reviewed here, before 014–017 consume them.
+- Phase 3 also keeps its existing stops after 018, 025, 030, 035, 036 and 039.
+- P4-006: Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus.
+- P4-010: Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices.
+- P4-015: Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting.
+- P4-022: Inspections, search and framework intelligence (016–022): compatibility matrices fully refreshed and capability claims audited against evidence.
+- P4-027: Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements.
+- P4-034: Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
+- P4-043: End of Phase 4. Phase 4H does not start without the owner's approval.
+- P4H-008: Core efficiency experiments (001–008): review of evidence, adopted and rejected changes, and regression results before the wider-system packages.
+- P4H-014: System-level hardening (009–014): security and data-integrity findings resolved or explicitly accepted by the owner.
+- P4H-017: End of Phase 4H. Phase 5 does not start without the owner's approval.
+- P5-005: Design system and workbench frame (001–005): visual direction, accessibility of the shared components and regression infrastructure confirmed by the owner before the views are rebuilt on them.
+- P5-011: Explorer, docks, settings and development tools (006–011): workflow review on the corpus and owner review of any proposed design deviations.
+- P5-017: Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.
+- P5-020: End of Phase 5. The final integrated acceptance follows only with the owner's approval.
+- FINAL-001: End of the planned programme. Further work is ticket-driven.

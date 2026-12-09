@@ -1,0 +1,80 @@
+# P4-041 — Security and privacy review of Phase 4
+
+**Task identifier:** P4-041. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P0.
+
+## Objective
+
+Review every capability added in Phase 4 against the security boundaries and fix what the review confirms.
+
+## Relevant architectural context
+
+Phase 4 spec 19. Boundaries: workspace trust and per-root permissions, native confirmations, bridge validation, sandbox and CSP, process supervision, AI sharing controls.
+
+## Dependencies and prerequisites
+
+P4-040.
+
+## Existing implementation to inspect or reuse
+
+architecture/security.md; all Phase 4 ADRs; bridge command list and contract digest; deny.toml and advisories.
+
+## Functional requirements
+
+- A threat review per subsystem: index store, evaluation hosts, analysis hosts, refactoring transactions, extensions, toolchain downloads, database credentials, remote and container execution, AI context and tools.
+- Audit of every new bridge command for validation and bounds; IPC fuzzing extended to them.
+- Path, symlink and junction handling for every new file access.
+- Dependency audit and licence check.
+- Resource-exhaustion review of every new parser and cache.
+- Fixes with regression tests for confirmed findings; residual risks listed for the owner.
+
+## Architectural and integration requirements
+
+- No boundary is weakened to pass a test or meet a number.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No external audit procurement.
+
+## Required automated and manual tests
+
+- Extended fuzzing runs; hostile fixtures per subsystem; permission-revocation tests.
+
+## Measurable acceptance criteria
+
+- Every finding has a disposition.
+- No open critical or high finding remains without an explicit owner decision.
+
+## Required documentation and ADR updates
+
+- architecture/security.md.
+- Ledger security section.
+
+## Known risks and limitations
+
+- Self-review has blind spots; recommend an independent review before any public release.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: security, fuzz-testing, code-review.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-041 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(041): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
