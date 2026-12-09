@@ -120,7 +120,7 @@ impl VcsProvider for GitProvider {
 
     fn offer(&self) -> Offer {
         Offer {
-            contract_version: CONTRACT_VERSION,
+            contract: CONTRACT_VERSION,
             capabilities: capabilities(&[
                 Capability::Status,
                 Capability::IgnoreRules,

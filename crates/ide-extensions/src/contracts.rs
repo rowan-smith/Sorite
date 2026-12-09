@@ -317,15 +317,25 @@ pub fn contract(id: &str) -> Option<&'static ContractSpec> {
 }
 
 /// `sorite.<area>[.<name>...]`: lowercase first letter per segment, ASCII
-/// letters and digits (camelCase), at most 64 bytes.
+/// letters and digits (camelCase), at most 64 bytes. The grammar is
+/// [`ide_contracts::ContractId`]'s.
 pub fn valid_contract_id(id: &str) -> bool {
-    id.len() <= 64
-        && id.starts_with("sorite.")
-        && id.split('.').count() >= 2
-        && id.split('.').all(|part| {
-            part.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-                && part.chars().all(|c| c.is_ascii_alphanumeric())
-        })
+    ide_contracts::ContractId::parse(id).is_ok()
+}
+
+impl ContractSpec {
+    /// The id as the shared contract type.
+    pub fn contract_id(&self) -> ide_contracts::ContractId {
+        ide_contracts::ContractId::parse(self.id).expect("contract ids are checked by a test")
+    }
+
+    /// The implemented version as the shared type (`major.0`).
+    pub fn contract_version(&self) -> ide_contracts::ContractVersion {
+        ide_contracts::ContractVersion::new(
+            u16::try_from(self.version).expect("contract versions fit in 16 bits"),
+            0,
+        )
+    }
 }
 
 /// A capability one extension offers through one contract, after
@@ -388,6 +398,8 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for c in CONTRACTS {
             assert!(valid_contract_id(c.id), "{}", c.id);
+            assert_eq!(c.contract_id().as_str(), c.id);
+            assert_eq!(u32::from(c.contract_version().major), c.version);
             assert!(seen.insert(c.id), "duplicate {}", c.id);
             assert!(c.version >= 1);
             assert!(!c.consumers.is_empty());

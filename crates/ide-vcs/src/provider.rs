@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::diff::Snapshot;
 use crate::history::{AnnotateTarget, Annotation, HistoryPage, HistoryQuery, RevisionDetail};
@@ -18,23 +17,10 @@ use crate::operation::{
     Target,
 };
 
-/// A cancellation flag shared with a running request.
-#[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<AtomicBool>);
-
-impl Cancel {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-}
+/// A cancellation flag shared with a running request: the platform's
+/// shared token ([`ide_contracts::CancelToken`]), under the name this
+/// contract has always used.
+pub type Cancel = ide_contracts::CancelToken;
 
 /// What a status request may use.
 #[derive(Debug, Clone)]

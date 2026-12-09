@@ -54,7 +54,7 @@ impl VcsProvider for Synthetic {
     }
     fn offer(&self) -> Offer {
         Offer {
-            contract_version: ide_vcs::CONTRACT_VERSION,
+            contract: ide_vcs::CONTRACT_VERSION,
             capabilities: capabilities(&[Capability::Status]),
             provider_capabilities: Vec::new(),
         }
@@ -377,7 +377,7 @@ fn the_provider_contract_is_listed_at_the_version_this_build_implements() {
         .iter()
         .find(|c| c.id == "sorite.vcs.provider")
         .unwrap();
-    assert_eq!(spec.version, ide_vcs::CONTRACT_VERSION);
+    assert_eq!(spec.contract_version(), ide_vcs::CONTRACT_VERSION);
     for id in [
         "sorite.vcs.provider",
         "sorite.vcs.diff",

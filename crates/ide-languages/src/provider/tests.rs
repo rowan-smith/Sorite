@@ -395,3 +395,14 @@ fn toolchains_are_found_on_absolute_path_entries_only() {
         matches!(missing, ToolchainStatus::Missing { ref guidance, .. } if guidance.contains(".NET SDK"))
     );
 }
+
+#[test]
+fn cancel_tokens_share_one_flag_with_the_platform_token() {
+    let shared = ide_contracts::CancelToken::new();
+    let token = CancelToken::from(shared.clone());
+    assert!(token.check().is_ok());
+    shared.cancel();
+    assert!(matches!(token.check(), Err(ProviderError::Cancelled)));
+    let back: ide_contracts::CancelToken = CancelToken::new().into();
+    assert!(!back.is_cancelled());
+}

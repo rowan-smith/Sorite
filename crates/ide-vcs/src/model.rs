@@ -4,10 +4,18 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// Major version of the VCS provider contract implemented by this build
-/// (`sorite.vcs.provider`). A provider written for a newer version is
-/// refused; older ones are accepted.
-pub const CONTRACT_VERSION: u32 = 1;
+use ide_contracts::ContractVersion;
+
+/// Version of the VCS provider contract implemented by this build
+/// ([`CONTRACT_ID`]). A provider written for a newer version is refused;
+/// older ones are accepted.
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 0);
+
+/// The provider contract's id.
+pub const CONTRACT_ID: &str = "sorite.vcs.provider";
+
+/// Built-in providers are named `sorite.vcs/<provider id>`.
+pub const BUILT_IN_EXTENSION: &str = "sorite.vcs";
 
 /// What a provider can do. Consumers hide what a provider does not offer.
 ///
@@ -81,7 +89,7 @@ impl Label {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     /// The contract version the provider was written for.
-    pub contract_version: u32,
+    pub contract: ContractVersion,
     pub capabilities: BTreeSet<Capability>,
     /// Provider-specific capabilities (for example `git.staging`), shown
     /// only by provider commands. Shared consumers never look at these.

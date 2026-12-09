@@ -1,0 +1,26 @@
+//! Serialisable contract data. Nothing here holds a [`crate::runtime`]
+//! object: every type derives `Serialize`, which runtime objects do not
+//! implement, so the compiler enforces the separation.
+
+mod access;
+mod error;
+mod id;
+mod invalidation;
+mod proposal;
+mod resource;
+mod version;
+
+pub use access::{
+    AccessClass, Budget, CallerRecord, CancelRequest, Privilege, Scope, Sensitivity, TimeBudget,
+};
+pub use error::ContractError;
+pub use id::{ContractId, ExtensionId, QualifiedId, TargetId};
+pub use invalidation::{Invalidation, RegistryKind};
+pub use proposal::{
+    Change, Expect, FileVersion, MAX_CHANGES, MAX_EDITS, Position, Proposal, TextEdit, TextTarget,
+    WorkspacePath,
+};
+pub use resource::{
+    AppFileKind, DocumentId, ExecutionTarget, LooseFileId, Place, RelPath, ResourceId, RootId,
+};
+pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

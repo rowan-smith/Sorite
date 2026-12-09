@@ -4,6 +4,7 @@ resolver = "3"
 # existing builds and CI do not need WebKitGTK. See ADR 0027.
 exclude = ["apps/desktop-web"]
 members = [
+    "crates/ide-contracts",
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-languages",
@@ -19,6 +20,7 @@ members = [
     "tools/perf",
 ]
 default-members = [
+    "crates/ide-contracts",
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-languages",
@@ -43,6 +45,7 @@ repository = "https://github.com/rowan-smith/Sorite"
 publish = false
 
 [workspace.dependencies]
+ide-contracts = { path = "crates/ide-contracts" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 ide-languages = { path = "crates/ide-languages" }

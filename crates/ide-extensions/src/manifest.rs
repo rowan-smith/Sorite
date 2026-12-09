@@ -344,8 +344,9 @@ fn valid_local_id(id: &str) -> bool {
         })
 }
 
+/// `publisher.extension`: the shared grammar of [`ide_contracts::ExtensionId`].
 fn valid_extension_id(id: &str) -> bool {
-    id.len() <= 64 && id.contains('.') && id.split('.').all(valid_local_id)
+    ide_contracts::ExtensionId::parse(id).is_ok()
 }
 
 pub(crate) fn valid_color(value: &str) -> bool {

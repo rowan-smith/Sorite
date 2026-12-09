@@ -32,9 +32,9 @@ pub use history::{
 };
 pub use merge::{ConflictInfo, ConflictSide, Role};
 pub use model::{
-    CONTRACT_VERSION, Capability, Change, ChangeAction, ChangeRequest, Comparison, FileStatus,
-    IgnoreExplanation, IgnoreProposal, IgnoreStatus, Label, Offer, PartialChange, Repository, Side,
-    StatusReport, VcsError,
+    CONTRACT_ID, CONTRACT_VERSION, Capability, Change, ChangeAction, ChangeRequest, Comparison,
+    FileStatus, IgnoreExplanation, IgnoreProposal, IgnoreStatus, Label, Offer, PartialChange,
+    Repository, Side, StatusReport, VcsError,
 };
 pub use operation::{
     Choice, Consent, Impact, OperationContext, OperationOutcome, OperationPlan, OperationRequest,

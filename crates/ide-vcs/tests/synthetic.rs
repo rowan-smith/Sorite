@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use common::{ctx, repo, temp, write};
+use ide_contracts::ContractVersion;
 use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::model::capabilities;
 use ide_vcs::{
@@ -22,7 +23,7 @@ use ide_vcs::{
 /// `.synthetic/status`, one `<M|A|D|?> <relative path>` per line.
 #[derive(Debug)]
 struct Synthetic {
-    contract_version: u32,
+    contract: ContractVersion,
 }
 
 impl VcsProvider for Synthetic {
@@ -34,7 +35,7 @@ impl VcsProvider for Synthetic {
     }
     fn offer(&self) -> Offer {
         Offer {
-            contract_version: self.contract_version,
+            contract: self.contract,
             capabilities: capabilities(&[Capability::Status]),
             provider_capabilities: Vec::new(),
         }
@@ -97,12 +98,10 @@ fn synthetic(path: &Path, status: &str) {
     write(&path.join(".synthetic").join("status"), status);
 }
 
-fn providers(version: u32) -> Vec<Arc<dyn VcsProvider>> {
+fn providers(version: ContractVersion) -> Vec<Arc<dyn VcsProvider>> {
     vec![
         Arc::new(GitProvider::from_path(GlobalExcludes::None)),
-        Arc::new(Synthetic {
-            contract_version: version,
-        }),
+        Arc::new(Synthetic { contract: version }),
     ]
 }
 
@@ -123,6 +122,19 @@ fn a_mixed_workspace_has_one_owner_per_path_across_providers() {
 
     let mut registry = Registry::new(providers(CONTRACT_VERSION));
     assert!(registry.refused().is_empty());
+    // Every enabled provider has the shared provider header.
+    let headers: Vec<String> = registry
+        .headers()
+        .iter()
+        .map(|h| h.id.to_string())
+        .collect();
+    assert_eq!(headers, ["sorite.vcs/git", "sorite.vcs/synthetic"]);
+    for header in registry.headers() {
+        assert_eq!(header.contract.as_str(), ide_vcs::CONTRACT_ID);
+        assert_eq!(header.version, CONTRACT_VERSION);
+        assert_eq!(header.origin, ide_contracts::Origin::BuiltIn);
+        assert_eq!(header.target, ide_contracts::ExecutionTarget::Local);
+    }
     let found = registry.discover(
         &[git_root.clone(), other.clone()],
         Limits::default(),
@@ -197,7 +209,10 @@ fn a_newer_contract_is_refused_and_a_provider_can_be_turned_off() {
     let depot = base.join("depot");
     synthetic(&depot, "M a\n");
 
-    let registry = Registry::new(providers(CONTRACT_VERSION + 1));
+    let registry = Registry::new(providers(ContractVersion::new(
+        CONTRACT_VERSION.major + 1,
+        0,
+    )));
     assert_eq!(registry.refused().len(), 1);
     assert_eq!(registry.refused()[0].provider, "synthetic");
     assert!(registry.refused()[0].reason.contains("contract version"));
@@ -211,7 +226,7 @@ fn a_newer_contract_is_refused_and_a_provider_can_be_turned_off() {
     assert!(found.repositories.is_empty(), "{found:?}");
 
     // An older contract version is accepted.
-    let older = Registry::new(providers(CONTRACT_VERSION - 1));
+    let older = Registry::new(providers(ContractVersion::new(0, 0)));
     assert!(older.provider("synthetic").is_some());
 
     // Turned off: a registry without it finds nothing there, and applying
@@ -235,10 +250,10 @@ fn a_newer_contract_is_refused_and_a_provider_can_be_turned_off() {
     // Two providers with one id: the second is refused.
     let twice = Registry::new(vec![
         Arc::new(Synthetic {
-            contract_version: CONTRACT_VERSION,
+            contract: CONTRACT_VERSION,
         }),
         Arc::new(Synthetic {
-            contract_version: CONTRACT_VERSION,
+            contract: CONTRACT_VERSION,
         }),
     ]);
     assert_eq!(twice.providers().len(), 1);
