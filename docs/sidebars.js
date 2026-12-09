@@ -95,6 +95,8 @@ module.exports = {
         'roadmap/phase-5',
         'roadmap/language-compatibility',
         'roadmap/differentiation',
+        'roadmap/frontend-architecture-review',
+        'roadmap/frontend-feasibility',
       ],
     },
     {

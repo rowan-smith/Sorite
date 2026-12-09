@@ -93,3 +93,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - P5-017: Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.
 - P5-020: End of Phase 5. The final integrated acceptance follows only with the owner's approval.
 - FINAL-001: End of the planned programme. Further work is ticket-driven.
+
+### Parallel track: frontend feasibility (owner request 2026-12-09)
+
+A bounded experiment on a native workbench and editor runs beside these queues on its own branch; its specification is /docs/docs/roadmap/frontend-feasibility.md. It changes nothing in the product, the default frontend or ADR 0029. Its final decision gate comes before Phase 3 package 035 and before Phase 5. Do not merge experiment code into this branch before a gate decision.

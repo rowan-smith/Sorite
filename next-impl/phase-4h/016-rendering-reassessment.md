@@ -74,3 +74,7 @@ ADR 0027, 0028, 0029; 2.5 feasibility records; Phase 4H results.
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4H-016 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(016): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-09
+
+The owner brought the rendering reassessment forward. It is now carried out by the frontend feasibility experiment (/docs/docs/roadmap/frontend-feasibility.md), which decides the frontend direction before Phase 5. This package is reduced to confirming that decision against the Phase 4H measurements and recording any new evidence; it does not reopen the question without it.
