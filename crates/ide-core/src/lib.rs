@@ -45,3 +45,4 @@ pub use ide_extensions as extensions;
 pub use ide_languages as languages;
 pub use ide_schemas as schemas;
 pub use ide_text as text;
+pub use ide_toolchains as toolchains;

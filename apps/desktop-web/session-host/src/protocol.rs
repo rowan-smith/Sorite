@@ -85,6 +85,9 @@ pub enum Event {
     /// Repositories or their status changed: re-read the version control
     /// state (explorer badges follow with `explorerChanged`).
     VcsChanged,
+    /// A newer toolchain snapshot (or discovery state): re-read
+    /// `toolchain_list` if shown.
+    ToolchainsChanged,
     /// Comparisons or documents' change marks were read again: pull
     /// `vcs_comparison` and `vcs_document_changes` for those shown.
     VcsDiffChanged {

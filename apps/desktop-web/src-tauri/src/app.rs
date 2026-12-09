@@ -1510,6 +1510,28 @@ async fn vcs_state(
 }
 
 #[tauri::command]
+async fn toolchain_list(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::toolchains::WireToolchains, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_list())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_rediscover(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_rediscover())
+        .await
+}
+
+#[tauri::command]
 async fn vcs_refresh(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
     let GenerationArgs { generation } = args;
     host.owner.call(&generation, move |o| o.vcs_refresh()).await
@@ -3326,6 +3348,8 @@ pub fn build<R: Runtime>(
             history_state,
             vcs_state,
             vcs_refresh,
+            toolchain_list,
+            toolchain_rediscover,
             vcs_changes,
             vcs_explain_ignore,
             vcs_file_offer,

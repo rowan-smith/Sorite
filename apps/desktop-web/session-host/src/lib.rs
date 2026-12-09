@@ -28,6 +28,7 @@ pub mod search;
 pub mod semantics;
 pub mod tasks;
 pub mod terminal;
+pub mod toolchains;
 pub mod vcs;
 pub mod vcs_diff;
 pub mod vcs_history;

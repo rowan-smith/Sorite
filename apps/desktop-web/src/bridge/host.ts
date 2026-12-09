@@ -4,6 +4,7 @@ import type {
   WireMarkdownPreview,
   WireHistory,
   WireVcsState,
+  WireToolchains,
   WireVcsChange,
   WireIgnoreExplanation,
   WireComparison,
@@ -296,6 +297,17 @@ export class Host implements DocumentTransport {
    * version control on; `vcsChanged` follows discovery and each status. */
   vcsState(): Promise<WireVcsState> {
     return this.transport.call("vcs_state", { generation: this.generation });
+  }
+
+  /** Toolchains found so far. The first call activates every
+   * ecosystem; `toolchainsChanged` follows each newer snapshot. */
+  toolchainList(): Promise<WireToolchains> {
+    return this.transport.call("toolchain_list", { generation: this.generation });
+  }
+
+  /** Discover toolchains again. */
+  async toolchainRediscover(): Promise<void> {
+    await this.transport.call("toolchain_rediscover", { generation: this.generation });
   }
 
   /** Look for repositories and read every status again. */
