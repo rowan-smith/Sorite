@@ -514,6 +514,19 @@ Not run here: macOS and Windows (extended CI after push).
 - Conflicts are listed; resolving them uses the editor or a terminal until the merge editor (010).
 - The egui fallback has no operations UI (ADR 0029).
 
+## Corrective changes after 008 (extended CI 48235921810 on a79c87e)
+
+- **macOS, `files::the_last_edit_is_backed_up_without_another_event`**
+  passes on macOS with the 008 change to the test (the host-style wakeup
+  loop); Linux and Windows also pass.
+- **All three platforms, `operations::bisect_finds_the_first_bad_commit`.**
+  The CI runners have Git 2.56, which prints `is the first 'bad' commit`;
+  the provider looked for the older `is the first bad commit` and so
+  reported only "done" when bisect finished. The provider now recognises
+  both and reports the same message in every version
+  (`the_first_bad_commit_reads_the_same_in_every_git`). The local VM has
+  Git 2.43, which is why it passed here.
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
