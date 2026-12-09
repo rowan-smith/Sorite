@@ -272,8 +272,13 @@ impl App {
 
     fn editor(&mut self, ui: &mut egui::Ui, index: usize) {
         let rect = ui.available_rect_before_wrap();
-        let id = ui.scope_id().with(("editor", index));
-        let response = ui.interact(rect, id, Sense::click_and_drag());
+        // The editor is a `Ui` of its own that senses input, so that its
+        // id is at once the focused widget, the text input node of the
+        // accessibility tree and the parent of the text run nodes.
+        let mut ed = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("editor", index)).sense(Sense::click_and_drag()));
+        ed.expand_to_include_rect(rect);
+        let id = ed.unique_id();
+        let response = ed.response();
         let Some(doc_id) = self.panes[index].doc else {
             ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0x1e, 0x1f, 0x22));
             return;
@@ -475,7 +480,6 @@ impl App {
         ui.painter_at(rect).add(egui::Shape::mesh(mesh));
 
         if let Some(tree) = tree {
-            let child = ui.new_child(egui::UiBuilder::new().max_rect(rect).accessibility_parent(id));
             let run_id = |line: usize| id.with(("line", line));
             let position = |end: Option<(usize, usize)>| {
                 end.map(|(i, ch)| egui::accesskit::TextPosition { node: run_id(tree.lines[i].line).accesskit_id(), character_index: ch })
@@ -495,7 +499,7 @@ impl App {
             });
             for line in &tree.lines {
                 let line_rect = Rect::from_min_size(at(0.0, line.y), Vec2::new(rect.width(), line.height / ppp));
-                child.interact(line_rect, run_id(line.line), Sense::hover());
+                ed.interact(line_rect, run_id(line.line), Sense::hover());
                 ctx.accesskit_node_builder(run_id(line.line), |node| {
                     use egui::accesskit as ak;
                     node.set_role(ak::Role::TextRun);
