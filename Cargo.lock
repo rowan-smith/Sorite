@@ -1782,6 +1782,7 @@ dependencies = [
  "ide-extensions",
  "ide-languages",
  "ide-process",
+ "ide-schemas",
  "ide-terminal",
  "ide-text",
  "ide-vcs",

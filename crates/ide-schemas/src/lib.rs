@@ -18,3 +18,9 @@ pub mod fetch;
 mod associate;
 
 pub use associate::{Association, Associations, Provenance, SchemaRef, document_reference};
+
+/// Characters of a document read for in-document references and content
+/// detection.
+pub fn associate_head_chars() -> usize {
+    associate::HEAD_CHARS
+}

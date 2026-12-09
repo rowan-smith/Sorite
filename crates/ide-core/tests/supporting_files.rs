@@ -212,3 +212,228 @@ fn structured_files_get_diagnostics_outline_and_folds_without_a_server() {
         .expect("answered when the analysis arrived");
     assert_eq!(outline.entries[0].name, "name");
 }
+
+fn settle_poll(ide: &mut Ide, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done(ide) {
+        assert!(std::time::Instant::now() < deadline, "timed out");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let _ = ide.poll(std::time::Instant::now());
+        ide.wait_for_syntax(std::time::Duration::from_secs(5));
+    }
+}
+
+fn codes(ide: &Ide, id: ide_core::documents::DocumentId) -> Vec<String> {
+    problems(ide, id)
+        .into_iter()
+        .filter_map(|(_, c)| c)
+        .collect()
+}
+
+/// A local HTTP server answering one schema (the authorised fixture).
+fn serve_once(body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/schema.json",
+        listener.local_addr().unwrap().port()
+    );
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(answer.as_bytes()).unwrap();
+    });
+    (url, handle)
+}
+
+#[test]
+fn schemas_validate_complete_describe_and_download_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::create_dir_all(root.join("schemas")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2019\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".github/workflows/ci.yml"),
+        "on: push\njobs:\n  build:\n    \n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("schemas/local.json"),
+        r#"{"properties": {"port": {"type": "integer", "description": "The port"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        "{\"$schema\": \"./schemas/local.json\", \"port\": \"80\"}",
+    )
+    .unwrap();
+    fs::write(dir.path().join("outside.json"), "{}").unwrap();
+    fs::write(root.join("bad.json"), "{\"$schema\": \"../outside.json\"}").unwrap();
+    let (url, server) =
+        serve_once(r#"{"required": ["name"], "properties": {"name": {"type": "string"}}}"#);
+    fs::write(
+        root.join("remote.json"),
+        format!("{{\"$schema\": \"{url}\"}}"),
+    )
+    .unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+
+    // Bundled schema, offline.
+    let cargo = ide.open_file(&root.join("Cargo.toml")).unwrap();
+    settle(&mut ide);
+    assert_eq!(
+        codes(&ide, cargo),
+        ["schema"],
+        "{:?}",
+        problems(&ide, cargo)
+    );
+    let status = ide.schema_status(cargo).unwrap();
+    assert_eq!(
+        (status.name.as_str(), status.provenance.as_str()),
+        ("Cargo manifest", "built in for `Cargo.toml`")
+    );
+
+    // A local schema referenced by the file, inside the workspace only.
+    let app = ide.open_file(&root.join("app.json")).unwrap();
+    let bad = ide.open_file(&root.join("bad.json")).unwrap();
+    settle(&mut ide);
+    assert_eq!(
+        problems(&ide, app),
+        [(
+            "Expected an integer, found a string".to_owned(),
+            Some("schema".to_owned())
+        )]
+    );
+    assert_eq!(codes(&ide, bad), ["schema-unavailable"]);
+    assert!(problems(&ide, bad)[0].0.contains("outside the workspace"));
+    let port = ide
+        .document(app)
+        .unwrap()
+        .text
+        .text()
+        .find("\"port\"")
+        .unwrap()
+        + 2;
+    ide.request_hover(app, port).unwrap();
+    let hover = ide.hover().unwrap().text.clone();
+    assert!(
+        hover.contains("The port")
+            && hover.contains("Type: `integer`")
+            && hover.contains("referenced by the file"),
+        "{hover}"
+    );
+
+    // A remote schema: nothing is fetched until the user confirms.
+    let remote = ide.open_file(&root.join("remote.json")).unwrap();
+    settle(&mut ide);
+    assert_eq!(codes(&ide, remote), ["schema-unavailable"]);
+    assert!(problems(&ide, remote)[0].0.contains("not downloaded"));
+    assert!(ide.download_schema(remote, false).is_err());
+    assert_eq!(ide.download_schema(remote, true).unwrap(), url);
+    settle_poll(&mut ide, |ide| codes(ide, remote) == ["schema"]);
+    server.join().unwrap();
+    assert_eq!(
+        problems(&ide, remote)[0].0,
+        "Missing required property: `name`"
+    );
+
+    // Completion from the bundled GitHub Actions schema, inserted as YAML.
+    let ci = ide
+        .open_file(&root.join(".github/workflows/ci.yml"))
+        .unwrap();
+    settle(&mut ide);
+    let caret = ide
+        .document(ci)
+        .unwrap()
+        .text
+        .text()
+        .find("build:\n    ")
+        .unwrap()
+        + "build:\n    ".len();
+    ide.set_selection(
+        ci,
+        ide_core::text::Selection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    ide.edit(ci, ide_core::text::EditCommand::Type("ru".into()));
+    ide.request_completion(
+        ci,
+        ide_core::languages::lsp::semantic::CompletionTrigger::Invoked,
+    )
+    .unwrap();
+    let view = ide.completion().expect("open");
+    assert_eq!(
+        view.entries[0].label,
+        "runs-on",
+        "{:?}",
+        view.entries.iter().map(|e| &e.label).collect::<Vec<_>>()
+    );
+    ide.completion_accept().unwrap();
+    assert!(
+        ide.document(ci)
+            .unwrap()
+            .text
+            .text()
+            .contains("    runs-on: \n"),
+        "{}",
+        ide.document(ci).unwrap().text.text()
+    );
+}
+
+#[test]
+fn sorite_settings_and_default_settings_agree_with_their_schema() {
+    use ide_core::languages::structured::schema::{SchemaLimits, SchemaSet, validate};
+    use ide_core::languages::structured::{Format, Limits, analyze};
+    let b = ide_core::schemas::bundled::find("sorite-settings").unwrap();
+    let set = SchemaSet::single(b.base_url(), (*b.value()).clone());
+    let mut settings = ide_core::config::Settings::default();
+    settings
+        .files
+        .associations
+        .insert("*.conf".into(), "toml".into());
+    settings
+        .schemas
+        .associations
+        .insert("deploy/*.yaml".into(), "https://example.test/s.json".into());
+    let text = toml::to_string(&settings).unwrap();
+    let a = analyze(Format::Toml, &text, Limits::default());
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+    let problems = validate(&a, &set, SchemaLimits::default());
+    assert!(problems.is_empty(), "{problems:?}\n{text}");
+    // Every top-level settings key is described by the schema.
+    let keys = b.value()["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    for table in text.lines().filter_map(|l| l.strip_prefix('[')).map(|l| {
+        l.trim_end_matches(']')
+            .split('.')
+            .next()
+            .unwrap()
+            .to_owned()
+    }) {
+        assert!(keys.contains(&table), "{table} missing from the schema");
+    }
+    let broken = "font_size = \"big\"\n[editor]\ntab_sise = 2\n";
+    let a = analyze(Format::Toml, broken, Limits::default());
+    let problems = validate(&a, &set, SchemaLimits::default());
+    assert_eq!(problems.len(), 2, "{problems:?}");
+}
