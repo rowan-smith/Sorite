@@ -1,0 +1,676 @@
+//! Version control operations for every provider (`sorite.vcs.operations`).
+//!
+//! The flow is the same for any provider:
+//!
+//! 1. [`Ide::vcs_operations`] lists what the repository owning a path (or a
+//!    folder with none: initialise, clone) offers.
+//! 2. [`Ide::vcs_operation_choices`] lists values for an argument, on a
+//!    background thread.
+//! 3. [`Ide::vcs_plan_operation`] checks the request and keeps the plan the
+//!    person reviews: summary, commands, affected objects, impact.
+//! 4. [`Ide::vcs_run_operation`] runs a reviewed plan once. It rechecks
+//!    that the repository and folder are still the ones reviewed, the
+//!    folder's execution permission when repository code may run, that
+//!    no unsaved buffer would be overwritten, that the host confirmed a
+//!    risky plan (network, destructive, history rewriting), and that the
+//!    provider still plans the same thing. It then runs on a thread with
+//!    cancellation and progress.
+//! 5. When it ends, the registry is discovered again, statuses and change
+//!    marks are refreshed and open documents are checked against disk.
+//!
+//! The core never interprets provider operations; it enforces the impact
+//! they declare.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use ide_vcs::{
+    Cancel, Capability, Choice, Consent, OperationContext, OperationOutcome, OperationPlan,
+    OperationRequest, OperationSpec, Repository, Target, VcsError, VcsProvider,
+};
+
+use super::super::{Ide, Notice};
+use crate::trust::Permission;
+
+/// Plans kept for review; the oldest is dropped.
+pub const MAX_PLANS: usize = 16;
+/// Finished runs kept for the operations view.
+pub const MAX_RUNS: usize = 16;
+/// Argument lists kept (and read at once).
+pub const MAX_CHOICE_LISTS: usize = 16;
+
+/// Where an operation runs, as consumers name it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OperationTarget {
+    pub provider: String,
+    /// The repository root, or the folder for initialise and clone.
+    pub path: PathBuf,
+    /// `false`: a folder no repository of the provider owns.
+    pub repository: bool,
+}
+
+/// What a target offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationsOffer {
+    pub target: OperationTarget,
+    pub provider_label: String,
+    /// The repository's current revision, for people.
+    pub revision: Option<String>,
+    pub operations: Vec<OperationSpec>,
+}
+
+/// A list of argument values being read or read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChoicesState {
+    Loading,
+    Ready(Vec<Choice>),
+    Failed(String),
+}
+
+/// A reviewed plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanView {
+    pub id: u64,
+    pub target: OperationTarget,
+    pub plan: OperationPlan,
+    /// The host must confirm natively before it runs.
+    pub needs_confirmation: bool,
+    /// The folder lacks execution permission and the plan needs it.
+    pub needs_permission: Option<String>,
+}
+
+/// Where a run is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunState {
+    Running { progress: Option<String> },
+    Done(OperationOutcome),
+    Failed(String),
+    Cancelled,
+}
+
+/// One run, for the operations view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunView {
+    pub id: u64,
+    pub target: OperationTarget,
+    pub label: String,
+    pub summary: String,
+    pub state: RunState,
+}
+
+enum Message {
+    Choices {
+        id: u64,
+        result: Result<Vec<Choice>, VcsError>,
+    },
+    Progress {
+        run: u64,
+        line: String,
+    },
+    Finished {
+        run: u64,
+        result: Result<OperationOutcome, VcsError>,
+    },
+}
+
+struct StoredPlan {
+    view: PlanView,
+    request: OperationRequest,
+    generation: u64,
+}
+
+pub(crate) struct OpsState {
+    next_id: u64,
+    plans: VecDeque<StoredPlan>,
+    runs: VecDeque<RunView>,
+    choices: VecDeque<(u64, ChoicesState, Cancel)>,
+    running: HashMap<u64, (OperationTarget, Cancel)>,
+    tx: Sender<Message>,
+    rx: Receiver<Message>,
+    /// Bumped whenever a view changed.
+    pub(super) version: u64,
+}
+
+impl Default for OpsState {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        Self {
+            next_id: 0,
+            plans: VecDeque::new(),
+            runs: VecDeque::new(),
+            choices: VecDeque::new(),
+            running: HashMap::new(),
+            tx,
+            rx,
+            version: 0,
+        }
+    }
+}
+
+impl OpsState {
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// Operations still running (tests, shutdown).
+    pub(crate) fn running(&self) -> usize {
+        self.running.len()
+    }
+
+    pub(crate) fn cancel_all(&mut self) {
+        for (_, c) in self.running.values() {
+            c.cancel();
+        }
+        for (_, _, c) in &self.choices {
+            c.cancel();
+        }
+    }
+}
+
+fn error_text(e: &VcsError) -> String {
+    e.to_string()
+}
+
+impl Ide {
+    /// Resolve a target to the provider and, for a repository, the
+    /// registry's current record.
+    fn vcs_resolve_target(
+        &self,
+        target: &OperationTarget,
+    ) -> Result<(Arc<dyn VcsProvider>, Option<Repository>), String> {
+        if self.owner_root(&target.path).is_none()
+            && !self
+                .roots
+                .iter()
+                .any(|r| r.root().starts_with(&target.path))
+        {
+            return Err(format!(
+                "{} is not in an open folder",
+                target.path.display()
+            ));
+        }
+        let provider = self
+            .vcs
+            .registry
+            .provider(&target.provider)
+            .cloned()
+            .ok_or_else(|| format!("no provider `{}`", target.provider))?;
+        if !provider.offer().has(Capability::Operations) {
+            return Err(format!("{} offers no operations", provider.label()));
+        }
+        if target.repository {
+            let repo = self
+                .vcs
+                .registry
+                .repository(&target.provider, &target.path)
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "{} is no longer a {} repository",
+                        target.path.display(),
+                        provider.label()
+                    )
+                })?;
+            Ok((provider, Some(repo)))
+        } else {
+            if !target.path.is_dir() {
+                return Err(format!("{} is not a folder", target.path.display()));
+            }
+            if self
+                .vcs
+                .registry
+                .owner(&target.path)
+                .is_some_and(|r| r.provider == target.provider && r.root == target.path)
+            {
+                return Err(format!("{} is already a repository", target.path.display()));
+            }
+            Ok((provider, None))
+        }
+    }
+
+    /// Operations for `path`: those of the repository that owns it, and
+    /// for a folder that is not a repository root, each provider's folder
+    /// operations (initialise, clone). Turns version control on.
+    pub fn vcs_operations(&mut self, path: &Path) -> Vec<OperationsOffer> {
+        self.vcs_activate();
+        if self.owner_root(path).is_none() {
+            return Vec::new();
+        }
+        let mut offers = Vec::new();
+        let owner = self.vcs.registry.owner(path).cloned();
+        if let Some(repo) = &owner
+            && let Some(provider) = self.vcs.registry.provider(&repo.provider)
+            && provider.offer().has(Capability::Operations)
+        {
+            offers.push(OperationsOffer {
+                target: OperationTarget {
+                    provider: repo.provider.clone(),
+                    path: repo.root.clone(),
+                    repository: true,
+                },
+                provider_label: provider.label().to_owned(),
+                revision: repo.revision.clone(),
+                operations: provider.operations(Target::Repository(repo)),
+            });
+        }
+        if path.is_dir() && owner.as_ref().is_none_or(|r| r.root != path) {
+            for provider in self.vcs.registry.providers() {
+                if !provider.offer().has(Capability::Operations) {
+                    continue;
+                }
+                let operations = provider.operations(Target::Folder(path));
+                if operations.is_empty() {
+                    continue;
+                }
+                offers.push(OperationsOffer {
+                    target: OperationTarget {
+                        provider: provider.id().to_owned(),
+                        path: path.to_path_buf(),
+                        repository: false,
+                    },
+                    provider_label: provider.label().to_owned(),
+                    revision: None,
+                    operations,
+                });
+            }
+        }
+        offers
+    }
+
+    /// Start reading the values of an argument source; read them with
+    /// [`Ide::vcs_choices`].
+    pub fn vcs_operation_choices(
+        &mut self,
+        target: &OperationTarget,
+        source: &str,
+        request: OperationRequest,
+    ) -> Result<u64, String> {
+        request.check_bounds().map_err(|e| error_text(&e))?;
+        let (provider, repo) = self.vcs_resolve_target(target)?;
+        let repo = repo.ok_or("argument values need a repository")?;
+        let id = self.vcs.ops.id();
+        let cancel = Cancel::new();
+        if self.vcs.ops.choices.len() >= MAX_CHOICE_LISTS
+            && let Some((_, _, c)) = self.vcs.ops.choices.pop_front()
+        {
+            c.cancel();
+        }
+        self.vcs
+            .ops
+            .choices
+            .push_back((id, ChoicesState::Loading, cancel.clone()));
+        let ctx = self.vcs.context(self.vcs_workspace_of(&repo.root), cancel);
+        let tx = self.vcs.ops.tx.clone();
+        let waker = self.vcs.waker.clone();
+        let source = source.to_owned();
+        std::thread::Builder::new()
+            .name("vcs-choices".into())
+            .spawn(move || {
+                let result = provider.choices(&repo, &source, &request, &ctx);
+                let _ = tx.send(Message::Choices { id, result });
+                waker();
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn vcs_choices(&self, id: u64) -> Option<&ChoicesState> {
+        self.vcs
+            .ops
+            .choices
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, s, _)| s)
+    }
+
+    fn vcs_execution_allowed(&self, path: &Path) -> Result<(), String> {
+        self.authorize_in(Permission::WorkspaceExecution, path)
+            .map(|_| ())
+    }
+
+    /// Check a request and keep its plan for review.
+    pub fn vcs_plan_operation(
+        &mut self,
+        target: &OperationTarget,
+        request: OperationRequest,
+    ) -> Result<PlanView, String> {
+        let (provider, repo) = self.vcs_resolve_target(target)?;
+        let plan = match &repo {
+            Some(r) => provider.plan_operation(Target::Repository(r), &request),
+            None => provider.plan_operation(Target::Folder(&target.path), &request),
+        }
+        .map_err(|e| error_text(&e))?;
+        if repo.as_ref().is_some_and(|r| r.read_only) && !plan.impact.read_only {
+            return Err(format!(
+                "{} is read-only here; only inspections are allowed",
+                target.path.display()
+            ));
+        }
+        let needs_permission = plan
+            .impact
+            .runs_repository_code
+            .then(|| self.vcs_execution_allowed(&target.path).err())
+            .flatten();
+        let id = self.vcs.ops.id();
+        let view = PlanView {
+            id,
+            target: target.clone(),
+            needs_confirmation: plan.impact.needs_confirmation(),
+            needs_permission,
+            plan,
+        };
+        if self.vcs.ops.plans.len() >= MAX_PLANS {
+            self.vcs.ops.plans.pop_front();
+        }
+        self.vcs.ops.plans.push_back(StoredPlan {
+            view: view.clone(),
+            request,
+            generation: self.vcs.generation,
+        });
+        Ok(view)
+    }
+
+    /// What the host shows in its native confirmation, when the plan
+    /// needs one.
+    pub fn vcs_operation_approval(&self, plan: u64) -> Result<Option<(String, String)>, String> {
+        let stored = self
+            .vcs
+            .ops
+            .plans
+            .iter()
+            .find(|p| p.view.id == plan)
+            .ok_or("review the operation again")?;
+        let view = &stored.view;
+        if !view.needs_confirmation {
+            return Ok(None);
+        }
+        let mut message = view.plan.summary.clone();
+        let impact = view.plan.impact;
+        let mut what = Vec::new();
+        if impact.network {
+            what.push("contacts a remote");
+        }
+        if impact.destructive {
+            what.push("deletes something that cannot be recovered from the repository alone");
+        }
+        if impact.rewrites_history {
+            what.push("rewrites commits");
+        }
+        message.push_str(&format!("\n\nThis {}.", what.join(", ")));
+        for w in &view.plan.warnings {
+            message.push_str(&format!("\n{w}"));
+        }
+        message.push_str(&format!("\n\n{}", view.plan.commands.join("\n")));
+        Ok(Some((view.plan.label.clone(), message)))
+    }
+
+    /// Run a reviewed plan (once). `confirmed`: the host confirmed it
+    /// natively; only hosts set it, never page code.
+    pub fn vcs_run_operation(&mut self, plan: u64, confirmed: bool) -> Result<u64, String> {
+        let index = self
+            .vcs
+            .ops
+            .plans
+            .iter()
+            .position(|p| p.view.id == plan)
+            .ok_or("review the operation again")?;
+        let stored = self.vcs.ops.plans.remove(index).expect("found");
+        let view = stored.view;
+        if stored.generation != self.vcs.generation {
+            return Err("the repositories changed since this was reviewed; review it again".into());
+        }
+        if view.needs_confirmation && !confirmed {
+            return Err(format!("{} needs confirmation", view.plan.label));
+        }
+        let (provider, repo) = self.vcs_resolve_target(&view.target)?;
+        let impact = view.plan.impact;
+        if repo.as_ref().is_some_and(|r| r.read_only) && !impact.read_only {
+            return Err("the repository is read-only here".into());
+        }
+        let consent = Consent {
+            repository_code: impact.runs_repository_code
+                && self.vcs_execution_allowed(&view.target.path).is_ok(),
+        };
+        if impact.runs_repository_code && !consent.repository_code {
+            return Err(self
+                .vcs_execution_allowed(&view.target.path)
+                .err()
+                .unwrap_or_default());
+        }
+        if impact.changes_working_tree {
+            let root = &view.target.path;
+            let dirty: Vec<String> = self
+                .documents
+                .values()
+                .filter(|d| !d.untitled && d.is_dirty() && d.path.starts_with(root))
+                .map(|d| {
+                    d.path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            if !dirty.is_empty() {
+                return Err(format!(
+                    "Save or close {} first: {} changes files on disk",
+                    dirty.join(", "),
+                    view.plan.label
+                ));
+            }
+        }
+        if self.vcs.ops.running.values().any(|(t, _)| {
+            t.path == view.target.path
+                || t.path.starts_with(&view.target.path)
+                || view.target.path.starts_with(&t.path)
+        }) {
+            return Err("another operation is running in this repository".into());
+        }
+        // The provider must still plan exactly what was reviewed.
+        let again = match &repo {
+            Some(r) => provider.plan_operation(Target::Repository(r), &stored.request),
+            None => provider.plan_operation(Target::Folder(&view.target.path), &stored.request),
+        }
+        .map_err(|e| error_text(&e))?;
+        if again != view.plan {
+            return Err("the repository changed since this was reviewed; review it again".into());
+        }
+        let run = self.vcs.ops.id();
+        let cancel = Cancel::new();
+        let status = self
+            .vcs
+            .context(self.vcs_workspace_of(&view.target.path), cancel.clone());
+        let tx = self.vcs.ops.tx.clone();
+        let waker = self.vcs.waker.clone();
+        let progress_tx = tx.clone();
+        let progress_waker = waker.clone();
+        let ctx = OperationContext {
+            status,
+            consent,
+            progress: Arc::new(move |line: &str| {
+                let _ = progress_tx.send(Message::Progress {
+                    run,
+                    line: ide_process::redact(line),
+                });
+                progress_waker();
+            }),
+        };
+        let request = stored.request;
+        let target = view.target.clone();
+        std::thread::Builder::new()
+            .name("vcs-operation".into())
+            .spawn(move || {
+                let result = match &repo {
+                    Some(r) => provider.run_operation(Target::Repository(r), &request, &ctx),
+                    None => provider.run_operation(Target::Folder(&target.path), &request, &ctx),
+                };
+                let _ = tx.send(Message::Finished { run, result });
+                waker();
+            })
+            .map_err(|e| e.to_string())?;
+        self.vcs
+            .ops
+            .running
+            .insert(run, (view.target.clone(), cancel));
+        if self.vcs.ops.runs.len() >= MAX_RUNS
+            && let Some(pos) = self
+                .vcs
+                .ops
+                .runs
+                .iter()
+                .position(|r| !matches!(r.state, RunState::Running { .. }))
+        {
+            self.vcs.ops.runs.remove(pos);
+        }
+        self.vcs.ops.runs.push_back(RunView {
+            id: run,
+            target: view.target,
+            label: view.plan.label,
+            summary: view.plan.summary,
+            state: RunState::Running { progress: None },
+        });
+        self.vcs.ops.version += 1;
+        self.vcs.version += 1;
+        Ok(run)
+    }
+
+    /// Stop a running operation (the provider's process is killed; Git
+    /// leaves the repository as an interrupted operation would).
+    pub fn vcs_cancel_operation(&mut self, run: u64) -> bool {
+        match self.vcs.ops.running.get(&run) {
+            Some((_, cancel)) => {
+                cancel.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn vcs_operation_runs(&self) -> Vec<RunView> {
+        self.vcs.ops.runs.iter().cloned().collect()
+    }
+
+    pub fn vcs_operation_run(&self, run: u64) -> Option<&RunView> {
+        self.vcs.ops.runs.iter().find(|r| r.id == run)
+    }
+
+    /// Operations still running.
+    pub fn vcs_operations_running(&self) -> usize {
+        self.vcs.ops.running()
+    }
+
+    /// Bumped whenever runs or argument lists changed.
+    pub fn vcs_operations_version(&self) -> u64 {
+        self.vcs.ops.version
+    }
+
+    /// From [`Ide::vcs_tick`].
+    pub(super) fn vcs_ops_tick(&mut self) -> bool {
+        let mut changed = false;
+        let mut finished = false;
+        while let Ok(message) = self.vcs.ops.rx.try_recv() {
+            changed = true;
+            match message {
+                Message::Choices { id, result } => {
+                    if let Some(entry) = self.vcs.ops.choices.iter_mut().find(|(i, _, _)| *i == id)
+                    {
+                        entry.1 = match result {
+                            Ok(list) => ChoicesState::Ready(list),
+                            Err(e) => ChoicesState::Failed(error_text(&e)),
+                        };
+                    }
+                }
+                Message::Progress { run, line } => {
+                    if let Some(r) = self.vcs.ops.runs.iter_mut().find(|r| r.id == run)
+                        && let RunState::Running { progress } = &mut r.state
+                    {
+                        *progress = Some(line);
+                    }
+                }
+                Message::Finished { run, result } => {
+                    let Some((target, _)) = self.vcs.ops.running.remove(&run) else {
+                        continue;
+                    };
+                    finished = true;
+                    let label = self
+                        .vcs
+                        .ops
+                        .runs
+                        .iter()
+                        .find(|r| r.id == run)
+                        .map(|r| r.label.clone())
+                        .unwrap_or_default();
+                    let state = match result {
+                        Ok(outcome) => {
+                            if !outcome.conflicts.is_empty() {
+                                self.notices.push(Notice::Error(outcome.message.clone()));
+                            } else if !outcome.message.is_empty() {
+                                self.notices.push(Notice::Info(outcome.message.clone()));
+                            }
+                            RunState::Done(outcome)
+                        }
+                        Err(VcsError::Cancelled) => {
+                            self.notices
+                                .push(Notice::Info(format!("{label}: cancelled")));
+                            RunState::Cancelled
+                        }
+                        Err(e) => {
+                            self.notices.push(Notice::Error(error_text(&e)));
+                            RunState::Failed(error_text(&e))
+                        }
+                    };
+                    if let Some(r) = self.vcs.ops.runs.iter_mut().find(|r| r.id == run) {
+                        r.state = state;
+                    }
+                    self.vcs_after_operation(&target);
+                }
+            }
+        }
+        if changed {
+            self.vcs.ops.version += 1;
+        }
+        changed || finished
+    }
+
+    /// Refresh everything an operation may have changed.
+    fn vcs_after_operation(&mut self, target: &OperationTarget) {
+        // Branch names, new repositories (initialise, clone) and
+        // interrupted states come from files: discover again; statuses and
+        // change marks follow.
+        self.vcs_discover();
+        let key = (target.provider.clone(), target.path.clone());
+        self.vcs.diffs.bump_epoch(&key);
+        self.vcs_reread_all_comparisons();
+        // Open documents under the repository are checked against disk
+        // (they were saved before the operation started, so they reload).
+        let docs: std::collections::HashSet<crate::documents::DocumentId> = self
+            .documents
+            .values()
+            .filter(|d| !d.untitled && d.path.starts_with(&target.path))
+            .map(|d| d.id)
+            .collect();
+        if !docs.is_empty() {
+            self.check_documents_async(&docs);
+        }
+        self.refresh_file_list();
+        let folders: Vec<_> = self
+            .roots
+            .iter()
+            .flat_map(|r| {
+                r.tree
+                    .loaded_folders()
+                    .filter(|(_, n)| {
+                        n.path.starts_with(&target.path) || target.path.starts_with(&n.path)
+                    })
+                    .map(|(id, _)| (r.id(), id))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for (root, node) in folders {
+            self.refresh_folder(root, node);
+        }
+    }
+}

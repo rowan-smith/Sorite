@@ -58,6 +58,7 @@ import { AiPanel } from "./AiPanel";
 import { AiPreviewDialog } from "./AiPreview";
 import { AI_REQUESTS, nextAfterStart } from "./aiModel";
 import { ExtensionsDialog } from "./Extensions";
+import { VcsOperationsDialog } from "./VcsOperations";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
 import { refresher } from "../bridge/refresh";
@@ -117,6 +118,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
+  localCommand("vcs.operations", "Version Control Operations…", "Version Control", ["workspace"]),
   localCommand("vcs.openChanges", "Open Changes", "Version Control", ["editor"]),
   localCommand("vcs.compareWithRevision", "Compare with Revision…", "Version Control", ["editor"]),
   localCommand("vcs.nextChange", "Go to Next Change", "Version Control", ["editor"]),
@@ -169,6 +171,10 @@ export function App({ transport }: { transport: Transport }) {
   const [aiState, setAiState] = useState<AiStateReply | null>(null);
   const [aiTab, setAiTab] = useState<"chat" | "agent">("chat");
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  // Version control operations: the dialog's path, and a tick moved on
+  // `vcsOperationsChanged`.
+  const [operationsFor, setOperationsFor] = useState<string | null>(null);
+  const [operationsTick, setOperationsTick] = useState(0);
   const [profile, setProfile] = useState<string | null>(null);
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
@@ -420,6 +426,9 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "vcsChanged":
           setVcsTick((t) => t + 1);
+          break;
+        case "vcsOperationsChanged":
+          setOperationsTick((t) => t + 1);
           break;
         case "vcsDiffChanged":
           for (const d of event.documents) changeEvents.emit(d);
@@ -849,6 +858,7 @@ export function App({ transport }: { transport: Transport }) {
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
     "vcs.nextChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, true) : undefined,
     "vcs.previousChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, false) : undefined,
+    "vcs.operations": workspace && host?.has("versionControlOperations") ? () => setOperationsFor(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.refresh": workspace && host?.has("versionControl") ? () => void host.vcsRefresh().catch((err: unknown) => fail("Could not refresh version control", err)) : undefined,
     "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!(layout.sidebarVisible && layout.activity === "debug")) : undefined,
     "debug.startOrContinue":
@@ -1550,6 +1560,9 @@ export function App({ transport }: { transport: Transport }) {
           { label: "Compare with Revision…", run: () => setPrompt({ kind: "compareRevision", path: entry.path }) },
         );
       }
+      if (host?.has("versionControlOperations")) {
+        items.push({ label: "Version Control…", run: () => setOperationsFor(entry.path) });
+      }
       if (host?.has("versionControl") && canIgnore(vcs, entry.path)) {
         items.push(
           { label: "Why Is This Ignored?", run: () => void whyIgnored(entry.path) },
@@ -2162,6 +2175,9 @@ export function App({ transport }: { transport: Transport }) {
           send={(id) => void sendPreview(id)}
           dismiss={(id) => void host.aiDismiss(id).then(() => setAiTick((t) => t + 1), (e) => fail("AI", e))}
         />
+      )}
+      {operationsFor !== null && host && (
+        <VcsOperationsDialog source={host} path={operationsFor} tick={operationsTick} close={() => setOperationsFor(null)} fail={fail} />
       )}
       {extensionsOpen && host && (
         <ExtensionsDialog

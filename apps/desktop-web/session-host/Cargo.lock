@@ -606,6 +606,7 @@ dependencies = [
  "ide-process",
  "ignore",
  "log",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-run-operation"
+description = "Enables the vcs_run_operation command without any pre-configured scope."
+commands.allow = ["vcs_run_operation"]
+
+[[permission]]
+identifier = "deny-vcs-run-operation"
+description = "Denies the vcs_run_operation command without any pre-configured scope."
+commands.deny = ["vcs_run_operation"]

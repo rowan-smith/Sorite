@@ -41,8 +41,9 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsRepoArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCancelRunArgs,
+    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsPlanArgs,
+    VcsRepoArgs, VcsRunArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1537,6 +1538,111 @@ async fn vcs_document_changes(
 }
 
 #[tauri::command]
+async fn vcs_operations(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<Vec<sorite_session_host::vcs_ops::WireOperationsOffer>, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_operations(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_operation_choices(
+    host: State<'_, Host>,
+    args: VcsChoicesStartArgs,
+) -> Result<String, BridgeError> {
+    let VcsChoicesStartArgs {
+        generation,
+        target,
+        source,
+        args,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_operation_choices(&target, &source, &args)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_choices(
+    host: State<'_, Host>,
+    args: VcsChoicesArgs,
+) -> Result<sorite_session_host::vcs_ops::WireChoices, BridgeError> {
+    let VcsChoicesArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_choices(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_plan_operation(
+    host: State<'_, Host>,
+    args: VcsPlanArgs,
+) -> Result<sorite_session_host::vcs_ops::WirePlan, BridgeError> {
+    let VcsPlanArgs {
+        generation,
+        target,
+        operation,
+        args,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_plan_operation(&target, &operation, &args)
+        })
+        .await
+}
+
+/// Run a reviewed plan. A plan that contacts a remote, deletes or
+/// rewrites history is confirmed natively here first; the page cannot
+/// mark it confirmed.
+#[tauri::command]
+async fn vcs_run_operation(host: State<'_, Host>, args: VcsRunArgs) -> Result<String, BridgeError> {
+    let VcsRunArgs { generation, plan } = args;
+    let id = plan.clone();
+    let approval = host
+        .owner
+        .call(&generation, move |o| o.vcs_operation_approval(&id))
+        .await?;
+    let confirmed = match approval {
+        Some((title, message)) => {
+            if !confirm(&host, &title, message, &title).await? {
+                return Err(BridgeError::Refused(format!("{title}: cancelled")));
+            }
+            true
+        }
+        None => false,
+    };
+    host.owner
+        .call(&generation, move |o| o.vcs_run_operation(&plan, confirmed))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_cancel_operation(
+    host: State<'_, Host>,
+    args: VcsCancelRunArgs,
+) -> Result<bool, BridgeError> {
+    let VcsCancelRunArgs { generation, run } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_cancel_operation(&run))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_operation_runs(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<sorite_session_host::vcs_ops::WireOperationRun>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.vcs_operation_runs()))
+        .await
+}
+
+#[tauri::command]
 async fn vcs_changes(
     host: State<'_, Host>,
     args: VcsRepoArgs,
@@ -2888,6 +2994,13 @@ pub fn build<R: Runtime>(
             vcs_close_comparison,
             vcs_apply_change,
             vcs_document_changes,
+            vcs_operations,
+            vcs_operation_choices,
+            vcs_choices,
+            vcs_plan_operation,
+            vcs_run_operation,
+            vcs_cancel_operation,
+            vcs_operation_runs,
             vcs_ignore,
             set_history_enabled,
             history_text,

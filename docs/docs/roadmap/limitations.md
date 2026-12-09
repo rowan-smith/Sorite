@@ -43,7 +43,8 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 ## Version control
 
-- Git is the only provider. Version control shows status (Explorer badges, status bar), explains or proposes ignore rules, shows change marks and comparisons, and stages or unstages files, hunks and lines; commits, branches, history, blame and merges arrive in Phase 3 tasks 008 to 010.
+- Git is the only provider. Version control shows status (Explorer badges, status bar), explains or proposes ignore rules, shows change marks and comparisons, stages or unstages files, hunks and lines, and runs repository, remote, branch, stash, tag, rebase and bisect operations from the operations dialog; history, blame and the merge editor arrive in Phase 3 tasks 009 and 010 (conflicts are listed, then resolved in the editor or a terminal before *Continue*).
+- Version control operations never ask for credentials: HTTPS remotes need a credential helper and SSH remotes an agent or key. Interactive rebase supports pick, reword, squash, fixup, drop and reordering (no `edit` or `exec`). Operations that may run repository hooks, filters or signing need the folder's execution permission.
 - Diffs compare lines without their line endings, so a file that only changed line endings shows no marked lines (the view says line endings differ). Content over 8 MiB, binary files and very large change sets are summarised or shown as one change.
 - Staging part of a file is refused for paths a `filter` (for example Git LFS) or `working-tree-encoding` attribute converts; stage those whole in a terminal. Unsaved editor changes are never staged: save first.
 - Status needs Git on `PATH`. Repositories are looked for up to 20,000 folders and 24 levels deep per workspace folder, and at most 10,000 changes are listed per repository; beyond that the list is marked incomplete.

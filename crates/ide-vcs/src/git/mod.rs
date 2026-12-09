@@ -18,6 +18,7 @@ pub mod command;
 mod files;
 pub mod ignore;
 pub mod index;
+pub mod operations;
 pub mod status;
 
 use std::fs;
@@ -32,6 +33,10 @@ use crate::diff::Snapshot;
 use crate::model::{
     CONTRACT_VERSION, Capability, ChangeAction, ChangeRequest, Comparison, Label, Offer,
     Repository, StatusReport, VcsError, capabilities,
+};
+use crate::operation::{
+    Choice, OperationContext, OperationOutcome, OperationPlan, OperationRequest, OperationSpec,
+    Target,
 };
 use crate::provider::{IgnoreRules, StatusContext, VcsProvider};
 use files::{MAX_RULE_FILE_BYTES, common_dir, config_bool, pointer_target, read_bounded};
@@ -100,6 +105,7 @@ impl VcsProvider for GitProvider {
                 Capability::Status,
                 Capability::IgnoreRules,
                 Capability::Content,
+                Capability::Operations,
             ]),
             provider_capabilities: vec![
                 Label::new("git.index", "Staging area"),
@@ -218,6 +224,40 @@ impl VcsProvider for GitProvider {
         self.session(repo, ctx)?.apply(request)
     }
 
+    fn operations(&self, target: Target<'_>) -> Vec<OperationSpec> {
+        operations::specs(target)
+    }
+
+    fn choices(
+        &self,
+        repo: &Repository,
+        source: &str,
+        request: &OperationRequest,
+        ctx: &StatusContext,
+    ) -> Result<Vec<Choice>, VcsError> {
+        if repo.provider != ID || !repo.initialised {
+            return Err(VcsError::NotInitialised);
+        }
+        self.list_choices(repo, source, request, ctx)
+    }
+
+    fn plan_operation(
+        &self,
+        target: Target<'_>,
+        request: &OperationRequest,
+    ) -> Result<OperationPlan, VcsError> {
+        operations::plan(target, request).map(|p| p.plan)
+    }
+
+    fn run_operation(
+        &self,
+        target: Target<'_>,
+        request: &OperationRequest,
+        ctx: &OperationContext,
+    ) -> Result<OperationOutcome, VcsError> {
+        self.run_planned(target, request, ctx)
+    }
+
     fn metadata_changed(&self, repo: &Repository, path: &Path) -> bool {
         // Object writes alone change nothing the status shows.
         let in_storage = path.starts_with(&repo.storage) || path.starts_with(&repo.common_storage);
@@ -230,6 +270,10 @@ impl VcsProvider for GitProvider {
 }
 
 impl GitProvider {
+    fn next_operation(&self) -> u64 {
+        self.operations.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn session<'a>(
         &'a self,
         repo: &'a Repository,

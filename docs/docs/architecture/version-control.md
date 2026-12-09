@@ -78,7 +78,8 @@ sequenceDiagram
 |---|---|
 | Explorer | A badge per entry (M, A, D, R, U, !, a dot for a folder with changes); ignored entries dimmed; *Why Is This Ignored?* and *Ignore in Version Control* where the provider offers ignore rules |
 | Status bar | The repository owning the active file: revision and number of changes; click to refresh |
-| Command registry | *Refresh Version Control*, *Open Changes*, *Compare with Revision…*, *Go to Next/Previous Change* |
+| Command registry | *Refresh Version Control*, *Version Control Operations…*, *Open Changes*, *Compare with Revision…*, *Go to Next/Previous Change* |
+| Operations dialog | The operations a provider offers for a path (Explorer *Version Control…*), forms built from their parameters, the core's plan, runs with progress, cancel, conflicts and inspection results |
 | Editor | Change marks in the gutter (added, modified, deleted) against the provider's base, an inline preview with *Revert*, Alt+F5 / Shift+Alt+F5 |
 | Diff view | Side by side or unified, the core's hunks, binary and size summaries, provider actions |
 | Exclusions | Each provider's ignore rules, bounded by the registry's repositories |
@@ -107,6 +108,39 @@ flowchart LR
 An action that uses the working tree is refused while the editor holds unsaved changes to that file. Save first; staging always uses the file on disk.
 :::
 
+## Operations
+
+Providers **declare** operations; the core **plans and enforces** them ([ADR 0037](../adr/0037-shared-vcs-operation-framework.md)).
+
+```mermaid
+sequenceDiagram
+  participant Page
+  participant Host as Host (native)
+  participant Core
+  participant Provider
+  Page->>Core: operations for a path
+  Core->>Provider: specs (files only)
+  Page->>Core: plan(target, operation, args)
+  Core->>Provider: validate and describe
+  Core-->>Page: summary, commands, impact
+  Page->>Host: run(plan)
+  Host->>Host: confirm natively if network,<br/>destructive or rewriting history
+  Host->>Core: run(plan, confirmed)
+  Core->>Core: recheck repository, plan,<br/>permission, unsaved buffers
+  Core->>Provider: run on a thread (cancel, progress)
+  Provider-->>Core: outcome or conflicts
+  Core->>Core: rediscover, refresh status,<br/>marks and open documents
+```
+
+- **Impact** decides the checks: *network*, *destructive* and *rewrites history* need the host's native confirmation; *runs repository code* needs the folder's execution permission; *changes the working tree* is refused while an editor under the repository has unsaved changes.
+- **A plan runs once.** It is refused if any repository or folder changed since it was reviewed, or if the provider would now plan something else. One operation runs per repository at a time.
+- **Runs** report the latest progress line, end as done (with a message, inspection items, or conflicts and what waits for *Continue* or *Abort*), failed or cancelled; output is bounded to 200 redacted lines. At most 16 runs and 16 plans are kept.
+- **Argument values** (branches, remotes, stashes, commits to rebase) are read by the provider on a thread, under the read policy below.
+
+:::danger Never automatic
+No provider operation forces a push, resets hard, cleans or discards changes. Git's own refusals (a non-fast-forward push, deleting an unmerged branch) are explained, not bypassed.
+:::
+
 ## The Git provider
 
 | Part | How |
@@ -118,7 +152,9 @@ An action that uses the working tree is refused while the editor holds unsaved c
 | Content | `ls-files -s` (index) or `rev-parse` + `ls-tree` (a revision), then `cat-file blob`: stored objects, no filters or text conversion. Revisions are validated (never an option, no whitespace); `:index` is the index. A submodule shows its recorded commit |
 | Comparisons | Unstaged (index ↔ working tree), staged (HEAD ↔ index), all (HEAD ↔ working tree), or a typed revision ↔ the file on disk |
 | Staging | `git.stage`, `git.unstage`, whole file or selected lines: see [ADR 0036](../adr/0036-shared-diff-and-git-staging.md). Paths a `filter` or `working-tree-encoding` attribute converts are refused |
-| Capabilities | Shared: `status`, `ignore`, `content`. Git-only (for Git commands in later tasks): `git.index`, `git.refs`, `git.submodule`, `git.worktree` |
+| Operations | Initialise, clone; commit (with *all* and *amend*); fetch, pull (fast-forward only, merge or rebase), push (with upstream); add, rename, re-point and remove remotes, set upstream; create, switch, rename, delete branches; merge, rebase, interactive rebase (pick, reword, squash, fixup, drop, reorder), cherry-pick, revert; stash push, apply or pop, delete; tags (lightweight or annotated); continue and abort; bisect start, good, bad, skip, end; inspections: stashes, a stash, tags, a tag, the reflog |
+| Running operations | The user's Git with argument vectors validated in Rust ([ADR 0037](../adr/0037-shared-vcs-operation-framework.md)). Ref-only operations run under the read policy below; the rest use the repository's configuration (hooks, filters, signing, credential helpers) and need the folder's execution permission. Git never prompts or opens an editor; SSH agent variables are passed on. Local steps time out after 10 minutes, network steps after 30 |
+| Capabilities | Shared: `status`, `ignore`, `content`, `operations`. Git-only: `git.index`, `git.refs`, `git.submodule`, `git.worktree` |
 
 Git is found on `PATH` (absolute entries only, never a workspace folder). Without Git, discovery and ignore rules still work and the status bar says Git was not found.
 
@@ -136,7 +172,7 @@ A repository is data that anyone may have written, including its configuration, 
 | Credential, askpass and remote helpers | `credential.helper=`, `core.askPass=`, `GIT_TERMINAL_PROMPT=0`, `protocol.allow=never` |
 | Anything else | Supervised process: minimal environment, no stdin, 30 s deadline, 32 MiB output limit, cancellation, killed with its tree on close |
 
-A test configures each of these with a program that leaves a marker file, proves that plain `git status` runs them, and proves the provider's read leaves no marker. Repositories owned by another user are refused by Git (`safe.directory`) and reported, not overridden. Operations that can run repository code (task 008 onwards) will need the folder's trust and a confirmation.
+A test configures each of these with a program that leaves a marker file, proves that plain `git status` runs them, and proves the provider's read leaves no marker. Repositories owned by another user are refused by Git (`safe.directory`) and reported, not overridden. Operations that can run repository code need the folder's execution permission, and risky ones a native confirmation (see [Operations](#operations)).
 
 ## Provider-specific concepts stay in the provider
 
@@ -144,7 +180,7 @@ Git's index and staging, HEAD and refs, branches, rebase, stash, reflog, bisect,
 
 ## Validation
 
-A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. A provider written for a newer contract version is refused with a notice. Later tasks extend it with history, annotations and a conflict. No other real VCS is integrated in Phase 3.
+A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. A provider written for a newer contract version is refused with a notice. Later tasks extend it with history, annotations and a conflict. No other real VCS is integrated in Phase 3.
 
 ## Hosted services
 

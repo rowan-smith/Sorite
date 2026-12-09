@@ -335,3 +335,121 @@ fn change_marks_comparisons_and_staging_through_the_host() {
         Err(BridgeError::NotFound(_))
     ));
 }
+
+#[test]
+fn operations_are_planned_confirmed_and_run_through_the_host() {
+    use sorite_web::vcs_ops::{WireChoices, WireOperationRunState};
+    use std::collections::BTreeMap;
+    let s = session();
+    let offers = s.call(|o| o.vcs_operations("")).unwrap();
+    let git_offer = s.until("the Git repository", |s| {
+        s.call(|o| o.vcs_operations(""))
+            .unwrap()
+            .into_iter()
+            .find(|o| o.target.provider == "git" && o.target.repository)
+    });
+    drop(offers);
+    assert!(
+        git_offer
+            .operations
+            .iter()
+            .any(|op| op.id == "git.branch-create")
+    );
+    let target = git_offer.target.clone();
+
+    // Argument values arrive in the background.
+    let t = target.clone();
+    let id = s
+        .call(move |o| o.vcs_operation_choices(&t, "git.branches", &BTreeMap::new()))
+        .unwrap();
+    let branches = s.until("the branch list", |s| {
+        let id = id.clone();
+        match s.call(move |o| o.vcs_choices(&id)).unwrap() {
+            WireChoices::Ready { choices } => Some(choices),
+            WireChoices::Loading => None,
+            WireChoices::Failed { message } => panic!("{message}"),
+        }
+    });
+    assert_eq!(branches[0].value, "main");
+
+    // A ref-only operation runs without confirmation or trust.
+    let t = target.clone();
+    let args: BTreeMap<String, String> = [("name", "topic"), ("switch", "false")]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    let plan = s
+        .call(move |o| o.vcs_plan_operation(&t, "git.branch-create", &args))
+        .unwrap();
+    assert!(!plan.needs_confirmation && plan.needs_permission.is_none());
+    assert!(plan.commands[0].starts_with("git branch"));
+    let p = plan.id.clone();
+    assert!(
+        s.call(move |o| o.vcs_operation_approval(&p))
+            .unwrap()
+            .is_none()
+    );
+    let p = plan.id.clone();
+    let run = s.call(move |o| o.vcs_run_operation(&p, false)).unwrap();
+    let done = s.until("the run", |s| {
+        let run = run.clone();
+        s.call(|o| Ok(o.vcs_operation_runs()))
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == run && !matches!(r.state, WireOperationRunState::Running { .. }))
+    });
+    assert!(
+        matches!(done.state, WireOperationRunState::Done { .. }),
+        "{done:?}"
+    );
+
+    // A network operation needs the host's confirmation and the folder's
+    // permission; the page cannot supply either.
+    let remote = s.ws.parent().unwrap().join("remote.git");
+    fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "-q", "--bare"]);
+    git(
+        &s.ws,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    let t = target.clone();
+    let args: BTreeMap<String, String> = [("remote".to_owned(), "origin".to_owned())].into();
+    let plan = s
+        .call(move |o| o.vcs_plan_operation(&t, "git.fetch", &args))
+        .unwrap();
+    assert!(plan.needs_confirmation && plan.impact.network);
+    assert!(plan.needs_permission.is_some());
+    let p = plan.id.clone();
+    let (title, message) = s
+        .call(move |o| o.vcs_operation_approval(&p))
+        .unwrap()
+        .unwrap();
+    assert_eq!(title, "Fetch");
+    assert!(message.contains("contacts a remote"), "{message}");
+    let p = plan.id.clone();
+    let err = s.call(move |o| o.vcs_run_operation(&p, false)).unwrap_err();
+    assert!(err.to_string().contains("confirmation"), "{err}");
+    // The plan was used up by the refused attempt.
+    let p = plan.id.clone();
+    assert!(s.call(move |o| o.vcs_run_operation(&p, true)).is_err());
+    let t = target.clone();
+    let args: BTreeMap<String, String> = [("remote".to_owned(), "origin".to_owned())].into();
+    let plan = s
+        .call(move |o| o.vcs_plan_operation(&t, "git.fetch", &args))
+        .unwrap();
+    let p = plan.id.clone();
+    let err = s.call(move |o| o.vcs_run_operation(&p, true)).unwrap_err();
+    assert!(err.to_string().contains("restricted"), "{err}");
+    // Unknown and destructive requests never reach Git.
+    let t = target.clone();
+    let args: BTreeMap<String, String> = [("force".to_owned(), "true".to_owned())].into();
+    assert!(
+        s.call(move |o| o.vcs_plan_operation(&t, "git.push", &args))
+            .is_err()
+    );
+    let t = target;
+    assert!(
+        s.call(move |o| o.vcs_plan_operation(&t, "git.reset", &BTreeMap::new()))
+            .is_err()
+    );
+}

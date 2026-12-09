@@ -174,8 +174,9 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsRepoArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCancelRunArgs,
+    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsPlanArgs,
+    VcsRepoArgs, VcsRunArgs,
 };
 
 commands! {
@@ -307,6 +308,13 @@ commands! {
     vcs_close_comparison: VcsComparisonArgs => ();
     vcs_apply_change: VcsApplyArgs => ();
     vcs_document_changes: DocArgs => Option<sorite_session_host::vcs_diff::WireDocumentChanges>;
+    vcs_operations: PathArgs => Vec<sorite_session_host::vcs_ops::WireOperationsOffer>;
+    vcs_operation_choices: VcsChoicesStartArgs => String;
+    vcs_choices: VcsChoicesArgs => sorite_session_host::vcs_ops::WireChoices;
+    vcs_plan_operation: VcsPlanArgs => sorite_session_host::vcs_ops::WirePlan;
+    vcs_run_operation: VcsRunArgs => String;
+    vcs_cancel_operation: VcsCancelRunArgs => bool;
+    vcs_operation_runs: GenerationArgs => Vec<sorite_session_host::vcs_ops::WireOperationRun>;
     set_history_enabled: HistoryEnabledArgs => ();
     history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
     history_restore: HistoryRestoreArgs => ();
@@ -478,6 +486,17 @@ mod tests {
             sorite_session_host::vcs_diff::WireComparison,
             sorite_session_host::vcs_diff::WireDocumentChanges,
             sorite_session_host::vcs_diff::WireSelection,
+            sorite_session_host::vcs_ops::WireOperationTarget,
+            sorite_session_host::vcs_ops::WireImpact,
+            sorite_session_host::vcs_ops::WireParamKind,
+            sorite_session_host::vcs_ops::WireParam,
+            sorite_session_host::vcs_ops::WireOperationSpec,
+            sorite_session_host::vcs_ops::WireOperationsOffer,
+            sorite_session_host::vcs_ops::WireChoice,
+            sorite_session_host::vcs_ops::WireChoices,
+            sorite_session_host::vcs_ops::WirePlan,
+            sorite_session_host::vcs_ops::WireOperationRunState,
+            sorite_session_host::vcs_ops::WireOperationRun,
             sorite_session_host::history::WireHistoryEntry,
             sorite_session_host::history::WireHistory,
             sorite_session_host::history::WireHistoryText,
@@ -566,6 +585,11 @@ mod tests {
             VcsCompareArgs,
             VcsComparisonArgs,
             VcsApplyArgs,
+            VcsChoicesStartArgs,
+            VcsChoicesArgs,
+            VcsPlanArgs,
+            VcsRunArgs,
+            VcsCancelRunArgs,
             HistoryEnabledArgs,
             HistoryIdArgs,
             HistoryRestoreArgs,

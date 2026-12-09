@@ -23,6 +23,8 @@ pub enum Capability {
     /// Content of a file at a revision, so the core can diff it
     /// (`sorite.vcs.diff`).
     Content,
+    /// Operations through the shared framework (`sorite.vcs.operations`).
+    Operations,
 }
 
 impl Capability {
@@ -32,6 +34,7 @@ impl Capability {
             Capability::Status => "status",
             Capability::IgnoreRules => "ignore",
             Capability::Content => "content",
+            Capability::Operations => "operations",
         }
     }
 
@@ -40,6 +43,7 @@ impl Capability {
         match self {
             Capability::Status | Capability::IgnoreRules => "sorite.vcs.provider",
             Capability::Content => "sorite.vcs.diff",
+            Capability::Operations => "sorite.vcs.operations",
         }
     }
 }

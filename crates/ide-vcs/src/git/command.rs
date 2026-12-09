@@ -245,3 +245,157 @@ pub fn filter_names(
 pub fn find_git(path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     crate::provider::find_on_path("git", path_var)
 }
+
+/// How an operation runs Git.
+#[derive(Debug, Clone)]
+pub enum Mode {
+    /// With [`hardening_args`]: nothing the repository controls runs.
+    Hardened(Vec<String>),
+    /// With the repository's own configuration (hooks, filters, signing,
+    /// credential helpers): only with the folder's execution permission.
+    /// Still never prompts on a terminal and never opens an editor.
+    Consented,
+}
+
+/// What an operation's Git run left behind.
+#[derive(Debug, Clone)]
+pub struct OperationRun {
+    pub success: bool,
+    pub stdout: Vec<u8>,
+    /// Redacted, bounded standard error (progress lines included).
+    pub stderr: Vec<String>,
+}
+
+/// Variables an operation with consent forwards so the user's SSH agent
+/// and SSH command work. Nothing else of the environment is passed.
+const FORWARDED: &[&str] = &[
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+];
+
+/// Run one step of an operation. Unlike [`run`], a failing exit is not an
+/// error: the caller looks at the repository to tell conflicts from
+/// failures. Progress (the latest standard error line) is reported as it
+/// changes.
+#[allow(clippy::too_many_arguments)]
+pub fn run_operation(
+    git: &Path,
+    cwd: &Path,
+    repo: Option<(&Path, &Path)>,
+    mode: &Mode,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+    input: Option<Vec<u8>>,
+    ctx: &crate::operation::OperationContext,
+    deadline: Duration,
+    operation: u64,
+) -> Result<OperationRun, VcsError> {
+    let status = &ctx.status;
+    let mut spec = ProcessSpec::new(
+        git,
+        cwd,
+        Owner {
+            workspace: status.workspace.clone(),
+            provider: "vcs.git".into(),
+            operation,
+        },
+    );
+    if let Mode::Hardened(filters) = mode {
+        spec = spec.args(hardening_args(filters));
+    } else {
+        spec = spec.args(["-c", "core.pager=cat", "-c", "advice.detachedHead=false"]);
+    }
+    spec = spec.args(args);
+    spec.env_policy = EnvPolicy::Minimal;
+    // Operations pass no paths; literal pathspecs would break Git's own
+    // internal ones (`stash --include-untracked` stashes nothing).
+    spec.env = env()
+        .into_iter()
+        .filter(|(k, _)| k != "GIT_LITERAL_PATHSPECS")
+        .collect();
+    spec.env.push(("GIT_EDITOR".into(), ":".into()));
+    spec.env.push(("GIT_MERGE_AUTOEDIT".into(), "no".into()));
+    if let Some((root, git_dir)) = repo {
+        spec.env.push(("GIT_DIR".into(), git_dir.into()));
+        spec.env.push(("GIT_WORK_TREE".into(), root.into()));
+    }
+    if matches!(mode, Mode::Consented) {
+        for name in FORWARDED {
+            if let Some(value) = std::env::var_os(name) {
+                spec.env.push(((*name).into(), value));
+            }
+        }
+    }
+    for (k, v) in extra_env {
+        spec.env.push(((*k).into(), (*v).into()));
+    }
+    spec.stdin = if input.is_some() {
+        Input::Piped
+    } else {
+        Input::Null
+    };
+    spec.stdout = OutputMode::Capture {
+        limit: MAX_OUTPUT_BYTES,
+    };
+    spec.stderr = ErrorMode::Tail;
+    spec.stderr_lines = crate::operation::MAX_OUTPUT_LINES;
+    spec.deadline = Some(deadline);
+    let mut handle = status.supervisor.spawn(spec, None).map_err(|e| match e {
+        ide_process::SpawnError::NotFound { .. } => VcsError::ToolMissing("Git".into()),
+        other => VcsError::Failed(other.to_string()),
+    })?;
+    if let (Some(bytes), Some(mut stdin)) = (input, handle.take_stdin()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
+    let mut last = String::new();
+    let report = loop {
+        if status.cancel.is_cancelled() {
+            handle.kill();
+            let _ = handle.wait_timeout(Duration::from_secs(5));
+            return Err(VcsError::Cancelled);
+        }
+        if let Some(report) = handle.wait_timeout(Duration::from_millis(100)) {
+            break report;
+        }
+        if let Some(line) = handle.stderr_tail().pop()
+            && line != last
+        {
+            (ctx.progress)(&line);
+            last = line;
+        }
+    };
+    match report.reason {
+        ide_process::ExitReason::DeadlineExceeded => return Err(VcsError::TimedOut),
+        ide_process::ExitReason::Killed => return Err(VcsError::Cancelled),
+        ide_process::ExitReason::Exited => {}
+    }
+    Ok(OperationRun {
+        success: report.success,
+        stdout: report.stdout,
+        stderr: report.stderr_tail,
+    })
+}
+
+impl OperationRun {
+    /// The line that says why Git failed, redacted.
+    pub fn failure(&self) -> String {
+        let pick = |prefix: &str| self.stderr.iter().rev().find(|l| l.starts_with(prefix));
+        pick("fatal:")
+            .or_else(|| pick("error:"))
+            .or_else(|| self.stderr.iter().rev().find(|l| !l.trim().is_empty()))
+            .map(|l| ide_process::redact(l))
+            .unwrap_or_else(|| "Git failed".into())
+    }
+
+    /// Standard output and error, as lines for people.
+    pub fn lines(&self) -> Vec<String> {
+        let out = String::from_utf8_lossy(&self.stdout);
+        crate::operation::bounded_output(self.stderr.iter().map(String::as_str).chain(out.lines()))
+    }
+}

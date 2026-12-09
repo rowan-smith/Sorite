@@ -91,6 +91,9 @@ pub enum Event {
         comparisons: Vec<String>,
         documents: Vec<String>,
     },
+    /// Operation runs or argument values changed: re-read
+    /// `vcs_operation_runs` and pending `vcs_choices`.
+    VcsOperationsChanged,
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {

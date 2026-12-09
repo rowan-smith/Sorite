@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -806,6 +806,49 @@ oldLines: Array<number>,
  */
 newLines: Array<number>, };
 
+export type WireOperationTarget = { provider: string, 
+/**
+ * Workspace-relative path of the repository root, or of the folder
+ * for initialise and clone.
+ */
+path: string, repository: boolean, };
+
+export type WireImpact = { network: boolean, destructive: boolean, rewritesHistory: boolean, runsRepositoryCode: boolean, changesWorkingTree: boolean, readOnly: boolean, };
+
+export type WireParamKind = { "kind": "text" } | { "kind": "multiline" } | { "kind": "flag" } | { "kind": "choice", source: string, custom: boolean, } | { "kind": "plan", source: string, actions: Array<string>, } | { "kind": "folder" };
+
+export type WireParam = { id: string, label: string, kind: WireParamKind, required: boolean, default: string | null, dependsOn: Array<string>, };
+
+export type WireOperationSpec = { id: string, label: string, group: WireLabel, params: Array<WireParam>, impact: WireImpact, };
+
+export type WireOperationsOffer = { target: WireOperationTarget, providerLabel: string, revision: string | null, operations: Array<WireOperationSpec>, };
+
+export type WireChoice = { value: string, label: string, detail: string | null, };
+
+export type WireChoices = { "state": "loading" } | { "state": "ready", choices: Array<WireChoice>, } | { "state": "failed", message: string, };
+
+export type WirePlan = { id: string, target: WireOperationTarget, operation: string, label: string, summary: string, 
+/**
+ * The commands it runs, credentials redacted.
+ */
+commands: Array<string>, affected: Array<string>, impact: WireImpact, repositoryCode: Array<string>, warnings: Array<string>, 
+/**
+ * Running it asks for native confirmation first.
+ */
+needsConfirmation: boolean, 
+/**
+ * Why it cannot run until the folder may run its code.
+ */
+needsPermission: string | null, };
+
+export type WireOperationRunState = { "state": "running", progress: string | null, } | { "state": "done", message: string, output: Array<string>, items: Array<WireChoice>, 
+/**
+ * What waits for continue or abort (`merge`, `rebase`).
+ */
+interrupted: string | null, conflicts: Array<string>, } | { "state": "failed", message: string, } | { "state": "cancelled" };
+
+export type WireOperationRun = { id: string, target: WireOperationTarget, label: string, summary: string, state: WireOperationRunState, };
+
 export type WireHistoryEntry = { 
 /**
  * Pass back to `history_text` and `history_restore`.
@@ -1230,6 +1273,32 @@ action: string,
  */
 comparison: string | null, selection: WireSelection | null, };
 
+export type VcsChoicesStartArgs = { generation: string, target: WireOperationTarget, 
+/**
+ * A parameter's source (`git.branches`).
+ */
+source: string, 
+/**
+ * Arguments entered so far (a plan's items depend on them).
+ */
+args: { [key in string]: string }, };
+
+export type VcsChoicesArgs = { generation: string, id: string, };
+
+export type VcsPlanArgs = { generation: string, target: WireOperationTarget, 
+/**
+ * An operation id from `vcs_operations` (`git.commit`).
+ */
+operation: string, args: { [key in string]: string }, };
+
+export type VcsRunArgs = { generation: string, 
+/**
+ * A plan id from `vcs_plan_operation`.
+ */
+plan: string, };
+
+export type VcsCancelRunArgs = { generation: string, run: string, };
+
 export type HistoryEnabledArgs = { generation: string, 
 /**
  * A workspace folder: "" for a single folder, else its label.
@@ -1468,6 +1537,13 @@ export interface Commands {
   vcs_close_comparison: { args: VcsComparisonArgs; reply: null };
   vcs_apply_change: { args: VcsApplyArgs; reply: null };
   vcs_document_changes: { args: DocArgs; reply: WireDocumentChanges | null };
+  vcs_operations: { args: PathArgs; reply: Array<WireOperationsOffer> };
+  vcs_operation_choices: { args: VcsChoicesStartArgs; reply: string };
+  vcs_choices: { args: VcsChoicesArgs; reply: WireChoices };
+  vcs_plan_operation: { args: VcsPlanArgs; reply: WirePlan };
+  vcs_run_operation: { args: VcsRunArgs; reply: string };
+  vcs_cancel_operation: { args: VcsCancelRunArgs; reply: boolean };
+  vcs_operation_runs: { args: GenerationArgs; reply: Array<WireOperationRun> };
   set_history_enabled: { args: HistoryEnabledArgs; reply: null };
   history_text: { args: HistoryIdArgs; reply: WireHistoryText };
   history_restore: { args: HistoryRestoreArgs; reply: null };
@@ -1489,4 +1565,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "20fccedc6ae607b3";
+export const CONTRACT_DIGEST = "b06b80f71604240d";

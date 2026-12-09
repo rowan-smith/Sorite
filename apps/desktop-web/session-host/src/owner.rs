@@ -174,6 +174,7 @@ impl OwnerHandle {
                     tree_seen: 0,
                     history_seen: (0, 0),
                     vcs_seen: 0,
+                    vcs_ops_seen: 0,
                     roots_seen: (0, 0),
                     search_seen: 0,
                     tasks_seen: 0,
@@ -379,6 +380,7 @@ pub struct Owner {
     pub(crate) history_seen: (u64, u64),
     /// The version control version last reported.
     pub(crate) vcs_seen: u64,
+    pub(crate) vcs_ops_seen: u64,
     /// Workspace epoch and roots generation last reported.
     pub(crate) roots_seen: (u64, u64),
     /// Search and quick-open state last reported (`searchChanged`).
@@ -495,6 +497,7 @@ pub const CAPABILITIES: &[&str] = &[
     "localHistory",
     "versionControl",
     "versionControlDiff",
+    "versionControlOperations",
     "fileTransactions",
     "quickOpen",
     "workspaceSymbols",
@@ -613,6 +616,7 @@ impl Owner {
         self.report_history_changes();
         self.report_vcs_changes();
         self.report_vcs_diff_changes();
+        self.report_vcs_operation_changes();
         self.report_search_changes();
         self.report_disk_changes();
         self.report_language_changes();

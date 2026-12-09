@@ -713,3 +713,51 @@ pub struct FileOperationIdArgs {
     pub generation: String,
     pub id: String,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsChoicesStartArgs {
+    pub generation: String,
+    pub target: crate::vcs_ops::WireOperationTarget,
+    /// A parameter's source (`git.branches`).
+    pub source: String,
+    /// Arguments entered so far (a plan's items depend on them).
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsChoicesArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsPlanArgs {
+    pub generation: String,
+    pub target: crate::vcs_ops::WireOperationTarget,
+    /// An operation id from `vcs_operations` (`git.commit`).
+    pub operation: String,
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRunArgs {
+    pub generation: String,
+    /// A plan id from `vcs_plan_operation`.
+    pub plan: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsCancelRunArgs {
+    pub generation: String,
+    pub run: String,
+}

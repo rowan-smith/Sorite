@@ -265,9 +265,9 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.vcs.operations",
         version: 1,
         title: "Version control operations (previewed, confirmed, supervised)",
-        owner: "version control registry",
-        consumers: &["command registry", "Source Control view"],
-        status: planned("Phase 3 task 008"),
+        owner: "ide-vcs operation framework and providers (Git operations), driven by ide-core vcs::ops",
+        consumers: &["operations view", "host native confirmation"],
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.vcs.history",
