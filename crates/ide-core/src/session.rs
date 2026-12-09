@@ -90,6 +90,9 @@ pub mod tasks;
 #[path = "templates.rs"]
 pub mod templates;
 
+#[path = "supporting.rs"]
+pub(crate) mod supporting;
+
 #[path = "terminals.rs"]
 pub mod terminals;
 
@@ -480,6 +483,10 @@ pub struct Ide {
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
+    /// Structured analysis of JSON, YAML and TOML documents.
+    structured: ide_languages::structured::StructuredService,
+    /// Outline or folds asked for before an analysis was ready.
+    wanted: supporting::Wanted,
     background: Background,
     /// What each background job was for, to apply or drop its result.
     jobs: HashMap<JobId, PendingJob>,
@@ -624,6 +631,11 @@ impl Ide {
                 manager_waker()
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
+            structured: ide_languages::structured::StructuredService::new(
+                ide_languages::structured::Limits::default(),
+                Arc::clone(&waker),
+            ),
+            wanted: supporting::Wanted::default(),
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
@@ -1170,6 +1182,7 @@ impl Ide {
             secondary_selections: Vec::new(),
             preferred_column: None,
             syntax: None,
+            structured: None,
             diagnostics: Vec::new(),
             diagnostics_freshness: DiagnosticsFreshness::None,
             lsp_base: 0,
@@ -1221,6 +1234,7 @@ impl Ide {
 
     /// Hand a document to the syntax worker (or stop if it has no grammar).
     fn start_syntax(&mut self, id: DocumentId, grammar: Option<GrammarId>) {
+        self.start_structured(id);
         self.syntax.close(id.0);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
@@ -1252,6 +1266,7 @@ impl Ide {
             self.services.close_document(key, uri);
         }
         self.syntax.close(id.0);
+        self.structured.close(id.0);
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
@@ -1388,6 +1403,12 @@ impl Ide {
                 doc.text.rope().clone(),
             );
             syntax.posted = revision;
+        }
+        if let Some(state) = &mut doc.structured {
+            state.skipped =
+                !self
+                    .structured
+                    .post(id.0, state.format, revision, doc.text.rope().clone());
         }
         match doc.diagnostics_freshness {
             // Unknown base text: clearing is the only safe mapping.
@@ -2283,7 +2304,8 @@ impl Ide {
         self.semantics_tick(now);
         self.tasks_tick();
         self.debug_tick(now, &mut events);
-        if self.apply_syntax_updates() | self.search_progressed() {
+        if self.apply_syntax_updates() | self.apply_structured_results() | self.search_progressed()
+        {
             events.push(IdeEvent::Changed);
         }
         self.watch_tick(now, &mut events);
@@ -2819,8 +2841,9 @@ impl Ide {
     /// applied (tests and headless tools; the UI never calls this).
     /// Returns `false` on timeout.
     pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
-        let done = self.syntax.wait_idle(timeout);
+        let done = self.syntax.wait_idle(timeout) & self.structured.wait_idle(timeout);
         self.apply_syntax_updates();
+        self.apply_structured_results();
         done
     }
 

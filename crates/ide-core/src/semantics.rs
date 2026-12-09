@@ -1315,6 +1315,9 @@ impl Ide {
     /// Ask for the document's outline. Kept until the document changes;
     /// asking again for the same revision is free.
     pub fn request_outline(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.request_structured_outline(id) {
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let revision = doc.revision();
         if self
@@ -1334,6 +1337,16 @@ impl Ide {
             return Ok(());
         }
         self.send_semantic(id, SemanticRequest::DocumentSymbols, Purpose::Plain)
+    }
+
+    /// Store an outline produced by the core itself (structured files).
+    pub(crate) fn semantic_set_outline(&mut self, outline: Outline) {
+        self.semantic.outline = Some(outline);
+    }
+
+    /// Store folds produced by the core itself (structured files).
+    pub(crate) fn semantic_set_folds(&mut self, folds: Folds) {
+        self.semantic.folds = Some(folds);
     }
 
     /// The latest outline for `id`, if it matches the document's revision.
@@ -1388,6 +1401,9 @@ impl Ide {
 
     /// Ask for the server's folding ranges (kept per revision).
     pub fn request_folds(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.request_structured_folds(id) {
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let revision = doc.revision();
         if self.folds(id).is_some()

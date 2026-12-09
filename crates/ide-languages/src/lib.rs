@@ -11,6 +11,7 @@ mod language;
 pub mod lsp;
 pub mod predict;
 pub mod provider;
+pub mod structured;
 pub mod syntax;
 pub mod syntax_service;
 
