@@ -11,7 +11,7 @@
 // apply; navigation, location lists and the review of a code
 // action's edit are the workbench's.
 import { type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
-import { EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 import type {
   SemanticReply,
   SemanticState,
@@ -19,6 +19,7 @@ import type {
   WireCompletionEntry,
   WireSemanticAction,
   WireSemanticRequest,
+  WireOutline,
   WireSignature,
 } from "../bridge/generated/contract";
 import { confirmedMapper } from "./find";
@@ -28,6 +29,8 @@ export interface SemanticSource {
   semanticRequest(doc: string, revision: string, request: WireSemanticRequest): Promise<SemanticReply>;
   semanticAction(doc: string, action: WireSemanticAction): Promise<void>;
   semanticState(doc: string): Promise<SemanticState>;
+  /** The outline at the core's revision (hosts without it: no outline). */
+  semanticOutline?(doc: string): Promise<WireOutline | null>;
 }
 
 /** `semanticChanged` events, by document, for every view of it. */
@@ -92,6 +95,99 @@ export const semanticField = StateField.define<Shown>({
       return tips;
     }),
 });
+
+// ---- outline and occurrences -------------------------------------------------
+
+/** One outline symbol in editor positions (mapped through later edits). */
+export interface OutlineItem {
+  name: string;
+  detail: string | null;
+  kind: number;
+  from: number;
+  to: number;
+  nameAt: number;
+  depth: number;
+}
+
+export interface ShownOutline {
+  /** The core revision it was computed for. */
+  revision: string;
+  items: OutlineItem[];
+  truncated: boolean;
+}
+
+export const setOutline = StateEffect.define<ShownOutline | null>();
+
+/** The document's outline, kept through typing (mapped) until a fresh one
+ * arrives, so breadcrumbs and the outline view do not flicker. */
+export const outlineField = StateField.define<ShownOutline | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setOutline)) return e.value;
+    if (!value || !tr.docChanged) return value;
+    const m = tr.changes;
+    return {
+      ...value,
+      items: value.items.map((i) => ({
+        ...i,
+        from: m.mapPos(i.from, -1),
+        to: m.mapPos(i.to, 1),
+        nameAt: m.mapPos(i.nameAt, -1),
+      })),
+    };
+  },
+});
+
+/** The symbols containing `pos`, outermost first (for breadcrumbs). */
+export function symbolsAt(outline: ShownOutline | null, pos: number): OutlineItem[] {
+  if (!outline) return [];
+  const path: OutlineItem[] = [];
+  for (const item of outline.items) {
+    if (item.from <= pos && pos <= item.to && item.depth === path.length) path.push(item);
+    else if (item.depth < path.length && item.from > pos) break;
+  }
+  return path;
+}
+
+export interface Occurrence {
+  from: number;
+  to: number;
+  write: boolean;
+}
+
+export const setOccurrences = StateEffect.define<readonly Occurrence[]>();
+
+const readMark = Decoration.mark({ class: "cm-occurrence" });
+const writeMark = Decoration.mark({ class: "cm-occurrence cm-occurrence-write" });
+
+/** Highlights of the symbol under the caret (read and write). */
+export const occurrencesField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setOccurrences)) {
+        const sorted = [...e.value].sort((a, b) => a.from - b.from);
+        return Decoration.set(
+          sorted.filter((o) => o.from < o.to).map((o) => (o.write ? writeMark : readMark).range(o.from, o.to)),
+        );
+      }
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+function occurrenceAt(set: DecorationSet, pos: number): boolean {
+  let hit = false;
+  set.between(pos, pos, (from, to) => {
+    if (from <= pos && pos <= to) hit = true;
+  });
+  return hit;
+}
+
+const WORD = /[\p{L}\p{N}_$]/u;
+const OCCURRENCE_DELAY_MS = 250;
+const OUTLINE_DELAY_MS = 400;
 
 /** Entries scrolled into view around the selection. */
 function completionTooltip(c: ShownCompletion): Tooltip {
@@ -240,6 +336,8 @@ export interface SemanticBinding {
   request(request: WireSemanticRequest): void;
   /** The replica confirmed a revision: retry an answer kept back. */
   confirmed(): void;
+  /** Called after the outline changed (a fresh one arrived). */
+  onOutline(listener: () => void): () => void;
   dispose(): void;
 }
 
@@ -259,6 +357,15 @@ export function semantics(
   let pulling = false;
   let again = false;
   let hoverWaiter: { at: number; resolve: (text: string | null) => void } | null = null;
+  // Outline: the revision shown, asked for, and being fetched.
+  let outlineShown: string | null = null;
+  let outlineAsked: string | null = null;
+  let outlineFetching = false;
+  let outlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let outlineRetries = 0;
+  const outlineListeners = new Set<() => void>();
+  let occurrenceTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastOccurrences = "[]";
 
   const apply = (state: SemanticState) => {
     const view = getView();
@@ -287,6 +394,13 @@ export function semantics(
             ? before.selected
             : Math.max(0, state.codeActions.findIndex((a) => a.preferred && !a.disabled)),
       } satisfies ShownActions);
+    const occurrences = state.occurrences.map((o) => ({ from: map(o.from, -1), to: map(o.to, 1), write: o.write }));
+    const occurrencesKey = JSON.stringify(occurrences);
+    if (occurrencesKey !== lastOccurrences) {
+      lastOccurrences = occurrencesKey;
+      view.dispatch({ effects: setOccurrences.of(occurrences) });
+    }
+    if (state.outlineRevision && state.outlineRevision !== outlineShown) fetchOutline(state.outlineRevision);
     const next: Shown = { completion, signature: state.signature, codeActions };
     // Only a real change dispatches: any update cancels a pending hover.
     if (JSON.stringify(next) !== JSON.stringify(view.state.field(semanticField))) {
@@ -312,6 +426,95 @@ export function semantics(
           refresh();
         }
       });
+  };
+
+  const fetchOutline = (revision: string) => {
+    if (outlineFetching || !source.semanticOutline) return;
+    outlineFetching = true;
+    void source
+      .semanticOutline(doc)
+      .then((outline) => {
+        const view = getView();
+        if (!outline || !view || disposed || outline.revision !== revision) return;
+        if (outline.revision !== sync.confirmedRevision) return;
+        const map = confirmedMapper(view.state, sync.confirmedLen);
+        if (!map) return;
+        outlineShown = outline.revision;
+        const shown: ShownOutline = {
+          revision: outline.revision,
+          truncated: outline.truncated,
+          items: outline.entries.map((e) => ({
+            name: e.name,
+            detail: e.detail,
+            kind: e.kind,
+            from: map(e.from, -1),
+            to: map(e.to, 1),
+            nameAt: map(e.nameAt, -1),
+            depth: e.depth,
+          })),
+        };
+        view.dispatch({ effects: setOutline.of(shown) });
+        for (const l of outlineListeners) l();
+      }, () => undefined)
+      .finally(() => {
+        outlineFetching = false;
+      });
+  };
+
+  /** Ask for the outline of the confirmed revision after a pause in typing
+   * (servers that cannot answer are retried a few times: they start lazily). */
+  const scheduleOutline = (delay = OUTLINE_DELAY_MS) => {
+    if (disposed || !source.semanticOutline) return;
+    if (outlineTimer) clearTimeout(outlineTimer);
+    outlineTimer = setTimeout(() => {
+      outlineTimer = null;
+      if (disposed || sync.unconfirmed() > 0) return;
+      const revision = sync.confirmedRevision;
+      if (revision === outlineShown || revision === outlineAsked) return;
+      void source
+        .semanticRequest(doc, revision, { kind: "outline" })
+        .then((reply) => {
+          if (reply.status === "requested") {
+            outlineAsked = revision;
+            outlineRetries = 0;
+            refresh(); // already answered for this revision
+          } else if (reply.status === "unavailable" && outlineRetries < 5) {
+            outlineRetries++;
+            scheduleOutline(2000 * outlineRetries);
+          }
+        })
+        .catch(() => undefined);
+    }, delay);
+  };
+
+  /** Occurrences of the word under an empty selection, after the caret rests. */
+  const scheduleOccurrences = () => {
+    if (occurrenceTimer) clearTimeout(occurrenceTimer);
+    occurrenceTimer = setTimeout(() => {
+      occurrenceTimer = null;
+      const view = getView();
+      if (!view || disposed) return;
+      const sel = view.state.selection.main;
+      const clear = () => {
+        if (lastOccurrences === "[]") return;
+        lastOccurrences = "[]";
+        view.dispatch({ effects: setOccurrences.of([]) });
+      };
+      if (!sel.empty) return clear();
+      const pos = sel.head;
+      const doc_ = view.state.doc;
+      const before = pos > 0 ? doc_.sliceString(pos - 1, pos) : "";
+      const after = doc_.sliceString(pos, pos + 1);
+      if (!WORD.test(before) && !WORD.test(after)) return clear();
+      if (occurrenceAt(view.state.field(occurrencesField), pos)) return;
+      if (sync.unconfirmed() > 0 || view.state.doc.length !== sync.confirmedLen) return clear();
+      void source
+        .semanticRequest(doc, sync.confirmedRevision, { kind: "occurrences", at: pos })
+        .then((reply) => {
+          if (reply.status === "requested") refresh();
+        })
+        .catch(() => undefined);
+    }, OCCURRENCE_DELAY_MS);
   };
 
   const act = (action: WireSemanticAction) => void source.semanticAction(doc, action).catch(() => undefined);
@@ -411,6 +614,10 @@ export function semantics(
     if (s.codeActions) act({ kind: "closeCodeActions" });
   });
 
+  const restWatch = EditorView.updateListener.of((update) => {
+    if (update.selectionSet || update.docChanged) scheduleOccurrences();
+  });
+
   const clicks = EditorView.domEventHandlers({
     mousedown(event, view) {
       const action = (event.target as HTMLElement).closest?.(".cm-sem-action") as HTMLElement | null;
@@ -466,17 +673,27 @@ export function semantics(
     { hoverTime: 350 },
   );
 
+  scheduleOutline();
+
   return {
-    extensions: [keys, semanticField, caretWatch, clicks, hover],
+    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, restWatch],
     refresh,
     request: (req) => void request(req).then((reply) => {
       if (reply?.status === "unavailable") onUnavailable?.(reply.message);
     }),
     confirmed: () => {
       if (stale) refresh();
+      scheduleOutline();
+    },
+    onOutline: (listener) => {
+      outlineListeners.add(listener);
+      return () => outlineListeners.delete(listener);
     },
     dispose: () => {
       disposed = true;
+      if (outlineTimer) clearTimeout(outlineTimer);
+      if (occurrenceTimer) clearTimeout(occurrenceTimer);
+      outlineListeners.clear();
       hoverWaiter?.resolve(null);
       hoverWaiter = null;
     },

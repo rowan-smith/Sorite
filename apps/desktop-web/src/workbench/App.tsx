@@ -28,6 +28,7 @@ import type { WireChangeAction, WireDiffSide, WireSelection } from "../bridge/pr
 import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import { Breadcrumbs, OutlineView } from "./Outline";
 import type { ConvenienceOptions } from "../editor/conveniences";
 import type { DebugMarks } from "../editor/debugView";
 import { diffBlock, type DiffBlock } from "../editor/reconcile";
@@ -327,6 +328,8 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("debugger");
       case "history":
         return !!workspace && !!host?.has("localHistory");
+      case "outline":
+        return !!host;
       case "ai":
         return !!host?.has("ai");
       case "tasks":
@@ -1831,6 +1834,7 @@ export function App({ transport }: { transport: Transport }) {
   /** A view's contents, wherever it is docked. Only the view a dock shows is
    * rendered: a hidden view draws nothing and subscribes to nothing. */
   const renderView = (id: string): React.ReactNode => {
+    if (id === "outline") return <OutlineView handle={editor.current} caret={caret} />;
     if (id === "explorer" || id === "search" || id === "debug" || id === "history" || id === "ai") {
       return (
 host && id === "ai" && host.has("ai") ? (
@@ -2223,6 +2227,7 @@ id === "problems" ? (
           </div>
         )}
         {shown.status.kind === "stalled" && <div className="banner">Waiting for the core: {shown.status.reason}</div>}
+        {active && host && <Breadcrumbs handle={editor.current} caret={caret} />}
         {find && active && host && (
           <FindBar
             key={`${active}:${find.key}`}
