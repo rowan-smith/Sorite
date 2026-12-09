@@ -65,3 +65,40 @@ So the hybrid's memory advantage survives opening a preview **only with an isola
 - **GTK and winit in one process.** The in-process arrangement pumps the GTK main loop from the winit loop. The lab polls every 2 ms while a preview exists; a product would have to integrate the two loops properly to keep idle CPU at zero. The isolated host avoids this.
 - **Channel.** The lab's only message is "ready". A typed, bounded channel between workbench and preview host (content in, scroll position and link clicks out) is designed in the security assessment and was not built.
 - Reopen times are from a virtual machine without a GPU.
+
+## C8: long lines, correct in bounded memory
+
+**Problem from Stage B.** A line over 4,096 bytes is laid out in pieces of 2,048 bytes so that only the visible part is read and shaped. The borders were at fixed byte offsets, so a border could fall inside a grapheme cluster, a ligature, a word of joining letters or a right-to-left run.
+
+**Approach.** A border is still near a multiple of 2,048, so the piece that holds a byte is found without scanning the line, but its exact place is chosen from a window of text: 256 bytes before the nominal place and 64 after.
+
+1. Candidates are the grapheme cluster boundaries in the window.
+2. They are ranked by what the characters say: not inside a run of the opposite direction (from the bidirectional classes of the neighbours and the nearest strong character), after white space if possible, otherwise not between two characters that can shape together.
+3. **Shaping is the judge.** For the best candidates in turn (at most 12), the window is laid out whole and as two parts; the candidate is taken if the two parts give the same glyphs in the same places as the whole. A font decides what a ligature or a joining form is, so this is the only check that does not guess.
+4. Each piece gets the direction of the whole line (the first strong character in the line's first 1,024 bytes) through an invisible direction mark, so a piece that happens to start with the other script is not laid out backwards.
+5. In a right-to-left line the pieces are placed from the right end.
+
+Borders and line directions are cached per revision. Nothing is kept per line of the document.
+
+### Measured (tests in `editor-view/tests/long_lines.rs`)
+
+Each test compares a stretch of a long line around a border with the same text as a short line that is never cut: every caret position must be at the same distance from the start of the stretch, within one pixel.
+
+| Case | Before | Now |
+|---|---|---|
+| A 25 byte emoji family sequence repeated; the caret steps one cluster at a time across borders | Fail | Pass |
+| A Hebrew phrase across a border in a left-to-right line | Fail | Pass |
+| A right-to-left line: placed from the right, positions decrease monotonically across borders | Fail | Pass |
+| Arabic words (joining forms) across a border | Fail | Pass |
+| `->` repeated with no white space, and operators between words | Pass | Pass |
+| Reads for a frame in the middle of a 1.8 MB line | | Under 20,000 bytes; first frame under 10,000; cache within its bound |
+
+The ligature case passed before the change as well: caret positions do not move when a ligature is cut, because ligature glyphs in a monospace font keep their advances. That test shows no regression; it does not show the improvement. The shaping check in step 3 is what covers ligatures, and it compares glyphs, not carets.
+
+### Remaining gaps
+
+- **A joined run longer than the window** (for example 128 or more Arabic letters with no space) has no clean place to cut and is cut at a cluster boundary, so two letters get the wrong joining form. No natural word is that long. The general cure is to shape every piece with a margin of context on both sides and keep only its own glyphs; that was not built.
+- **Explicit direction controls** (embeddings, overrides and isolates) that open in one piece and close in another are not carried across the border.
+- **The line direction** is taken from the first 1,024 bytes. A line whose first strong character comes later is treated as left-to-right.
+- With soft wrap on, each piece starts a new row, so a long line has a short row at each border (as in Stage B).
+- The view crate gained one dependency, `unicode-bidi`, for character classes.

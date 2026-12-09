@@ -11,3 +11,4 @@ publish.workspace = true
 parley = { version = "=0.14.0", default-features = false, features = ["std", "system", "complex-scripts"] }
 swash = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
 unicode-segmentation = "1.13"
+unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data", "std"] }
