@@ -15,7 +15,7 @@ import type {
   WireChoices,
   WirePlan,
   WireOperationRun,
-  WireVcsHistory, WireVcsHistoryFilter, WireRevision, WireRevisionRef, WireGraphRow, WireRevisionChange, WireRevisionDetail, WireAnnotatedRevision, WireAnnotation, WireRevisionAnnotation,
+  WireVcsHistory, WireVcsHistoryFilter, WireRevision, WireRevisionRef, WireGraphRow, WireRevisionChange, WireRevisionDetail, WireAnnotatedRevision, WireAnnotation, WireRevisionAnnotation, WireMerge,
   WireHistoryText,
   WireDeletedFiles,
   WireFileOperation,
@@ -430,6 +430,39 @@ export class Host implements DocumentTransport {
 
   async vcsCloseRevisionAnnotation(id: string): Promise<void> {
     await this.transport.call("vcs_close_revision_annotation", { generation: this.generation, id });
+  }
+
+  /** Open the merge editor for a conflicted file; `vcsMergeChanged`
+   * follows when its sides are loaded. */
+  async vcsOpenMerge(path: string): Promise<void> {
+    await this.transport.call("vcs_open_merge", { generation: this.generation, path });
+  }
+
+  vcsMerge(path: string): Promise<WireMerge> {
+    return this.transport.call("vcs_merge", { generation: this.generation, path });
+  }
+
+  /** Keep `take` (ours, theirs, both, base) for block `block` of the
+   * result at `revision` (both from the latest `vcsMerge`). */
+  async vcsMergeTake(path: string, block: number, take: string, revision: string): Promise<void> {
+    await this.transport.call("vcs_merge_take", { generation: this.generation, path, block, take, revision });
+  }
+
+  async vcsMergeReset(path: string): Promise<void> {
+    await this.transport.call("vcs_merge_reset", { generation: this.generation, path });
+  }
+
+  async vcsMergeResolve(path: string): Promise<void> {
+    await this.transport.call("vcs_merge_resolve", { generation: this.generation, path });
+  }
+
+  async vcsCloseMerge(path: string): Promise<void> {
+    await this.transport.call("vcs_close_merge", { generation: this.generation, path });
+  }
+
+  /** Add a worktree an inspection of `path`'s repository listed. */
+  async vcsOpenFolder(path: string, folder: string): Promise<void> {
+    await this.transport.call("vcs_open_folder", { generation: this.generation, path, folder });
   }
 
   /** A file's local history (newest first); `historyChanged` follows a

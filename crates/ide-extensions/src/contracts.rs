@@ -281,9 +281,9 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.vcs.conflicts",
         version: 1,
         title: "Version control conflicts and three-way merge",
-        owner: "version control registry",
+        owner: "ide-vcs merge and providers (Git index stages), driven by ide-core vcs::merge",
         consumers: &["merge editor"],
-        status: planned("Phase 3 task 010"),
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.theme",

@@ -34,6 +34,9 @@ export function VcsOperationsDialog({
   initial,
   close,
   fail,
+  openMerge,
+  showHistory,
+  openFolder,
 }: {
   source: OperationsSource;
   /** Workspace-relative path the operations are for. */
@@ -44,6 +47,12 @@ export function VcsOperationsDialog({
   initial?: string;
   close(): void;
   fail(what: string, error: unknown): void;
+  /** Open a conflicted file in the merge editor. */
+  openMerge?(path: string): void;
+  /** Show the history of a folder an item names (a submodule). */
+  showHistory?(path: string): void;
+  /** Add a folder outside the workspace an item names (a worktree). */
+  openFolder?(folder: string): void;
 }) {
   const [offers, setOffers] = useState<WireOperationsOffer[] | null>(null);
   const [offerIndex, setOfferIndex] = useState(0);
@@ -341,7 +350,14 @@ export function VcsOperationsDialog({
                   {r.state.state === "done" && r.state.conflicts.length > 0 && (
                     <ul className="vcs-run-conflicts" aria-label="Conflicts">
                       {r.state.conflicts.map((c) => (
-                        <li key={c}>{c}</li>
+                        <li key={c}>
+                          {c}{" "}
+                          {openMerge && (
+                            <button type="button" onClick={() => openMerge(c)}>
+                              Open in Merge Editor
+                            </button>
+                          )}
+                        </li>
                       ))}
                     </ul>
                   )}
@@ -349,7 +365,17 @@ export function VcsOperationsDialog({
                     <ul className="vcs-run-items">
                       {r.state.items.map((i) => (
                         <li key={i.value}>
-                          <code>{i.value}</code> {i.label !== i.value ? i.label : ""} {i.detail ? <span className="muted">{i.detail}</span> : null}
+                          <code>{i.value}</code> {i.label.trim() !== i.value ? i.label : ""} {i.detail ? <span className="muted">{i.detail}</span> : null}
+                          {i.path !== null && showHistory && (
+                            <button type="button" onClick={() => showHistory(i.path!)}>
+                              Show History
+                            </button>
+                          )}
+                          {i.external !== null && openFolder && (
+                            <button type="button" onClick={() => openFolder(i.external!)}>
+                              Add to Workspace
+                            </button>
+                          )}
                         </li>
                       ))}
                     </ul>

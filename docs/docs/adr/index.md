@@ -55,6 +55,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0036](./0036-shared-diff-and-git-staging.md) | Diffs computed once in the shared layer; Git staging as a provider action on previewed content | Proposed |
 | [0037](./0037-shared-vcs-operation-framework.md) | Version control operations declared by providers, planned and enforced by the core; Git operations as argument vectors | Proposed |
 | [0038](./0038-shared-history-and-annotations.md) | History and annotations paged by the core for every provider; commit graph lanes supplied by the provider | Proposed |
+| [0039](./0039-shared-conflicts-merge-submodules-worktrees.md) | One shared three-way merge editor for every provider; Git submodules and worktrees stay Git operations | Proposed |
 
 ## Template
 

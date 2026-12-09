@@ -29,6 +29,9 @@ pub enum Capability {
     History,
     /// Which revision last changed each line (`sorite.vcs.history`).
     Annotation,
+    /// The sides of conflicted files and marking them resolved
+    /// (`sorite.vcs.conflicts`).
+    Conflicts,
 }
 
 impl Capability {
@@ -41,6 +44,7 @@ impl Capability {
             Capability::Operations => "operations",
             Capability::History => "history",
             Capability::Annotation => "annotation",
+            Capability::Conflicts => "conflicts",
         }
     }
 
@@ -51,6 +55,7 @@ impl Capability {
             Capability::Content => "sorite.vcs.diff",
             Capability::Operations => "sorite.vcs.operations",
             Capability::History | Capability::Annotation => "sorite.vcs.history",
+            Capability::Conflicts => "sorite.vcs.conflicts",
         }
     }
 }

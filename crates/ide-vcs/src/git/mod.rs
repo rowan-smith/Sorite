@@ -15,10 +15,12 @@
 
 pub mod changes;
 pub mod command;
+mod conflicts;
 mod files;
 mod history;
 pub mod ignore;
 pub mod index;
+pub mod modules;
 pub mod operations;
 pub mod status;
 
@@ -59,6 +61,9 @@ pub struct GitProvider {
     git: Option<PathBuf>,
     ignore: Arc<GitIgnore>,
     operations: AtomicU64,
+    /// `-c` settings added to operations that use the repository's
+    /// configuration (see [`GitProvider::with_operation_config`]).
+    operation_config: Vec<String>,
 }
 
 impl GitProvider {
@@ -70,7 +75,17 @@ impl GitProvider {
             git,
             ignore: Arc::new(GitIgnore::new(global)),
             operations: AtomicU64::new(0),
+            operation_config: Vec::new(),
         }
+    }
+
+    /// Extra `key=value` settings for operations that run with the
+    /// repository's configuration, as `git -c` would set them (for
+    /// example `protocol.file.allow=always` so submodules can come from
+    /// local folders). Hardened reads never use them.
+    pub fn with_operation_config(mut self, settings: &[&str]) -> Self {
+        self.operation_config = settings.iter().map(|s| (*s).to_owned()).collect();
+        self
     }
 
     /// Git from this process's `PATH`.
@@ -110,6 +125,7 @@ impl VcsProvider for GitProvider {
                 Capability::Operations,
                 Capability::History,
                 Capability::Annotation,
+                Capability::Conflicts,
             ]),
             provider_capabilities: vec![
                 Label::new("git.index", "Staging area"),
@@ -294,6 +310,35 @@ impl VcsProvider for GitProvider {
         history::annotate(&self.session(repo, ctx)?, path, target)
     }
 
+    fn conflict(
+        &self,
+        repo: &Repository,
+        path: &Path,
+        ctx: &StatusContext,
+    ) -> Result<crate::merge::ConflictInfo, VcsError> {
+        conflicts::conflict(&self.session(repo, ctx)?, path)
+    }
+
+    fn resolve_conflict(
+        &self,
+        repo: &Repository,
+        path: &Path,
+        token: &str,
+        ctx: &StatusContext,
+    ) -> Result<(), VcsError> {
+        if repo.read_only || !repo.working_tree {
+            return Err(VcsError::Refused("the repository is read-only".into()));
+        }
+        conflicts::resolve(&self.session(repo, ctx)?, path, token)
+    }
+
+    fn related_folders(&self, repo: &Repository) -> Vec<PathBuf> {
+        if repo.provider != ID || !repo.initialised {
+            return Vec::new();
+        }
+        modules::worktree_roots(&repo.common_storage)
+    }
+
     fn metadata_changed(&self, repo: &Repository, path: &Path) -> bool {
         // Object writes alone change nothing the status shows.
         let in_storage = path.starts_with(&repo.storage) || path.starts_with(&repo.common_storage);
@@ -440,63 +485,28 @@ fn is_bare(dir: &Path) -> bool {
 
 /// Submodules `.gitmodules` declares whose folder has no `.git`.
 fn uninitialised_submodules(root: &Path, common: &Path) -> Vec<Repository> {
-    let Some(text) = read_bounded(&root.join(".gitmodules"), MAX_RULE_FILE_BYTES) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&text);
-    let mut found = Vec::new();
-    let mut name: Option<String> = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("[submodule") {
-            name = rest
-                .trim_end_matches(']')
-                .trim()
-                .trim_matches('"')
-                .to_owned()
-                .into();
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        if !key.trim().eq_ignore_ascii_case("path") {
-            continue;
-        }
-        let relative = value.trim().trim_matches('"');
-        // Only plain relative paths inside the repository.
-        if relative.is_empty()
-            || Path::new(relative).is_absolute()
-            || relative
-                .split(['/', '\\'])
-                .any(|p| p == ".." || p == ".git")
-        {
-            continue;
-        }
-        let path = relative
-            .split('/')
-            .fold(root.to_path_buf(), |p, part| p.join(part));
-        if fs::symlink_metadata(path.join(".git")).is_ok() {
-            continue;
-        }
-        let module = name.clone().unwrap_or_else(|| relative.to_owned());
-        found.push(Repository {
-            provider: ID.into(),
-            root: path,
-            storage: common.join("modules").join(&module),
-            common_storage: common.join("modules").join(&module),
-            working_tree: true,
-            initialised: false,
-            read_only: true,
-            labels: vec![
-                Label::new(SUBMODULE, "Submodule"),
-                Label::new(UNINITIALISED, "Not initialised"),
-            ],
-            revision: None,
-        });
-        if found.len() >= MAX_SUBMODULES {
-            break;
-        }
-    }
-    found
+    modules::declared(root)
+        .into_iter()
+        .filter_map(|d| {
+            let path = modules::join(root, &d.path);
+            if fs::symlink_metadata(path.join(".git")).is_ok() {
+                return None;
+            }
+            Some(Repository {
+                provider: ID.into(),
+                root: path,
+                storage: common.join("modules").join(&d.name),
+                common_storage: common.join("modules").join(&d.name),
+                working_tree: true,
+                initialised: false,
+                read_only: true,
+                labels: vec![
+                    Label::new(SUBMODULE, "Submodule"),
+                    Label::new(UNINITIALISED, "Not initialised"),
+                ],
+                revision: None,
+            })
+        })
+        .take(MAX_SUBMODULES)
+        .collect()
 }

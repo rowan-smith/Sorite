@@ -635,3 +635,187 @@ fn history_details_and_annotations_through_the_host() {
     assert_eq!(lines, [0]);
     assert_eq!(revisions[0].subject, "init");
 }
+
+/// `main` and `topic` both change `src/main.rs`; merging leaves a conflict.
+fn conflicted(s: &Session) {
+    git(&s.ws, &["switch", "-q", "-c", "topic"]);
+    fs::write(s.ws.join("src/main.rs"), "fn main() { topic() }\n").unwrap();
+    git(&s.ws, &["commit", "-q", "-am", "topic"]);
+    git(&s.ws, &["switch", "-q", "main"]);
+    fs::write(s.ws.join("src/main.rs"), "fn main() { main() }\n").unwrap();
+    git(&s.ws, &["commit", "-q", "-am", "main"]);
+    let out = Command::new("git")
+        .current_dir(&s.ws)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["merge", "topic"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", &s.ws)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the merge conflicts");
+}
+
+#[test]
+fn a_conflict_is_merged_and_resolved_through_the_host() {
+    use sorite_web::vcs_merge::WireMerge;
+    let s = session();
+    conflicted(&s);
+    assert!(
+        s.call(|o| Ok(o.hello()))
+            .unwrap()
+            .capabilities
+            .contains(&"versionControlMerge")
+    );
+    s.until("the conflicted file", |s| {
+        s.state()
+            .repositories
+            .iter()
+            .any(|r| matches!(r.status, WireRepoStatus::Ready { .. }))
+            .then_some(())
+    });
+    let doc = s
+        .owner
+        .call_deferred_blocking(&s.g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap()
+        .doc;
+    // Nothing is open until the page asks.
+    assert!(matches!(
+        s.call(|o| o.vcs_merge("src/main.rs")).unwrap(),
+        WireMerge::Off
+    ));
+    s.call(|o| o.vcs_open_merge("src/main.rs")).unwrap();
+    let ready = s.until("the sides", |s| {
+        match s.call(|o| o.vcs_merge("src/main.rs")).unwrap() {
+            WireMerge::Ready(m) if m.doc.is_some() => Some(m),
+            WireMerge::Failed { message } => panic!("{message}"),
+            _ => None,
+        }
+    });
+    assert_eq!(ready.path, "src/main.rs");
+    assert_eq!(ready.operation.id, "git.merge");
+    let labels: Vec<(&str, &str)> = ready
+        .sides
+        .iter()
+        .map(|s| (s.role.as_str(), s.label.as_str()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("base", "Common ancestor"),
+            ("ours", "main"),
+            ("theirs", "topic")
+        ]
+    );
+    assert_eq!(ready.blocks.len(), 1);
+    assert!(!ready.unresolved.is_empty());
+    // A bad side and an old revision are refused.
+    let rev = ready.revision.clone();
+    assert!(
+        s.call(move |o| o.vcs_merge_take("src/main.rs", 0, "mine", &rev))
+            .is_err()
+    );
+    assert!(
+        s.call(|o| o.vcs_merge_take("src/main.rs", 0, "theirs", "999"))
+            .is_err()
+    );
+    let rev = ready.revision.clone();
+    s.call(move |o| o.vcs_merge_take("src/main.rs", 0, "theirs", &rev))
+        .unwrap();
+    // Unsaved: refused.
+    assert!(s.call(|o| o.vcs_merge_resolve("src/main.rs")).is_err());
+    let d = doc.clone();
+    let state = s.call(move |o| o.document_state(&d)).unwrap();
+    let d = doc.clone();
+    s.call(move |o| o.save_document(&d, &state.revision, None))
+        .unwrap();
+    s.until("the saved result", |s| {
+        let d = doc.clone();
+        if s.call(move |o| o.document_state(&d)).unwrap().dirty {
+            return None;
+        }
+        match s.call(|o| o.vcs_merge("src/main.rs")).unwrap() {
+            WireMerge::Ready(m) if m.unresolved.is_empty() && m.blocks.is_empty() => Some(()),
+            _ => None,
+        }
+    });
+    s.call(|o| o.vcs_merge_resolve("src/main.rs")).unwrap();
+    s.until("resolved", |s| {
+        matches!(
+            s.call(|o| o.vcs_merge("src/main.rs")).unwrap(),
+            WireMerge::Off
+        )
+        .then_some(())
+    });
+    let staged = Command::new("git")
+        .current_dir(&s.ws)
+        .args(["show", ":src/main.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&staged.stdout),
+        "fn main() { topic() }\n"
+    );
+}
+
+#[test]
+fn a_listed_worktree_can_be_added_but_no_other_folder() {
+    use sorite_web::vcs_ops::WireOperationRunState;
+    use std::collections::BTreeMap;
+    let s = session();
+    let wt = s.ws.parent().unwrap().join("wt");
+    git(
+        &s.ws,
+        &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+    );
+    s.until("a ready repository", |s| {
+        s.state()
+            .repositories
+            .iter()
+            .any(|r| matches!(r.status, WireRepoStatus::Ready { .. }))
+            .then_some(())
+    });
+    let target = s.until("the Git repository", |s| {
+        s.call(|o| o.vcs_operations(""))
+            .unwrap()
+            .into_iter()
+            .find(|o| o.target.provider == "git" && o.target.repository)
+            .map(|o| o.target)
+    });
+    let plan = s
+        .call(move |o| o.vcs_plan_operation(&target, "git.worktree-list", &BTreeMap::new()))
+        .unwrap();
+    let p = plan.id.clone();
+    let run = s.call(move |o| o.vcs_run_operation(&p, false)).unwrap();
+    let items = s.until("the list", |s| {
+        let run = run.clone();
+        s.call(|o| Ok(o.vcs_operation_runs()))
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == run)
+            .and_then(|r| match r.state {
+                WireOperationRunState::Done { items, .. } => Some(items),
+                WireOperationRunState::Running { .. } => None,
+                other => panic!("{other:?}"),
+            })
+    });
+    assert_eq!(items.len(), 2, "{items:?}");
+    let external = items
+        .iter()
+        .find_map(|i| i.external.clone())
+        .expect("the linked worktree is outside the workspace");
+    assert!(external.ends_with("wt"));
+    // The page cannot open any other folder this way.
+    let other = s.ws.parent().unwrap().to_string_lossy().into_owned();
+    assert!(s.call(move |o| o.vcs_open_folder("", &other)).is_err());
+    let e = external.clone();
+    s.call(move |o| o.vcs_open_folder("", &e)).unwrap();
+    s.until("the added folder", |s| {
+        match s.call(|o| o.list_folder("")).unwrap() {
+            FolderReply::Listed { entries, .. } => {
+                entries.iter().any(|e| e.name == "wt").then_some(())
+            }
+            FolderReply::Loading => None,
+        }
+    });
+    assert!(s.call(move |o| o.vcs_open_folder("", &external)).is_err());
+}

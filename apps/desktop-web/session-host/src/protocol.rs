@@ -102,6 +102,11 @@ pub enum Event {
         annotations: Vec<String>,
         details: bool,
     },
+    /// The merge editor of these files changed (sides loaded, blocks
+    /// edited, resolved or closed): re-read `vcs_merge`.
+    VcsMergeChanged {
+        paths: Vec<String>,
+    },
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {

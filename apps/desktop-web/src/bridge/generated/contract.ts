@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -823,7 +823,17 @@ export type WireOperationSpec = { id: string, label: string, group: WireLabel, p
 
 export type WireOperationsOffer = { target: WireOperationTarget, providerLabel: string, revision: string | null, operations: Array<WireOperationSpec>, };
 
-export type WireChoice = { value: string, label: string, detail: string | null, };
+export type WireChoice = { value: string, label: string, detail: string | null, 
+/**
+ * A folder the item names, workspace-relative, when it is in an open
+ * folder (a submodule): show its history.
+ */
+path: string | null, 
+/**
+ * A folder the item names outside the open folders (a worktree):
+ * `vcs_open_folder` can add it.
+ */
+external: string | null, };
 
 export type WireChoices = { "state": "loading" } | { "state": "ready", choices: Array<WireChoice>, } | { "state": "failed", message: string, };
 
@@ -928,6 +938,36 @@ export type WireAnnotation = { "state": "off" } | { "state": "loading" } | { "st
 revision: string, repository: string, lines: Array<number>, revisions: Array<WireAnnotatedRevision>, };
 
 export type WireRevisionAnnotation = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready", path: string, revision: string, repository: string, text: string, lines: Array<number>, revisions: Array<WireAnnotatedRevision>, };
+
+export type WireMergeSide = { 
+/**
+ * `base`, `ours` or `theirs`.
+ */
+role: string, label: string, detail: string | null, text: string | null, note: string | null, };
+
+export type WireSideRanges = { base: [number, number], ours: [number, number], theirs: [number, number], };
+
+export type WireMergeBlock = { 
+/**
+ * 0-based lines of the block, `<<<<<<<` to `>>>>>>>` (end exclusive).
+ */
+lines: [number, number], oursLabel: string, theirsLabel: string, hasBase: boolean, };
+
+export type WireReadyMerge = { path: string, repository: string, operation: WireLabel, kind: WireLabel, sides: Array<WireMergeSide>, textual: boolean, regions: Array<WireSideRanges>, canMergeAutomatically: boolean, 
+/**
+ * The open document holding the result.
+ */
+doc: string | null, 
+/**
+ * Its revision the blocks were read from.
+ */
+revision: string, blocks: Array<WireMergeBlock>, 
+/**
+ * 0-based lines still looking like conflict markers.
+ */
+unresolved: Array<number>, resolving: boolean, };
+
+export type WireMerge = { "state": "off" } | { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready" } & WireReadyMerge;
 
 export type WireHistoryEntry = { 
 /**
@@ -1423,6 +1463,34 @@ export type VcsRevisionChangeArgs = { generation: string, repository: string, re
  */
 index: number, };
 
+export type VcsMergeTakeArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, 
+/**
+ * Index of the block in the latest `vcs_merge` reply.
+ */
+block: number, 
+/**
+ * `ours`, `theirs`, `both` or `base`.
+ */
+take: string, 
+/**
+ * The `revision` of that reply.
+ */
+revision: string, };
+
+export type VcsOpenFolderArgs = { generation: string, 
+/**
+ * Workspace-relative path the operations were for.
+ */
+path: string, 
+/**
+ * The `external` folder of an inspection item.
+ */
+folder: string, };
+
 export type HistoryEnabledArgs = { generation: string, 
 /**
  * A workspace folder: "" for a single folder, else its label.
@@ -1680,6 +1748,13 @@ export interface Commands {
   vcs_annotate_revision: { args: VcsAnnotateRevisionArgs; reply: string };
   vcs_revision_annotation: { args: VcsHistoryIdArgs; reply: WireRevisionAnnotation };
   vcs_close_revision_annotation: { args: VcsHistoryIdArgs; reply: null };
+  vcs_open_merge: { args: PathArgs; reply: null };
+  vcs_merge: { args: PathArgs; reply: WireMerge };
+  vcs_merge_take: { args: VcsMergeTakeArgs; reply: null };
+  vcs_merge_reset: { args: PathArgs; reply: null };
+  vcs_merge_resolve: { args: PathArgs; reply: null };
+  vcs_close_merge: { args: PathArgs; reply: null };
+  vcs_open_folder: { args: VcsOpenFolderArgs; reply: null };
   set_history_enabled: { args: HistoryEnabledArgs; reply: null };
   history_text: { args: HistoryIdArgs; reply: WireHistoryText };
   history_restore: { args: HistoryRestoreArgs; reply: null };
@@ -1701,4 +1776,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "8ea7c2f2cb8630fd";
+export const CONTRACT_DIGEST = "ee3528d011a08120";

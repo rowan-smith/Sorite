@@ -149,6 +149,12 @@ pub struct WireChoice {
     pub value: String,
     pub label: String,
     pub detail: Option<String>,
+    /// A folder the item names, workspace-relative, when it is in an open
+    /// folder (a submodule): show its history.
+    pub path: Option<String>,
+    /// A folder the item names outside the open folders (a worktree):
+    /// `vcs_open_folder` can add it.
+    pub external: Option<String>,
 }
 
 fn choice(c: &Choice) -> WireChoice {
@@ -156,6 +162,8 @@ fn choice(c: &Choice) -> WireChoice {
         value: c.value.clone(),
         label: c.label.clone(),
         detail: c.detail.clone(),
+        path: None,
+        external: None,
     }
 }
 
@@ -303,7 +311,21 @@ impl Owner {
                 RunState::Done(o) => WireOperationRunState::Done {
                     message: o.message.clone(),
                     output: o.output.clone(),
-                    items: o.items.iter().map(choice).collect(),
+                    items: o
+                        .items
+                        .iter()
+                        .map(|c| {
+                            let mut w = choice(c);
+                            if let Some(p) = &c.path {
+                                if self.ide.owner_root(p).is_some() {
+                                    w.path = Some(self.wire_path(p));
+                                } else {
+                                    w.external = Some(p.to_string_lossy().into_owned());
+                                }
+                            }
+                            w
+                        })
+                        .collect(),
                     interrupted: o.interrupted.clone(),
                     conflicts: o.conflicts.iter().map(|p| self.wire_path(p)).collect(),
                 },
@@ -313,6 +335,18 @@ impl Owner {
                 RunState::Cancelled => WireOperationRunState::Cancelled,
             },
         }
+    }
+
+    /// Add `folder`, a working folder of the repository owning `relative`
+    /// (a worktree an inspection listed), as a workspace folder.
+    pub fn vcs_open_folder(&mut self, relative: &str, folder: &str) -> Result<(), BridgeError> {
+        if folder.len() > 4096 || folder.chars().any(char::is_control) {
+            return Err(BridgeError::invalid("not a folder"));
+        }
+        let path = self.workspace_path(relative)?;
+        self.ide
+            .vcs_open_related_folder(&path, std::path::Path::new(folder))
+            .map_err(BridgeError::Refused)
     }
 
     /// What the repository owning `relative` (and, for a folder that is no

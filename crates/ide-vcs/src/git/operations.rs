@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::command::{self, Mode, OperationRun};
+use super::modules::{self, checked_out, checked_out_elsewhere, declared, valid_module_path};
 use super::{BARE, GitProvider};
 use crate::model::{Label, Repository, VcsError};
 use crate::operation::{
@@ -204,10 +205,27 @@ pub fn specs(target: Target<'_>) -> Vec<OperationSpec> {
             vec![choice("ref", "Reference", "git.branches", true).default("HEAD")],
             INSPECT,
         ),
+        spec(
+            "git.worktree-list",
+            "List Worktrees",
+            &gi,
+            Vec::new(),
+            INSPECT,
+        ),
     ];
     if repo.read_only || !repo.working_tree || repo.has_label(BARE) {
         return inspections;
     }
+    let inspections: Vec<OperationSpec> = inspections
+        .into_iter()
+        .chain([spec(
+            "git.submodule-list",
+            "List Submodules",
+            &gi,
+            vec![flag("recursive", "Include nested submodules").default("true")],
+            INSPECT,
+        )])
+        .collect();
     let mut out = Vec::new();
     let progress = in_progress(repo);
     let gp = group("git.in-progress", "In Progress");
@@ -437,6 +455,92 @@ pub fn specs(target: Target<'_>) -> Vec<OperationSpec> {
         vec![choice("commit", "Commit", "git.commits", true).required()],
         WORKING,
     ));
+    let gm = group("git.submodules", "Submodules");
+    let module = || choice("path", "Submodule", "git.submodule-paths", false);
+    out.push(spec(
+        "git.submodule-init",
+        "Initialise Submodules",
+        &gm,
+        vec![module()],
+        REFS,
+    ));
+    out.push(spec(
+        "git.submodule-update",
+        "Update Submodules",
+        &gm,
+        vec![
+            module(),
+            flag("init", "Initialise those not set up yet").default("true"),
+            flag("recursive", "Include nested submodules"),
+        ],
+        Impact {
+            changes_working_tree: true,
+            ..NETWORK
+        },
+    ));
+    out.push(spec(
+        "git.submodule-sync",
+        "Sync Submodule URLs",
+        &gm,
+        vec![module(), flag("recursive", "Include nested submodules")],
+        REFS,
+    ));
+    out.push(spec(
+        "git.submodule-add",
+        "Add Submodule",
+        &gm,
+        vec![
+            text("url", "Repository URL").required(),
+            text("path", "Folder in this repository").required(),
+        ],
+        Impact {
+            changes_working_tree: true,
+            ..NETWORK
+        },
+    ));
+    out.push(spec(
+        "git.submodule-remove",
+        "Remove Submodule",
+        &gm,
+        vec![module().required()],
+        Impact {
+            destructive: true,
+            ..WORKING
+        },
+    ));
+    let gw = group("git.worktrees", "Worktrees");
+    out.push(spec(
+        "git.worktree-add",
+        "Create Worktree",
+        &gw,
+        vec![
+            text(
+                "path",
+                "Folder (relative to the repository's parent folder)",
+            )
+            .required(),
+            choice("branch", "Branch", "git.branches", true),
+            text("new_branch", "New branch name"),
+        ],
+        WORKING,
+    ));
+    out.push(spec(
+        "git.worktree-remove",
+        "Remove Worktree",
+        &gw,
+        vec![choice("worktree", "Worktree", "git.worktrees", false).required()],
+        Impact {
+            destructive: true,
+            ..WORKING
+        },
+    ));
+    out.push(spec(
+        "git.worktree-prune",
+        "Prune Missing Worktrees",
+        &gw,
+        Vec::new(),
+        REFS,
+    ));
     let gs = group("git.stash", "Stash");
     out.push(spec(
         "git.stash-push",
@@ -615,6 +719,45 @@ const REFUSED_ARGS: &[(&str, &str)] = &[
         "Sorite never discards changes as part of an operation",
     ),
 ];
+
+/// The submodule a request names (one `.gitmodules` declares).
+fn module_path(
+    repo: &Repository,
+    request: &OperationRequest,
+    required: bool,
+) -> Result<Option<String>, VcsError> {
+    match request.get("path") {
+        None if required => Err(VcsError::Refused("name the submodule".into())),
+        None => Ok(None),
+        Some(p) => {
+            let p = p.trim_end_matches('/');
+            if declared(&repo.root).iter().any(|d| d.path == p) {
+                Ok(Some(p.to_owned()))
+            } else {
+                Err(VcsError::Refused(format!(
+                    "{p} is not a submodule of this repository"
+                )))
+            }
+        }
+    }
+}
+
+/// Folders of the linked worktrees that share `common` (files only).
+fn linked_worktrees(common: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(common.join("worktrees")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .take(MAX_ITEMS)
+        .filter_map(|e| {
+            let dir = e.path();
+            let text = super::files::read_bounded(&dir.join("gitdir"), 64 * 1024)?;
+            let dot_git = super::files::resolve(&dir, &String::from_utf8_lossy(&text));
+            dot_git.parent().map(Path::to_path_buf)
+        })
+        .collect()
+}
 
 /// One planned step: Git's arguments, the input, and how it runs.
 #[derive(Debug, Clone)]
@@ -955,6 +1098,14 @@ pub fn plan(target: Target<'_>, request: &OperationRequest) -> Result<Planned, V
         }
         "git.switch" => {
             let branch = ref_name(request, "branch")?;
+            if let Target::Repository(repo) = target
+                && let Some(at) = checked_out_elsewhere(repo, &branch)
+            {
+                return Err(VcsError::Refused(format!(
+                    "{branch} is already checked out in the worktree at {}",
+                    at.display()
+                )));
+            }
             summary = format!("Switch to {branch}");
             affected.push("the working tree".into());
             vec![Step::new(&["switch", &branch])]
@@ -1129,6 +1280,201 @@ pub fn plan(target: Target<'_>, request: &OperationRequest) -> Result<Planned, V
                 v => format!("Mark the current commit {v}"),
             };
             vec![Step::new(&["bisect", verb])]
+        }
+        "git.submodule-list" => {
+            summary = "List submodules: recorded and checked-out commits, changes".into();
+            vec![
+                Step::new(&["ls-files", "--stage", "-z", "--", "<submodule paths>"]).hardened(),
+                Step::new(&["status", "--porcelain=v2", "(in each submodule)"]).hardened(),
+            ]
+        }
+        "git.worktree-list" => {
+            summary = "List the worktrees of this repository".into();
+            vec![Step::new(&["worktree", "list", "--porcelain", "-z"]).hardened()]
+        }
+        "git.submodule-init" | "git.submodule-update" | "git.submodule-sync" => {
+            let Target::Repository(repo) = target else {
+                unreachable!()
+            };
+            let path = module_path(repo, request, false)?;
+            let verb = spec.id.trim_start_matches("git.submodule-");
+            let mut step = Step::new(&["submodule", verb]);
+            if verb == "update" {
+                step = step.arg("--progress").network();
+                if flag_or_default("init") {
+                    step = step.arg("--init");
+                }
+                warnings.push(
+                    "Each submodule is checked out at the commit this repository records (a detached HEAD)"
+                        .into(),
+                );
+            } else {
+                step = step.hardened();
+            }
+            if verb != "init" && flag_or_default("recursive") {
+                step = step.arg("--recursive");
+                warnings.push("Nested submodules are included".into());
+            }
+            step = step.arg("--");
+            let what = match &path {
+                Some(p) => {
+                    step = step.arg(p.clone());
+                    format!("submodule {p}")
+                }
+                None => "every submodule".into(),
+            };
+            affected.push(what.clone());
+            if verb == "init" {
+                affected.push(".git/config (submodule URLs)".into());
+            }
+            summary = match verb {
+                "init" => format!(
+                    "Initialise {what} (copies its URL into this repository's configuration; nothing is downloaded)"
+                ),
+                "sync" => format!("Copy the URL of {what} from .gitmodules into the configuration"),
+                _ => format!("Download and check out {what}"),
+            };
+            vec![step]
+        }
+        "git.submodule-add" => {
+            let Target::Repository(repo) = target else {
+                unreachable!()
+            };
+            let source = url(request, "url")?;
+            let path = request
+                .get("path")
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .to_owned();
+            if !valid_module_path(&path) {
+                return Err(VcsError::Refused(format!(
+                    "`{path}` is not a folder in this repository"
+                )));
+            }
+            if declared(&repo.root).iter().any(|d| d.path == path) {
+                return Err(VcsError::Refused(format!("{path} is already a submodule")));
+            }
+            let into = modules::join(&repo.root, &path);
+            if std::fs::read_dir(&into).is_ok_and(|mut d| d.next().is_some()) || into.is_file() {
+                return Err(VcsError::Refused(format!(
+                    "{} already exists",
+                    into.display()
+                )));
+            }
+            creates = Some(into);
+            affected.push(format!(
+                ".gitmodules: [submodule \"{path}\"] path = {path}, url = {}",
+                ide_process::redact(&source)
+            ));
+            affected.push(format!("{path} (new submodule, staged in this repository)"));
+            summary = format!(
+                "Add {} as a submodule at {path}",
+                ide_process::redact(&source)
+            );
+            vec![
+                Step::new(&["submodule", "add", "--progress", "--"])
+                    .arg(source)
+                    .arg(path)
+                    .network(),
+            ]
+        }
+        "git.submodule-remove" => {
+            let Target::Repository(repo) = target else {
+                unreachable!()
+            };
+            let path = module_path(repo, request, true)?.expect("required");
+            affected.push(format!(".gitmodules: the [submodule] entry for {path}"));
+            affected.push(format!("{path} (its files and the recorded commit)"));
+            warnings.push("Git refuses if the submodule has uncommitted changes; its repository data stays in .git/modules".into());
+            summary = format!("Remove the submodule {path}");
+            vec![
+                Step::new(&["submodule", "deinit", "--"]).arg(path.clone()),
+                Step::new(&["rm", "-q", "--"]).arg(path),
+            ]
+        }
+        "git.worktree-add" => {
+            let Target::Repository(repo) = target else {
+                unreachable!()
+            };
+            let written = request.get("path").unwrap_or_default();
+            if written.starts_with('-') || written.chars().any(char::is_control) {
+                return Err(VcsError::Refused(format!("`{written}` is not a folder")));
+            }
+            let path = if Path::new(written).is_absolute() {
+                PathBuf::from(written)
+            } else {
+                repo.root.parent().unwrap_or(&repo.root).join(written)
+            };
+            if std::fs::symlink_metadata(&path).is_ok() {
+                return Err(VcsError::Refused(format!(
+                    "{} already exists",
+                    path.display()
+                )));
+            }
+            let shown = path.to_string_lossy().into_owned();
+            creates = Some(path);
+            affected.push(shown.clone());
+            match request.get("new_branch") {
+                Some(_) => {
+                    let new = ref_name(request, "new_branch")?;
+                    let start = match request.get("branch") {
+                        Some(_) => revision(request, "branch")?,
+                        None => "HEAD".into(),
+                    };
+                    affected.push(format!("new branch {new}"));
+                    summary =
+                        format!("Create a worktree at {shown} on a new branch {new} from {start}");
+                    vec![Step::new(&[
+                        "worktree", "add", "-b", &new, "--", &shown, &start,
+                    ])]
+                }
+                None => {
+                    let branch = ref_name(request, "branch")?;
+                    if let Some((_, at)) = checked_out(&repo.common_storage)
+                        .into_iter()
+                        .find(|(b, _)| *b == branch)
+                    {
+                        return Err(VcsError::Refused(format!(
+                            "{branch} is already checked out in the worktree at {}; name a new branch instead",
+                            at.display()
+                        )));
+                    }
+                    summary = format!("Create a worktree at {shown} with {branch} checked out");
+                    vec![Step::new(&["worktree", "add", "--", &shown, &branch])]
+                }
+            }
+        }
+        "git.worktree-remove" => {
+            let Target::Repository(repo) = target else {
+                unreachable!()
+            };
+            let chosen = request.get("worktree").unwrap_or_default();
+            let canon = |p: &Path| super::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let found = linked_worktrees(&repo.common_storage)
+                .into_iter()
+                .find(|w| canon(w) == canon(Path::new(chosen)))
+                .ok_or_else(|| {
+                    VcsError::Refused(format!(
+                        "{chosen} is not a linked worktree of this repository"
+                    ))
+                })?;
+            if canon(&found) == canon(&repo.root) {
+                return Err(VcsError::Refused(
+                    "this is the worktree you are working in; remove it from another one".into(),
+                ));
+            }
+            let shown = found.to_string_lossy().into_owned();
+            affected.push(format!("{shown} (its folder)"));
+            warnings.push(
+                "Git refuses if the worktree has changes or untracked files; its branch is kept"
+                    .into(),
+            );
+            summary = format!("Remove the worktree at {shown}");
+            vec![Step::new(&["worktree", "remove", "--", &shown])]
+        }
+        "git.worktree-prune" => {
+            summary = "Forget worktrees whose folders no longer exist".into();
+            vec![Step::new(&["worktree", "prune", "-v"]).hardened()]
         }
         "git.stash-list" => {
             summary = "List stashes".into();
@@ -1410,6 +1756,28 @@ impl GitProvider {
                 Some(Choice::new(p.next()?, p.next()?).detail(p.next().unwrap_or_default()))
             })
             .collect(),
+            "git.submodule-paths" => declared(&repo.root)
+                .into_iter()
+                .map(|d| {
+                    let detail = d
+                        .url
+                        .as_deref()
+                        .map(ide_process::redact)
+                        .unwrap_or_default();
+                    Choice::new(d.path.clone(), d.path).detail(detail)
+                })
+                .collect(),
+            "git.worktrees" => {
+                let here = super::canonicalize(&repo.root).unwrap_or_else(|_| repo.root.clone());
+                linked_worktrees(&repo.common_storage)
+                    .into_iter()
+                    .filter(|w| super::canonicalize(w).unwrap_or_else(|_| w.clone()) != here)
+                    .map(|w| {
+                        let s = w.to_string_lossy().into_owned();
+                        Choice::new(s.clone(), s)
+                    })
+                    .collect()
+            }
             "git.rebase-todo" => {
                 let base = revision(request, "base")?;
                 rebase_commits(&run, &base)?
@@ -1433,6 +1801,21 @@ impl GitProvider {
                 "{} may run code this repository controls; allow running workspace code for this folder first",
                 plan.label
             )));
+        }
+        if plan.operation == "git.submodule-list"
+            && let Target::Repository(repo) = target
+        {
+            let recursive = request.get("recursive").is_none_or(|v| v == "true");
+            let items: Vec<Choice> = self
+                .submodules(repo, recursive, &ctx.status)?
+                .iter()
+                .map(|s| s.item())
+                .collect();
+            return Ok(OperationOutcome {
+                message: format!("{}: {} item(s)", plan.label, items.len()),
+                items,
+                ..OperationOutcome::default()
+            });
         }
         let git = self.git_path()?;
         let operation = self.next_operation();
@@ -1464,7 +1847,14 @@ impl GitProvider {
             } else {
                 Mode::Consented
             };
-            let args: Vec<&str> = step.args.iter().map(String::as_str).collect();
+            let mut args: Vec<&str> = Vec::new();
+            if !step.mode_hardened {
+                for setting in &self.operation_config {
+                    args.push("-c");
+                    args.push(setting);
+                }
+            }
+            args.extend(step.args.iter().map(String::as_str));
             let env: Vec<(&str, &str)> = extra
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -1501,6 +1891,17 @@ impl GitProvider {
         if plan.impact.read_only && run.success {
             outcome.items = inspection_items(&plan.operation, &run);
             outcome.message = format!("{}: {} item(s)", plan.label, outcome.items.len());
+            if plan.operation == "git.worktree-list"
+                && let Some(repo) = repo
+            {
+                outcome.items =
+                    modules::worktree_items(&modules::parse_worktrees(&run.stdout), &repo.root);
+                outcome.message = format!(
+                    "{} worktree(s). {}",
+                    outcome.items.len(),
+                    modules::sharing_note(repo)
+                );
+            }
             return Ok(outcome);
         }
         if let Some(repo) = repo {
