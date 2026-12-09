@@ -12,6 +12,7 @@ members = [
     "crates/ide-terminal",
     "crates/ide-debug",
     "crates/ide-vcs",
+    "crates/ide-schemas",
     "crates/ide-core",
     "apps/desktop",
     "tools/perf",
@@ -25,6 +26,7 @@ default-members = [
     "crates/ide-terminal",
     "crates/ide-debug",
     "crates/ide-vcs",
+    "crates/ide-schemas",
     "crates/ide-core",
     "apps/desktop",
     "tools/perf",
@@ -48,6 +50,7 @@ ide-core = { path = "crates/ide-core" }
 ide-terminal = { path = "crates/ide-terminal" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
+ide-schemas = { path = "crates/ide-schemas" }
 
 ropey = "1.6.1"
 unicode-segmentation = "1.13"
