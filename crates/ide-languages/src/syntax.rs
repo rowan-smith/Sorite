@@ -7,7 +7,7 @@
 //! draw.
 
 use std::ops::{ControlFlow, Range};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ide_text::{AppliedChange, ByteTextPosition, Rope};
@@ -378,27 +378,31 @@ type GrammarSlot = OnceLock<Result<CompiledGrammar, String>>;
 static GRAMMARS: [GrammarSlot; GrammarId::ALL.len()] =
     [const { OnceLock::new() }; GrammarId::ALL.len()];
 
+fn compile(language: Language, source: &str) -> Result<CompiledGrammar, String> {
+    let mut probe = Parser::new();
+    probe
+        .set_language(&language)
+        .map_err(|err| format!("incompatible: {err}"))?;
+    let query = Query::new(&language, source).map_err(|err| format!("query: {err}"))?;
+    let classes = query
+        .capture_names()
+        .iter()
+        .map(|name| HighlightClass::from_capture_name(name))
+        .collect();
+    Ok(CompiledGrammar {
+        language,
+        query,
+        classes,
+    })
+}
+
 /// Compile a grammar's highlight query on first use and cache it for the
 /// lifetime of the process. Grammars that are never used cost nothing.
 fn compiled(id: GrammarId) -> Result<&'static CompiledGrammar, SyntaxError> {
     let slot = &GRAMMARS[id as usize];
     let result = slot.get_or_init(|| {
         let (language, source) = id.load();
-        let mut probe = Parser::new();
-        probe
-            .set_language(&language)
-            .map_err(|err| format!("incompatible: {err}"))?;
-        let query = Query::new(&language, &source).map_err(|err| format!("query: {err}"))?;
-        let classes = query
-            .capture_names()
-            .iter()
-            .map(|name| HighlightClass::from_capture_name(name))
-            .collect();
-        Ok(CompiledGrammar {
-            language,
-            query,
-            classes,
-        })
+        compile(language, &source)
     });
     result.as_ref().map_err(|message| {
         if let Some(rest) = message.strip_prefix("incompatible: ") {
@@ -462,6 +466,9 @@ pub struct SyntaxTree {
     tree: Option<Tree>,
     last_parse: Option<Duration>,
     stale: bool,
+    /// Highlights of embedded snippets (Markdown fences, inline runs and
+    /// front matter), keyed by grammar and text hash.
+    injections: Mutex<InjectionCache>,
 }
 
 impl std::fmt::Debug for SyntaxTree {
@@ -498,6 +505,7 @@ impl SyntaxTree {
             tree: None,
             last_parse: None,
             stale: false,
+            injections: Mutex::default(),
         })
     }
 
@@ -634,8 +642,198 @@ impl SyntaxTree {
                 });
             }
         }
+        if self.grammar_id == GrammarId::Markdown {
+            self.markdown_injections(tree, rope, start..end, &mut raw);
+        }
         flatten(raw)
     }
+
+    /// Highlight what Markdown embeds, for the visible range only: fenced
+    /// code in its own language, inline runs (emphasis, code spans, links)
+    /// and YAML or TOML front matter. Each snippet is parsed on its own,
+    /// bounded by [`MAX_INJECTION_BYTES`], and cached by content.
+    fn markdown_injections(
+        &self,
+        tree: &Tree,
+        rope: &Rope,
+        visible: Range<usize>,
+        raw: &mut Vec<HighlightSpan>,
+    ) {
+        let mut stack = vec![tree.root_node()];
+        let mut injected = 0usize;
+        while let Some(node) = stack.pop() {
+            if node.end_byte() <= visible.start || node.start_byte() >= visible.end {
+                continue;
+            }
+            if injected >= MAX_INJECTIONS {
+                return;
+            }
+            let target = match node.kind() {
+                "fenced_code_block" => fence_injection(node, rope),
+                "minus_metadata" => inner_lines(node.byte_range(), rope)
+                    .map(|range| (Injected::Grammar(GrammarId::Yaml), range)),
+                "plus_metadata" => inner_lines(node.byte_range(), rope)
+                    .map(|range| (Injected::Grammar(GrammarId::Toml), range)),
+                "inline" => Some((Injected::Inline, node.byte_range())),
+                _ => {
+                    let mut cursor = node.walk();
+                    stack.extend(node.children(&mut cursor));
+                    continue;
+                }
+            };
+            let Some((what, range)) = target else {
+                continue;
+            };
+            if range.is_empty() || range.len() > MAX_INJECTION_BYTES {
+                continue;
+            }
+            injected += 1;
+            let text: String = rope.byte_slice(range.clone()).chunks().collect();
+            for span in self.injected_spans(what, &text).iter() {
+                let bytes = span.bytes.start + range.start..span.bytes.end + range.start;
+                let bytes = bytes.start.max(visible.start)..bytes.end.min(visible.end);
+                if bytes.start < bytes.end {
+                    raw.push(HighlightSpan {
+                        bytes,
+                        class: span.class,
+                    });
+                }
+            }
+        }
+    }
+
+    fn injected_spans(&self, what: Injected, text: &str) -> Arc<Vec<HighlightSpan>> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        what.hash(&mut hasher);
+        text.hash(&mut hasher);
+        let key = hasher.finish();
+        let mut cache = self.injections.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(found) = cache.get(key) {
+            return found;
+        }
+        let grammar = match what {
+            Injected::Grammar(id) => compiled(id).ok(),
+            Injected::Inline => inline_grammar(),
+        };
+        let spans = Arc::new(grammar.map_or_else(Vec::new, |g| snippet_spans(g, text)));
+        cache.put(key, Arc::clone(&spans));
+        spans
+    }
+}
+
+/// Largest embedded snippet highlighted on its own (bytes).
+pub const MAX_INJECTION_BYTES: usize = 64 * 1024;
+/// Most snippets highlighted for one visible range.
+const MAX_INJECTIONS: usize = 512;
+/// Snippet highlights kept per document.
+const INJECTION_CACHE: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Injected {
+    Grammar(GrammarId),
+    Inline,
+}
+
+#[derive(Debug, Default)]
+struct InjectionCache {
+    entries: std::collections::HashMap<u64, (u64, Arc<Vec<HighlightSpan>>)>,
+    tick: u64,
+}
+
+impl InjectionCache {
+    fn get(&mut self, key: u64) -> Option<Arc<Vec<HighlightSpan>>> {
+        self.tick += 1;
+        let tick = self.tick;
+        self.entries.get_mut(&key).map(|(used, spans)| {
+            *used = tick;
+            Arc::clone(spans)
+        })
+    }
+
+    fn put(&mut self, key: u64, spans: Arc<Vec<HighlightSpan>>) {
+        if self.entries.len() >= INJECTION_CACHE {
+            // Drop the least recently used half.
+            let mut ticks: Vec<u64> = self.entries.values().map(|(t, _)| *t).collect();
+            ticks.sort_unstable();
+            let cut = ticks[ticks.len() / 2];
+            self.entries.retain(|_, (t, _)| *t > cut);
+        }
+        self.entries.insert(key, (self.tick, spans));
+    }
+}
+
+/// The language and content range of a fenced code block, when the fence
+/// names a known language other than Markdown.
+fn fence_injection(node: Node, rope: &Rope) -> Option<(Injected, Range<usize>)> {
+    let mut cursor = node.walk();
+    let mut grammar = None;
+    let mut content = None;
+    for child in node.children(&mut cursor) {
+        match child.kind() {
+            "info_string" => {
+                let mut inner = child.walk();
+                for part in child.children(&mut inner) {
+                    if part.kind() == "language" {
+                        let tag: String = rope.byte_slice(part.byte_range()).chunks().collect();
+                        grammar = grammar_for_fence(&tag).filter(|g| *g != GrammarId::Markdown);
+                    }
+                }
+            }
+            "code_fence_content" => content = Some(child.byte_range()),
+            _ => {}
+        }
+    }
+    Some((Injected::Grammar(grammar?), content?))
+}
+
+/// The lines between a front-matter block's first and last line.
+fn inner_lines(range: Range<usize>, rope: &Rope) -> Option<Range<usize>> {
+    let text: String = rope.byte_slice(range.clone()).chunks().collect();
+    let first = text.find('\n')? + 1;
+    let body = text[first..].trim_end_matches(['\n', '\r']);
+    let last = body.rfind('\n').map_or(0, |i| i + 1);
+    Some(range.start + first..range.start + first + last)
+}
+
+static INLINE: OnceLock<Result<CompiledGrammar, String>> = OnceLock::new();
+
+/// Markdown's inline grammar (emphasis, code spans, links), which
+/// Tree-sitter keeps separate from the block grammar.
+fn inline_grammar() -> Option<&'static CompiledGrammar> {
+    INLINE
+        .get_or_init(|| {
+            compile(
+                tree_sitter_md::INLINE_LANGUAGE.into(),
+                tree_sitter_md::HIGHLIGHT_QUERY_INLINE,
+            )
+        })
+        .as_ref()
+        .ok()
+}
+
+/// Highlight a whole snippet with a one-off parse.
+fn snippet_spans(grammar: &CompiledGrammar, text: &str) -> Vec<HighlightSpan> {
+    let mut parser = Parser::new();
+    if parser.set_language(&grammar.language).is_err() {
+        return Vec::new();
+    }
+    let Some(tree) = parser.parse(text, None) else {
+        return Vec::new();
+    };
+    let mut cursor = QueryCursor::new();
+    let mut raw = Vec::new();
+    let mut captures = cursor.captures(&grammar.query, tree.root_node(), text.as_bytes());
+    while let Some((query_match, capture_index)) = captures.next() {
+        let capture = query_match.captures()[*capture_index];
+        if let Some(class) = grammar.classes[capture.index as usize] {
+            raw.push(HighlightSpan {
+                bytes: capture.node.byte_range(),
+                class,
+            });
+        }
+    }
+    flatten(raw)
 }
 
 /// Resolve nested and duplicate captures into non-overlapping spans: inner
@@ -866,6 +1064,25 @@ mod tests {
             let found = classes_for(&tree, &doc, needle);
             assert!(found.contains(&class), "{grammar:?} {needle}: {found:?}");
         }
+    }
+
+    #[test]
+    fn markdown_highlights_embedded_code_inline_runs_and_front_matter() {
+        let source = "---\ntitle: x # note\n---\n\n# Head\n\nSee `span` and [link](a.md).\n\n```rust\nfn main() {}\n```\n\n```cobol\nMOVE A\n```\n";
+        let doc = Document::from_text(source);
+        let mut tree = SyntaxTree::new(GrammarId::Markdown).unwrap();
+        tree.parse(doc.rope());
+        assert!(classes_for(&tree, &doc, "fn").contains(&HighlightClass::Keyword));
+        assert!(classes_for(&tree, &doc, "span`").contains(&HighlightClass::String));
+        assert!(classes_for(&tree, &doc, "a.md").contains(&HighlightClass::Constant));
+        assert!(classes_for(&tree, &doc, "# note").contains(&HighlightClass::Comment));
+        assert!(!classes_for(&tree, &doc, "MOVE").contains(&HighlightClass::Keyword));
+        // Only the requested range, and the same answer from the cache.
+        let all = 0..doc.len_bytes();
+        let first = tree.highlights(doc.rope(), all.clone());
+        assert_eq!(first, tree.highlights(doc.rope(), all));
+        let part = tree.highlights(doc.rope(), 0..10);
+        assert!(part.iter().all(|s| s.bytes.end <= 10));
     }
 
     #[test]

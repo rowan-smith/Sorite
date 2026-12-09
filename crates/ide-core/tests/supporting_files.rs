@@ -437,3 +437,141 @@ fn sorite_settings_and_default_settings_agree_with_their_schema() {
     let problems = validate(&a, &set, SchemaLimits::default());
     assert_eq!(problems.len(), 2, "{problems:?}");
 }
+
+fn complete_at_end_of(
+    ide: &mut Ide,
+    id: ide_core::documents::DocumentId,
+    after: &str,
+) -> Vec<String> {
+    let caret = ide.document(id).unwrap().text.text().find(after).unwrap() + after.len();
+    ide.set_selection(
+        id,
+        ide_core::text::Selection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    ide.request_completion(
+        id,
+        ide_core::languages::lsp::semantic::CompletionTrigger::Invoked,
+    )
+    .unwrap();
+    ide.completion()
+        .map(|v| v.entries.iter().map(|e| e.label.clone()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn markdown_links_outline_front_matter_and_preview_without_a_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::create_dir_all(root.join("schemas")).unwrap();
+    fs::write(
+        root.join("docs/guide.md"),
+        "# Guide\n\nIntro.\n\n## Usage\n\nRun it.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("schemas/page.json"),
+        r#"{"required": ["title"], "properties": {"title": {"type": "string"}, "draft": {"type": "boolean"}}}"#,
+    )
+    .unwrap();
+    let readme = "---\n# yaml-language-server: $schema=./schemas/page.json\ndraft: true\n---\n\
+                  # Project\n\nSee [guide](docs/guide.md#usage), [gone](docs/gone.md), \
+                  [bad](docs/guide.md#nope) and [top](#project).\n\n## Next\n\n\
+                  [a](do) [b](docs/guide.md#) [c](#)\n\n<script>alert(1)</script>\n";
+    fs::write(root.join("README.md"), readme).unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let id = ide.open_file(&root.join("README.md")).unwrap();
+    settle(&mut ide);
+
+    // Lint (with the files on disk) and the front matter's schema.
+    let mut got = codes(&ide, id);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "markdown-broken-link",
+            "markdown-broken-link",
+            "markdown-missing-anchor",
+            "schema"
+        ],
+        "{:?}",
+        problems(&ide, id)
+    );
+    assert!(
+        problems(&ide, id)
+            .iter()
+            .any(|(m, _)| m == "Missing required property: `title`"),
+        "{:?}",
+        problems(&ide, id)
+    );
+
+    // Outline: front matter, then headings by level.
+    ide.request_outline(id).unwrap();
+    let names: Vec<_> = ide
+        .outline(id)
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| (e.depth, e.name.clone()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (0, "Front matter".to_owned()),
+            (0, "Project".to_owned()),
+            (1, "Next".to_owned())
+        ]
+    );
+
+    // Completion: paths, this file's anchors, another file's anchors and
+    // front matter keys from the schema.
+    assert_eq!(complete_at_end_of(&mut ide, id, "[a](do"), ["docs"]);
+    ide.completion_accept().unwrap();
+    assert!(ide.document(id).unwrap().text.text().contains("[a](docs/)"));
+    assert_eq!(
+        complete_at_end_of(&mut ide, id, "[b](docs/guide.md#"),
+        ["guide", "usage"]
+    );
+    assert_eq!(
+        complete_at_end_of(&mut ide, id, "[c](#"),
+        ["next", "project"]
+    );
+    let keys = complete_at_end_of(&mut ide, id, "draft: true\n");
+    assert!(keys.contains(&"title".to_owned()), "{keys:?}");
+    ide.completion_close();
+
+    // Following a link opens the file at the heading.
+    let text = ide.document(id).unwrap().text.text();
+    let link = text.find("docs/guide.md#usage").unwrap();
+    ide.set_selection(
+        id,
+        ide_core::text::Selection {
+            anchor: link,
+            head: link,
+        },
+    );
+    ide.goto_definition(id).unwrap();
+    let mut guide = None;
+    settle_poll(&mut ide, |ide| {
+        guide = ide
+            .documents()
+            .find(|d| d.path.ends_with("docs/guide.md"))
+            .map(|d| d.id);
+        guide.is_some()
+    });
+    let guide = ide.document(guide.unwrap()).unwrap();
+    assert_eq!(guide.text.char_to_line(guide.selection.head), 4);
+    assert!(ide.follow_markdown_link(id, "https://example.com").is_err());
+    assert!(ide.follow_markdown_link(id, "../../etc/passwd").is_err());
+
+    // The preview is inert HTML with source offsets.
+    let (revision, preview) = ide.markdown_preview(id).unwrap();
+    assert_eq!(revision, ide.document(id).unwrap().revision().0);
+    assert!(preview.html.contains("id=\"project\""));
+    assert!(!preview.html.contains("<script"));
+    assert!(!preview.html.contains("yaml-language-server"));
+}

@@ -11,7 +11,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use ide_languages::lsp::lsp_types;
 use ide_languages::lsp::semantic::Fold;
+use ide_languages::structured::markdown::{
+    Heading, LinkBase, MarkdownDoc, Preview, anchors_of_file, local_destination, render_preview,
+};
 use ide_languages::structured::schema::{SchemaDoc, SchemaProblem, SchemaSet, info_at};
 use ide_languages::structured::{self, Analysis, Format, Limits, analyze};
 use ide_schemas::{Association, SchemaRef};
@@ -21,6 +25,8 @@ use crate::documents::DocumentId;
 use crate::documents::{DiagnosticsFreshness, DocumentDiagnostic, Severity};
 use crate::semantics::{Folds, Outline, OutlineEntry};
 
+/// Most files and folders proposed in a Markdown link.
+const MAX_PATH_PROPOSALS: usize = 500;
 /// Most folds produced from one analysis.
 const MAX_FOLDS: usize = 5000;
 
@@ -81,7 +87,7 @@ pub struct SchemaStatus {
 pub struct StructuredCompletion {
     pub label: String,
     pub insert: String,
-    pub property: bool,
+    pub kind: lsp_types::CompletionItemKind,
     pub detail: Option<String>,
     pub documentation: Option<String>,
     pub deprecated: bool,
@@ -286,6 +292,7 @@ impl Ide {
             return;
         }
         let schema = self.decide_schema(id);
+        let links = self.link_base(id);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -298,8 +305,22 @@ impl Ide {
             doc.text.revision().0,
             doc.text.rope().clone(),
             schema,
+            links,
         );
         state.skipped = !posted;
+    }
+
+    /// Where a Markdown document's relative links resolve: its folder,
+    /// inside its workspace folder. `None` for other formats and for files
+    /// outside the workspace (their links are not checked).
+    fn link_base(&self, id: DocumentId) -> Option<LinkBase> {
+        let doc = self.documents.get(&id)?;
+        if doc.structured.as_ref()?.format != Format::Markdown {
+            return None;
+        }
+        let root = self.owner_root(&doc.path)?.root().to_path_buf();
+        let dir = doc.path.parent()?.to_path_buf();
+        Some(LinkBase { dir, root })
     }
 
     /// The current analysis of a document, if it matches its revision.
@@ -548,9 +569,10 @@ impl Ide {
         }
     }
 
-    /// Schema proposals at the caret, with the number of chars typed
-    /// before it that they replace. `None` when the core does not serve
-    /// the document or it has no schema.
+    /// Proposals at the caret, with the number of chars typed before it
+    /// that they replace: schema keys and values, and in Markdown link
+    /// paths and heading anchors. `None` when the core does not serve the
+    /// document or has nothing to offer there.
     pub fn structured_completions(
         &self,
         id: DocumentId,
@@ -558,12 +580,25 @@ impl Ide {
         if !self.serves_structure(id) {
             return None;
         }
-        let set = self.loaded_schema(id)?;
         let (format, analysis) = self.current_analysis(id)?;
         let doc = self.documents.get(&id)?;
         let caret = doc.selection.head.min(doc.text.len_chars());
-        let first_line = doc.text.char_to_line(caret).saturating_sub(4000);
-        let from = doc.text.line_to_char(first_line);
+        let (format, from) = match format {
+            Format::Markdown => {
+                let markdown = analysis.markdown.as_ref()?;
+                match markdown.front_matter {
+                    Some(front) if front.content().contains(&caret) || front.content.1 == caret => {
+                        (front.format, front.content.0)
+                    }
+                    _ => return self.markdown_link_completions(id, markdown, caret),
+                }
+            }
+            other => {
+                let first_line = doc.text.char_to_line(caret).saturating_sub(4000);
+                (other, doc.text.line_to_char(first_line))
+            }
+        };
+        let set = self.loaded_schema(id)?;
         let before = doc.text.rope().slice(from..caret).to_string();
         let ctx = structured::context::context(format, &before, Some(&analysis))?;
         let after_quote = ctx.in_quotes && doc.text.char_at(caret) == Some('"');
@@ -572,13 +607,186 @@ impl Ide {
             .map(|p| StructuredCompletion {
                 label: p.label.trim_matches('"').to_owned(),
                 insert: p.insert,
-                property: p.property,
+                kind: if p.property {
+                    lsp_types::CompletionItemKind::PROPERTY
+                } else {
+                    lsp_types::CompletionItemKind::VALUE
+                },
                 detail: p.detail,
                 documentation: p.documentation,
                 deprecated: p.deprecated,
             })
             .collect();
         Some((ctx.typed, after_quote, items))
+    }
+
+    /// Paths and anchors inside a Markdown link destination (`](` up to
+    /// the caret): files and folders next to the document (bounded, inside
+    /// its workspace folder), headings of this file after `#`, and
+    /// headings of another Markdown file after `file.md#`.
+    fn markdown_link_completions(
+        &self,
+        id: DocumentId,
+        markdown: &MarkdownDoc,
+        caret: usize,
+    ) -> Option<(usize, bool, Vec<StructuredCompletion>)> {
+        let doc = self.documents.get(&id)?;
+        let line_start = doc.text.line_to_char(doc.text.char_to_line(caret));
+        let line = doc.text.slice_to_string(line_start..caret);
+        let dest = &line[line.rfind("](")? + 2..];
+        if dest.contains([' ', ')', '<']) || local_destination(dest).is_none() {
+            return None;
+        }
+        let anchor_item = |h: &Heading| StructuredCompletion {
+            label: h.anchor.clone(),
+            insert: h.anchor.clone(),
+            kind: lsp_types::CompletionItemKind::REFERENCE,
+            detail: Some(format!("{} {}", "#".repeat(usize::from(h.level)), h.text)),
+            documentation: None,
+            deprecated: false,
+        };
+        if let Some((path, fragment)) = dest.split_once('#') {
+            let typed = fragment.chars().count();
+            let items: Vec<StructuredCompletion> = if path.is_empty() {
+                markdown.headings.iter().map(anchor_item).collect()
+            } else {
+                let base = self.link_base(id)?;
+                let (path, _) = local_destination(path)?;
+                let target = base.resolve(&path)?;
+                anchors_of_file(&target)?.iter().map(anchor_item).collect()
+            };
+            return Some((typed, false, items));
+        }
+        let base = self.link_base(id)?;
+        let (folder, typed_text) = match dest.rfind('/') {
+            Some(i) => (&dest[..=i], &dest[i + 1..]),
+            None => ("", dest),
+        };
+        let dir = if folder.is_empty() {
+            base.dir.clone()
+        } else {
+            base.resolve(&local_destination(folder)?.0)?
+        };
+        let mut items = Vec::new();
+        for entry in std::fs::read_dir(&dir)
+            .ok()?
+            .flatten()
+            .take(MAX_PATH_PROPOSALS)
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".git" {
+                continue;
+            }
+            let folder = entry.file_type().is_ok_and(|t| t.is_dir());
+            let insert = name.replace(' ', "%20");
+            items.push(StructuredCompletion {
+                label: name,
+                insert: if folder { format!("{insert}/") } else { insert },
+                kind: if folder {
+                    lsp_types::CompletionItemKind::FOLDER
+                } else {
+                    lsp_types::CompletionItemKind::FILE
+                },
+                detail: None,
+                documentation: None,
+                deprecated: false,
+            });
+        }
+        items.sort_by(|a, b| {
+            (a.kind != lsp_types::CompletionItemKind::FOLDER, &a.label)
+                .cmp(&(b.kind != lsp_types::CompletionItemKind::FOLDER, &b.label))
+        });
+        Some((typed_text.chars().count(), false, items))
+    }
+
+    /// A safe HTML preview of a Markdown document (see
+    /// [`structured::markdown::render_preview`]), with the revision it
+    /// shows. Works whether or not a language server serves the file.
+    pub fn markdown_preview(&self, id: DocumentId) -> Option<(u64, Preview)> {
+        let doc = self.documents.get(&id)?;
+        if doc.language.as_str() != ide_languages::formats::ids::MARKDOWN {
+            return None;
+        }
+        Some((doc.revision().0, render_preview(&doc.text.text())))
+    }
+
+    /// Follow a Markdown link destination written in document `id`: a
+    /// heading of this file, or a file inside the workspace folder (at
+    /// the heading its fragment names). Web links are not opened.
+    pub fn follow_markdown_link(
+        &mut self,
+        id: DocumentId,
+        dest: &str,
+    ) -> Result<Vec<crate::IdeEvent>, String> {
+        let mut events = Vec::new();
+        let (path, fragment) = local_destination(dest).ok_or_else(|| {
+            format!("{dest} is not a local link; Sorite does not open web links from Markdown")
+        })?;
+        let heading_line = |headings: &[Heading], fragment: &str| {
+            let wanted = fragment.to_lowercase();
+            headings
+                .iter()
+                .find(|h| h.anchor == wanted)
+                .map(|h| h.line)
+                .ok_or_else(|| format!("No heading with the anchor #{fragment}"))
+        };
+        if path.is_empty() {
+            let fragment = fragment.unwrap_or_default();
+            let (_, analysis) = self.current_analysis(id).ok_or("not a Markdown document")?;
+            let markdown = analysis
+                .markdown
+                .as_ref()
+                .ok_or("not a Markdown document")?;
+            let line = heading_line(&markdown.headings, &fragment)?;
+            let position = ide_text::Utf16Position {
+                line: u32::try_from(line).unwrap_or(u32::MAX),
+                character: 0,
+            };
+            self.reveal(id, position, &mut events);
+            events.push(crate::IdeEvent::Navigate(id));
+            return Ok(events);
+        }
+        let base = self
+            .link_base(id)
+            .ok_or("Links are followed only in files inside a workspace folder")?;
+        let target = base
+            .resolve(&path)
+            .ok_or_else(|| format!("{path} is outside the workspace folder"))?;
+        if target.is_dir() {
+            return Err(format!("{path} is a folder"));
+        }
+        if !target.is_file() {
+            return Err(format!("No file {path}"));
+        }
+        let line = match fragment.filter(|f| !f.is_empty()) {
+            Some(fragment) => {
+                let headings = anchors_of_file(&target)
+                    .ok_or_else(|| format!("{path} is too large or unreadable"))?;
+                heading_line(&headings, &fragment)?
+            }
+            None => 0,
+        };
+        let position = ide_text::Utf16Position {
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            character: 0,
+        };
+        self.go_to_path(&target, position, &mut events);
+        Ok(events)
+    }
+
+    /// The link destination under `offset` in a Markdown document the
+    /// core serves.
+    pub fn markdown_link_at(&self, id: DocumentId, offset: usize) -> Option<String> {
+        if !self.serves_structure(id) {
+            return None;
+        }
+        let (_, analysis) = self.current_analysis(id)?;
+        let markdown = analysis.markdown.as_ref()?;
+        markdown
+            .links
+            .iter()
+            .find(|l| l.range.start <= offset && offset < l.range.end)
+            .map(|l| l.dest.clone())
     }
 
     /// Markdown describing the value or key at `offset` from the schema.

@@ -51,6 +51,8 @@ pub fn context(format: Format, before: &str, analysis: Option<&Analysis>) -> Opt
         Format::Json | Format::Jsonc => json(before, typed, analysis),
         Format::Yaml => yaml(before, &line_head, typed),
         Format::Toml => toml(before, &line_head, typed),
+        // Callers pass the front matter's own format.
+        Format::Markdown => None,
     }
 }
 
@@ -346,7 +348,7 @@ pub fn proposals(
                 (_, true) => c.label.clone(),
                 (Format::Json | Format::Jsonc, _) if ctx.in_quotes => format!("{}\": ", c.label),
                 (Format::Json | Format::Jsonc, _) => format!("\"{}\": ", c.label),
-                (Format::Yaml, _) => format!("{}: ", yaml_scalar(&c.label)),
+                (Format::Yaml | Format::Markdown, _) => format!("{}: ", yaml_scalar(&c.label)),
                 (Format::Toml, _) => format!("{} = ", toml_key(&c.label)),
             };
             out.push(proposal(c, insert, true));

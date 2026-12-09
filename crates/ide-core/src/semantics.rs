@@ -954,11 +954,7 @@ impl Ide {
             .into_iter()
             .map(|c| CompletionItem {
                 label: c.label.clone(),
-                kind: Some(if c.property {
-                    lsp_types::CompletionItemKind::PROPERTY
-                } else {
-                    lsp_types::CompletionItemKind::VALUE
-                }),
+                kind: Some(c.kind),
                 detail: c.detail,
                 documentation: c.documentation.map(|d| {
                     lsp_types::Documentation::MarkupContent(lsp_types::MarkupContent {
@@ -1833,6 +1829,12 @@ impl Ide {
     /// Request the definition of the symbol at the caret. One result
     /// navigates; several open a [`LocationList`].
     pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        if let Some(dest) = self.markdown_link_at(id, doc.selection.head) {
+            let events = self.follow_markdown_link(id, &dest)?;
+            self.pending_events.extend(events);
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let p = doc.text.char_to_utf16(doc.selection.head);
         self.send_semantic(
