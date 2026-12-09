@@ -21,8 +21,8 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 007 | Shared diffs and change decorations; Git staging | Done (limits listed) |
 | 008 | VCS operation framework; Git repository and branch operations | Done (limits listed) |
 | 009 | Shared history and annotations; Git commit graph | Done (limits listed) |
-| 010 | Shared three-way merge; Git submodules and worktrees | Done (limits listed; awaiting review) |
-| 011 | Desktop shell, shared commands, editor groups and docking | Pending |
+| 010 | Shared three-way merge; Git submodules and worktrees | Done (limits listed; checkpoint review recorded) |
+| 011 | Desktop shell, shared commands, editor groups and docking | Done (limits listed) |
 | 012 | Advanced semantic intelligence, refactoring and inspections | Pending |
 | 013 | Supporting files, shared schemas and EditorConfig | Pending |
 | 014 | Java bundled vertical slice | Pending |
@@ -690,6 +690,48 @@ Extended run [48256527104](https://github.com/rowan-smith/Sorite/actions/runs/48
 - Ref-only operations that run hardened (branch, tag) do not repeat the filter check: they do not read file content.
 - Startup with a file is ~50 ms slower than Phase 2.5H on this VM (advisory; no gate).
 - Dependabot alerts in the reference hosts' lockfiles (`hosts/tauri3-wry`, `hosts/tauri2-servo`) remain an owner decision.
+
+## 011 — Desktop shell, shared commands, editor groups and docking
+
+Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, views and tabs](../architecture/desktop-web.md#docks-views-and-tabs-phase-3-task-011), proposed [ADR 0040](../adr/0040-docked-views-and-workspace-layout.md). Dependencies 002, 004 and 005 are done.
+
+**Changed:** `crates/ide-core/src/config.rs` (`WorkbenchLayout` right side bar, panel view, `docks`, `order`, `zen`; `WorkspaceLayout`, `layout_for`, `set_layout`); `session-host/src/workbench.rs` (wire layout, per-workspace load/save); generated `contract.ts`; `src/workbench/{dock.ts (new), tabsModel.ts (new), App.tsx, workbench.css}`; `tests/{dock, tabsModel}.test.ts (new)`; `src-tauri/tests/workbench.rs`; docs, ADR 0040.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Multiple carets/selections, Rust-owned undo, canonical document across views (verify, no duplicate) | Already in place since 2.5 (007): `allowMultipleSelections`, undo through the core, split views of one core document (`split.ts`, `SyncRegistry`). Not rebuilt | selftest "multi.txt" check, `input_check` *Ctrl+Z undoes through the core*, 007 split tests |
+| Line duplicate/move/delete | CodeMirror keys (Alt+Up/Down, Shift+Alt+Down, Shift+Ctrl+K) plus palette commands *Duplicate Line*, *Move Line Up/Down*, *Delete Line*; edits sync to the core, so undo is the core's | real app: *Move Line Down* moved line 1 below line 2, buffer marked modified |
+| Split groups | The existing split (`view.splitEditor`, leader/follower of one core document) | 007 tests |
+| Draggable and pinned tabs, reopen closed | `tabsModel.ts`: pinned first and skipped by *Close Others*; drag within the pinned or unpinned group; *Reopen Closed Editor* (20, skips open files, reopens from disk via the core); dirty close still asks | Vitest `tabs` (3); real app (pin mark, dirty close prompt, reopen) |
+| Shell: central editor, run toolbar foundation, independent left/right rails and bottom panel | CSS grid with seven columns; right rail appears when a view is docked right; *Run* group (Build, Test, Debug, Stop) runs registry commands | real app screenshots |
+| Dock, relocate, reorder, pin, hide, resize, toggle | `dock.ts` (`moveView`, `reorderView`, `toggleView`, `toggleDock`, `hideView`); rail/tab context menu; splitters for both side bars and the panel | Vitest `dock layout` (6) |
+| Shortcuts, tooltips, accessible labels, focus restore | Rail buttons have `aria-label`/`title`/`aria-pressed`; menu key opens the view menu; collapsing the focused dock returns focus to the editor; commands in the palette | real app; Vitest |
+| Distraction-free and reset | `zen` hides rails, side bars, panel and run toolbar; *Reset Layout* | Vitest; real app |
+| Persistent global and workspace layout | Core keeps the global layout and per-workspace layouts (10); damaged values clamped | `layout_and_recent_folders_persist_and_recent_reopens_by_index` (clamping, docks validated, two workspaces keep their own); real app restart restored the right side bar |
+| Default views per dock | Left: Explorer, Search, Run and Debug, Local History. Right: AI. Bottom: Problems, References, Tasks, Terminal, Output | `places views by default` |
+| Lazy views; no hidden rendering; hiding does not kill sessions | Only a dock's shown view mounts; Problems are fetched only when shown; tasks, terminals and debugging are owned by Rust | Vitest; code path (`renderView`) |
+| Shared commands | Layout, tab and line actions are registry commands; the toolbar calls existing ones | palette |
+| egui fallback | Unchanged, builds (`cargo clippy --workspace`) | — |
+
+### Commands (Linux x86_64 VM)
+
+| Command | Result |
+|---|---|
+| `cargo clippy --workspace --all-targets -D warnings`, `cargo fmt --check` | clean |
+| `src-tauri`: clippy, `cargo test --test workbench` | clean; pass |
+| `npm run check`, `npm test`, `npm run build` | pass; 1085 tests |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build) | pass; 42/42; 4/4 |
+| `npm run build` in `docs` | success |
+
+### Limitations
+
+- Views planned for later tasks (structure, tests, dependencies, documentation, resources, artifacts, profiling, notifications, run, build) are not registered yet; they join the registry with their tasks.
+- Pinned tabs and the reopen list last for the session; the layout itself persists.
+- Views move between the three docks; floating windows and tabbed groups inside a side bar are not offered.
+- Hidden views were checked not to mount by code path and the real app; there is no automated DOM test in a real WebView for it.
+- egui has no docks or right side bar (ADR 0029).
 
 ## Final acceptance
 

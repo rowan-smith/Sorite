@@ -123,6 +123,22 @@ A workspace can hold several folders ([ADR 0030](../adr/0030-multi-root-workspac
 
 The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sidebar, editor area with tabs and a bottom panel, and the status bar. Each open document keeps its own CodeMirror view, mounted while its tab is hidden. Commands come from the core's registry (`list_commands`), so titles and shortcuts, including user overrides, match the egui app; the page runs the workbench's own commands and sends core ones to `execute_command`, which runs only extension actions and `language.restartServers`. Layout and recent folders are saved by the host in `workbench.toml` (`ide_core::config::WorkbenchState`), clamped and size-bounded; recent folders are reopened by index, never by a path from the page. Docking is our own split layout; dockview and Radix are not used until a measured need appears.
 
+### Docks, views and tabs (Phase 3 task 011)
+
+Views live in three docks: the **left** and **right** side bars, each with its own icon rail, and the **bottom** panel. By default the left holds Explorer, Search, Run and Debug and Local History; the right holds AI; the bottom holds Problems, References, Tasks, Terminal and Output. Views planned for later tasks (structure, tests, dependencies, documentation, profiling and so on) join this registry when they exist; there are no placeholders. `src/workbench/dock.ts` is the model, with pure functions over the stored layout:
+
+| Action | How |
+|---|---|
+| Show, collapse | A rail button shows its view, or collapses the dock if that view is already shown; each dock collapses on its own (*Toggle Left Side Bar*, *Toggle Right Side Bar*, *Toggle Bottom Panel*) |
+| Move, reorder, hide | Right-click a rail button or panel tab (or press the menu key): *Move to Left Side / Right Side / Bottom Panel*, *Move Up*, *Move Down*, *Hide* |
+| Distraction-free | *Toggle Distraction-Free Mode* hides the rails, side bars, panel and run toolbar; showing any view leaves it |
+| Reset | *Reset Layout* returns every view to its default place (sizes are kept) |
+| Persistence | The core stores the layout globally and per workspace (the 10 most recent), clamped and bounded (`WorkbenchState::set_layout`). Moved views and order are kept by id, so a view an extension removed comes back in its place |
+
+Only the view a dock shows is rendered: hidden views draw nothing and hold no subscriptions (the Problems list is not fetched while hidden). Hiding never stops work: tasks, terminals and debug sessions run in Rust and are shown again as they are. Collapsing the dock that held the keyboard focus returns it to the editor.
+
+Editor tabs can be **pinned** (kept first, skipped by *Close Others*), **dragged** to reorder (never across the pinned boundary), and **reopened** after closing (*Reopen Closed Editor*, the last 20 files, opened again from disk through the core). *Duplicate Line*, *Move Line Up/Down* and *Delete Line* are palette commands as well as keys; their edits go to the core like typing, so undo is the core's. The toolbar's **Run** group (Build, Test, Debug, Stop) runs the same registry commands as the palette and is disabled when they are; run profiles come in task 018.
+
 ## Editor
 
 - **Typing conveniences.** The core owns the rules and the user's settings; the editor applies them locally (`conveniences.ts`), so typing never waits for IPC. A table generated from the core (`tests/typing-vectors.json`, Rust test `typing_vectors`) is checked against the TypeScript rules in Vitest.

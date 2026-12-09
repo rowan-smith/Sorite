@@ -97,6 +97,8 @@ body { background: var(--bg); color: var(--fg); font: 13px var(--font-ui); }
 .toolbar { grid-area: toolbar; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .toolbar .title { font-weight: 600; flex: none; width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .spacer { flex: 1; }
+.run-toolbar { display: flex; gap: 2px; padding: 0 6px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+.zen .run-toolbar { display: none; }
 .toolbar button, .launcher button, .panel-tabs button, .banner button { background: none; border: 1px solid transparent; border-radius: 4px; color: var(--fg); font: inherit; padding: 2px 8px; cursor: pointer; }
 .toolbar button:hover, .launcher button:hover, .panel-tabs button:hover, .banner button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .toolbar button[aria-pressed="true"] { border-color: var(--border); }

@@ -1702,6 +1702,13 @@ export function App({ transport }: { transport: Transport }) {
 
   // `blank-input` (H08): an empty page with one focused text field, to
   // separate WebKit's own caret from the editor's cursor at idle.
+  // Focus restore: collapsing the dock that held the focus returns it to
+  // the editor instead of leaving it on the page body.
+  const docksShown = `${dockVisible(layout, "left")}${dockVisible(layout, "right")}${dockVisible(layout, "bottom")}`;
+  useEffect(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) editor.current?.view.focus();
+  }, [docksShown]);
   if (host?.hello.diag.includes("blank-input")) return <textarea autoFocus aria-label="probe" />;
   if (host?.hello.diag.includes("blank")) return <div />;
   const diagCss = [
@@ -1976,6 +1983,26 @@ id === "problems" ? (
         </button>
         <button type="button" disabled={!active} onClick={() => void reloadDocument(false)}>Reload</button>
         <span className="spacer" />
+        {/* Execution toolbar (foundation; run profiles arrive in 018): each
+            button runs a registry command, so it does exactly what the
+            palette and shortcuts do, and is disabled when they would be. */}
+        <div className="run-toolbar" role="group" aria-label="Run">
+          {(
+            [
+              ["tasks.build", "Build"],
+              ["tasks.test", "Test"],
+              ["debug.startOrContinue", "Debug"],
+              ["debug.stop", "Stop"],
+            ] as const
+          ).map(([id, label]) => {
+            const info = available.find((c) => c.id === id);
+            return (
+              <button key={id} type="button" disabled={!info} title={info?.shortcut ? `${label} (${info.shortcut})` : label} onClick={() => void runCommand(id)}>
+                {label}
+              </button>
+            );
+          })}
+        </div>
         <button type="button" onClick={() => setPalette(true)}>Commands…</button>
         {contributedItems("toolbar").map((item) => (
           <button key={item.label} type="button" disabled={item.disabled} onClick={item.run}>
