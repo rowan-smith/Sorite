@@ -545,6 +545,71 @@ pub struct Settings {
     pub template: Vec<crate::templates::Template>,
     /// Severity overrides, profiles and suppressions (`[inspections]`).
     pub inspections: crate::inspections::InspectionSettings,
+    /// File handling (`[files]`), such as explicit language associations.
+    pub files: FilesSettings,
+}
+
+/// `[files]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FilesSettings {
+    /// Explicit language associations: glob → language id, such as
+    /// `"*.conf" = "toml"` or `"deploy/**/*.txt" = "yaml"`. A pattern
+    /// without `/` matches the file name; others match the path from any
+    /// folder. They win over every other kind of detection. At most
+    /// [`MAX_ASSOCIATIONS`]; invalid globs are ignored.
+    pub associations: BTreeMap<String, String>,
+}
+
+/// Explicit language associations kept from `settings.toml`.
+pub const MAX_ASSOCIATIONS: usize = 256;
+
+/// Compiled `[files] associations`.
+#[derive(Debug, Clone, Default)]
+pub struct Associations {
+    patterns: Vec<(globset::GlobMatcher, bool, String)>,
+}
+
+impl Associations {
+    pub fn new(settings: &FilesSettings) -> Self {
+        let patterns = settings
+            .associations
+            .iter()
+            .take(MAX_ASSOCIATIONS)
+            .filter_map(|(glob, language)| {
+                let by_name = !glob.contains('/');
+                let pattern = if by_name || glob.starts_with('/') || glob.starts_with("**/") {
+                    glob.trim_start_matches('/').to_owned()
+                } else {
+                    format!("**/{glob}")
+                };
+                let matcher = globset::GlobBuilder::new(&pattern)
+                    .literal_separator(true)
+                    .build()
+                    .ok()?
+                    .compile_matcher();
+                Some((matcher, by_name, language.clone()))
+            })
+            .collect();
+        Self { patterns }
+    }
+
+    /// The associated language id of `path`, the most specific (longest)
+    /// matching pattern winning.
+    pub fn language_for(&self, path: &std::path::Path) -> Option<&str> {
+        let name = path.file_name()?;
+        self.patterns
+            .iter()
+            .filter(|(m, by_name, _)| {
+                if *by_name {
+                    m.is_match(name)
+                } else {
+                    m.is_match(path)
+                }
+            })
+            .max_by_key(|(m, _, _)| m.glob().glob().len())
+            .map(|(_, _, l)| l.as_str())
+    }
 }
 
 /// Typing conveniences; both default to on.
@@ -630,6 +695,7 @@ impl Default for Settings {
             language: BTreeMap::new(),
             template: Vec::new(),
             inspections: Default::default(),
+            files: FilesSettings::default(),
         }
     }
 }
