@@ -94,6 +94,14 @@ pub enum Event {
     /// Operation runs or argument values changed: re-read
     /// `vcs_operation_runs` and pending `vcs_choices`.
     VcsOperationsChanged,
+    /// History views, document annotations, revision annotations or
+    /// revision details (`details`) changed: re-read those shown.
+    VcsHistoryChanged {
+        views: Vec<String>,
+        documents: Vec<String>,
+        annotations: Vec<String>,
+        details: bool,
+    },
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {

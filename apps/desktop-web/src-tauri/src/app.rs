@@ -41,9 +41,10 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCancelRunArgs,
-    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsPlanArgs,
-    VcsRepoArgs, VcsRunArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
+    VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
+    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsOpenHistoryArgs,
+    VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1632,6 +1633,171 @@ async fn vcs_cancel_operation(
 }
 
 #[tauri::command]
+async fn vcs_open_history(
+    host: State<'_, Host>,
+    args: VcsOpenHistoryArgs,
+) -> Result<String, BridgeError> {
+    let VcsOpenHistoryArgs {
+        generation,
+        repository,
+        path,
+        is_dir,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_open_history(repository.as_deref(), path.as_deref(), is_dir)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_history(
+    host: State<'_, Host>,
+    args: VcsHistoryArgs,
+) -> Result<sorite_session_host::vcs_history::WireVcsHistory, BridgeError> {
+    let VcsHistoryArgs {
+        generation,
+        id,
+        from,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_history(&id, from))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_history_more(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_history_more(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_history_filter(
+    host: State<'_, Host>,
+    args: VcsHistoryFilterArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryFilterArgs {
+        generation,
+        id,
+        filter,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_history_filter(&id, &filter))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_history(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_history(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_revision(
+    host: State<'_, Host>,
+    args: VcsRevisionArgs,
+) -> Result<sorite_session_host::vcs_history::WireRevisionDetail, BridgeError> {
+    let VcsRevisionArgs {
+        generation,
+        repository,
+        revision,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_revision(&repository, &revision))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_compare_revision_change(
+    host: State<'_, Host>,
+    args: VcsRevisionChangeArgs,
+) -> Result<String, BridgeError> {
+    let VcsRevisionChangeArgs {
+        generation,
+        repository,
+        revision,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_compare_revision_change(&repository, &revision, index)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_annotate(host: State<'_, Host>, args: VcsAnnotateArgs) -> Result<(), BridgeError> {
+    let VcsAnnotateArgs {
+        generation,
+        doc,
+        on,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_annotate(&doc, on))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_annotation(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::vcs_history::WireAnnotation, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_annotation(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_annotate_revision(
+    host: State<'_, Host>,
+    args: VcsAnnotateRevisionArgs,
+) -> Result<String, BridgeError> {
+    let VcsAnnotateRevisionArgs {
+        generation,
+        path,
+        revision,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_annotate_revision(&path, &revision)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_revision_annotation(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<sorite_session_host::vcs_history::WireRevisionAnnotation, BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_revision_annotation(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_revision_annotation(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_revision_annotation(&id))
+        .await
+}
+
+#[tauri::command]
 async fn vcs_operation_runs(
     host: State<'_, Host>,
     args: GenerationArgs,
@@ -3001,6 +3167,18 @@ pub fn build<R: Runtime>(
             vcs_run_operation,
             vcs_cancel_operation,
             vcs_operation_runs,
+            vcs_open_history,
+            vcs_history,
+            vcs_history_more,
+            vcs_history_filter,
+            vcs_close_history,
+            vcs_revision,
+            vcs_compare_revision_change,
+            vcs_annotate,
+            vcs_annotation,
+            vcs_annotate_revision,
+            vcs_revision_annotation,
+            vcs_close_revision_annotation,
             vcs_ignore,
             set_history_enabled,
             history_text,

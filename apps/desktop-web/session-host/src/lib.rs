@@ -30,5 +30,6 @@ pub mod tasks;
 pub mod terminal;
 pub mod vcs;
 pub mod vcs_diff;
+pub mod vcs_history;
 pub mod vcs_ops;
 pub mod workbench;

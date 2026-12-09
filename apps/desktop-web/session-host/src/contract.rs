@@ -761,3 +761,83 @@ pub struct VcsCancelRunArgs {
     pub generation: String,
     pub run: String,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsOpenHistoryArgs {
+    pub generation: String,
+    /// A repository id from `vcs_state` (its whole history), or
+    pub repository: Option<String>,
+    /// a workspace-relative file or folder.
+    pub path: Option<String>,
+    pub is_dir: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsHistoryArgs {
+    pub generation: String,
+    /// From `vcs_open_history`.
+    pub id: String,
+    /// The first revision wanted (the page keeps what it has).
+    pub from: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsHistoryIdArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsHistoryFilterArgs {
+    pub generation: String,
+    pub id: String,
+    pub filter: crate::vcs_history::WireVcsHistoryFilter,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRevisionArgs {
+    pub generation: String,
+    /// A repository id from `vcs_state`.
+    pub repository: String,
+    pub revision: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRevisionChangeArgs {
+    pub generation: String,
+    pub repository: String,
+    pub revision: String,
+    /// Index into the details' `changes`.
+    pub index: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsAnnotateArgs {
+    pub generation: String,
+    pub doc: String,
+    pub on: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsAnnotateRevisionArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    pub revision: String,
+}

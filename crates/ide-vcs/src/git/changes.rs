@@ -122,7 +122,7 @@ impl Git<'_> {
         )
     }
 
-    fn run_input(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, VcsError> {
+    pub(super) fn run_input(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, VcsError> {
         command::run_with_input(
             self.git,
             &self.repo.root,
@@ -136,7 +136,11 @@ impl Git<'_> {
     }
 
     /// `(mode, object id)` of `rel` at `revision`, `None` when absent.
-    fn entry(&self, rel: &str, revision: &str) -> Result<Option<(String, String)>, VcsError> {
+    pub(super) fn entry(
+        &self,
+        rel: &str,
+        revision: &str,
+    ) -> Result<Option<(String, String)>, VcsError> {
         if revision == INDEX {
             let out = self.run(&["ls-files", "-s", "-z", "--", rel])?;
             let entries: Vec<&[u8]> = out.split(|b| *b == 0).filter(|e| !e.is_empty()).collect();
@@ -248,7 +252,7 @@ impl Git<'_> {
         Ok(())
     }
 
-    fn has_head(&self) -> Result<bool, VcsError> {
+    pub(super) fn has_head(&self) -> Result<bool, VcsError> {
         match self.run(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]) {
             Ok(_) => Ok(true),
             Err(VcsError::Failed(_)) => Ok(false),

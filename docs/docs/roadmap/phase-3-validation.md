@@ -20,7 +20,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 006 | Version control foundation; Git discovery, status and ignore integration | Done (limits listed) |
 | 007 | Shared diffs and change decorations; Git staging | Done (limits listed) |
 | 008 | VCS operation framework; Git repository and branch operations | Done (limits listed) |
-| 009 | Shared history and annotations; Git commit graph | Pending |
+| 009 | Shared history and annotations; Git commit graph | Done |
 | 010 | Shared three-way merge; Git submodules and worktrees | Pending |
 | 011 | Desktop shell, shared commands, editor groups and docking | Pending |
 | 012 | Advanced semantic intelligence, refactoring and inspections | Pending |
@@ -526,6 +526,65 @@ Not run here: macOS and Windows (extended CI after push).
   both and reports the same message in every version
   (`the_first_bad_commit_reads_the_same_in_every_git`). The local VM has
   Git 2.43, which is why it passed here.
+
+## 009 — Shared history and annotations; Git commit graph
+
+Commit `phase3(009): shared history and annotations; Git commit graph`. Design: [Version control § History and annotations](../architecture/version-control.md#history-and-annotations), proposed [ADR 0038](../adr/0038-shared-history-and-annotations.md). Dependencies 006, 007 and 008 are done.
+
+**Changed:** `crates/ide-vcs/src/{history.rs (new), git/history.rs (new), git/mod, git/changes, model, provider, lib}.rs`, `tests/history.rs (new)`; `crates/ide-core/src/{vcs_history.rs (new), vcs, vcs_diff}.rs`, `tests/{vcs_history.rs (new), vcs.rs}`; `crates/ide-extensions/src/contracts.rs` (`sorite.vcs.history` Implemented); `session-host/src/{vcs_history.rs (new), vcs, contract, owner, protocol, lib}.rs`; `src-tauri/{src/app.rs, src/contract.rs, src/lib.rs, build.rs, capabilities, permissions (12 new), tests/vcs.rs}`; `hosts/tauri3-wry/capabilities`; generated `contract.ts`; `src/bridge/{host, protocol}.ts`, `src/editor/{annotations.ts (new), Editor.tsx}`, `src/workbench/{VcsHistory.tsx (new), vcsHistoryModel.ts (new), App.tsx}`, `workbench.css`, `tests/vcsHistory.test.ts (new)`; `tools/ci/test-tiers.toml`; docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Provider-neutral paged history of a repository, file or folder (id, author, date, message) | `ide_vcs::history` (`HistoryScope`, `HistoryQuery` with an opaque cursor, `HistoryPage`, `RevisionInfo`); `VcsProvider::history`; capability `history`. Pages of at most 200; the core loads 100 at a time and keeps at most 5000 per view, 4 views | ide-vcs `a_merge_graph_reads_the_same_in_pages`; core `git_history_pages_a_merge_graph_and_answers_per_repository` (151 commits in pages, oldest view evicted) |
+| Revision details, changed files, comparisons and historical content | `VcsProvider::revision` → `RevisionDetail` (message, parents, changed files with renames, the revision compared with; `:empty` for a first revision); core LRU of 32; comparisons reuse the 007 diff view with an `old_path` for renames; *Compare with Current* | core tests above and `a_synthetic_provider_shows_linear_history…` (`:empty` comparison); host `history_details_and_annotations_through_the_host` |
+| Repository switching and context commands | Commands `vcs.history` (repository of the active file, or chosen when several), `vcs.fileHistory`, `vcs.annotate`; Explorer *Show History* on files and folders; a view names its repository and each repository answers for its own files | core and ide-vcs `each_repository_answers_for_itself_and_unborn_ones_are_empty` (nested and unborn repositories) |
+| Per-line annotation in the gutter with author, time, revision, message; link to diff and history | `VcsProvider::annotate`, capability `annotation`; editor gutter (`annotations.ts`) labels the first line of each run; hovering shows the message; clicking opens the revision in the history view | Vitest `labels the first line of each run…`, `puts labels in the gutter…`; real app |
+| Annotation of a selected revision | `AnnotateTarget::Revision`; read-only annotated view from the revision details (at most 4 open) | ide-vcs `blame_covers_unsaved_edits_older_revisions_and_detached_heads`; core `annotations_mark_unsaved…` |
+| Uncommitted and unsaved lines marked accurately | The provider blames the saved file; the core maps lines from disk to the buffer with a diff: lines changed since the last save are *Unsaved*, saved lines not in HEAD *Uncommitted*; recomputed after edits (400 ms) and when the repository changes | core `annotations_mark_unsaved_and_uncommitted_lines_and_follow_edits`, unit `unattributed_lines_are_unsaved_or_uncommitted` |
+| Lazy, cancellable, bounded | Nothing is read until a view or annotation is opened; results are taken by generation, so a new filter or an edit drops older answers; at most 8 annotated documents, 200k annotated lines, 2000 changed files per revision, 64 KiB per message; closing a view or turning annotation off frees it | core tests (eviction, off/close); unit `filters_are_bounded` |
+| Providers declare support | `history`/`annotation` capabilities; commands and the Explorer item appear only when the owning provider offers them | synthetic provider test (history and annotation, no graph) |
+| Git: commit DAG with merges, local/remote refs and tags | `git log --topo-order --parents --decorate=full`; `Lanes` lays out the graph (`GraphRow`); refs and tags shown on rows; provider capability `git.graph` | `a_merge_graph_reads_the_same_in_pages`, unit `a_merge_opens_and_closes_a_lane`, `decorations_become_refs` |
+| Lanes preserved across pages; no whole-history load | The lane state travels in the cursor (`skip;lanes;from;path`); every page is read with `--skip -n` | `lanes_survive_the_cursor`, `cursors_round_trip_and_refuse_garbage`; the paged graph equals the one read at once |
+| Filtering and search | Message and author filters (`--fixed-strings --regexp-ignore-case`, bounded, no control characters); a filtered list has no graph because parent lines would be wrong | `filters_narrow_the_list_without_a_graph` |
+| Graph is a Git capability, not imposed on others | The view draws a graph only when rows carry one; the synthetic provider shows a plain list | `a_synthetic_provider_shows_linear_history_and_annotations_without_a_graph` |
+| Renamed file history | `--follow --name-status -M`; paging continues from the last revision with the path it had there (`--follow` is wrong with `--skip`) | `a_renamed_file_keeps_its_history` (pages of 1 across the rename) |
+| Detached HEAD, multiple repositories | History and blame read from HEAD whatever it points at | `blame_covers_unsaved_edits_older_revisions_and_detached_heads`, `each_repository_answers…` |
+| Keyboard navigation and accessibility | History list is a `listbox` with `aria-activedescendant`, Up/Down/PageUp/PageDown/Home/End, Enter opens details, Escape closes; filters labelled; status line `role="status"`; only rows near the viewport are drawn | Vitest `draws only rows near the viewport and moves the selection by key`; real app |
+| Bounded large-history fixture | 2000 commits via `git fast-import`, read in 11 pages, never more than one page at a time | `a_large_history_is_read_a_page_at_a_time` |
+
+Real app (Xvfb, debug build): *Show History* on the workspace shows the merge graph with branch and tag labels; arrow keys move the selection and show the revision's files; Escape closes. *Toggle Annotations* shows `id author time` labels, and a newly typed line reads *Unsaved*.
+
+### Corrective changes found while testing
+
+| Problem | Cause | Fix |
+|---|---|---|
+| File history pages repeated or skipped revisions | `git log --follow` does not combine with `--skip` | Pages continue from the last revision shown, under the path it had there |
+| Keys did not reach the history list in the real app | The list was not focused when the view opened | The list takes focus on open |
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Git 2.43.0, Node 22, WebKitGTK, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 688 passed, 0 failed (ide-vcs history 6 + 7 unit; core `vcs_history` 3 + 1 unit) |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `RUSTFLAGS="-D warnings" cargo check --all-targets --target x86_64-pc-windows-gnu` (ide-vcs, ide-core, session-host) | no warnings |
+| `src-tauri`: fmt, clippy `-D warnings`, `cargo test` | clean; 83 passed |
+| `session-host`: clippy, `cargo test` | clean; pass |
+| `npm run check`, `npm test`, `npm run build` | pass; 1071 tests |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build) | pass; 42/42 |
+| `python3 -m unittest` in `tools/ci` | pass |
+| `npm run build` in `docs` | success |
+
+Not run here: macOS and Windows (extended CI after push).
+
+### Limitations
+
+- A filtered history has no graph; the graph stops (plain list) past 64 lanes.
+- File history follows one path (Git's `--follow`), not copies or a whole folder's renames.
+- Annotation uses Git's default rename detection, no `-C` copy detection or ignored revisions file.
+- The egui fallback has no history or annotation UI (ADR 0029).
 
 ## Final acceptance
 

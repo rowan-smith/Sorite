@@ -25,6 +25,10 @@ pub enum Capability {
     Content,
     /// Operations through the shared framework (`sorite.vcs.operations`).
     Operations,
+    /// Paged revision lists and revision details (`sorite.vcs.history`).
+    History,
+    /// Which revision last changed each line (`sorite.vcs.history`).
+    Annotation,
 }
 
 impl Capability {
@@ -35,6 +39,8 @@ impl Capability {
             Capability::IgnoreRules => "ignore",
             Capability::Content => "content",
             Capability::Operations => "operations",
+            Capability::History => "history",
+            Capability::Annotation => "annotation",
         }
     }
 
@@ -44,6 +50,7 @@ impl Capability {
             Capability::Status | Capability::IgnoreRules => "sorite.vcs.provider",
             Capability::Content => "sorite.vcs.diff",
             Capability::Operations => "sorite.vcs.operations",
+            Capability::History | Capability::Annotation => "sorite.vcs.history",
         }
     }
 }

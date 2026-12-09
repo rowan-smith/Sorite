@@ -19,11 +19,16 @@
 
 pub mod diff;
 pub mod git;
+pub mod history;
 pub mod model;
 pub mod operation;
 pub mod provider;
 pub mod registry;
 
+pub use history::{
+    AnnotateTarget, AnnotatedRevision, Annotation, GraphRow, HistoryFilter, HistoryPage,
+    HistoryQuery, HistoryScope, RevisionChange, RevisionDetail, RevisionInfo, RevisionRef,
+};
 pub use model::{
     CONTRACT_VERSION, Capability, Change, ChangeAction, ChangeRequest, Comparison, FileStatus,
     IgnoreExplanation, IgnoreProposal, IgnoreStatus, Label, Offer, PartialChange, Repository, Side,

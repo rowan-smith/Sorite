@@ -166,7 +166,7 @@ pub(crate) fn badge(status: &VcsPathStatus) -> WireVcsBadge {
     }
 }
 
-fn repo_id(provider: &str, root: &Path) -> String {
+pub(crate) fn repo_id(provider: &str, root: &Path) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     provider.hash(&mut h);
     root.hash(&mut h);
@@ -174,7 +174,7 @@ fn repo_id(provider: &str, root: &Path) -> String {
 }
 
 impl Owner {
-    fn inside(&self, path: &Path) -> Option<String> {
+    pub(crate) fn inside(&self, path: &Path) -> Option<String> {
         self.ide
             .owner_root(path)
             .is_some()
@@ -263,7 +263,7 @@ impl Owner {
         Ok(())
     }
 
-    fn repository_by_id(&self, id: &str) -> Result<VcsRepositoryView, BridgeError> {
+    pub(crate) fn repository_by_id(&self, id: &str) -> Result<VcsRepositoryView, BridgeError> {
         if id.len() > 128 {
             return Err(BridgeError::invalid("repository id"));
         }

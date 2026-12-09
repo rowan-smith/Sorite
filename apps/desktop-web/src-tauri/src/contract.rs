@@ -174,9 +174,10 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCancelRunArgs,
-    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsPlanArgs,
-    VcsRepoArgs, VcsRunArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
+    VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
+    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsOpenHistoryArgs,
+    VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
 };
 
 commands! {
@@ -315,6 +316,18 @@ commands! {
     vcs_run_operation: VcsRunArgs => String;
     vcs_cancel_operation: VcsCancelRunArgs => bool;
     vcs_operation_runs: GenerationArgs => Vec<sorite_session_host::vcs_ops::WireOperationRun>;
+    vcs_open_history: VcsOpenHistoryArgs => String;
+    vcs_history: VcsHistoryArgs => sorite_session_host::vcs_history::WireVcsHistory;
+    vcs_history_more: VcsHistoryIdArgs => ();
+    vcs_history_filter: VcsHistoryFilterArgs => ();
+    vcs_close_history: VcsHistoryIdArgs => ();
+    vcs_revision: VcsRevisionArgs => sorite_session_host::vcs_history::WireRevisionDetail;
+    vcs_compare_revision_change: VcsRevisionChangeArgs => String;
+    vcs_annotate: VcsAnnotateArgs => ();
+    vcs_annotation: DocArgs => sorite_session_host::vcs_history::WireAnnotation;
+    vcs_annotate_revision: VcsAnnotateRevisionArgs => String;
+    vcs_revision_annotation: VcsHistoryIdArgs => sorite_session_host::vcs_history::WireRevisionAnnotation;
+    vcs_close_revision_annotation: VcsHistoryIdArgs => ();
     set_history_enabled: HistoryEnabledArgs => ();
     history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
     history_restore: HistoryRestoreArgs => ();
@@ -497,6 +510,17 @@ mod tests {
             sorite_session_host::vcs_ops::WirePlan,
             sorite_session_host::vcs_ops::WireOperationRunState,
             sorite_session_host::vcs_ops::WireOperationRun,
+            sorite_session_host::vcs_history::WireRevisionRef,
+            sorite_session_host::vcs_history::WireRevision,
+            sorite_session_host::vcs_history::WireGraphRow,
+            sorite_session_host::vcs_history::WireVcsHistoryFilter,
+            sorite_session_host::vcs_history::WireVcsHistory,
+            sorite_session_host::vcs_history::WireRevisionChange,
+            sorite_session_host::vcs_history::WireRevisionDetail,
+            sorite_session_host::vcs_history::WireReadyRevision,
+            sorite_session_host::vcs_history::WireAnnotatedRevision,
+            sorite_session_host::vcs_history::WireAnnotation,
+            sorite_session_host::vcs_history::WireRevisionAnnotation,
             sorite_session_host::history::WireHistoryEntry,
             sorite_session_host::history::WireHistory,
             sorite_session_host::history::WireHistoryText,
@@ -590,6 +614,14 @@ mod tests {
             VcsPlanArgs,
             VcsRunArgs,
             VcsCancelRunArgs,
+            VcsAnnotateArgs,
+            VcsAnnotateRevisionArgs,
+            VcsHistoryArgs,
+            VcsHistoryFilterArgs,
+            VcsHistoryIdArgs,
+            VcsOpenHistoryArgs,
+            VcsRevisionArgs,
+            VcsRevisionChangeArgs,
             HistoryEnabledArgs,
             HistoryIdArgs,
             HistoryRestoreArgs,

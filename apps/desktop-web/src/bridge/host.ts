@@ -15,6 +15,7 @@ import type {
   WireChoices,
   WirePlan,
   WireOperationRun,
+  WireVcsHistory, WireVcsHistoryFilter, WireRevision, WireRevisionRef, WireGraphRow, WireRevisionChange, WireRevisionDetail, WireAnnotatedRevision, WireAnnotation, WireRevisionAnnotation,
   WireHistoryText,
   WireDeletedFiles,
   WireFileOperation,
@@ -373,6 +374,62 @@ export class Host implements DocumentTransport {
 
   vcsOperationRuns(): Promise<WireOperationRun[]> {
     return this.transport.call("vcs_operation_runs", { generation: this.generation });
+  }
+
+  /** Open a history view of a repository (id from `vcsState`) or of a
+   * workspace file or folder; `vcsHistoryChanged` names it as pages arrive. */
+  vcsOpenHistory(repository: string | null, path: string | null, isDir: boolean): Promise<string> {
+    return this.transport.call("vcs_open_history", { generation: this.generation, repository, path, isDir });
+  }
+
+  /** A history view's revisions from `from` (the page keeps the rest). */
+  vcsHistory(id: string, from: number): Promise<WireVcsHistory> {
+    return this.transport.call("vcs_history", { generation: this.generation, id, from });
+  }
+
+  async vcsHistoryMore(id: string): Promise<void> {
+    await this.transport.call("vcs_history_more", { generation: this.generation, id });
+  }
+
+  async vcsHistoryFilter(id: string, filter: WireVcsHistoryFilter): Promise<void> {
+    await this.transport.call("vcs_history_filter", { generation: this.generation, id, filter });
+  }
+
+  async vcsCloseHistory(id: string): Promise<void> {
+    await this.transport.call("vcs_close_history", { generation: this.generation, id });
+  }
+
+  /** A revision's details (`loading` first; `vcsHistoryChanged` with
+   * `details` follows). */
+  vcsRevision(repository: string, revision: string): Promise<WireRevisionDetail> {
+    return this.transport.call("vcs_revision", { generation: this.generation, repository, revision });
+  }
+
+  /** Compare one change of a revision whose details were read. */
+  vcsCompareRevisionChange(repository: string, revision: string, index: number): Promise<string> {
+    return this.transport.call("vcs_compare_revision_change", { generation: this.generation, repository, revision, index });
+  }
+
+  /** Annotate an open document (or stop). */
+  async vcsAnnotate(doc: string, on: boolean): Promise<void> {
+    await this.transport.call("vcs_annotate", { generation: this.generation, doc, on });
+  }
+
+  vcsAnnotation(doc: string): Promise<WireAnnotation> {
+    return this.transport.call("vcs_annotation", { generation: this.generation, doc });
+  }
+
+  /** Annotate a file as it was in a revision. */
+  vcsAnnotateRevision(path: string, revision: string): Promise<string> {
+    return this.transport.call("vcs_annotate_revision", { generation: this.generation, path, revision });
+  }
+
+  vcsRevisionAnnotation(id: string): Promise<WireRevisionAnnotation> {
+    return this.transport.call("vcs_revision_annotation", { generation: this.generation, id });
+  }
+
+  async vcsCloseRevisionAnnotation(id: string): Promise<void> {
+    await this.transport.call("vcs_close_revision_annotation", { generation: this.generation, id });
   }
 
   /** A file's local history (newest first); `historyChanged` follows a

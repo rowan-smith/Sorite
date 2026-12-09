@@ -28,6 +28,8 @@ use super::Ide;
 
 #[path = "vcs_diff.rs"]
 pub mod diff;
+#[path = "vcs_history.rs"]
+pub mod history;
 #[path = "vcs_ops.rs"]
 pub mod ops;
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
@@ -148,6 +150,7 @@ pub(crate) struct VcsState {
     version: u64,
     diffs: diff::DiffState,
     ops: ops::OpsState,
+    history: history::HistoryState,
 }
 
 impl std::fmt::Debug for VcsState {
@@ -186,6 +189,7 @@ impl VcsState {
             version: 0,
             diffs: diff::DiffState::default(),
             ops: ops::OpsState::default(),
+            history: history::HistoryState::default(),
         }
     }
 
@@ -203,10 +207,14 @@ impl VcsState {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        match (self.refresh_at, self.diffs.next_deadline()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            self.refresh_at,
+            self.diffs.next_deadline(),
+            self.history.next_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn cancel_all(&mut self) {
@@ -528,6 +536,7 @@ impl Ide {
         self.vcs.files.clear();
         self.vcs.folders.clear();
         self.vcs.diffs.clear();
+        self.vcs.history.clear();
         self.exclusions.set_boundaries(Vec::new());
         self.vcs.version += 1;
     }
@@ -666,6 +675,7 @@ impl Ide {
             if roots.is_empty() {
                 self.vcs.cancel_all();
                 self.vcs.ops.cancel_all();
+                self.vcs.history.clear();
                 self.vcs.generation += 1;
                 self.vcs.version += 1;
                 events.push(super::IdeEvent::Changed);
@@ -779,6 +789,7 @@ impl Ide {
         }
         changed |= self.vcs_diff_tick(now);
         changed |= self.vcs_ops_tick();
+        changed |= self.vcs_history_tick(now);
         if changed {
             self.vcs.version += 1;
             events.push(super::IdeEvent::Changed);

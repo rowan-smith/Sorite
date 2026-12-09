@@ -498,6 +498,7 @@ pub const CAPABILITIES: &[&str] = &[
     "versionControl",
     "versionControlDiff",
     "versionControlOperations",
+    "versionControlHistory",
     "fileTransactions",
     "quickOpen",
     "workspaceSymbols",
@@ -617,6 +618,7 @@ impl Owner {
         self.report_vcs_changes();
         self.report_vcs_diff_changes();
         self.report_vcs_operation_changes();
+        self.report_vcs_history_changes();
         self.report_search_changes();
         self.report_disk_changes();
         self.report_language_changes();

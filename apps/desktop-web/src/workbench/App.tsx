@@ -58,6 +58,7 @@ import { AiPanel } from "./AiPanel";
 import { AiPreviewDialog } from "./AiPreview";
 import { AI_REQUESTS, nextAfterStart } from "./aiModel";
 import { ExtensionsDialog } from "./Extensions";
+import { type HistoryRequest, type HistoryTick, VcsHistoryView } from "./VcsHistory";
 import { VcsOperationsDialog } from "./VcsOperations";
 import { NEW_COMMAND, TaskEditor } from "./TaskEditor";
 import { applyAppearance, toggledTheme } from "./theme";
@@ -119,6 +120,9 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("view.localHistory", "Show Local History"),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
   localCommand("vcs.operations", "Version Control Operations…", "Version Control", ["workspace"]),
+  localCommand("vcs.history", "Show Repository History", "Version Control", ["workspace"]),
+  localCommand("vcs.fileHistory", "Show File History", "Version Control", ["editor"]),
+  localCommand("vcs.annotate", "Toggle Line Annotations (Blame)", "Version Control", ["editor"]),
   localCommand("vcs.openChanges", "Open Changes", "Version Control", ["editor"]),
   localCommand("vcs.compareWithRevision", "Compare with Revision…", "Version Control", ["editor"]),
   localCommand("vcs.nextChange", "Go to Next Change", "Version Control", ["editor"]),
@@ -175,6 +179,8 @@ export function App({ transport }: { transport: Transport }) {
   // `vcsOperationsChanged`.
   const [operationsFor, setOperationsFor] = useState<string | null>(null);
   const [operationsTick, setOperationsTick] = useState(0);
+  const [historyRequest, setHistoryRequest] = useState<HistoryRequest | null>(null);
+  const [vcsHistoryTick, setVcsHistoryTick] = useState<HistoryTick>({ views: [], annotations: [], details: 0 });
   const [profile, setProfile] = useState<string | null>(null);
   const [taskRun, setTaskRun] = useState<string | null>(null);
   const [taskPicker, setTaskPicker] = useState<CommandInfo[] | null>(null);
@@ -254,6 +260,7 @@ export function App({ transport }: { transport: Transport }) {
   const debugEvents = useRef(new SemanticEvents()).current;
   // Change marks: `vcsDiffChanged` names the documents read again.
   const changeEvents = useRef(new SemanticEvents()).current;
+  const annotationEvents = useRef(new SemanticEvents()).current;
   // The open version control comparison, if the diff view shows one.
   const comparisonRef = useRef<{ id: string; title: string } | null>(null);
   const comparisonReload = useRef<(id: string) => void>(() => undefined);
@@ -429,6 +436,11 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "vcsOperationsChanged":
           setOperationsTick((t) => t + 1);
+          break;
+        case "vcsHistoryChanged":
+          for (const d of event.documents) annotationEvents.emit(d);
+          if (event.views.length || event.annotations.length || event.details)
+            setVcsHistoryTick((t) => ({ views: event.views, annotations: event.annotations, details: t.details + (event.details ? 1 : 0) }));
           break;
         case "vcsDiffChanged":
           for (const d of event.documents) changeEvents.emit(d);
@@ -856,6 +868,23 @@ export function App({ transport }: { transport: Transport }) {
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout({ activity: "history", sidebarVisible: true }) : undefined,
     "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
+    "vcs.history":
+      workspace && host?.has("versionControlHistory")
+        ? () => {
+            const path = tabs.find((t) => t.doc === active)?.path ?? null;
+            const repo = owningRepository(vcs, path) ?? vcs?.repositories.find((r) => r.capabilities.includes("history")) ?? null;
+            if (repo) setHistoryRequest({ repository: repo.id, path: null, isDir: true });
+            else say("info", "No repository with history is open");
+          }
+        : undefined,
+    "vcs.fileHistory":
+      active && host?.has("versionControlHistory")
+        ? () => {
+            const path = tabs.find((t) => t.doc === active)?.path;
+            if (path) setHistoryRequest({ repository: null, path, isDir: false });
+          }
+        : undefined,
+    "vcs.annotate": active && host?.has("versionControlHistory") ? () => void toggleAnnotations(active) : undefined,
     "vcs.nextChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, true) : undefined,
     "vcs.previousChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, false) : undefined,
     "vcs.operations": workspace && host?.has("versionControlOperations") ? () => setOperationsFor(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
@@ -1182,10 +1211,29 @@ export function App({ transport }: { transport: Transport }) {
       if (old) void host.vcsCloseComparison(old.id).catch(() => undefined);
       comparisonRef.current = null;
       const id = await host.vcsCompare(path, left, right);
-      comparisonRef.current = { id, title };
-      await loadComparison(id);
+      await showComparison(id, title);
     } catch (err) {
       fail("Could not compare", err);
+    }
+  }
+
+  /** Show a comparison the core already started. */
+  async function showComparison(id: string, title: string) {
+    const old = comparisonRef.current;
+    if (old && old.id !== id && host) void host.vcsCloseComparison(old.id).catch(() => undefined);
+    comparisonRef.current = { id, title };
+    await loadComparison(id);
+  }
+
+  /** Turn a document's line annotations on or off. */
+  async function toggleAnnotations(doc: string) {
+    if (!host) return;
+    try {
+      const on = (await host.vcsAnnotation(doc)).state === "off";
+      await host.vcsAnnotate(doc, on);
+      annotationEvents.emit(doc);
+    } catch (err) {
+      fail("Could not annotate", err);
     }
   }
 
@@ -1461,6 +1509,8 @@ export function App({ transport }: { transport: Transport }) {
     breakpointEvents,
     debugEvents,
     changeEvents,
+    annotationEvents,
+    showRevision: (repository, revision) => setHistoryRequest({ repository, path: null, isDir: true, focus: { repository, revision } }),
     inlineEvents,
     debugMarks: (d) => debugMarks(debugStateRef.current, d),
     leader: (doc) => handles.get(doc),
@@ -1562,6 +1612,9 @@ export function App({ transport }: { transport: Transport }) {
       }
       if (host?.has("versionControlOperations")) {
         items.push({ label: "Version Control…", run: () => setOperationsFor(entry.path) });
+      }
+      if (host?.has("versionControlHistory") && owningRepository(vcs, entry.path)?.capabilities.includes("history")) {
+        items.push({ label: "Show History", run: () => setHistoryRequest({ repository: null, path: entry.path, isDir: entry.folder }) });
       }
       if (host?.has("versionControl") && canIgnore(vcs, entry.path)) {
         items.push(
@@ -2026,6 +2079,24 @@ export function App({ transport }: { transport: Transport }) {
                 env={slotEnv}
               />
             ))}
+          {historyRequest && host && (
+            <VcsHistoryView
+              source={host}
+              request={historyRequest}
+              repositories={(vcs?.repositories ?? []).filter((r) => r.capabilities.includes("history")).map((r) => ({ id: r.id, name: r.path || r.name }))}
+              tick={vcsHistoryTick}
+              close={() => {
+                setHistoryRequest(null);
+                editor.current?.view.focus();
+              }}
+              fail={fail}
+              showComparison={(id, title) => void showComparison(id, title).catch((err: unknown) => fail("Could not compare", err))}
+              compareWithCurrent={(path, revision, title) => {
+                const open = tabs.some((t) => t.path === path);
+                void openComparison(path, { kind: "revision", revision }, open ? { kind: "buffer" } : { kind: "disk" }, title);
+              }}
+            />
+          )}
           {diff && (
             <DiffView
               source={diff}
@@ -2245,6 +2316,8 @@ interface SlotEnv {
   breakpointEvents: SemanticEvents;
   debugEvents: SemanticEvents;
   changeEvents: SemanticEvents;
+  annotationEvents: SemanticEvents;
+  showRevision(repository: string, revision: string): void;
   inlineEvents: SemanticEvents;
   debugMarks(doc: string): DebugMarks | null;
   leader(doc: string): EditorHandle | undefined;
@@ -2294,6 +2367,11 @@ const EditorSlot = memo(function EditorSlot({
         }
         debug={host.has("debugger") ? { marks: (d) => env.current.debugMarks(d), events: e.debugEvents } : undefined}
         changes={host.has("versionControlDiff") ? { get: (d) => host.vcsDocumentChanges(d), events: e.changeEvents } : undefined}
+        annotations={
+          host.has("versionControlHistory")
+            ? { get: (d) => host.vcsAnnotation(d), events: e.annotationEvents, open: (r, rev) => env.current.showRevision(r, rev) }
+            : undefined
+        }
         inline={
           host.has("ai")
             ? {
