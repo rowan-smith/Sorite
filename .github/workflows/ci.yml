@@ -556,13 +556,18 @@ jobs:
 
 
   web-dev-builds:
-    # Phase 2.5H (H09): experimental, unsigned builds of the WebView
-    # workbench for testing on real hardware. Only in a manual run with
-    # dev_builds ticked. The archives are this run's artifacts (14 days):
-    # no release, no tag, no signing credentials, not part of CI result.
-    # See docs/docs/development/web-dev-builds.md.
+    # Experimental, unsigned builds of the WebView workbench for testing on
+    # real hardware. Built after every push whose CI result passed and that
+    # touched the WebView app, and in a manual run with dev_builds ticked
+    # (after its CI result passes too). The archives are this run's
+    # artifacts (14 days): no release, no tag, no signing credentials, not
+    # part of CI result. See docs/docs/development/web-dev-builds.md.
     name: WebView dev build (${{ matrix.target }})
-    if: github.event_name == 'workflow_dispatch' && inputs.dev_builds
+    needs: [plan, result]
+    if: >-
+      always() && needs.result.result == 'success' &&
+      ((github.event_name == 'push' && needs.plan.outputs.web == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
       matrix:

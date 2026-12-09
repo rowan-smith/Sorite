@@ -14,8 +14,12 @@ Windows SmartScreen and macOS Gatekeeper will warn about these binaries. Run one
 
 ## Getting a build
 
-1. In GitHub, open **Actions > CI > Run workflow**, pick the branch and tick **Also build experimental, unsigned WebView archives**. Any tier works; `fast` is quickest. From the command line: `gh api -X POST repos/<owner>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[tier]=fast' -F 'inputs[dev_builds]=true'`.
-2. When the run finishes, download the artifact for your platform from the run's summary page. Artifacts are kept for 14 days.
+Builds are made automatically after every push whose **CI result** passed, when the push changed the WebView app or the Rust crates it uses (the plan's `web` scope). A push that fails CI, or that only changes docs, gets no builds.
+
+1. Open the push's CI run in **Actions** and wait for the **WebView dev build** jobs, which start once **CI result** has passed.
+2. Download the artifact for your platform from the run's summary page. Artifacts are kept for 14 days.
+
+For a build of a commit that had none (for example a docs-only push), open **Actions > CI > Run workflow**, pick the branch and tick **Also build experimental, unsigned WebView archives**. Any tier works; `fast` is quickest. The builds start once that run's **CI result** passes. From the command line: `gh api -X POST repos/<owner>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[tier]=fast' -F 'inputs[dev_builds]=true'`.
 
 | Artifact | For | Smoke test in CI |
 |---|---|---|
@@ -37,7 +41,7 @@ The README's source is `apps/desktop-web/dev-build/README.md`; `scripts/package_
 
 - No signing keys or other secrets: the workflow has read-only access to the repository contents.
 - No tag, GitHub release or upload anywhere other than the run's own artifacts.
-- It runs only in a manual run with the box ticked, so ordinary CI is not slowed down, and **CI result** does not depend on it.
+- It runs after **CI result**, so validation is not slowed down, and **CI result** does not depend on it. A newer push to the same branch cancels an older run, builds included (except on `main`).
 
 ## Using a build to measure
 
