@@ -25,7 +25,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// The last token set sent per document (result id, data), for deltas.
-static TOKENS: Mutex<Option<HashMap<String, (u64, Vec<u32>)>>> = Mutex::new(None);
+type TokenStore = HashMap<String, (u64, Vec<u32>)>;
+static TOKENS: Mutex<Option<TokenStore>> = Mutex::new(None);
 static NEXT_RESULT: Mutex<u64> = Mutex::new(0);
 
 fn token_data(doc: &Document) -> Vec<u32> {
