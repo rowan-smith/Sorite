@@ -259,10 +259,7 @@ impl Run<'_> {
                 let Some(dir) = expand_vars(self.host, shared.dir) else {
                     continue;
                 };
-                let dir = match &self.host.system_root {
-                    Some(root) if dir.starts_with('/') => root.join(&dir[1..]),
-                    _ => PathBuf::from(dir),
-                };
+                let dir = PathBuf::from(self.on_system(shared.dir, dir));
                 searched.push(dir.clone());
                 if let Some((exe, shim)) = self.find_in(&dir, tool) {
                     let origin = match shared.manager {
@@ -356,6 +353,17 @@ impl Run<'_> {
     }
 
     /// The concrete roots of a location.
+    /// A literal system path (written `/…` in the probe, not reached
+    /// through `~` or a variable) under the host's system root.
+    fn on_system(&self, pattern: &str, expanded: String) -> String {
+        match &self.host.system_root {
+            Some(root) if pattern.starts_with('/') => {
+                root.join(&expanded[1..]).to_string_lossy().into_owned()
+            }
+            _ => expanded,
+        }
+    }
+
     fn roots(&mut self, location: &Location, searched: &mut Vec<PathBuf>) -> Vec<PathBuf> {
         let mut out = Vec::new();
         match &location.locator {
@@ -364,6 +372,7 @@ impl Run<'_> {
                     let Some(expanded) = expand_vars(self.host, pattern) else {
                         continue;
                     };
+                    let expanded = self.on_system(pattern, expanded);
                     searched.push(PathBuf::from(&expanded));
                     out.extend(self.glob(&expanded));
                 }

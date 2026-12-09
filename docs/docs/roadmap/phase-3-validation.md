@@ -912,11 +912,11 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 
 | Machine | Wall time | Processes started | Folders read | Files read | Installations | Missing |
 |---|---|---|---|---|---|---|
-| Empty | 1.1 ms | 0 | 7 | 4 | 8 | 24 |
-| Provisioned | 1.2 ms | 0 | 16 | 8 | 39 | 17 |
-| This machine | 318 ms | 16 | 109 | 14 | 28 | 9 |
+| Empty | 0.7 ms | 0 | 0 | 0 | 0 | 31 |
+| Provisioned | 1.0 ms | 0 | 9 | 4 | 31 | 20 |
+| This machine | 336 ms | 16 | 109 | 14 | 28 | 9 |
 
-The empty and provisioned machines still see this VM's real system folders that probe files name directly (`/usr`, `/usr/lib/jvm/*`, `/usr/lib/llvm-*`). That is where their 8 baseline installations come from. They are found from file metadata and paths alone, without starting a process. On a real machine, the time goes to the 16 version commands for system tools whose version no file states (system `python3`, `node`, `java`, `clang`…). They run on the worker only. An unused ecosystem starts no process (core laziness test).
+The synthetic machines keep the VM's own system folders out (`Host::system_root`). On a real machine, the time goes to the 16 version commands for system tools whose version no file states (system `python3`, `node`, `java`, `clang`…). They run on the worker only. An unused ecosystem starts no process (core laziness test).
 
 ### Commands run (Linux x86_64 VM, rustc 1.97.0)
 

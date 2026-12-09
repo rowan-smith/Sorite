@@ -889,7 +889,11 @@ fn nested_ignore_patterns_agree_with_git() {
         .iter()
         .flat_map(|&line| ide.pattern_matches(ignore, line).unwrap().paths)
         .filter(|p| !rescued.paths.contains(p))
-        .map(|p| format!("sub/{}", p.display()))
+        // Git spells paths with `/` on every platform.
+        .map(|p| {
+            let parts: Vec<_> = p.iter().map(|c| c.to_string_lossy().into_owned()).collect();
+            format!("sub/{}", parts.join("/"))
+        })
         .collect();
     let out = git(&["ls-files", "--others", "--ignored", "--exclude-standard"]);
     let mut theirs: Vec<String> = String::from_utf8_lossy(&out.stdout)

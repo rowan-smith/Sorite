@@ -43,7 +43,10 @@ fn desktop_launch_still_finds_rustup_pyenv_nvm_and_user_dotnet() {
     .unwrap();
 
     let env = BTreeMap::from([("PATH".to_owned(), system.display().to_string())]);
-    let host = Host::new(Os::Linux, Some(Arch::X86_64), Some(home.clone()), env);
+    let mut host = Host::new(Os::Linux, Some(Arch::X86_64), Some(home.clone()), env);
+    // The machine running the test (a CI runner with .NET in /usr/share,
+    // say) stays out of the synthetic one.
+    host.system_root = Some(dir.path().join("system-root"));
     let probes: Vec<_> = toolchain_probes().iter().collect();
     let snap = discover(&probes, &host, &Options::default());
 
