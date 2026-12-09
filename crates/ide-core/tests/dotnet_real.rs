@@ -557,9 +557,22 @@ fn sdk_mismatch_missing_sdk_and_untrusted_folders_never_run() {
         secret: false,
     });
     ide.update_task(config).unwrap();
-    let err = ide.run_task(&build).unwrap_err();
-    assert!(err.contains("not found on PATH"), "{err}");
-    assert!(ide.task_runs().is_empty());
+    // The program is looked up on the task's own PATH when the run starts
+    // (since 013D), so the run fails before anything is started.
+    let run = ide.run_task(&build).unwrap();
+    wait(
+        &mut ide,
+        "the run to fail",
+        Duration::from_secs(30),
+        |ide| {
+            ide.task_run(run)
+                .is_some_and(|r| matches!(r.state, RunState::Failed(_)))
+        },
+    );
+    let RunState::Failed(reason) = ide.task_run(run).unwrap().state else {
+        unreachable!()
+    };
+    assert!(reason.contains("was not found on PATH"), "{reason}");
     assert!(!f.root.join("src/Shop.App/obj").exists());
 }
 
