@@ -95,6 +95,8 @@ pub(crate) mod supporting;
 
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
+#[path = "project_requirements.rs"]
+pub mod project_requirements;
 #[path = "tool_discovery.rs"]
 pub mod tool_discovery;
 
@@ -532,6 +534,8 @@ pub struct Ide {
         std::sync::Mutex<HashMap<DocumentId, Arc<crate::editorconfig::EditorConfig>>>,
     /// Saved toolchain choices per (workspace, project).
     selections: toolchains::Selections,
+    tool_selections: toolchains::ToolSelections,
+    requirements: project_requirements::RequirementState,
     /// Largest file opened, reloaded or compared, in bytes.
     max_document_bytes: usize,
     /// Applied edit transactions, for multi-file undo.
@@ -637,6 +641,7 @@ impl Ide {
         }
 
         let (selections, selections_error) = toolchains::load(&paths.toolchain_selections());
+        let tool_selections = toolchains::load_tools(&paths.toolchain_selections());
         if let Some(err) = selections_error {
             notices.push(Notice::Warning(format!(
                 "Saved toolchain choices were ignored: {err}"
@@ -658,6 +663,8 @@ impl Ide {
         }
         let mut ide = Self {
             selections,
+            tool_selections,
+            requirements: project_requirements::RequirementState::default(),
             services: LanguageServiceManager::new(profile.resources.policy(), move || {
                 manager_waker()
             }),
@@ -2380,6 +2387,7 @@ impl Ide {
         self.watch_tick(now, &mut events);
         self.vcs_tick(now, &mut events);
         self.toolchains_tick(&mut events);
+        self.requirements_tick(&mut events);
         for event in self.services.poll(now) {
             match event {
                 ManagerEvent::Ready { key } => {
@@ -2577,6 +2585,7 @@ impl Ide {
                             .collect();
                         let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
                         self.toolchains_activate_languages(&languages);
+                        self.requirements_reread();
                     }
                     self.apply_toolchain_selections();
                     self.sync_provider_tasks();

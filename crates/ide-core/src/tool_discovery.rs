@@ -396,6 +396,12 @@ impl Ide {
         out
     }
 
+    /// Say that what the toolchain view shows changed (requirements read,
+    /// a choice made) without rediscovering.
+    pub(crate) fn toolchains_bump(&mut self) {
+        self.tools.version += 1;
+    }
+
     /// The latest snapshot (`None` before the first run finishes).
     pub fn toolchains(&self) -> Option<Arc<Snapshot>> {
         self.tools.snapshot.clone()

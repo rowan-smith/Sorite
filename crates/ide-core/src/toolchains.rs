@@ -17,13 +17,43 @@ use super::{Ide, Notice, ProjectsState};
 
 const FORMAT_VERSION: u32 = 1;
 /// Saved choices kept at most (oldest dropped).
-const MAX_SELECTIONS: usize = 1_000;
+pub(crate) const MAX_SELECTIONS: usize = 1_000;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SelectionsFile {
     version: u32,
     #[serde(default)]
     project: Vec<SavedSelection>,
+    /// Per-tool choices (013B): one installation per tool and project.
+    #[serde(default)]
+    tool: Vec<SavedToolSelection>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedToolSelection {
+    workspace: PathBuf,
+    project: String,
+    tool: String,
+    executable: PathBuf,
+}
+
+/// (workspace root, project id, tool id) → executable.
+pub(crate) type ToolSelections = BTreeMap<(PathBuf, String, String), PathBuf>;
+
+/// The per-tool choices in the same file (errors are reported by [`load`]).
+pub(crate) fn load_tools(path: &Path) -> ToolSelections {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return ToolSelections::new();
+    };
+    match toml::from_str::<SelectionsFile>(&text) {
+        Ok(file) if file.version == FORMAT_VERSION => file
+            .tool
+            .into_iter()
+            .filter(|s| s.workspace.is_absolute() && s.executable.is_absolute())
+            .map(|s| ((s.workspace, s.project, s.tool), s.executable))
+            .collect(),
+        _ => ToolSelections::new(),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -73,7 +103,11 @@ pub(crate) fn load(path: &Path) -> (Selections, Option<String>) {
     }
 }
 
-fn save(path: &Path, selections: &Selections) -> Result<(), String> {
+pub(crate) fn save(
+    path: &Path,
+    selections: &Selections,
+    tools: &ToolSelections,
+) -> Result<(), String> {
     let file = SelectionsFile {
         version: FORMAT_VERSION,
         project: selections
@@ -83,6 +117,17 @@ fn save(path: &Path, selections: &Selections) -> Result<(), String> {
                 project: project.clone(),
                 toolchain: toolchain.clone(),
             })
+            .collect(),
+        tool: tools
+            .iter()
+            .map(
+                |((workspace, project, tool), executable)| SavedToolSelection {
+                    workspace: workspace.clone(),
+                    project: project.clone(),
+                    tool: tool.clone(),
+                    executable: executable.clone(),
+                },
+            )
             .collect(),
     };
     let text = toml::to_string(&file).map_err(|e| e.to_string())?;
@@ -173,7 +218,11 @@ impl Ide {
                 self.selections.remove(&key);
             }
         }
-        if let Err(err) = save(&self.paths.toolchain_selections(), &self.selections) {
+        if let Err(err) = save(
+            &self.paths.toolchain_selections(),
+            &self.selections,
+            &self.tool_selections,
+        ) {
             self.notices.push(Notice::Warning(format!(
                 "The toolchain choice applies now but could not be saved: {err}"
             )));
