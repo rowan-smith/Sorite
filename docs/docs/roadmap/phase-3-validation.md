@@ -29,6 +29,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013B | Project requirement detection and version resolution | Done (limits listed) |
 | 013C | Sorite-managed tool installations with verified acquisition | Done (limits listed; owner decisions open) |
 | 013D | Development-environment settings and migration of existing providers | Done (limits listed) |
+| 013E | Language compatibility matrices and toolchain checkpoint | Done; stopped for the owner's checkpoint review |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -1169,6 +1170,170 @@ Typing to next frame p95 stayed at 19–20 ms. The startup gains are VM variance
 - The egui list was not looked at in a window.
 - A project pinned to an older Rust toolchain gets `rust-analyzer` from the newest toolchain that has the component: the server is resolved by tool id, and project requirements name `rustc`/`cargo`, not the server.
 - Virtual environments outside the probes (Poetry, pipenv) are not listed by discovery, so their saved choices are not migrated; they keep working as provider-validated choices.
+
+## 013E — Language compatibility matrices and toolchain checkpoint
+
+**Result:** done; **stopped for the owner's checkpoint review.** The compatibility matrices are generated from one data file per language, and every implemented or verified cell names evidence that CI resolves. The review of 013A to 013D found four defects. Each is fixed with a regression test. Two more defects came from the 013D extended CI run, and those are fixed too. The decisions for the owner are listed at the end of this section.
+
+### Commits
+
+- `5315cff`: `dotnet_real` expects the run itself to fail when the task's own `PATH` lacks `dotnet` (found by extended CI 48419483249).
+- `56a3883`: the matrix data, schema and checker; the CI check; the generated page.
+- `93999f5`: the unpacker refuses chains of symbolic links that leave the folder (acquisition review).
+- `9d02029`: an exact version picks the one tied installation named for it (real-app check).
+- `43789e3`: the egui stale-answer test holds the answer open until the edit (flaky on a fast macOS runner, 48419483249).
+- `4e2f69b`: system folders and `PATH` form one precedence tier in launch-`PATH` order (48419483249: Python debugging and tests used `/usr/bin/python3` instead of the interpreter first on `PATH`).
+- this commit: ledger, ADR status list, measurement data [`phase-3-checkpoint-013e.json`](./data/phase-3-checkpoint-013e.json), task file removed.
+
+### Compatibility matrices
+
+- **Data.** `docs/docs/roadmap/data/languages/<id>.json` holds one file per language: Rust, C# and .NET, Python, Java, JavaScript and TypeScript, C and C++. `schema.json` describes the files.
+- **Dimensions.** There are thirteen: syntax, language versions, SDK and compiler versions, targets and runtimes, project and build systems, semantics, refactoring and inspections, debugging and testing, profiling and coverage, package management, framework intelligence, OS and architecture limits, and toolchain discovery with provisioning class.
+- **Statuses.** Each cell is verified, implemented, partial, unsupported or planned.
+- **Checker.** `tools/docs/language_matrix.py --check` uses the standard library only. It runs in the CI plan job on **every push**, so a renamed test cannot leave a cell pointing at nothing. It rejects:
+  - a verified or implemented cell with no evidence;
+  - a verified cell with no platforms;
+  - a planned cell with no package;
+  - an unknown field, dimension or status;
+  - evidence that does not resolve: `test:<file>::<fn>` must name a function in the file, and `doc:<file>#<anchor>` must name a heading, using Docusaurus slugs;
+  - a page that differs from the data.
+
+  `--write` regenerates the page. Seven unit tests feed it bad data (`tools/docs/test_language_matrix.py`). `tools/docs/` changes select the docs build.
+- **Rows.** Rust, .NET and Python are filled from evidence:
+  - 18 cells are verified or implemented, each with a test or ledger link;
+  - real-tool evidence is Linux x86_64 only;
+  - .NET and the Python and .NET debuggers are CI-runner only.
+
+  Java, JavaScript and TypeScript, and C and C++ are planned with their package ids. Their toolchain cells are implemented from the 013A and 013B tests, and TypeScript highlighting is partial.
+- The old hand-written table's extra rows (build and run tasks, predictive debugging) are folded into the debugging and testing dimension. The depth notes stay hand-written.
+
+### Checkpoint review of 013A to 013D
+
+**Security of acquisition (013C).** The controls were re-read against the code (`ide-toolchains/src/install`):
+
+- HTTPS only, with a host allowlist and redirects re-checked on the same host;
+- no credentials or cookies, and at most two transfers;
+- pinned SHA-256 plus the vendor's checksum list, with no override;
+- a journal, staging and an atomic rename;
+- a bounded, traversal-safe unpacker;
+- consent per source, off by default;
+- native confirmation in the host.
+
+**Finding, fixed (`93999f5`).** Each symbolic link's target was checked lexically on its own. A chain could still leave the folder: `a -> .` then `a/l -> ..`, or `x/l1 -> ..` then `x/l2 -> l1/../..`. Exploiting it needs an archive whose pinned hash Sorite accepts, so the risk for today's catalogue was low. It matters for 021, which will use the same unpacker on untrusted archives. A link may now neither sit below another link nor resolve through one. This is checked before any link is made, and the test fails without the fix.
+
+Residual risks, unchanged from 013C:
+
+- vendor signatures (GPG, Authenticode) are not verified;
+- there is no signed network catalogue;
+- removal counts only running language services;
+- quarantine, Mark-of-the-Web and antivirus behaviour are unverified.
+
+**Cross-platform results.** All extended CI runs on the 013A to 013E work:
+
+| Run | Commit | Outcome | Follow-up |
+|---|---|---|---|
+| 48341925294 | `03a7e9a` (013A) | Windows discovery tests failed | `c5fad6e` |
+| 48356939531 | `c6a86c1` (013C) | settings schema, Windows fixtures, debug-artefact discovery | `5c05155` |
+| 48367345423 | `5c05155` | green except macOS WebView (runner never assigned, cancelled) | — |
+| 48382063589 | `1a05682` (PF-002) | green | — |
+| 48419483249 | `6b97975` (013D) | Linux, Windows, WebView on all three OS and docs green. Failed: .NET SDK 10 and 11 (`dotnet_real` expectation), macOS egui (a flaky AI test), real toolchains (debugpy, pytest and the Python acceptance used `/usr/bin/python3`) | `5315cff`, `43789e3`, `4e2f69b` |
+| 48425807500 | `4e2f69b` | green: real toolchains (debugpy, pytest and the Python acceptance now pass), .NET SDK 10 and 11, Linux, macOS Rust, WebView Linux and Windows, docs, licences. Failed: Windows Rust (the new PATH-order test wrote a Windows temp folder into a `:` PATH). macOS WebView cancelled (runner never assigned, as in 48367345423) | `a353dbd`; the close-out commit gets a new extended run |
+
+No result comes from a physical machine. macOS and Windows run the fixture suites and the WebView candidate on CI runners. Real tools run on Linux CI runners and the development VM.
+
+**Defects found by the review and the real-app check**, each with a regression test:
+
+1. **A pinned Rust toolchain was reported as ambiguous** (`9d02029`). With `rust-toolchain.toml` at `1.97.0`, rustup's `1.97.0-…` and `stable-…` toolchains were both 1.97.0, equal in rank, so nothing was picked and a notice asked the user to choose. An exact version now picks the one tied installation whose folder is named for it. Two installations both named for it remain a real choice.
+2. **System folders beat the interpreter the user put first on `PATH`** (`4e2f69b`). 013A ranked system locations above `PATH`, so on CI `setup-python`'s interpreter, which holds pytest and debugpy, lost to `/usr/bin/python3`. Before 013D the first one on `PATH` was used. System folders and `PATH` are now one tier, in launch-`PATH` order, as in a terminal. System folders missing from a desktop launch's `PATH` come after it. Version managers, package managers and managed installs still come first; that is why rustup's `rust-analyzer` component wins over a different one on `PATH`, which is the documented 013D behaviour, and an override changes it. ADR 0059 and the toolchain architecture page are amended.
+3. **The unpacker gap**, under security above.
+4. **Two tests made wrong by 013D's design or by timing** (`5315cff`, `43789e3`). No product change.
+
+**Manual setup (VM, recorded honestly).** The release build of `4e2f69b` was run on the development VM under Xvfb, with a Cargo project pinned to `rust-toolchain.toml` 1.97.0. The Development Environment view was opened through the command palette.
+
+- **Existing environment** (the VM's HOME with rustup and nvm, the usual `PATH`): `rustc` resolved to rustup's 1.97.0 toolchain, explained as "the exact version", and rust-analyzer was running. Before `9d02029` the same setup showed the ambiguity notice. That is how defect 1 was found.
+- **Clean user environment** (an empty HOME, `PATH=/usr/bin:/bin`): the view reported "rustc exactly 1.97.0 was not found … no rustc is installed", with Override and Open Development Environment offered as a notice. rust-analyzer showed *failed*, and nothing ran.
+
+This is not a clean machine. The VM's system packages (git, clang, gcc, CMake, Java, Node 22) stay visible under system locations. The empty HOME only removes the user-level managers. One small display issue is open for the owner: the project heading reads `rust ·` with an empty name for a single-crate project.
+
+### ADR 0042 review (ecosystem crates)
+
+- **Dependency boundaries.** `crates/ide-language-api/tests/dependencies.rs` passes. It reads `cargo metadata` and holds these rules:
+  - no `ide-lang-*` crate depends on another, on `ide-languages`, `ide-core` or UI code;
+  - `ide-language-api` and `ide-toolchains` depend on no provider crate.
+- **Kept for compatibility.** `ide-languages` re-exports `ide_language_api::{provider::*, snapshot, task, predict, Capability…}` and `ide_lang_python::pep440` (in `provider/requirements.rs`), so `ide-core`, the session host and the egui app compile unchanged. These can go once callers import from `ide-language-api` directly. That is mechanical, but it touches every consumer, so it is better done together with PF-006.
+- **Compatibility.** These are unchanged: provider ids (`axiom.rust/…`), manifests, settings and the provider contract version. Both frontends pass their suites: egui 25, `src-tauri` 91, Vitest 1,422.
+- **CI selection.** It follows the crate graph. `tools/ci/selection.py` plans these package sets for a push:
+  - changing `crates/ide-lang-rust/src/providers.rs`: `ide-lang-rust`, `ide-languages`, `ide-schemas`, `ide-core`, `axiom-desktop`, `axiom-perf`. The .NET and Python crates are not selected.
+  - changing `ide-lang-dotnet`: the same set with `ide-lang-dotnet` in place of `ide-lang-rust`.
+  - changing `ide-language-api`: all three ecosystem crates are added.
+
+  This was planned locally with the repository's own selector. No CI push touched a single ecosystem crate alone.
+- **Build time.** These are the B-9 figures in the 013D section. Clean builds: root 391.5 s to 377.0 s, `src-tauri` 446.9 s to 425.4 s. One-line edits stay within ±1 s, and the language edit is 5.54 s in `ide-languages` against 5.74 s in `ide-lang-rust`. No build-time gain is claimed (ADR 0042 expected none).
+- **Binary size and runtime.** The release `sorite-web` before the split (`1a05682`, the last commit before 013D) was compared with the 013D build, A/B on the same VM. Both were stripped and run through `scripts/compare.py --runs 5 --sustained 10`:
+
+| Measure | Before split (`1a05682`) | 013D (`6b97975`) |
+|---|---|---|
+| Stripped binary | 43,506,368 bytes | 43,928,736 bytes (+0.4 MB, includes 013D's features) |
+| Startup, empty folder: ready / PSS | 377.0 ms / 249,522 KiB | 380.4 ms / 254,767 KiB |
+| Startup with `small.rs` | 535.9 ms / 270,788 KiB | 496.9 ms / 271,100 KiB |
+| Open 1 MB single line / 10 MB / 1 MB | 467.9 / 662.6 / 476.5 ms | 433.3 / 596.5 / 495.8 ms |
+| Idle PSS with `small.rs` | 269,656 KiB | 268,377 KiB |
+| Idle CPU | 0.19 s / 10 s | 0.21 s / 10 s |
+| Typing to next frame p95, 900 KB file | 24 ms | 19 ms |
+
+No regression beyond run-to-run variance. The empty-folder PSS difference (+5 MiB) is within the spread seen for the same binary (249,414 KiB in the 013D runs). As ADR 0042 expected, the split brings no runtime gain.
+
+- **Outcomes for `ide-structured`, `ide-lsp`, `ide-syntax`.** None was extracted (013D step 4). `ide-schemas` dropped the ecosystem crates by using `ide-languages` without default features (142 to 133 packages). No consumer needs the LSP client or the syntax internals alone. The recommendation is to keep it that way until a consumer does.
+
+### Phase 3A Stage A review
+
+- **PF-001** gave the baseline that the 013D and 013E comparisons use, and the ledger.
+- **PF-002** gave `ide-contracts`, adopted by `ide-vcs` and the cancel tokens.
+- **PF-003** gave the [written runtime evaluation](./extension-runtime-evaluation.md). It selects nothing. It proposes four additions to the ADR 0051 shape rules for the owner: declared size limits, no host callbacks or handles, explicit bounded streams, and typed errors.
+
+All three are complete with their ledger sections in [Phase 3A validation](./phase-3a-validation.md).
+
+### Decisions for the owner
+
+1. **ADRs 0055, 0056, 0057: formal acceptance.** Their direction was approved on 2026-12-10. Nothing in 013A to 013E contradicts them. If the PF-003 shape-rule additions are accepted, they amend ADR 0051 rather than 0055.
+2. **ADR 0042: Accepted?** It is implemented as written, with no infrastructure crate extracted.
+3. **The precedence change in `4e2f69b`** amends approved 013A behaviour: system folders and `PATH` now follow `PATH` order. It is reversible, and it restores the pre-013D terminal behaviour for those two origins.
+4. **Open from 013C:** whether download sources stay off by default, and who maintains the catalogue.
+5. **The status of every proposed ADR**, below.
+
+| ADRs | Current status | Suggested |
+|---|---|---|
+| 0001, 0003, 0004, 0006, 0009 | Proposed (implemented in the MVP) | Accept |
+| 0002 | Proposed; role amended by 0029 | Accept as amended by 0029 |
+| 0005 | Proposed (format 1 implemented; runtime proposed) | Accept the declarative part; mark the runtime part superseded by 0055 |
+| 0007, 0011 | Proposed; 0011 refines 0007 | Accept both |
+| 0008, 0010, 0012 to 0026 | Proposed (implemented in Phase 2, some amended) | Accept with their amendments |
+| 0030 to 0041, 0043 | Proposed (implemented in Phase 3, 002 to 013) | Accept |
+| 0042 | Proposed (endorsed) | Accept (decision 2) |
+| 0055, 0056, 0057 | Proposed (direction approved) | Decision 1 |
+| 0059, 0060, 0061 | Proposed (implemented in 013A to 013C) | Accept, 0059 with the `4e2f69b` amendment; 0061 with the open source and catalogue decisions |
+
+This is a suggestion for the owner's pass. No status was changed.
+
+### Commands run (Linux x86_64 VM, rustc 1.97.0)
+
+| Command | Result |
+|---|---|
+| `python3 tools/docs/language_matrix.py --check`; `python3 -m unittest discover -s tools/docs`; `-s tools/ci` | ok (6 languages, 78 cells); 7 and the selection tests pass |
+| `cargo test -p ide-toolchains` | 42 unit, 14 + 2 + 2 integration pass |
+| `cargo test -p ide-core` `--test` `tool_discovery`, `toolchains`, `project_requirements`, `managed_toolchains`, `languages`, `tasks` | pass |
+| `cargo test -p ide-languages --test toolchain_probes`; `-p ide-language-api --test dependencies` | pass |
+| `rust_real`, `python_real` with `PATH=/usr/bin:/bin` | pass |
+| `apps/desktop` `ai_edit_proposals…` | pass |
+| clippy `-D warnings` `ide-toolchains`; `cargo fmt --check` | clean |
+| `docs` `npm run build` | success (existing CSS minimiser warning only) |
+
+### Limitations and unverified behaviour
+
+- Nothing was run on physical machines. macOS and Windows evidence is CI-runner only, and real tools are Linux only.
+- The matrices record what the tests show. A cell is only as current as its data file, and every later language package must update its file in the same commit (the queue rule).
+- The .NET and Python debugging cells rest on CI-runner evidence alone.
+- The PATH-order change was checked with synthetic discovery tests and the real suites locally. CI run 48425807500 on `4e2f69b` confirmed it against the jobs that had failed. The Windows test fix `a353dbd` is checked by the extended run on the close-out commit, which was started when this section was written.
 
 ## Final acceptance
 
