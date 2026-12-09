@@ -483,3 +483,57 @@ fn ignore_explanations_match_git_check_ignore() {
         .unwrap();
     assert!(check.success(), "Git agrees the proposed rule ignores it");
 }
+
+/// Filter discovery fails closed, and a filter that appears between
+/// inspection and execution makes the read stale instead of trusted.
+#[test]
+fn filter_discovery_failures_and_late_filters_are_refused() {
+    let (_t, base) = temp();
+    let ws = base.join("ws");
+    repo(&ws);
+    write(&ws.join("data.txt"), "one\n");
+    git(&ws, &["add", "."]);
+    git(&ws, &["commit", "-qm", "data"]);
+    let mut registry = registry();
+    let found = registry.discover(
+        std::slice::from_ref(&ws),
+        Limits::default(),
+        &|_| false,
+        &ide_vcs::Cancel::new(),
+    );
+    registry.apply(found);
+    let repo = registry.owner(&ws).unwrap().clone();
+    let c = ctx(&ws);
+    let bin = git::command::find_git(std::env::var_os("PATH").as_deref()).expect("git");
+
+    // The filters configured so far (the machine's own, such as Git LFS,
+    // or none: Git's silent exit 1 is an empty list).
+    let none = git::command::filter_names(&bin, &repo.root, &repo.storage, &c, 1).unwrap();
+    assert!(!none.contains(&"late".to_owned()));
+
+    // A filter appears after the list was taken: the read is stale.
+    git(&ws, &["config", "filter.late.clean", "cat"]);
+    let err = git::command::confirm_filters(&bin, &repo.root, &repo.storage, &none, &c, 1)
+        .expect_err("a new filter is noticed");
+    assert!(matches!(err, VcsError::Stale(_)), "{err:?}");
+    // With the filter known, the same check passes.
+    let now = git::command::filter_names(&bin, &repo.root, &repo.storage, &c, 1).unwrap();
+    assert!(now.contains(&"late".to_owned()));
+    git::command::confirm_filters(&bin, &repo.root, &repo.storage, &now, &c, 1).unwrap();
+
+    // A configuration file Git cannot parse: discovery refuses, and status
+    // does not run unprotected.
+    let config = repo.storage.join("config");
+    let good = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{good}\n[broken\n")).unwrap();
+    let err = git::command::filter_names(&bin, &repo.root, &repo.storage, &c, 1)
+        .expect_err("a malformed configuration is not 'no filters'");
+    assert!(
+        matches!(err, VcsError::Refused(_) | VcsError::Failed(_)),
+        "{err:?}"
+    );
+    let err = provider().status(&repo, &c).expect_err("status is refused");
+    assert!(!matches!(err, VcsError::Stale(_)), "{err:?}");
+    fs::write(&config, good).unwrap();
+    provider().status(&repo, &c).expect("status after the fix");
+}

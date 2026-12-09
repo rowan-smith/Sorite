@@ -356,6 +356,25 @@ fn an_unborn_branch_has_no_head_content() {
     assert!(git(&ws, &["ls-files"]).is_empty());
 }
 
+/// Another Git process holding the index lock: staging is refused with a
+/// plain reason, and the other process's lock is left alone.
+#[test]
+fn a_held_index_lock_is_reported_and_left_alone() {
+    let (_t, ws, provider, repo) = setup(&[("f.txt", "a\n")]);
+    write(&ws.join("f.txt"), "a\nb\n");
+    let lock = repo.storage.join("index.lock");
+    fs::write(&lock, b"").unwrap();
+    let err = apply(&provider, &repo, STAGE, &ws.join("f.txt"), None).expect_err("refused");
+    match &err {
+        VcsError::Refused(m) => assert!(m.contains("index.lock"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(lock.exists(), "the other process's lock stays");
+    fs::remove_file(&lock).unwrap();
+    apply(&provider, &repo, STAGE, &ws.join("f.txt"), None).unwrap();
+    assert_eq!(git(&ws, &["show", ":f.txt"]), "a\nb\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn staging_runs_no_hook_or_filter() {

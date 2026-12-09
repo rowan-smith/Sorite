@@ -497,12 +497,11 @@ impl Ide {
                 ));
             }
         }
-        if self.vcs.ops.running.values().any(|(t, _)| {
-            t.path == view.target.path
-                || t.path.starts_with(&view.target.path)
-                || view.target.path.starts_with(&t.path)
-        }) {
+        if self.vcs_operation_running_in(&view.target.path) {
             return Err("another operation is running in this repository".into());
+        }
+        if self.vcs.writes.busy(&view.target.path) {
+            return Err("Sorite is still writing to this repository's index; try again".into());
         }
         // The provider must still plan exactly what was reviewed.
         let again = match &repo {
@@ -570,6 +569,16 @@ impl Ide {
         self.vcs.ops.version += 1;
         self.vcs.version += 1;
         Ok(run)
+    }
+
+    /// Whether an operation runs in `root` or a repository nested in or
+    /// around it.
+    pub(crate) fn vcs_operation_running_in(&self, root: &Path) -> bool {
+        self.vcs
+            .ops
+            .running
+            .values()
+            .any(|(t, _)| t.path == root || t.path.starts_with(root) || root.starts_with(&t.path))
     }
 
     /// Stop a running operation (the provider's process is killed; Git

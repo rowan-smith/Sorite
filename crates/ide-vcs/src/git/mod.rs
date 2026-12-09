@@ -179,6 +179,8 @@ impl VcsProvider for GitProvider {
             ctx,
             operation,
         )?;
+        // Status may run a clean filter on files whose stat data changed.
+        command::confirm_filters(git, &repo.root, &repo.storage, &filters, ctx, operation)?;
         let mut report = status::parse(&repo.root, &out, ctx.max_files);
         if report.revision.is_none() {
             report.revision = repo.revision.clone();
