@@ -1532,6 +1532,36 @@ async fn toolchain_rediscover(
 }
 
 #[tauri::command]
+async fn toolchain_requirements(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::toolchains::WireRequirements, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_requirements())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_select(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainSelectArgs,
+) -> Result<(), BridgeError> {
+    let sorite_session_host::contract::ToolchainSelectArgs {
+        generation,
+        project,
+        tool,
+        index,
+        executable,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_select(&project, &tool, index, executable.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
 async fn vcs_refresh(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
     let GenerationArgs { generation } = args;
     host.owner.call(&generation, move |o| o.vcs_refresh()).await
@@ -3350,6 +3380,8 @@ pub fn build<R: Runtime>(
             vcs_refresh,
             toolchain_list,
             toolchain_rediscover,
+            toolchain_requirements,
+            toolchain_select,
             vcs_changes,
             vcs_explain_ignore,
             vcs_file_offer,

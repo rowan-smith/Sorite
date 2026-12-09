@@ -463,6 +463,20 @@ pub struct SelectToolchainArgs {
     pub index: Option<usize>,
 }
 
+/// Choose the installation of a tool for a project: `index` into the
+/// requirement's `candidates`, with the `executable` the page saw there
+/// (a stale list is refused); no index forgets the choice.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainSelectArgs {
+    pub generation: String,
+    pub project: String,
+    pub tool: String,
+    pub index: Option<usize>,
+    pub executable: Option<String>,
+}
+
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

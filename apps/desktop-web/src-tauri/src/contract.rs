@@ -175,9 +175,9 @@ use sorite_session_host::contract::{
     SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
     SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
     TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs,
-    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
-    VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
+    ThemeArgs, ToolchainSelectArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs,
+    VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs,
+    VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
     VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
     VcsRunArgs,
 };
@@ -311,6 +311,8 @@ commands! {
     vcs_refresh: GenerationArgs => ();
     toolchain_list: GenerationArgs => sorite_session_host::toolchains::WireToolchains;
     toolchain_rediscover: GenerationArgs => ();
+    toolchain_requirements: GenerationArgs => sorite_session_host::toolchains::WireRequirements;
+    toolchain_select: ToolchainSelectArgs => ();
     vcs_changes: VcsRepoArgs => Vec<sorite_session_host::vcs::WireVcsChange>;
     vcs_explain_ignore: PathArgs => Option<sorite_session_host::vcs::WireIgnoreExplanation>;
     vcs_ignore: PathArgs => ();
@@ -512,6 +514,11 @@ mod tests {
             sorite_session_host::toolchains::WireToolDiagnostic,
             sorite_session_host::toolchains::WireShellImport,
             sorite_session_host::toolchains::WireToolchains,
+            sorite_session_host::toolchains::WireCandidate,
+            sorite_session_host::toolchains::WireRequirement,
+            sorite_session_host::toolchains::WireFileProblem,
+            sorite_session_host::toolchains::WireProjectToolchains,
+            sorite_session_host::toolchains::WireRequirements,
             sorite_session_host::vcs::WireVcsBadge,
             sorite_session_host::vcs::WireVcsChange,
             sorite_session_host::vcs::WireIgnoreExplanation,
@@ -683,6 +690,7 @@ mod tests {
             TaskResultArgs,
             ProjectArgs,
             SelectToolchainArgs,
+            ToolchainSelectArgs,
             SaveTaskArgs,
             TerminalOpenArgs,
             TerminalArgs,

@@ -5,6 +5,7 @@ import type {
   WireHistory,
   WireVcsState,
   WireToolchains,
+  WireRequirements,
   WireVcsChange,
   WireIgnoreExplanation,
   WireComparison,
@@ -308,6 +309,28 @@ export class Host implements DocumentTransport {
   /** Discover toolchains again. */
   async toolchainRediscover(): Promise<void> {
     await this.transport.call("toolchain_rediscover", { generation: this.generation });
+  }
+
+  /** What each project needs and what it resolves to; the first call
+   * starts reading the projects' version files. */
+  toolchainRequirements(): Promise<WireRequirements> {
+    return this.transport.call("toolchain_requirements", { generation: this.generation });
+  }
+
+  /** Choose entry `index` of a requirement's candidates for a project's
+   * tool (with the executable shown there), or forget the choice. */
+  async toolchainSelect(
+    project: string,
+    tool: string,
+    choice: { index: number; executable: string } | null,
+  ): Promise<void> {
+    await this.transport.call("toolchain_select", {
+      generation: this.generation,
+      project,
+      tool,
+      index: choice?.index ?? null,
+      executable: choice?.executable ?? null,
+    });
   }
 
   /** Look for repositories and read every status again. */
