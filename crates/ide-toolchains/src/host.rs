@@ -22,6 +22,9 @@ pub struct Host {
     pub path: Vec<PathBuf>,
     /// `PATH` of the imported login shell, when the user enabled it.
     pub login_path: Vec<PathBuf>,
+    /// Where the system's own folders (`/usr/bin`, `/opt/homebrew/bin`…)
+    /// are looked for instead of `/` (tests describe a machine there).
+    pub system_root: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Host {
@@ -33,6 +36,7 @@ impl std::fmt::Debug for Host {
             .field("variables", &self.env.len())
             .field("path", &self.path)
             .field("login_path", &self.login_path)
+            .field("system_root", &self.system_root)
             .finish()
     }
 }
@@ -61,6 +65,7 @@ impl Host {
             env,
             path: Vec::new(),
             login_path: Vec::new(),
+            system_root: None,
         };
         host.path = host
             .var("PATH")

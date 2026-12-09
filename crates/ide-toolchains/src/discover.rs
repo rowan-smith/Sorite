@@ -249,6 +249,37 @@ impl Run<'_> {
             }
         }
         if tool.path {
+            // Package managers' shared command folders, whatever the
+            // language: found even when a desktop launch left them off
+            // `PATH`.
+            for shared in SHARED_BINS {
+                if !shared.os.contains(&self.host.os) {
+                    continue;
+                }
+                let Some(dir) = expand_vars(self.host, shared.dir) else {
+                    continue;
+                };
+                let dir = match &self.host.system_root {
+                    Some(root) if dir.starts_with('/') => root.join(&dir[1..]),
+                    _ => PathBuf::from(dir),
+                };
+                searched.push(dir.clone());
+                if let Some((exe, shim)) = self.find_in(&dir, tool) {
+                    let origin = match shared.manager {
+                        None => Origin::System,
+                        Some(name) => Origin::PackageManager(name.to_owned()),
+                    };
+                    found.push(self.install(
+                        ecosystem,
+                        tool,
+                        patterns,
+                        dir.parent().unwrap_or(&dir).to_path_buf(),
+                        exe,
+                        origin,
+                        shim || shared.shims,
+                    ));
+                }
+            }
             let mut dirs: Vec<PathBuf> = self.host.path.clone();
             for d in &self.host.login_path {
                 if !dirs.contains(d) {
@@ -669,6 +700,91 @@ pub fn normalize(path: &Path) -> PathBuf {
     }
     out
 }
+
+/// A folder where a package manager (or the system) puts the commands it
+/// installs for every language.
+struct SharedBin {
+    /// `None`: the operating system's own folder (apt, dnf and pacman
+    /// install there).
+    manager: Option<&'static str>,
+    dir: &'static str,
+    os: &'static [Os],
+    /// Its entries forward to the real installation.
+    shims: bool,
+}
+
+const UNIX: &[Os] = &[Os::Linux, Os::Macos];
+const LINUX: &[Os] = &[Os::Linux];
+const MACOS: &[Os] = &[Os::Macos];
+const WINDOWS: &[Os] = &[Os::Windows];
+
+const fn shared(
+    manager: Option<&'static str>,
+    dir: &'static str,
+    os: &'static [Os],
+    shims: bool,
+) -> SharedBin {
+    SharedBin {
+        manager,
+        dir,
+        os,
+        shims,
+    }
+}
+
+/// Searched, for every tool that may be on `PATH`, before `PATH` itself.
+const SHARED_BINS: &[SharedBin] = &[
+    shared(Some("homebrew"), "/opt/homebrew/bin", MACOS, false),
+    shared(Some("homebrew"), "/usr/local/bin", MACOS, false),
+    shared(
+        Some("homebrew"),
+        "/home/linuxbrew/.linuxbrew/bin",
+        LINUX,
+        false,
+    ),
+    shared(Some("homebrew"), "~/.linuxbrew/bin", LINUX, false),
+    shared(Some("macports"), "/opt/local/bin", MACOS, false),
+    shared(Some("nix"), "~/.nix-profile/bin", UNIX, false),
+    shared(
+        Some("nix"),
+        "/nix/var/nix/profiles/default/bin",
+        UNIX,
+        false,
+    ),
+    shared(Some("snap"), "/snap/bin", LINUX, false),
+    shared(
+        Some("flatpak"),
+        "/var/lib/flatpak/exports/bin",
+        LINUX,
+        false,
+    ),
+    shared(
+        Some("flatpak"),
+        "~/.local/share/flatpak/exports/bin",
+        LINUX,
+        false,
+    ),
+    shared(None, "/usr/local/bin", LINUX, false),
+    shared(None, "/usr/bin", UNIX, false),
+    shared(Some("scoop"), "$SCOOP/shims", WINDOWS, true),
+    shared(Some("scoop"), "~/scoop/shims", WINDOWS, true),
+    shared(Some("scoop"), "$SCOOP_GLOBAL/shims", WINDOWS, true),
+    shared(Some("scoop"), "$ProgramData/scoop/shims", WINDOWS, true),
+    shared(Some("chocolatey"), "$ChocolateyInstall/bin", WINDOWS, true),
+    shared(
+        Some("chocolatey"),
+        "$ProgramData/chocolatey/bin",
+        WINDOWS,
+        true,
+    ),
+    shared(
+        Some("winget"),
+        "$LOCALAPPDATA/Microsoft/WinGet/Links",
+        WINDOWS,
+        false,
+    ),
+    shared(Some("winget"), "$ProgramFiles/WinGet/Links", WINDOWS, false),
+];
 
 /// `~`, `$NAME` and `${NAME}` expanded; `None` when one is unset.
 pub fn expand_vars(host: &Host, pattern: &str) -> Option<String> {

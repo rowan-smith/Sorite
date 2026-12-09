@@ -76,12 +76,10 @@ impl Machine {
             ),
         )]);
         env.extend(extra_env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-        options.toolchain_host = Some(Host::new(
-            Os::current(),
-            Arch::current(),
-            Some(self.home.clone()),
-            env,
-        ));
+        let mut host = Host::new(Os::current(), Arch::current(), Some(self.home.clone()), env);
+        // This machine's own /usr/bin stays out of the synthetic one.
+        host.system_root = Some(self.dir.path().join("system-root"));
+        options.toolchain_host = Some(host);
         let mut ide = Ide::new(options);
         ide.open_workspace(&self.ws).unwrap();
         ide
@@ -240,4 +238,48 @@ fn the_login_shell_is_not_run_unless_turned_on() {
             .iter()
             .all(|i| i.origin != Origin::Path || !i.executable.starts_with(m.dir.path()))
     );
+}
+
+#[test]
+fn folder_override_files_apply_only_where_programs_may_run() {
+    let m = Machine::new();
+    fs::create_dir_all(m.ws.join(".sorite")).unwrap();
+    fs::write(
+        m.ws.join(".sorite/toolchains.toml"),
+        "[[override]]\ntool = \"python\"\npath = \".venv/bin/python3\"\n",
+    )
+    .unwrap();
+    let mut ide = m.ide("", &[]);
+    ide.toolchains_activate_languages(&["python"]);
+    let snap = wait_for_snapshot(&mut ide, None);
+    assert!(
+        snap.of("python")
+            .iter()
+            .all(|i| !matches!(i.origin, Origin::Override(_))),
+        "an untrusted folder's file is not applied"
+    );
+    let ignored = snap
+        .diagnostics
+        .iter()
+        .find(|d| d.tool == "overrides")
+        .expect("the ignored file is reported");
+    assert!(ignored.detail.contains("may not run programs"));
+    assert!(!m.marker.exists());
+
+    ide.set_workspace_trust(true).unwrap();
+    ide.toolchains_rediscover();
+    let snap = wait_for_snapshot(&mut ide, Some(&snap));
+    let first = &snap.of("python")[0];
+    assert_eq!(first.origin, Origin::Override(OverrideScope::Workspace));
+    assert_eq!(first.executable, m.ws.join(".venv/bin/python3"));
+    assert!(snap.diagnostics.iter().all(|d| d.tool != "overrides"));
+
+    // Editing the file rediscovers; a broken file is reported.
+    fs::write(
+        m.ws.join(".sorite/toolchains.toml"),
+        "[[override]]\ntool = 1\n",
+    )
+    .unwrap();
+    let broken = wait_for_snapshot(&mut ide, Some(&snap));
+    assert!(broken.diagnostics.iter().any(|d| d.tool == "overrides"));
 }
