@@ -136,6 +136,7 @@ fn a_service_runtime_is_resolved_apart_from_the_projects_sdk() {
         role: Role::Service,
         constraint: Constraint::Prefix("10.0".into()),
         source: RequirementSource::service("csharp-ls needs .NET 10"),
+        architecture: None,
     };
     let resolved = ide.resolve_service(&service);
     assert_eq!(
