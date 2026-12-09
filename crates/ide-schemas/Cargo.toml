@@ -9,7 +9,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ide-languages.workspace = true
+# Structured formats only: no language ecosystem crate (013D decision;
+# ADR 0042).
+ide-languages = { path = "../ide-languages", default-features = false }
 serde_json.workspace = true
 globset.workspace = true
 regex.workspace = true

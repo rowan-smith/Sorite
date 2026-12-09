@@ -3,7 +3,8 @@
 # Usage: tools/perf/build_times.sh <manifest-dir> <empty-target-dir> <label>
 # Clean `cargo build --locked --timings` (dev profile, default incremental),
 # then one-line edits (a comment appended and removed) in ide-text,
-# ide-core and one language module, each followed by `cargo build --locked`.
+# ide-core and one language module (since 013D the Rust ecosystem crate;
+# LANG_FILE overrides), each followed by `cargo build --locked`.
 set -e
 dir=$1; tgt=$2; label=$3
 cd "$dir"
@@ -14,7 +15,7 @@ t0=$(date +%s.%N); cargo build --locked --timings -q; t1=$(date +%s.%N)
 echo "$label clean $(echo "$t1 - $t0" | bc)"
 echo "timings report: $tgt/cargo-timings"
 R=$(git rev-parse --show-toplevel)
-for f in crates/ide-text/src/lib.rs crates/ide-core/src/lib.rs crates/ide-languages/src/provider/rust.rs; do
+for f in crates/ide-text/src/lib.rs crates/ide-core/src/lib.rs ${LANG_FILE:-crates/ide-lang-rust/src/providers.rs}; do
   cp "$R/$f" "$tgt/bak.rs"
   echo "// pf-001 timing edit" >> "$R/$f"
   t0=$(date +%s.%N); cargo build --locked -q; t1=$(date +%s.%N)
