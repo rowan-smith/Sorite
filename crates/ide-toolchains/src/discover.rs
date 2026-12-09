@@ -447,11 +447,10 @@ impl Run<'_> {
 
     /// Expand `*` components (bounded).
     fn glob(&mut self, pattern: &str) -> Vec<PathBuf> {
-        let separators: &[char] = if self.host.os == Os::Windows {
-            &['/', '\\']
-        } else {
-            &['/']
-        };
+        // This process's own paths use `\` on Windows, whatever machine
+        // is described.
+        let windows_paths = self.host.os == Os::Windows || cfg!(windows);
+        let separators: &[char] = if windows_paths { &['/', '\\'] } else { &['/'] };
         let mut current: Vec<PathBuf> = vec![PathBuf::new()];
         let mut first = true;
         for part in pattern.split(separators) {
@@ -460,7 +459,7 @@ impl Run<'_> {
                 // Leading "" (Unix root) or "C:".
                 current = vec![if part.is_empty() {
                     PathBuf::from("/")
-                } else if self.host.os == Os::Windows && part.ends_with(':') {
+                } else if windows_paths && part.ends_with(':') {
                     PathBuf::from(format!("{part}\\"))
                 } else {
                     PathBuf::from(part)

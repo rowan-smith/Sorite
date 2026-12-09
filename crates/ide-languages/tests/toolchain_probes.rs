@@ -2,6 +2,9 @@
 //! only a system folder, as after a desktop launch, and the tools live
 //! where their version managers put them.
 
+// Some tests describe a Unix PATH and run on Unix only.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -18,6 +21,7 @@ fn tool(path: &Path) {
     }
 }
 
+#[cfg(unix)] // a Unix PATH holding a temporary folder
 #[test]
 fn desktop_launch_still_finds_rustup_pyenv_nvm_and_user_dotnet() {
     let dir = tempfile::tempdir().unwrap();
