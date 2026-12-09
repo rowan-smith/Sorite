@@ -28,6 +28,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013A | Shared toolchain model, discovery and launch environment | Done (limits listed) |
 | 013B | Project requirement detection and version resolution | Done (limits listed) |
 | 013C | Sorite-managed tool installations with verified acquisition | Done (limits listed; owner decisions open) |
+| 013D | Development-environment settings and migration of existing providers | Done (limits listed) |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -1072,6 +1073,102 @@ Install time includes download, both hashes, unpacking with per-file hashing, an
 - Removal checks only running language services. Tasks and debug sessions started from a managed tool are not counted, except on Windows, where the move fails.
 - Symbolic links in zip archives are refused on Windows. No catalogued Windows archive has any.
 - The Toolchains view was checked by unit tests and type checks only, not in the running app.
+
+## 013D — Development-environment settings and migration of existing providers
+
+**Result:** done (limits listed). The language code is split into ecosystem crates ([ADR 0042](../adr/0042-ecosystem-language-crates.md), proposed; acceptance at 013E), and Rust, .NET, Python, Git, the debug adapters and the language servers' own runtimes now get their tools only from the shared toolchain service. One Development Environment view shows each project's requirements, their resolution and the fixes; missing tools also appear in Problems and as notices. Design: [toolchains, consumers as built](../architecture/toolchains.md#consumers-as-built-013d); user guide: [language setup](../guides/setup-and-capabilities.md).
+
+**Commits:**
+- `ff82184`: `ide-language-api` extracted (contract, models, `ServerConfig`), with a `cargo metadata` dependency test
+- `3b5fca1`: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python` (moved unchanged); features `rust`, `dotnet`, `python` in `ide-languages`; CI builds each ecosystem alone
+- `f596fbf`: contract methods `manifest_files`, `client_lens_commands`, `debugs_single_files` replace hard-coded lists in the core and both frontends
+- `28e02bb`: requirement readers into the ecosystem crates
+- `ebce88e`: ecosystem variable prefixes leave `ide-process` (`ServerConfig.inherit_env`)
+- `1f19a8e`: providers, tasks, language servers and Git resolve tools through the service (`ResolvedTools`, `TaskEnvironment`, `find_git`)
+- `1bdbc13`: language-server runtimes (`ServerConfig.runtimes`): Node for Pyright, the .NET runtime for csharp-ls
+- `6166d7b`: guard test against `PATH` lookups
+- `83e4e5e`: migration of interpreter choices saved before the service
+- `1c983b9`: Development Environment view, overrides, task environment preview, Problems and notices
+- `818403f`: egui plain list
+- `248c39c`: failed or crashed services restart when a newer snapshot changes their launch
+- `812e469`: `ide-structured` decision; B-9 script
+- this commit: measurements, docs, ledger
+
+**Decisions:**
+- **No `ide-structured`, `ide-lsp` or `ide-syntax` crate.** `ide-schemas` depends on `ide-languages` with no ecosystem feature instead, which takes every `ide-lang-*` crate out of its tree (142 → 133 packages). No ecosystem crate needs the LSP client or syntax internals.
+- **Overrides set from the view are kept in the user's `toolchains.toml`** (`[[override]]`), next to the per-project choices, so the IDE never rewrites the hand-edited `settings.toml`. Both are user scope; `settings.toml` entries come first. The page never sends a path: `toolchain_override` opens the native file picker in `src-tauri`.
+- **"Old settings that name executables"** turned out to be one thing: the per-project Python interpreter of Phase 2 (`[[project]]` in `toolchains.toml`); `settings.toml` never named executables. It migrates to the service's per-project `python` selection once discovery lists the interpreter (`LanguageProvider::selection_tool`, a default method, so the contract version is unchanged). An environment discovery does not list stays the provider-validated choice.
+- **A server with runtimes gets the launch environment's `PATH`**, never the IDE process's own, also when its runtime is missing. It then fails visibly instead of finding a runtime the service did not choose.
+- **Two `PATH` exceptions remain**, named in `crates/ide-toolchains/tests/path_lookups.rs`: the WebKit sandbox preflight (before any IDE state exists) and a task's own command, looked up on the `PATH` the service built for that task.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Unified view: per project and ecosystem, required tools, resolution, origin, version, architecture, health, explanation; select, override, install, repair, remove, rediscover | `src/workbench/Toolchains.tsx` (`ProjectSection`, `RequirementRow`, found-on-machine by ecosystem, overrides, installed by Sorite); bridge `toolchain_requirements`, `toolchain_select`, `toolchain_override`, `toolchain_environment`, `toolchain_install`/`remove`; cap `developmentEnvironment` | Vitest `tests/toolchains.test.ts` (render with labelled select and buttons, keyboard-reachable native controls); `src-tauri` `requirements_and_choices_through_the_host` |
+| Missing or incompatible tools as notices and in Problems, same text and actions | `toolProblems`/`requirementStatus` in `toolchainsModel.ts`; `App.tsx` notice with actions; `ProblemsView` tool section | Vitest `shows tool problems in the Problems view with their actions`, `states each requirement with the text notices and Problems share` |
+| Rust, .NET, Python, Git resolved only through the service | `ResolvedTools` in `ToolchainRequest`/`DebugConfig`; `resolved_tools.rs`; `find_git` over the Git probes | provider tests `toolchains_come_only_from_the_resolved_tools`; real suites with reduced `PATH` (below) |
+| Language servers' own runtimes | `ServerConfig.runtimes`; `Ide::server_runtime_environment` (service requirement, `PATH` and `DOTNET_ROOT` for the server only) | `server_runtimes_are_resolved_by_the_toolchain_service`; `python_real` with `PATH=/usr/bin:/bin` |
+| Tasks, run and debug get an explicit, previewable environment | `Ide::task_environment`; task launch uses it; page preview | `requirements_and_choices_through_the_host` (preview); `rust_real` `missing_cargo_and_untrusted_folders_never_run` |
+| Old executable settings migrated | `migrate_toolchain_selections` | `an_interpreter_chosen_before_the_service_migrates_to_a_tool_choice` |
+| egui: shared-core behaviour, plain list | Settings → Development Environment (`dev_environment_lines`) | `apps/desktop` builds and its 25 tests pass; not exercised in a window |
+| Provider-private `PATH` searches deleted; grep test | `find_on_path` only in `ide-toolchains`; `ALLOWED_PREFIXES` = `LC_` only | `tools_are_found_only_through_the_toolchain_service`, `every_exception_still_exists` |
+| One data-driven view, no per-language panels | the view renders whatever the core reports | code review; Vitest |
+| Bridge commands typed and bounded; install and removal confirmed natively | `ToolchainOverrideArgs`, `ToolchainEnvironmentArgs` (deny unknown fields, tool ≤ 64 bytes, lists bounded: 200 overrides, 32 tool folders); stale session refused before the picker opens | `ipc_fuzz` (every command, hostile payloads); contract digest test |
+| Rust-only workspace performs no other discovery | discovery activates only the projects' ecosystems; quick discovery and runtime resolution cover only the ecosystems asked for | `discovery_is_lazy_and_starts_with_the_projects_ecosystem` |
+| Missing tool → install from local fixture → healthy → service starts without restart | `retry_failed_services` after each snapshot | `installing_a_missing_runtime_starts_the_language_service` (loopback catalogue fixture, server that needs `node`) |
+| Overrides inside a workspace folder need its execution permission; stored user-locally | `set_tool_override` checks `authorize_in`; discovery checks again | `overrides_from_the_view_are_validated_saved_and_used` |
+| Ecosystem crate split, dependency rules, features | see commits | `crates/ide-language-api/tests/dependencies.rs`; CI per-feature clippy and tests |
+
+### Measurements (Linux x86_64 VM, 4 vCPU, rustc 1.97.0; advisory, one run each)
+
+B-9 build times, same script and machine class as the PF-001 baseline (`tools/perf/build_times.sh`; dev profile; clean build into an empty target folder, then a one-line edit in each named file):
+
+| Workspace | Clean (PF-001 → 013D) | Edit `ide-text` | Edit `ide-core` | Edit language code (PF-001: `ide-languages`; now `ide-lang-rust`) |
+|---|---|---|---|---|
+| root | 391.5 s → 377.0 s | 5.69 → 5.52 s | 5.76 → 5.90 s | 5.54 → 5.74 s |
+| `src-tauri` | 446.9 s → 425.4 s | 6.73 → 5.66 s | 6.52 → 7.01 s | 6.16 → 5.88 s |
+| `session-host` | 61.4 s → 67.4 s (a first run right after a VM restart took 114.5 s; repeated clean only) | 3.92 → 3.48 s | 3.91 → 3.83 s | 3.85 → 4.06 s |
+
+Target folders after a clean dev build: root 5.4 GiB, `src-tauri` 5.8 GiB. `ide-schemas` now depends on `ide-languages` without default features (no language servers or ecosystem crates), which takes its build from 142 to 133 packages. Edits in an ecosystem crate rebuild that crate, `ide-languages` and their dependants; they are no faster than an edit in `ide-languages` was, as ADR 0042 expected (no build-time gain is claimed).
+
+Release build, `scripts/compare.py` (5 runs, 10 sustained, medians) against the PF-001 baseline build on the same VM:
+
+| Workload | PF-001 | 013D |
+|---|---|---|
+| startup, empty folder: ready / PSS | 461.4 ms / 249,435 KiB | 379.1 ms / 249,414 KiB |
+| startup with `small.rs`: ready / PSS | 523.4 ms / 269,646 KiB | 440.0 ms / 270,492 KiB |
+| open 1 MB single line | 522.3 ms | 405.5 ms |
+| open 10 MB | 658.0 ms | 579.2 ms |
+| open 1 MB | 528.1 ms | 449.8 ms |
+| idle PSS with `small.rs` | 269,345 KiB | 268,208 KiB |
+| idle CPU | 0.26 s / 10 s | 0.17 s / 10 s |
+
+Typing to next frame p95 stayed at 19–20 ms. The startup gains are VM variance between days rather than 013D work (013D adds a quick discovery of the opened file's ecosystem and nothing on the empty-folder path); the point is that nothing regressed.
+
+`scripts/workloads.py --workloads language` (fake server, 3 runs): open to first diagnostics 107–119 ms, edit to diagnostics median 36–42 ms (p95 48–63 ms), event to shown p95 42–45 ms; the idle server stops after the profile's 5 s. On the first attempt every run timed out with no server: the workload put its fake `rust-analyzer` first on `PATH`, and the service now ranks rustup's `rust-analyzer` component above `PATH` (013A precedence), so the real server started and, with no Cargo project, published nothing. This is the intended order, not a defect, but it is a visible change from 2.5/Phase 3 before 013D, which used the first `rust-analyzer` on `PATH`: the workload now sets the fake server as an explicit `[[toolchains.override]]` (only for builds that read `[toolchains]`), and the toolchain architecture page and troubleshooting guide say how to choose a server on `PATH`.
+
+### Commands run (Linux x86_64 VM, rustc 1.97.0)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 889 pass, 25 ignored |
+| `cargo clippy --workspace --all-targets`, session-host and `src-tauri` clippy, `apps/desktop` clippy | clean |
+| `src-tauri` `cargo test` | 91 pass |
+| `apps/desktop` `cargo test` | 25 pass |
+| real suites with `PATH=/usr/bin:/bin`: `rust_real`, `debug_real` (lldb-dap) | pass |
+| `python_real` with `PATH=/usr/bin:/bin` and Node found through nvm (`NVM_DIR`) | pass |
+| `npx tsc --noEmit`; `npx vitest run` | pass; 1,422 tests |
+| `docs` `npm run build` | success (only the existing CSS minimiser warning) |
+
+### Limitations and unverified behaviour
+
+- `dotnet_real` and the C# and Python debug suites need tools this machine does not have (no .NET SDK; debugpy cannot be installed here). They run in the extended CI tier; the .NET 8 project with the .NET 10 server is verified there, not locally.
+- The view was checked with unit tests, static rendering and type checks, and the bridge with host-level tests; no scripted run of the real app clicked through missing tool → install → service start. The same flow is covered end to end in the core (`installing_a_missing_runtime_starts_the_language_service`).
+- A desktop-launched build running the Rust fixture without terminal environment was not exercised on physical machines; CI runners start the app from a shell.
+- The egui list was not looked at in a window.
+- A project pinned to an older Rust toolchain gets `rust-analyzer` from the newest toolchain that has the component: the server is resolved by tool id, and project requirements name `rustc`/`cargo`, not the server.
+- Virtual environments outside the probes (Poetry, pipenv) are not listed by discovery, so their saved choices are not migrated; they keep working as provider-validated choices.
 
 ## Final acceptance
 
