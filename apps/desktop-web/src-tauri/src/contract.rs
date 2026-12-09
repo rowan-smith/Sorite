@@ -145,13 +145,14 @@ use sorite_session_host::contract::{
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
-    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs,
-    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
-    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
-    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
-    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
-    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs,
+    FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, LayoutArgs, LinesArgs,
+    LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs,
+    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
+    RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
+    SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 
 commands! {
@@ -271,6 +272,15 @@ commands! {
     cancel_symbol_search: GenerationArgs => ();
     symbol_results: GenerationArgs => Option<sorite_session_host::search::WireSymbols>;
     open_symbol: OpenSymbolArgs => ();
+    history_state: HistoryPathArgs => sorite_session_host::history::WireHistory;
+    set_history_enabled: HistoryEnabledArgs => ();
+    history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
+    history_restore: HistoryRestoreArgs => ();
+    history_deleted: GenerationArgs => sorite_session_host::history::WireDeletedFiles;
+    clear_history: HistoryFolderArgs => ();
+    file_operation: FileOperationArgs => sorite_session_host::files::FileOpReply;
+    file_operations: GenerationArgs => Vec<sorite_session_host::history::WireFileOperation>;
+    undo_file_operation: FileOperationIdArgs => ();
     list_folder: PathArgs => sorite_session_host::files::FolderReply;
     create_entry: CreateArgs => sorite_session_host::files::FileOpReply;
     rename_entry: RenameArgs => sorite_session_host::files::FileOpReply;
@@ -411,6 +421,12 @@ mod tests {
             sorite_session_host::search::WireSearch,
             sorite_session_host::search::WireSymbol,
             sorite_session_host::search::WireSymbols,
+            sorite_session_host::history::WireHistoryEntry,
+            sorite_session_host::history::WireHistory,
+            sorite_session_host::history::WireHistoryText,
+            sorite_session_host::history::WireDeletedFile,
+            sorite_session_host::history::WireDeletedFiles,
+            sorite_session_host::history::WireFileOperation,
             sorite_session_host::files::WireEntry,
             sorite_session_host::files::FolderReply,
             sorite_session_host::files::FileOpReply,
@@ -488,6 +504,14 @@ mod tests {
             SearchArgs,
             SymbolQueryArgs,
             OpenSymbolArgs,
+            HistoryPathArgs,
+            HistoryEnabledArgs,
+            HistoryIdArgs,
+            HistoryRestoreArgs,
+            HistoryFolderArgs,
+            FileOperationArgs,
+            FileOperationIdArgs,
+            sorite_session_host::history::WireResourceOp,
             TaskArgs,
             TaskActionArgs,
             RunArgs,

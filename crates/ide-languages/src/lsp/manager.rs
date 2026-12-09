@@ -24,12 +24,12 @@ use lsp_types::{
     DidSaveTextDocumentParams, FailureHandlingKind, GeneralClientCapabilities, GotoCapability,
     HoverClientCapabilities, InitializeParams, InitializeResult, MarkupKind,
     ParameterInformationSettings, Position, PositionEncodingKind,
-    PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities, ServerCapabilities,
-    SignatureHelpClientCapabilities, SignatureInformationSettings, TextDocumentClientCapabilities,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentSyncCapability, TextDocumentSyncClientCapabilities, TextDocumentSyncKind, Uri,
-    VersionedTextDocumentIdentifier, WorkspaceClientCapabilities, WorkspaceEditClientCapabilities,
-    WorkspaceFolder,
+    PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities, ResourceOperationKind,
+    ServerCapabilities, SignatureHelpClientCapabilities, SignatureInformationSettings,
+    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentSyncCapability, TextDocumentSyncClientCapabilities,
+    TextDocumentSyncKind, Uri, VersionedTextDocumentIdentifier, WorkspaceClientCapabilities,
+    WorkspaceEditClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -1351,11 +1351,17 @@ fn initialize_params(root: &std::path::Path) -> InitializeParams {
             text_document: Some(text_document_capabilities()),
             workspace: Some(WorkspaceClientCapabilities {
                 // Edits are reviewed and applied by the IDE; servers cannot
-                // apply edits on their own or create, rename or delete files.
+                // apply edits on their own. File operations in an edit (a
+                // rename that moves a module, say) are reviewed with it and
+                // run as one checked, undoable resource transaction.
                 apply_edit: Some(false),
                 workspace_edit: Some(WorkspaceEditClientCapabilities {
                     document_changes: Some(true),
-                    resource_operations: Some(Vec::new()),
+                    resource_operations: Some(vec![
+                        ResourceOperationKind::Create,
+                        ResourceOperationKind::Rename,
+                        ResourceOperationKind::Delete,
+                    ]),
                     failure_handling: Some(FailureHandlingKind::Abort),
                     normalizes_line_endings: Some(false),
                     change_annotation_support: None,

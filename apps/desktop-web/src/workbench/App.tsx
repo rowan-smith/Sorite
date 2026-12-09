@@ -41,6 +41,7 @@ import { type DiffSource, DiffView } from "./DiffView";
 import { matches } from "./keys";
 import { ConflictCompare, PromptBanner, type Prompt } from "./Prompts";
 import { Explorer, parentOf } from "./Explorer";
+import { HistoryPanel } from "./HistoryPanel";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
@@ -110,6 +111,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   { id: "workspace.addFolder", title: "Add Folder to Workspace…", chord: null, shortcut: null, extension: null, core: false },
   { id: "workspace.openFile", title: "Open Workspace…", chord: null, shortcut: null, extension: null, core: false },
   { id: "workspace.saveAs", title: "Save Workspace As…", chord: null, shortcut: null, extension: null, core: false },
+  { id: "view.localHistory", title: "Show Local History", chord: null, shortcut: null, extension: null, core: false },
 ];
 
 /** Notices kept in the Output panel. */
@@ -135,6 +137,8 @@ export function App({ transport }: { transport: Transport }) {
   const [explorerTick, setExplorerTick] = useState(0);
   // Moves on searchChanged (find in files, quick-open list).
   const [searchTick, setSearchTick] = useState(0);
+  // Moves on historyChanged: the history panel re-reads what it shows.
+  const [historyTick, setHistoryTick] = useState(0);
   const [languageTick, setLanguageTick] = useState(0);
   const languageCache = useRef(new Map<string, WireLanguageStatus>()).current;
   // Moves per document on languageChanged, so an answer asked before the
@@ -377,6 +381,9 @@ export function App({ transport }: { transport: Transport }) {
           break;
         case "explorerChanged":
           setExplorerTick((t) => t + 1);
+          break;
+        case "historyChanged":
+          setHistoryTick((t) => t + 1);
           break;
         case "diskChanged":
           // The core's notice about it (just shown, kept in Output) gives
@@ -796,6 +803,7 @@ export function App({ transport }: { transport: Transport }) {
     "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!(layout.panelVisible && panelTab === "tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
+    "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout({ activity: "history", sidebarVisible: true }) : undefined,
     "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!(layout.sidebarVisible && layout.activity === "debug")) : undefined,
     "debug.startOrContinue":
       workspace && host?.has("debugger")
@@ -1356,6 +1364,7 @@ export function App({ transport }: { transport: Transport }) {
     { label: "Copy Path", run: () => void navigator.clipboard.writeText(doc.path) },
   ];
   const fileOps = host?.has("fileOps") ?? false;
+  const transactions = host?.has("fileTransactions") ?? false;
   const entryMenu = (entry: WireEntry | null): MenuItem[] => {
     const dir = entry === null ? "" : entry.folder ? entry.path : parentOf(entry.path);
     const roots = host?.has("workspaceRoots") ?? false;
@@ -1385,6 +1394,9 @@ export function App({ transport }: { transport: Transport }) {
     if (entry) {
       items.push(
         { label: "Rename…", run: () => setPrompt({ kind: "rename", path: entry.path, name: entry.name }), disabled: !fileOps },
+        { label: "Duplicate", run: () => void fileOp((h) => h.fileOperation(`Duplicate ${entry.name}`, [{ kind: "duplicate", path: entry.path }])), disabled: !transactions },
+        { label: "Move To…", run: () => setPrompt({ kind: "moveTo", path: entry.path, copy: false }), disabled: !transactions },
+        { label: "Copy To…", run: () => setPrompt({ kind: "moveTo", path: entry.path, copy: true }), disabled: !transactions },
         { label: "Delete…", run: () => setPrompt({ kind: "delete", path: entry.path, unsaved: null }), disabled: !fileOps },
         { label: "Copy Path", run: () => void navigator.clipboard.writeText(entry.path) },
       );
@@ -1482,6 +1494,24 @@ export function App({ transport }: { transport: Transport }) {
             </svg>
           </button>
         )}
+        {host?.has("localHistory") && workspace && (
+          <button
+            type="button"
+            aria-label="Local History"
+            title="Local History"
+            aria-pressed={layout.sidebarVisible && layout.activity === "history"}
+            onClick={() =>
+              layout.activity === "history"
+                ? changeLayout({ sidebarVisible: !layout.sidebarVisible })
+                : changeLayout({ activity: "history", sidebarVisible: true })
+            }
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M12 7v5l3 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+          </button>
+        )}
         {host?.has("ai") && (
           <button
             type="button"
@@ -1500,7 +1530,17 @@ export function App({ transport }: { transport: Transport }) {
       </nav>
       <aside
         className="sidebar"
-        aria-label={layout.activity === "search" ? "Search" : layout.activity === "debug" ? "Run and Debug" : layout.activity === "ai" ? "AI" : "Explorer"}
+        aria-label={
+          layout.activity === "search"
+            ? "Search"
+            : layout.activity === "debug"
+              ? "Run and Debug"
+              : layout.activity === "ai"
+                ? "AI"
+                : layout.activity === "history"
+                  ? "Local History"
+                  : "Explorer"
+        }
         hidden={!layout.sidebarVisible}
       >
         {host && layout.activity === "ai" && host.has("ai") ? (
@@ -1522,6 +1562,21 @@ export function App({ transport }: { transport: Transport }) {
             target={debugTarget}
             selectTarget={setDebugTarget}
             start={(t) => void startDebugging(t)}
+            fail={fail}
+          />
+        ) : host && workspace && layout.activity === "history" && host.has("localHistory") ? (
+          <HistoryPanel
+            source={host}
+            tick={historyTick}
+            path={tab?.path ?? null}
+            compare={(entry, text) =>
+              setDiff({
+                title: `${tab?.path ?? "File"}: compare with ${entry.label}`,
+                disk: text,
+                buffer: editor.current?.view.state.doc.toString() ?? "",
+                labels: [`copy “${entry.label}”`, "this editor"],
+              })
+            }
             fail={fail}
           />
         ) : host && workspace && layout.activity === "search" && host.has("searchFiles") ? (
@@ -1645,6 +1700,13 @@ export function App({ transport }: { transport: Transport }) {
               editSelection: (instruction) => prompt.kind === "aiInstruction" && void editSelection(prompt.doc, instruction),
               create: (name) => prompt.kind === "create" && void fileOp((h) => h.createEntry(prompt.dir, name, prompt.folder)),
               rename: (name) => prompt.kind === "rename" && void fileOp((h) => h.renameEntry(prompt.path, name)),
+              moveTo: (target) =>
+                prompt.kind === "moveTo" &&
+                void fileOp((h) =>
+                  h.fileOperation(`${prompt.copy ? "Copy" : "Move"} ${prompt.path}`, [
+                    prompt.copy ? { kind: "copy", from: prompt.path, to: target } : { kind: "move", from: prompt.path, to: target },
+                  ]),
+                ),
               delete: (discard) =>
                 prompt.kind === "delete" &&
                 void fileOp(

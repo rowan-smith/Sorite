@@ -937,9 +937,8 @@ fn open_no_follow(path: &Path) -> Result<File, ReadError> {
     Ok(file)
 }
 
-/// Open a regular file without following a final link (non-Unix users of
-/// [`crate::workspace_fs`]).
-#[cfg(not(unix))]
+/// Open a regular file without following a final link (copies, and
+/// non-Unix users of [`crate::workspace_fs`]).
 pub(crate) fn open_no_follow_file(path: &Path) -> Result<File, ReadError> {
     let file = open_no_follow(path)?;
     check_regular(&file.metadata()?)?;

@@ -1,6 +1,11 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  WireHistory,
+  WireHistoryText,
+  WireDeletedFiles,
+  WireFileOperation,
+  WireResourceOp,
   ExtensionsReply,
   AiStateReply,
   AiStart,
@@ -256,6 +261,54 @@ export class Host implements DocumentTransport {
   /** Delete permanently; documents inside close (`documentClosed`). */
   deleteEntry(path: string, discard: boolean): Promise<FileOpReply> {
     return this.transport.call("delete_entry", { generation: this.generation, path, discard });
+  }
+
+  /** A file's local history (newest first); `historyChanged` follows a
+   * change or a finished read. */
+  historyState(path: string): Promise<WireHistory> {
+    return this.transport.call("history_state", { generation: this.generation, path });
+  }
+
+  /** Turn local history on or off for a workspace folder ("" for a single
+   * folder, else its label). */
+  async setHistoryEnabled(folder: string, enabled: boolean): Promise<void> {
+    await this.transport.call("set_history_enabled", { generation: this.generation, folder, enabled });
+  }
+
+  /** A kept copy's text (`loading` first; `historyChanged` follows). */
+  historyText(id: string): Promise<WireHistoryText> {
+    return this.transport.call("history_text", { generation: this.generation, id });
+  }
+
+  /** Restore a file to a kept copy through the review. */
+  async historyRestore(path: string, id: string): Promise<void> {
+    await this.transport.call("history_restore", { generation: this.generation, path, id });
+  }
+
+  /** Deleted files that have kept copies. */
+  historyDeleted(): Promise<WireDeletedFiles> {
+    return this.transport.call("history_deleted", { generation: this.generation });
+  }
+
+  /** Remove the kept copies of a workspace folder's files. */
+  async clearHistory(folder: string): Promise<void> {
+    await this.transport.call("clear_history", { generation: this.generation, folder });
+  }
+
+  /** Move, copy, duplicate, create or delete as one checked, undoable
+   * transaction; nothing is overwritten. */
+  fileOperation(title: string, ops: WireResourceOp[]): Promise<FileOpReply> {
+    return this.transport.call("file_operation", { generation: this.generation, title, ops });
+  }
+
+  /** Recent file operations, newest first. */
+  fileOperations(): Promise<WireFileOperation[]> {
+    return this.transport.call("file_operations", { generation: this.generation });
+  }
+
+  /** Undo what a file operation completed (refused if it changed since). */
+  async undoFileOperation(id: string): Promise<void> {
+    await this.transport.call("undo_file_operation", { generation: this.generation, id });
   }
 
   /** Check open files for changes by other programs (the host also does

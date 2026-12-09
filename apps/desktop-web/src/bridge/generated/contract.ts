@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -596,6 +596,46 @@ queryGeneration: number, symbols: Array<WireSymbol>,
  */
 pending: number, servers: number, truncated: boolean, errors: Array<string>, };
 
+export type WireHistoryEntry = { 
+/**
+ * Pass back to `history_text` and `history_restore`.
+ */
+id: string, 
+/**
+ * Milliseconds since the Unix epoch.
+ */
+time: number, label: string, bytes: number, };
+
+export type WireHistory = { "status": "off", folder: string, } | { "status": "excluded", folder: string, enabled: boolean, reason: string, } | { "status": "loading", folder: string, } | { "status": "ready", folder: string, enabled: boolean, entries: Array<WireHistoryEntry>, };
+
+export type WireHistoryText = { "status": "loading" } | { "status": "ready", text: string, } | { "status": "failed", message: string, };
+
+export type WireDeletedFile = { 
+/**
+ * Workspace-relative path the file had.
+ */
+path: string, 
+/**
+ * Its newest copy.
+ */
+entry: WireHistoryEntry, };
+
+export type WireDeletedFiles = { "status": "loading" } | { "status": "listed", files: Array<WireDeletedFile>, };
+
+export type WireFileOperation = { 
+/**
+ * Pass back to `undo_file_operation`.
+ */
+id: string, title: string, 
+/**
+ * The steps, in order, with workspace-relative paths.
+ */
+steps: Array<string>, completed: number, 
+/**
+ * "Step N of M failed: why".
+ */
+failed: string | null, running: boolean, undone: boolean, undoable: boolean, };
+
 export type WireEntry = { name: string, 
 /**
  * Workspace-relative, `/`-separated.
@@ -702,7 +742,12 @@ before: string, after: string, };
 
 export type WireReviewFile = { path: string, isNew: boolean, edits: Array<WireReviewEdit>, };
 
-export type WireReview = { title: string, explanation: string, evidence: Array<string>, files: Array<WireReviewFile>, };
+export type WireReview = { title: string, explanation: string, evidence: Array<string>, files: Array<WireReviewFile>, 
+/**
+ * File operations (a rename that moves a file, say) run after the
+ * text edits, in order; accepted or rejected with the whole change.
+ */
+operations: Array<string>, };
 
 export type ReviewOutcome = { "status": "applied" } | { "status": "cancelled" } | { "status": "conflicts", messages: Array<string>, };
 
@@ -917,6 +962,34 @@ export type SymbolQueryArgs = { generation: string, query: string, };
 
 export type OpenSymbolArgs = { generation: string, queryGeneration: number, index: number, };
 
+export type HistoryPathArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, };
+
+export type HistoryEnabledArgs = { generation: string, 
+/**
+ * A workspace folder: "" for a single folder, else its label.
+ */
+folder: string, enabled: boolean, };
+
+export type HistoryIdArgs = { generation: string, id: string, };
+
+export type HistoryRestoreArgs = { generation: string, path: string, id: string, };
+
+export type HistoryFolderArgs = { generation: string, folder: string, };
+
+export type FileOperationArgs = { generation: string, 
+/**
+ * Shown in the list of recent operations ("Move 3 items", ...).
+ */
+title: string, ops: Array<WireResourceOp>, };
+
+export type FileOperationIdArgs = { generation: string, id: string, };
+
+export type WireResourceOp = { "kind": "createFile", path: string, } | { "kind": "createFolder", path: string, } | { "kind": "move", from: string, to: string, } | { "kind": "copy", from: string, to: string, } | { "kind": "duplicate", path: string, } | { "kind": "delete", path: string, discard: boolean, };
+
 export type TaskArgs = { generation: string, task: string, };
 
 export type TaskActionArgs = { generation: string, action: WireTaskAction, doc: string | null, };
@@ -1121,6 +1194,15 @@ export interface Commands {
   cancel_symbol_search: { args: GenerationArgs; reply: null };
   symbol_results: { args: GenerationArgs; reply: WireSymbols | null };
   open_symbol: { args: OpenSymbolArgs; reply: null };
+  history_state: { args: HistoryPathArgs; reply: WireHistory };
+  set_history_enabled: { args: HistoryEnabledArgs; reply: null };
+  history_text: { args: HistoryIdArgs; reply: WireHistoryText };
+  history_restore: { args: HistoryRestoreArgs; reply: null };
+  history_deleted: { args: GenerationArgs; reply: WireDeletedFiles };
+  clear_history: { args: HistoryFolderArgs; reply: null };
+  file_operation: { args: FileOperationArgs; reply: FileOpReply };
+  file_operations: { args: GenerationArgs; reply: Array<WireFileOperation> };
+  undo_file_operation: { args: FileOperationIdArgs; reply: null };
   list_folder: { args: PathArgs; reply: FolderReply };
   create_entry: { args: CreateArgs; reply: FileOpReply };
   rename_entry: { args: RenameArgs; reply: FileOpReply };

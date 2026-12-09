@@ -96,6 +96,7 @@ impl Ide {
             source: ProposalSource::Ai(model.to_owned()),
             explanation: plan.explanation.clone(),
             evidence,
+            resources: Vec::new(),
             changes,
         })
     }

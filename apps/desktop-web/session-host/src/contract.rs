@@ -605,3 +605,65 @@ pub struct ExtensionToggleArgs {
     pub id: String,
     pub enabled: bool,
 }
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryPathArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryEnabledArgs {
+    pub generation: String,
+    /// A workspace folder: "" for a single folder, else its label.
+    pub folder: String,
+    pub enabled: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryIdArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryRestoreArgs {
+    pub generation: String,
+    pub path: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryFolderArgs {
+    pub generation: String,
+    pub folder: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileOperationArgs {
+    pub generation: String,
+    /// Shown in the list of recent operations ("Move 3 items", ...).
+    pub title: String,
+    pub ops: Vec<crate::history::WireResourceOp>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileOperationIdArgs {
+    pub generation: String,
+    pub id: String,
+}

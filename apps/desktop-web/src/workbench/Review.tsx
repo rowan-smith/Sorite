@@ -47,6 +47,16 @@ export function ReviewDialog({
           ))}
         </ul>
       )}
+      {review.operations.length > 0 && (
+        <section aria-label="File operations">
+          <h3>Then, in order</h3>
+          <ul className="review-operations">
+            {review.operations.map((op, i) => (
+              <li key={i}>{op}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="review-files">
         {review.files.map((f, fi) => (
           <section key={fi} aria-label={f.path}>
@@ -69,8 +79,9 @@ export function ReviewDialog({
         <button type="button" onClick={() => answer(false, [])}>
           Cancel
         </button>
-        <button type="button" autoFocus disabled={rejected.size === total} onClick={apply}>
-          Apply {total - rejected.size} of {total}
+        <button type="button" autoFocus disabled={total > 0 && rejected.size === total} onClick={apply}>
+          {total === 0 ? "Apply" : `Apply ${total - rejected.size} of ${total}`}
+          {review.operations.length > 0 ? ` and ${review.operations.length} file operation${review.operations.length === 1 ? "" : "s"}` : ""}
         </button>
       </div>
     </div>

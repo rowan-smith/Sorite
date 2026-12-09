@@ -15,7 +15,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 001 | Phase 2 and 2.5 handoff review | Done (no open P0; P1 findings listed) |
 | 002 | Multi-root workspace ownership and trust | Done (limits listed) |
 | 003 | Shared filesystem monitoring, exclusions and incremental search | Done (limits listed) |
-| 004 | Local history and extended document transactions | Pending |
+| 004 | Local history and extended document transactions | Done (limits listed) |
 | 005 | Versioned capability, schema and command contracts | Pending |
 | 006 | Git repository discovery, status and ignore integration | Pending |
 | 007 | Git diffs, editor decorations and granular staging | Pending |
@@ -199,6 +199,53 @@ Not run here: `cargo deny` (not installed in this container; CI runs it; new lic
 - Symbol search uses running servers only; nothing starts for it. Results that give only a file open at its start.
 - No editor-specific ignore file; ignore decisions are not a security boundary.
 - The egui fallback benefits from the watcher and ignore service but gets no symbol search UI (ADR 0029).
+
+## 004 — Local history and extended document transactions
+
+Commits `phase3(004): local history core: opt-in private copies, bounds, rename and delete recovery, reviewed restore` (`8e94511`) and `phase3(004): resource transactions, reviewed server file operations, history and file operations in the WebView`. Design: [Local history and file operations](../architecture/history-and-file-operations.md), proposed [ADR 0032](../adr/0032-local-history-and-resource-transactions.md).
+
+**Changed:** `crates/ide-core/src/{history.rs, resources.rs (new), transaction, session, background, fileops, fsio, config, recovery, documents, lib}.rs` (and `EditProposal` users: `ai_edit, ai_session, search, semantics`), `crates/ide-core/tests/{history, resources (new), transactions}.rs`, `crates/ide-languages/src/lsp/manager.rs` (resource operation capability), `session-host/src/{history.rs (new), navigation, owner, protocol, contract, lib}.rs`, `src-tauri/{src/app.rs, src/contract.rs, src/lib.rs, build.rs, capabilities, permissions, tests/history.rs (new)}`, `hosts/tauri3-wry/capabilities/main.json`, `src/workbench/{HistoryPanel.tsx (new), App, DiffView, Review, Prompts}.tsx`, `src/bridge/*`, `tests/history.test.ts` (new), `tools/ci/test-tiers.toml`, docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Bounded history independent of Git, significant snapshots with time and label | Copies at open, save, reload, reviewed change, delete; identical copies skipped; age, count, file size, total size bounds; no repository needed | core `opening_saving_and_reloading_keep_bounded_private_copies`, host `history_is_opt_in_…` (fixtures have no `.git`) |
+| Side-by-side comparison, reviewable restore | *Compare* opens the read-only diff; *Restore…* is a reviewed proposal (open document as one undoable change, closed file checked against what was read, deleted file as a new unsaved file) | core `restore_is_a_reviewed_undoable_change_and_refuses_a_conflicting_disk_edit`, host restore through `review_answer`, Vitest review rendering |
+| Deleted and renamed file recovery | Renames keep copies (keys reused, meta moved); delete takes copies first (buffer text if open); *Deleted Files* list | core `renamed_files_keep_history_and_deleted_ones_can_be_recovered`, host deleted-file restore |
+| Opt-in, retention, size, clear; private, secrets excluded, no upload | Off until enabled per root (stored in config dir); `[history]` settings; clear per folder; `0700`/`0600`; secret/generated files and `[history] exclude` never copied; nothing leaves the machine | core `history_is_off_until_turned_on_and_never_copies_secrets`, host `.env` excluded |
+| Create, move, copy, duplicate, rename, delete as transactions | `resources.rs`: ordered steps simulated first; Explorer *Duplicate*, *Move To…*, *Copy To…*; rename and delete keep their existing checked paths | core `ordered_steps_run_documents_follow_and_undo_reverses_everything`, host `file_operations_are_checked_listed_and_undone` |
+| Exact revision and disk version, path checks, no silent overwrite | Each step re-checks the stamp it was planned with on the worker; never overwrites; inside a root only, roots not movable; links not followed | `nothing_is_overwritten_…_paths_checked`, `a_disk_change_during_review_is_refused`, `undo_leaves_changed_results_alone_and_links_are_not_followed` |
+| Unsaved protection | Moves carry the buffer; copies of dirty files and deletes of dirty files refused (delete asks); undo refused over unsaved edits unless an earlier move takes them away first | `nothing_is_overwritten_unsaved_buffers_are_protected_and_paths_checked`, `ordered_steps_…` (moved dirty buffer, undo) |
+| Partial failure reported, recovery and undo | Completed steps kept and reported (*step N of M failed*), partial copies removed, undo reverses completed steps if unchanged | `a_failure_midway_keeps_completed_steps_reports_them_and_undo_reverts_them` |
+| Reviewed semantic resource edits | `EditProposal.resources`; servers may send create, rename, delete; shown in the review; text edits first, then one transaction; text undone if the operations cannot start; overwriting rename refused; never applied without review | `reviewed_semantic_rename_edits_text_then_moves_the_file`, `transactions` LSP test, Vitest review |
+| Rust stays text and undo authority, save semantics unchanged | All changes are core transactions; restores and edits stay unsaved until the user saves | as above |
+
+Defects found while testing and fixed: a created folder looked like it already contained everything planned under it (the simulation now separates single entries from copied trees); undo refused a created folder because its time changed as files were added (folders are now checked by kind and removed only when empty); undo refused when a later move had already taken the dirty buffer out of a created folder (undo now follows planned moves).
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Node 22, WebKitGTK 2.52.6, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 609 passed, 0 failed, 24 ignored |
+| `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `src-tauri`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --no-fail-fast` | clean; 75 passed, 0 failed, 3 ignored |
+| `session-host`: `cargo fmt`, clippy | clean |
+| `npm run check`, `npm test`, `npm run build` | pass; 1044 tests |
+| `selftest.py`, `compat.py` (debug build, Xvfb) | pass; 42/42 |
+| `python3 -m unittest discover -s tools/ci` | pass (`history`, `resources` classified fast) |
+| `npm run build` in `docs` | success |
+
+The first full `src-tauri` run failed once in `workspace_symbols_stream_to_the_page_and_open_where_they_are` (task 003 test, symbols did not arrive within its wait while other tests ran); it passed alone and in the next full run. Recorded as a possible timing flake to watch in CI.
+
+Not run here: `cargo deny` (no new dependencies), macOS and Windows (CI), a real-window walk through the Local History panel (covered by host, core and render tests only), a real language server sending a file rename.
+
+### Limitations
+
+- Whole-file copies at significant moments, not per keystroke; files deleted outside the IDE keep only earlier copies.
+- File operations are not atomic across steps; the completed part is reported and undoable instead of rolled back.
+- No drag and drop or trash yet; *Move To…* takes a typed path.
+- The egui fallback takes copies through the shared core but has no history panel or new Explorer commands (ADR 0029).
 
 ## Final acceptance
 

@@ -974,6 +974,7 @@ impl Ide {
             source: ProposalSource::LanguageServer(session.key.server_id.clone()),
             explanation: String::new(),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target: ChangeTarget::Document {
                     id: doc_id,
@@ -1799,6 +1800,7 @@ impl Ide {
                         source: ProposalSource::LanguageServer(pending.key.server_id.clone()),
                         explanation: String::new(),
                         evidence: Vec::new(),
+                        resources: Vec::new(),
                         changes: vec![FileChange {
                             target: ChangeTarget::Document {
                                 id,

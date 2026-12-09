@@ -751,6 +751,7 @@ impl Ide {
             source: ProposalSource::User,
             explanation: String::new(),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target: ChangeTarget::Document {
                     id,
@@ -830,6 +831,7 @@ impl Ide {
                 changes.len()
             ),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes,
         })
     }

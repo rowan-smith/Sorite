@@ -1086,6 +1086,7 @@ impl AiSession {
             source: ProposalSource::Ai(model),
             explanation: String::new(),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target: ChangeTarget::Document {
                     id: doc,

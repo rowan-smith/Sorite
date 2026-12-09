@@ -35,7 +35,9 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 - The [watcher](../architecture/files-and-search.md#watching) covers folders that are open or loaded; folders beyond its budgets (2048 watched, 256 polled), and polled folders between checks (5 s), are caught when the window regains focus. A change made while a file is being opened is caught by that focus check, not by the watcher. Saves still compare content.
 - Saving replaces the file: hard links are split and ACLs or extended attributes are not copied. See [safe saving](../architecture/lifecycle.md#safe-saving).
 - **Save As** never replaces an existing file.
-- Renaming is no-clobber only on Linux; elsewhere it checks then renames. No move by drag and drop, no copy, and no trash: **Delete** removes for good after confirmation.
+- Renaming and moving are no-clobber only on Linux; elsewhere they check then rename. Moves and copies use *Move To…* / *Copy To…* (no drag and drop yet). There is no trash: **Delete** removes for good after confirmation; with [local history](../architecture/history-and-file-operations.md) on, the deleted files' copies can be restored.
+- File operations run as transactions that are checked first but are not atomic across steps: a failure leaves the completed steps done, reported and undoable. Undo stops at a step whose result changed since.
+- Local history is opt-in per folder and takes whole-file copies at open, save, reload, reviewed changes and delete, not every keystroke. A file deleted outside the IDE keeps only its earlier copies. The egui fallback takes copies but has no history panel.
 - Find in Files: literal and regular-expression search, no search index. Workspace symbols come only from language servers that are already running (open a file of the language first).
 - Ignore rules come from Git files only (`.gitignore`, `info/exclude`, global excludes); there is no editor-specific ignore file yet. Ignore decisions are not a security boundary.
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).

@@ -34,13 +34,14 @@ use sorite_session_host::contract::{
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
-    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs,
-    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
-    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
-    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
-    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
-    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs,
+    FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, LayoutArgs, LinesArgs,
+    LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs,
+    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
+    RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
+    SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
+    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1390,6 +1391,116 @@ async fn cancel_search(host: State<'_, Host>, args: GenerationArgs) -> Result<()
 }
 
 #[tauri::command]
+async fn history_state(
+    host: State<'_, Host>,
+    args: HistoryPathArgs,
+) -> Result<sorite_session_host::history::WireHistory, BridgeError> {
+    let HistoryPathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.history_state(&path))
+        .await
+}
+
+#[tauri::command]
+async fn set_history_enabled(
+    host: State<'_, Host>,
+    args: HistoryEnabledArgs,
+) -> Result<(), BridgeError> {
+    let HistoryEnabledArgs {
+        generation,
+        folder,
+        enabled,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.set_history_enabled(&folder, enabled)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn history_text(
+    host: State<'_, Host>,
+    args: HistoryIdArgs,
+) -> Result<sorite_session_host::history::WireHistoryText, BridgeError> {
+    let HistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.history_text(&id))
+        .await
+}
+
+#[tauri::command]
+async fn history_restore(
+    host: State<'_, Host>,
+    args: HistoryRestoreArgs,
+) -> Result<(), BridgeError> {
+    let HistoryRestoreArgs {
+        generation,
+        path,
+        id,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.history_restore(&path, &id))
+        .await
+}
+
+#[tauri::command]
+async fn history_deleted(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::history::WireDeletedFiles, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.history_deleted())
+        .await
+}
+
+#[tauri::command]
+async fn clear_history(host: State<'_, Host>, args: HistoryFolderArgs) -> Result<(), BridgeError> {
+    let HistoryFolderArgs { generation, folder } = args;
+    host.owner
+        .call(&generation, move |o| o.clear_history(&folder))
+        .await
+}
+
+#[tauri::command]
+async fn file_operation(
+    host: State<'_, Host>,
+    args: FileOperationArgs,
+) -> Result<sorite_session_host::files::FileOpReply, BridgeError> {
+    let FileOperationArgs {
+        generation,
+        title,
+        ops,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.file_operation(&title, &ops))
+        .await
+}
+
+#[tauri::command]
+async fn file_operations(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<sorite_session_host::history::WireFileOperation>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.file_operations()))
+        .await
+}
+
+#[tauri::command]
+async fn undo_file_operation(
+    host: State<'_, Host>,
+    args: FileOperationIdArgs,
+) -> Result<(), BridgeError> {
+    let FileOperationIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.undo_file_operation(&id))
+        .await
+}
+
+#[tauri::command]
 async fn symbol_search(host: State<'_, Host>, args: SymbolQueryArgs) -> Result<u32, BridgeError> {
     let SymbolQueryArgs { generation, query } = args;
     host.owner
@@ -2643,6 +2754,15 @@ pub fn build<R: Runtime>(
             cancel_symbol_search,
             symbol_results,
             open_symbol,
+            history_state,
+            set_history_enabled,
+            history_text,
+            history_restore,
+            history_deleted,
+            clear_history,
+            file_operation,
+            file_operations,
+            undo_file_operation,
             list_folder,
             create_entry,
             rename_entry,
