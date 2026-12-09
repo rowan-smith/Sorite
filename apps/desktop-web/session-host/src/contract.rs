@@ -477,6 +477,27 @@ pub struct ToolchainSelectArgs {
     pub executable: Option<String>,
 }
 
+/// Set the user's override for `tool` (the host asks for the path with
+/// its own file picker) or, with `clear`, remove the one set from the
+/// Development Environment view.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainOverrideArgs {
+    pub generation: String,
+    pub tool: String,
+    pub clear: bool,
+}
+
+/// The environment a task of `project` (none: a custom task) would get.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainEnvironmentArgs {
+    pub generation: String,
+    pub project: Option<String>,
+}
+
 /// A catalogued tool, at `version` (newest when absent).
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]

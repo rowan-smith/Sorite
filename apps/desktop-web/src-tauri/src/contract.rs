@@ -175,12 +175,12 @@ use sorite_session_host::contract::{
     SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
     SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
     TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
-    ThemeArgs, ToolchainInstallArgs, ToolchainManageArgs, ToolchainPlanArgs, ToolchainRemoveArgs,
-    ToolchainSelectArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs,
-    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
-    VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
-    VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
-    VcsRunArgs,
+    ThemeArgs, ToolchainEnvironmentArgs, ToolchainInstallArgs, ToolchainManageArgs,
+    ToolchainOverrideArgs, ToolchainPlanArgs, ToolchainRemoveArgs, ToolchainSelectArgs,
+    VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs,
+    VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs,
+    VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs,
+    VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
 };
 
 commands! {
@@ -314,6 +314,8 @@ commands! {
     toolchain_rediscover: GenerationArgs => ();
     toolchain_requirements: GenerationArgs => sorite_session_host::toolchains::WireRequirements;
     toolchain_select: ToolchainSelectArgs => ();
+    toolchain_override: ToolchainOverrideArgs => ();
+    toolchain_environment: ToolchainEnvironmentArgs => sorite_session_host::toolchains::WireTaskEnvironment;
     toolchain_managed: GenerationArgs => sorite_session_host::managed::WireManaged;
     toolchain_plan: ToolchainPlanArgs => sorite_session_host::managed::WireInstallPlan;
     toolchain_install: ToolchainInstallArgs => u64;
@@ -697,6 +699,11 @@ mod tests {
             ProjectArgs,
             SelectToolchainArgs,
             ToolchainSelectArgs,
+            ToolchainOverrideArgs,
+            ToolchainEnvironmentArgs,
+            sorite_session_host::toolchains::WireTaskEnvironment,
+            sorite_session_host::toolchains::WireToolDir,
+            sorite_session_host::toolchains::WireOverride,
             ToolchainPlanArgs,
             ToolchainInstallArgs,
             ToolchainRemoveArgs,

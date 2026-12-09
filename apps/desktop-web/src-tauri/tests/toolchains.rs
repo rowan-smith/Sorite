@@ -223,6 +223,52 @@ fn requirements_and_choices_through_the_host() {
     assert!(sdk.explanation.contains("you selected it"));
     // The selection does not fit global.json: reported.
     assert!(!sdk.problems.is_empty());
+
+    // The task environment the page previews (013D): the chosen SDK's
+    // folder first; nothing runs.
+    let env = owner
+        .call_blocking(&g, {
+            let id = id.clone();
+            move |o| o.toolchain_environment(Some(&id))
+        })
+        .unwrap();
+    assert_eq!(
+        env.path.first().map(String::as_str),
+        env.tool_dirs.first().map(|d| d.dir.as_str())
+    );
+    assert!(
+        env.tool_dirs
+            .iter()
+            .any(|d| d.dir == dotnet.display().to_string()),
+        "{env:?}"
+    );
+    let missing = owner.call_blocking(&g, |o| o.toolchain_environment(Some("no-such-project")));
+    assert!(matches!(missing, Err(BridgeError::NotFound(_))));
+
+    // Overrides: unknown tools and missing paths are refused; a set one is
+    // listed as set from the view and can be cleared.
+    let refused = owner.call_blocking(&g, |o| o.toolchain_set_override("nope", None));
+    assert!(matches!(refused, Err(BridgeError::Refused(_))));
+    let node = base.join("tools/node");
+    script(&node, "echo v22.0.0");
+    owner
+        .call_blocking(&g, {
+            let node = node.clone();
+            move |o| o.toolchain_set_override("node", Some(&node))
+        })
+        .unwrap();
+    let list = owner.call_blocking(&g, |o| o.toolchain_list()).unwrap();
+    assert!(list.tools.iter().any(|t| t == "node"));
+    assert!(
+        list.overrides
+            .iter()
+            .any(|o| o.tool == "node" && o.from_view && o.path == node.display().to_string())
+    );
+    owner
+        .call_blocking(&g, |o| o.toolchain_set_override("node", None))
+        .unwrap();
+    let list = owner.call_blocking(&g, |o| o.toolchain_list()).unwrap();
+    assert!(list.overrides.is_empty());
 }
 
 /// Managed installations through the host (013C): the page sees the

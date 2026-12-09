@@ -124,6 +124,8 @@
     "allow-toolchain-rediscover",
     "allow-toolchain-requirements",
     "allow-toolchain-select",
+    "allow-toolchain-override",
+    "allow-toolchain-environment",
     "allow-toolchain-managed",
     "allow-toolchain-plan",
     "allow-toolchain-install",

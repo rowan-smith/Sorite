@@ -544,6 +544,8 @@ pub struct Ide {
     /// Saved toolchain choices per (workspace, project).
     selections: toolchains::Selections,
     tool_selections: toolchains::ToolSelections,
+    /// Overrides set from the Development Environment view (user scope).
+    saved_overrides: Vec<toolchains::SavedOverride>,
     requirements: project_requirements::RequirementState,
     /// Largest file opened, reloaded or compared, in bytes.
     max_document_bytes: usize,
@@ -651,6 +653,7 @@ impl Ide {
 
         let (selections, selections_error) = toolchains::load(&paths.toolchain_selections());
         let tool_selections = toolchains::load_tools(&paths.toolchain_selections());
+        let saved_overrides = toolchains::load_overrides(&paths.toolchain_selections());
         if let Some(err) = selections_error {
             notices.push(Notice::Warning(format!(
                 "Saved toolchain choices were ignored: {err}"
@@ -665,16 +668,7 @@ impl Ide {
                 .toolchain_host
                 .clone()
                 .unwrap_or_else(ide_toolchains::Host::current);
-            let overrides: Vec<ide_toolchains::Override> = settings
-                .toolchains
-                .overrides
-                .iter()
-                .map(|o| ide_toolchains::Override {
-                    tool: o.tool.clone(),
-                    scope: ide_toolchains::OverrideScope::User,
-                    path: o.path.clone(),
-                })
-                .collect();
+            let overrides = toolchains::user_overrides(&settings, &saved_overrides);
             ide_vcs::git::command::find_git(&host, &overrides)
         });
         let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(
@@ -688,6 +682,7 @@ impl Ide {
         let mut ide = Self {
             selections,
             tool_selections,
+            saved_overrides,
             requirements: project_requirements::RequirementState::default(),
             services: LanguageServiceManager::new(profile.resources.policy(), move || {
                 manager_waker()

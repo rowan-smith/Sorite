@@ -226,6 +226,7 @@ impl Ide {
             &self.paths.toolchain_selections(),
             &self.selections,
             &self.tool_selections,
+            &self.saved_overrides,
         ) {
             self.notices.push(super::Notice::Warning(format!(
                 "The toolchain choice applies now but could not be saved: {err}"

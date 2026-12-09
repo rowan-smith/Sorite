@@ -6,6 +6,7 @@ import type {
   WireVcsState,
   WireToolchains,
   WireRequirements,
+  WireTaskEnvironment,
   WireManaged,
   WireManagedAction,
   WireInstallPlan,
@@ -362,6 +363,19 @@ export class Host implements DocumentTransport {
       index: choice?.index ?? null,
       executable: choice?.executable ?? null,
     });
+  }
+
+  /** Set the user's override for a tool: the native host asks for the
+   * executable or folder with its own picker. `clear` removes the one set
+   * from the Development Environment view. */
+  async toolchainOverride(tool: string, clear: boolean): Promise<void> {
+    await this.transport.call("toolchain_override", { generation: this.generation, tool, clear });
+  }
+
+  /** The environment a task of `project` (null: a custom task) would get,
+   * built from the resolved installations; nothing runs. */
+  toolchainEnvironment(project: string | null): Promise<WireTaskEnvironment> {
+    return this.transport.call("toolchain_environment", { generation: this.generation, project });
   }
 
   /** Look for repositories and read every status again. */

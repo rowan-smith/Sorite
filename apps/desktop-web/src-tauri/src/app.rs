@@ -224,7 +224,8 @@ pub enum DialogRequest {
         /// Label of the accepting button; the default button cancels.
         accept: String,
     },
-    /// Choose an existing file with this extension (no dot).
+    /// Choose an existing file with this extension (no dot; empty: any
+    /// file).
     PickFile {
         title: String,
         start: Option<PathBuf>,
@@ -1557,6 +1558,63 @@ async fn toolchain_select(
     host.owner
         .call(&generation, move |o| {
             o.toolchain_select(&project, &tool, index, executable.as_deref())
+        })
+        .await
+}
+
+/// Set the user's override for a tool: the path comes from the native
+/// file picker, never from the page. `clear` removes the one set here.
+#[tauri::command]
+async fn toolchain_override(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainOverrideArgs,
+) -> Result<(), BridgeError> {
+    let sorite_session_host::contract::ToolchainOverrideArgs {
+        generation,
+        tool,
+        clear,
+    } = args;
+    // A stale session is refused before any picker opens.
+    host.owner.call(&generation, |_| Ok(())).await?;
+    if tool.is_empty() || tool.len() > 64 {
+        return Err(BridgeError::invalid("tool"));
+    }
+    let path = if clear {
+        None
+    } else {
+        let Some(file) = pick_path(
+            &host,
+            DialogRequest::PickFile {
+                title: format!("Choose {tool}"),
+                start: None,
+                extension: String::new(),
+            },
+        )
+        .await?
+        else {
+            return Ok(());
+        };
+        Some(file)
+    };
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_set_override(&tool, path.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_environment(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainEnvironmentArgs,
+) -> Result<sorite_session_host::toolchains::WireTaskEnvironment, BridgeError> {
+    let sorite_session_host::contract::ToolchainEnvironmentArgs {
+        generation,
+        project,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_environment(project.as_deref())
         })
         .await
 }
@@ -3485,6 +3543,8 @@ pub fn build<R: Runtime>(
             toolchain_rediscover,
             toolchain_requirements,
             toolchain_select,
+            toolchain_override,
+            toolchain_environment,
             toolchain_managed,
             toolchain_plan,
             toolchain_install,

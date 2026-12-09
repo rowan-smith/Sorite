@@ -416,3 +416,68 @@ fn an_interpreter_chosen_before_the_service_migrates_to_a_tool_choice() {
     // The old entry stays for the provider that reads it.
     assert!(text.contains("[[project]]"), "{text}");
 }
+
+/// Overrides set from the view: validated, kept in the user's
+/// configuration (never settings.toml or the workspace), used before
+/// discovery's own finds, and cleared again.
+#[test]
+fn overrides_from_the_view_are_validated_saved_and_used() {
+    let f = Fixture::new();
+    let mut ide = f.ide();
+    let outside = f
+        .dir
+        .path()
+        .join("tools")
+        .join(if cfg!(windows) { "node.exe" } else { "node" });
+    fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    fs::write(&outside, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let err = ide
+        .set_tool_override("no-such-tool", Some(&outside))
+        .unwrap_err();
+    assert!(err.contains("not a tool"), "{err}");
+    let err = ide
+        .set_tool_override("node", Some(Path::new("relative/node")))
+        .unwrap_err();
+    assert!(err.contains("absolute"), "{err}");
+    let err = ide
+        .set_tool_override("node", Some(&f.dir.path().join("missing")))
+        .unwrap_err();
+    assert!(err.contains("does not exist"), "{err}");
+
+    // Inside a folder that may not run programs.
+    let inside = f.root.join("py").join(".venv");
+    ide.set_workspace_trust(false).unwrap();
+    let err = ide.set_tool_override("python", Some(&inside)).unwrap_err();
+    assert!(err.contains("may not run programs"), "{err}");
+    ide.set_workspace_trust(true).unwrap();
+
+    ide.set_tool_override("node", Some(&outside)).unwrap();
+    assert!(
+        ide.tool_overrides()
+            .iter()
+            .any(|(t, p, from_view)| t == "node" && *p == outside && *from_view)
+    );
+    let saved = fs::read_to_string(f.dir.path().join("config").join("toolchains.toml")).unwrap();
+    assert!(saved.contains("[[override]]"), "{saved}");
+    assert!(!f.dir.path().join("config").join("settings.toml").exists());
+    poll_until(&mut ide, "discovery", |ide| !ide.toolchains_discovering());
+    // (An empty file is no Windows executable; the lookup is checked on
+    // Unix, where the file is made executable.)
+    if cfg!(unix) {
+        let env = ide.server_runtime_environment(&["node".to_owned()]);
+        let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
+        assert_eq!(
+            std::env::split_paths(path).next().unwrap(),
+            outside.parent().unwrap()
+        );
+    }
+
+    ide.set_tool_override("node", None).unwrap();
+    assert!(ide.tool_overrides().is_empty());
+}

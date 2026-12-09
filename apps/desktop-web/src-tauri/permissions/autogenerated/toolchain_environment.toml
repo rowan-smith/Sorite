@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toolchain-environment"
+description = "Enables the toolchain_environment command without any pre-configured scope."
+commands.allow = ["toolchain_environment"]
+
+[[permission]]
+identifier = "deny-toolchain-environment"
+description = "Denies the toolchain_environment command without any pre-configured scope."
+commands.deny = ["toolchain_environment"]

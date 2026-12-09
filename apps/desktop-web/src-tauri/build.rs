@@ -132,6 +132,8 @@ fn sorite_commands() -> &'static [&'static str] {
         "toolchain_rediscover",
         "toolchain_requirements",
         "toolchain_select",
+        "toolchain_override",
+        "toolchain_environment",
         "toolchain_managed",
         "toolchain_plan",
         "toolchain_install",
