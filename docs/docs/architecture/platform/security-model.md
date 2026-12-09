@@ -159,7 +159,7 @@ Rules:
 
 **Reconciled with the native frontend plan** (owner requirement). ADR 0044 and its queue say the same thing in their own words: untrusted extension content keeps an enforceable boundary on every platform, and a separate preview window on Wayland is an acceptable presentation fallback. The two models are one rule set: this table defines the terms, NF-021 and NF-022 build the surfaces, NF-025 and P4-041 review them. Containment is never weakened to fit an embedding limitation; if a platform cannot embed a contained surface it shows it in a separate window, and if it cannot contain it at all the feature is unavailable there.
 
-Which mechanism provides the enforceable sandbox on each platform is not chosen here. It is evaluated in PF-003 with the executable runtime (the candidates share mechanisms), built in the native frontend queue (preview host NF-021, extension web panels NF-022), reviewed in NF-025 and hardened in P4H-013. Existing: the WebView workbench carries a pinned Wry sandbox patch on Linux ([ADR 0028](../../adr/0028-rendering-runtime-independence.md)); that is evidence that one platform's mechanism works, not a cross-platform guarantee.
+Which mechanism provides the enforceable sandbox on each platform is not chosen here. The mechanisms each platform offers (Landlock, seccomp and namespaces on Linux; App Sandbox on macOS; AppContainer and job objects on Windows), what each restricts and what Sorite has verified so far are listed in the [runtime evaluation](../../roadmap/extension-runtime-evaluation.md#operating-system-mechanisms). It was evaluated in PF-003 with the executable runtime (the candidates share mechanisms), built in the native frontend queue (preview host NF-021, extension web panels NF-022), reviewed in NF-025 and hardened in P4H-013. Existing: the WebView workbench carries a pinned Wry sandbox patch on Linux ([ADR 0028](../../adr/0028-rendering-runtime-independence.md)); that is evidence that one platform's mechanism works, not a cross-platform guarantee.
 
 ## Licensing questions for the owner or counsel
 
@@ -177,7 +177,7 @@ The project is AGPL-3.0-or-later with a contributor agreement and commercial rel
 6. If a registry is ever operated: terms for publishers, takedown and revocation, and liability. Not planned; listed so that the package format does not prejudge it.
 7. Bundled third-party grammars, schemas and adapters: provenance and licence recording (Existing practice for schemas in `ide-schemas`).
 
-The owner has recorded all seven questions for later review. The design objective is an ecosystem that can include open-source and proprietary extensions and a separately usable SDK where legally appropriate; that is an objective, not a commitment, and no SDK licence is selected without separate approval.
+The owner has recorded all seven questions for later review. What each answer would change technically (which candidates suit proprietary extensions, whether the Wasmtime licence needs an exception, where samples live) is tabled in the [runtime evaluation](../../roadmap/extension-runtime-evaluation.md#licensing-questions-and-what-each-answer-changes); no answer is assumed. The design objective is an ecosystem that can include open-source and proprietary extensions and a separately usable SDK where legally appropriate; that is an objective, not a commitment, and no SDK licence is selected without separate approval.
 
 ## Residual risks stated plainly
 

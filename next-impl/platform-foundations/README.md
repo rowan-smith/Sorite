@@ -65,8 +65,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition,
 
 ## Order
 
-- PF-003: Executable runtime evaluation, SDK requirements and licensing questions (written) (`003-runtime-evaluation-sdk-requirements.md`; depends: PF-001; size M; R-03 (part one), R-15, R-28)
-  - **Checkpoint: Stage A is reviewed at the Phase 3 013E checkpoint**, together with ADR 0042 and the owner's pass over ADR statuses. PF-001 and PF-002 must be complete before Phase 3 013D starts; PF-003 before 013E.
+- **Checkpoint: Stage A (PF-001 to PF-003 done) is reviewed at the Phase 3 013E checkpoint**, together with ADR 0042 and the owner's pass over ADR statuses. PF-001 and PF-002 must be complete before Phase 3 013D starts; PF-003 before 013E.
 - PF-004: Typed invalidation events from the core (`004-core-invalidation-events.md`; depends: PF-002; Phase 3 013E; size M; R-02)
 - PF-005: Caller identity and access classification (`005-caller-identity-access-classes.md`; depends: PF-002; size M; R-06)
 - PF-006: Subsystem ownership and lifecycle inside the core (`006-subsystem-ownership.md`; depends: PF-004, PF-005; size L; R-13, R-16, R-23)

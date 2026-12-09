@@ -65,6 +65,25 @@ The experimental hosts under `apps/desktop-web/hosts/` have their own lockfiles 
 
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 
+### Candidate dependencies reviewed, not added (PF-003)
+
+The executable-extension evaluation looked at these crates on 2026-12-09. **None is a dependency**; any adoption needs its own review, `cargo deny` and an ADR ([evaluation](../roadmap/extension-runtime-evaluation.md)).
+
+| Crate | Version | Licence (crates.io) | Fits the allow list? | Role it would have |
+|---|---|---|---|---|
+| `wasmtime` | 51.0.1 | Apache-2.0 WITH LLVM-exception | No: needs an exception (licensing question 4) | WebAssembly component runtime; also `tree-sitter`'s `wasm` feature |
+| `wasmer` | 7.6.0 | MIT | Yes | Alternative WebAssembly runtime |
+| `wasmi` | 2.0.5 | MIT/Apache-2.0 | Yes | WebAssembly interpreter |
+| `wit-bindgen` | 0.64.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Yes (under MIT or Apache-2.0) | Guest bindings (extension side, not Sorite) |
+| `mlua` | 0.12.3 | MIT | Yes | Lua or Luau embedding |
+| `rhai` | 1.27.0 | MIT OR Apache-2.0 | Yes | Embedded scripting |
+| `deno_core`, `v8` | 0.414.0, 158.1.0 | MIT (binding crates; V8's own licence not checked) | To check | Embedded JavaScript |
+| `rquickjs` | 0.15.0 | MIT | Yes | Embedded JavaScript (QuickJS) |
+| `boa_engine` | 0.22.0 | Unlicense OR MIT | Yes | Embedded JavaScript in Rust |
+| `landlock` | 0.4.8 | MIT OR Apache-2.0 | Yes | Linux self-restriction of an extension process |
+| `seccompiler` | 0.5.0 | Apache-2.0 OR BSD-3-Clause | Yes | Linux system-call filters |
+| `birdcage` | 0.8.1 | GPL-3.0-or-later | **No** | Cross-platform sandbox; excluded by the licence policy |
+
 ## Adding or updating a dependency
 
 1. Check licence, maintenance activity, transitive dependencies and `unsafe` use.
