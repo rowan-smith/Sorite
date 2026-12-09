@@ -24,6 +24,9 @@ pub mod modules;
 pub mod operations;
 pub mod status;
 
+/// Where Git lives, as toolchain probe data (ide-toolchains format 1).
+pub const TOOLCHAIN_PROBES: &str = include_str!("toolchain.toml");
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

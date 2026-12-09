@@ -1594,6 +1594,7 @@ dependencies = [
  "ide-schemas",
  "ide-terminal",
  "ide-text",
+ "ide-toolchains",
  "ide-vcs",
  "ignore",
  "log",
@@ -1637,6 +1638,7 @@ dependencies = [
  "crossbeam-channel",
  "ide-process",
  "ide-text",
+ "ide-toolchains",
  "log",
  "lsp-server",
  "lsp-types",
@@ -1703,6 +1705,17 @@ dependencies = [
  "ropey",
  "thiserror 2.0.21",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "ide-toolchains"
+version = "0.1.0"
+dependencies = [
+ "ide-process",
+ "log",
+ "regex",
+ "serde",
+ "toml",
 ]
 
 [[package]]

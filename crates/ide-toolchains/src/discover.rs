@@ -228,16 +228,23 @@ impl Run<'_> {
                 }
                 roots_seen += 1;
                 let bin = normalize(&root.join(&location.bin));
-                if let Some((exe, shim)) = self.find_in(&bin, tool) {
-                    found.push(self.install(
-                        ecosystem,
-                        tool,
-                        patterns,
-                        root,
-                        exe,
-                        location.origin.clone(),
-                        shim || location.shim,
-                    ));
+                let bins = if location.bin.contains('*') {
+                    self.glob(&bin.to_string_lossy())
+                } else {
+                    vec![bin]
+                };
+                for bin in bins {
+                    if let Some((exe, shim)) = self.find_in(&bin, tool) {
+                        found.push(self.install(
+                            ecosystem,
+                            tool,
+                            patterns,
+                            root.clone(),
+                            exe,
+                            location.origin.clone(),
+                            shim || location.shim,
+                        ));
+                    }
                 }
             }
         }
@@ -549,9 +556,12 @@ impl Run<'_> {
                     }
                 }
                 VersionFrom::Path => {
-                    let text = root.to_string_lossy().replace('\\', "/");
-                    if let Some(v) = capture(&text) {
-                        return (Some(v), Some(VersionSource::Path), None);
+                    // The installation folder, else the executable's path.
+                    for path in [root, executable] {
+                        let text = path.to_string_lossy().replace('\\', "/");
+                        if let Some(v) = capture(&text) {
+                            return (Some(v), Some(VersionSource::Path), None);
+                        }
                     }
                 }
                 VersionFrom::Command => {
