@@ -99,6 +99,10 @@ Dashed crates arrive with 014 to 016. Shared infrastructure is used through expl
 - **Dynamically loaded language modules or a Rust plugin ABI.** Rust has no stable ABI; this adds unsafe loading, versioning and signing problems for no current need.
 - **Split after 014 to 016.** The three new ecosystems would be written into the old crate and then moved, doing the work twice.
 
+## Implementation
+
+- **013D step 1 (extraction of the contract).** `crates/ide-language-api` holds `LanguageId`, `PLAIN_TEXT`, `DefinitionSource`, the capability types, the whole provider contract (`LanguageProvider`, `ProviderId`, `ProviderRole`, `ProviderError`, the shared `CancelToken`, descriptors, `RootMarker` and `project_root_for`, `LanguageProviders`, `PROVIDER_CONTRACT_VERSION`), `snapshot`, `task`, `predict` and `ServerConfig`. It depends only on `ide-contracts` (plus `serde_json` and `thiserror`). The Tree-sitter helpers the prediction interpreters share (`parse`, `node_at_line`, `line_of`, `last_line_of`, `operator`) are behind the `tree-sitter` feature, which pulls in the runtime and no grammar; interpreter test helpers are behind `testing`. `LanguageDefinition` and `LanguageRegistry` stay in `ide-languages`, because a definition names a built-in grammar; `ProviderRegistry`, `discover_all`, `discover_tasks` and `DiscoveryReport` stay there too, because they are composition. `ide-languages` re-exports every moved item at its old path (`ide_languages::provider::*`, `ide_languages::predict`, `ide_languages::lsp::ServerConfig`, `ide_languages::{Capability, LanguageId, ...}`), so no caller changed. `crates/ide-language-api/tests/dependencies.rs` checks the rules over `cargo metadata`.
+
 ## Validation
 
 The 013D and 013E sections of the [Phase 3 validation ledger](../roadmap/phase-3-validation.md) record the dependency check, unchanged test results, and build-time, binary-size, startup and memory comparisons.

@@ -12,8 +12,8 @@ use std::sync::Arc;
 use super::{
     LanguageProvider, ProviderError, ProviderId, ProviderRole, RootMarker, SemanticConfig,
 };
-use crate::capability::{Capability, CapabilitySet};
 use crate::lsp::ServerConfig;
+use ide_language_api::{Capability, CapabilitySet};
 
 /// Largest manifest file read to name a target.
 const MAX_MANIFEST_READ: u64 = 256 * 1024;

@@ -1,44 +1,14 @@
 //! Language identification.
 
-use std::fmt;
 use std::path::Path;
 
 use crate::formats;
-use std::sync::Arc;
 
 use crate::lsp::ServerConfig;
 use crate::provider::LanguageProviders;
 use crate::syntax::GrammarId;
 
-/// Stable identifier of a language, e.g. `rust` or `typescript`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LanguageId(Arc<str>);
-
-impl LanguageId {
-    pub fn new(id: &str) -> Self {
-        Self(Arc::from(id))
-    }
-
-    pub fn plain_text() -> Self {
-        Self::new(PLAIN_TEXT)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn is_plain_text(&self) -> bool {
-        &*self.0 == PLAIN_TEXT
-    }
-}
-
-impl fmt::Display for LanguageId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-pub const PLAIN_TEXT: &str = "plaintext";
+pub use ide_language_api::{DefinitionSource, LanguageId, PLAIN_TEXT};
 
 /// Everything the IDE knows about a language. Built-in languages and
 /// extension-contributed languages use the same structure.
@@ -58,12 +28,6 @@ pub struct LanguageDefinition {
     pub providers: LanguageProviders,
     /// Where the definition came from, for diagnostics and the UI.
     pub source: DefinitionSource,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DefinitionSource {
-    BuiltIn,
-    Extension(String),
 }
 
 /// Maps paths to languages. Later registrations do not override earlier

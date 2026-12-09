@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{CancelToken, ProviderError};
+use crate::provider::{CancelToken, ProviderError};
 
 /// Limits for [`WorkspaceSnapshot::scan`].
 #[derive(Debug, Clone)]

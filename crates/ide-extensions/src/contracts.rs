@@ -38,7 +38,7 @@ pub struct ContractSpec {
 
 /// The language roles of manifest formats 1 and 2 (`languages.providers`)
 /// map one to one onto these contracts. Their version is the language
-/// provider contract version (`ide_languages::provider::PROVIDER_CONTRACT_VERSION`).
+/// provider contract version (`ide_language_api::provider::PROVIDER_CONTRACT_VERSION`).
 pub const LANGUAGE_ROLE_CONTRACTS: &[(&str, &str)] = &[
     ("project", "sorite.language.project"),
     ("toolchain", "sorite.language.toolchain"),
@@ -63,7 +63,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.language.project",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Project discovery",
-        owner: "ide-languages provider (discover_projects)",
+        owner: "ide-language-api provider (discover_projects)",
         consumers: &["ide-core tasks", "Explorer", "debugger", "AI context"],
         status: ContractStatus::Implemented,
     },
@@ -71,7 +71,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.language.toolchain",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Toolchain discovery and selection",
-        owner: "ide-languages provider (discover_toolchain, toolchain_candidates)",
+        owner: "ide-language-api provider (discover_toolchain, toolchain_candidates)",
         consumers: &["ide-core toolchains", "tasks", "language servers"],
         status: ContractStatus::Implemented,
     },
@@ -79,7 +79,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.language.semantic",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Language server configuration",
-        owner: "ide-languages provider (semantic, server_settings)",
+        owner: "ide-language-api provider (semantic, server_settings)",
         consumers: &["ide-languages LSP manager", "editor semantics"],
         status: ContractStatus::Implemented,
     },
@@ -87,7 +87,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.language.tasks",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Build, run and test tasks with output parsers",
-        owner: "ide-languages provider (tasks, resolve_task)",
+        owner: "ide-language-api provider (tasks, resolve_task)",
         consumers: &["ide-core tasks", "Tasks panel", "Problems"],
         status: ContractStatus::Implemented,
     },
@@ -95,7 +95,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.language.debug",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Debug adapter launch plans",
-        owner: "ide-languages provider (debug_plan)",
+        owner: "ide-language-api provider (debug_plan)",
         consumers: &["ide-debug", "Run and Debug panel"],
         status: ContractStatus::Implemented,
     },
@@ -103,7 +103,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.language.prediction",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Predictive debugging",
-        owner: "ide-languages provider (predict, prediction_value)",
+        owner: "ide-language-api provider (predict, prediction_value)",
         consumers: &["ide-core prediction", "editor decorations"],
         status: ContractStatus::Implemented,
     },
@@ -111,7 +111,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.ai.context",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Language-specific AI context",
-        owner: "ide-languages provider",
+        owner: "ide-language-api provider",
         consumers: &["ide-ai context", "agent"],
         status: planned("no methods yet; Phase 3 task 036"),
     },

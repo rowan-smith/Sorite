@@ -5,6 +5,7 @@ resolver = "3"
 exclude = ["apps/desktop-web"]
 members = [
     "crates/ide-contracts",
+    "crates/ide-language-api",
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-languages",
@@ -21,6 +22,7 @@ members = [
 ]
 default-members = [
     "crates/ide-contracts",
+    "crates/ide-language-api",
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-languages",
@@ -46,6 +48,7 @@ publish = false
 
 [workspace.dependencies]
 ide-contracts = { path = "crates/ide-contracts" }
+ide-language-api = { path = "crates/ide-language-api" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 ide-languages = { path = "crates/ide-languages" }

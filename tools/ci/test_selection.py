@@ -130,7 +130,12 @@ class Impact(unittest.TestCase):
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-contracts", "ide-core",
-                          "ide-extensions", "ide-languages", "ide-schemas", "ide-vcs"])
+                          "ide-extensions", "ide-language-api", "ide-languages", "ide-schemas",
+                          "ide-vcs"])
+        # The language provider contract sits under the language registry.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
+                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-language-api",
+                          "ide-languages", "ide-schemas"])
         self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
                         "ide-core depends on ide-contracts")
 

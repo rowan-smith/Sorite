@@ -534,7 +534,7 @@ impl LanguageProvider for PyrightSemantic {
         &[ProviderRole::Semantic]
     }
     fn semantic(&self) -> Result<super::SemanticConfig, ProviderError> {
-        use crate::capability::{Capability, CapabilitySet};
+        use ide_language_api::{Capability, CapabilitySet};
         Ok(super::SemanticConfig {
             server: crate::lsp::ServerConfig::pyright(),
             capabilities: CapabilitySet::empty()
