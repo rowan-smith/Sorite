@@ -448,6 +448,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         false
     }
 
+    /// The toolchain service's tool id (from the probes) that this
+    /// toolchain provider's per-project choice names, such as `python`
+    /// for an interpreter. Lets the host migrate a choice saved before the
+    /// toolchain service (013D) into the service's per-project selection.
+    fn selection_tool(&self) -> Option<&'static str> {
+        None
+    }
+
     fn discover_projects(
         &self,
         _snapshot: &WorkspaceSnapshot,

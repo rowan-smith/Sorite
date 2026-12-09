@@ -352,3 +352,67 @@ fn server_runtimes_are_resolved_by_the_toolchain_service() {
             .is_empty()
     );
 }
+
+/// An interpreter chosen before the toolchain service (a `[[project]]`
+/// entry) becomes the service's per-project choice once discovery lists
+/// it, and the file is saved in the new form.
+#[cfg(unix)]
+#[test]
+fn an_interpreter_chosen_before_the_service_migrates_to_a_tool_choice() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let project = {
+        let ide = f.ide();
+        let ProjectsState::Ready(report) = ide.projects() else {
+            unreachable!()
+        };
+        report
+            .projects
+            .iter()
+            .find(|p| p.language.as_str() == "python")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let home = f.dir.path().join("home");
+    let python = home.join(".pyenv/versions/3.12.4/bin/python3");
+    fs::create_dir_all(python.parent().unwrap()).unwrap();
+    fs::write(&python, "#!/bin/sh\necho Python 3.12.4\n").unwrap();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o755)).unwrap();
+    let config = f.dir.path().join("config-legacy");
+    fs::create_dir_all(&config).unwrap();
+    let file = config.join("toolchains.toml");
+    fs::write(
+        &file,
+        format!(
+            "version = 1\n\n[[project]]\nworkspace = {:?}\nproject = {:?}\ntoolchain = {:?}\n",
+            f.root.to_string_lossy(),
+            project,
+            python.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".to_owned(), String::new());
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(home.clone()),
+        env,
+    );
+    host.system_root = Some(f.dir.path().join("no-system"));
+    let mut options = IdeOptions::new(ConfigPaths::at(&config));
+    options.toolchain_host = Some(host);
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.request_projects().unwrap();
+    ide.toolchains_activate_all();
+    poll_until(&mut ide, "migration", |_| {
+        fs::read_to_string(&file).is_ok_and(|t| t.contains("[[tool]]"))
+    });
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("tool = \"python\""), "{text}");
+    // The old entry stays for the provider that reads it.
+    assert!(text.contains("[[project]]"), "{text}");
+}

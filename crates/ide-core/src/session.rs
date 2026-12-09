@@ -2618,6 +2618,7 @@ impl Ide {
                         self.requirements_reread();
                     }
                     self.apply_toolchain_selections();
+                    self.migrate_toolchain_selections();
                     self.sync_provider_tasks();
                     self.attach_unattached();
                     events.push(IdeEvent::Changed);

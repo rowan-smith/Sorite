@@ -362,6 +362,7 @@ impl Ide {
             changed = true;
         }
         if changed {
+            self.migrate_toolchain_selections();
             events.push(super::IdeEvent::Changed);
             if std::mem::take(&mut self.tools.again) {
                 self.toolchains_rediscover();

@@ -263,6 +263,81 @@ impl Ide {
         }
     }
 
+    /// Migrate per-project choices saved before the toolchain service
+    /// (a Python interpreter in `[[project]]`) into the service's
+    /// per-project tool selection, when discovery lists that executable as
+    /// a usable installation of the provider's [selection
+    /// tool](ide_languages::provider::LanguageProvider::selection_tool). A
+    /// choice discovery does not list (a virtual environment outside the
+    /// probes) stays the provider-validated choice it was. Returns how many
+    /// were migrated; the file is saved when any were.
+    pub(crate) fn migrate_toolchain_selections(&mut self) -> usize {
+        let Some(snapshot) = self.toolchains() else {
+            return 0;
+        };
+        let ProjectsState::Ready(report) = &self.projects else {
+            return 0;
+        };
+        let roots: Vec<PathBuf> = self
+            .roots()
+            .iter()
+            .map(|w| w.root().to_path_buf())
+            .collect();
+        let mut migrated = Vec::new();
+        for project in &report.projects {
+            let Some(chosen) = &project.toolchain else {
+                continue;
+            };
+            let Some(tool) = self
+                .language_provider(&project.language, ProviderRole::Toolchain)
+                .and_then(|p| p.selection_tool())
+            else {
+                continue;
+            };
+            let Some(owner) =
+                crate::workspace::owner_index(roots.iter().map(PathBuf::as_path), &project.root)
+            else {
+                continue;
+            };
+            let key = (
+                roots[owner].clone(),
+                super::roots::local_project_id(&project.id).to_owned(),
+                tool.to_owned(),
+            );
+            if self.tool_selections.contains_key(&key) {
+                continue;
+            }
+            let listed = snapshot
+                .of(tool)
+                .iter()
+                .any(|i| i.health.usable() && i.executable == *chosen);
+            if listed {
+                migrated.push((key, chosen.clone()));
+            }
+        }
+        if migrated.is_empty() {
+            return 0;
+        }
+        let count = migrated.len();
+        for (key, path) in migrated {
+            if self.tool_selections.len() >= MAX_SELECTIONS {
+                break;
+            }
+            self.tool_selections.insert(key, path);
+        }
+        if let Err(err) = save(
+            &self.paths.toolchain_selections(),
+            &self.selections,
+            &self.tool_selections,
+        ) {
+            self.notices.push(Notice::Warning(format!(
+                "Toolchain choices were migrated but could not be saved: {err}"
+            )));
+        }
+        self.toolchains_bump();
+        count
+    }
+
     /// `server` resolved through the toolchain service, with the settings
     /// its semantic provider gives for the project rooted at `root`, if
     /// one is.

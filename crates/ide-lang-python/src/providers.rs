@@ -372,6 +372,10 @@ fn absolute(path: &Path, base: &Path) -> PathBuf {
 }
 
 impl LanguageProvider for PythonToolchain {
+    fn selection_tool(&self) -> Option<&'static str> {
+        Some("python")
+    }
+
     fn id(&self) -> &ProviderId {
         &self.id
     }
