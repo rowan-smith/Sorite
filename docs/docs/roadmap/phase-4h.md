@@ -1,0 +1,62 @@
+---
+title: Phase 4H — Performance and hardening
+---
+
+# Sorite — Phase 4H: performance, resource efficiency and distribution hardening
+
+Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 4H starts after the owner accepts [Phase 4](./phase-4.md). The work queue is `/next-impl/phase-4h/`.
+
+## Objective
+
+Measure Sorite with its full feature set on representative workloads, remove the bottlenecks the measurements show, settle the open proposals from [Phase 2.5H](./phase-2-5h.md), and close outstanding security and reliability limitations. All functionality, security guarantees and architectural boundaries are preserved.
+
+## Rules
+
+- Profile before optimising. A change is adopted only with a measured improvement larger than run-to-run noise, documented trade-offs and correctness regression tests.
+- Unsuccessful experiments and rejected alternatives are recorded.
+- Numbers always carry their environment. Results from a software-rendered virtual machine are never presented as hardware results.
+- Timing is never a CI gate. Deterministic resource-safety checks may gate.
+- Experiments are not decisions: binary IPC, the allocator, view caching and WebView settings are adopted only on evidence.
+- No rendering-framework migration. P4H-016 is an assessment for the owner.
+
+## Requirements and where they are planned
+
+| Spec section | Requirement area | Packages |
+|---|---|---|
+| 1 | Binary IPC for large documents (approved) | P4H-005 |
+| 2 | Native WebView idle overhead (low priority) | P4H-008 |
+| 3 | Memory allocator evaluation (approved experiment) | P4H-006 |
+| 4 | Adaptive editor view lifecycle (approved) | P4H-007 |
+| 5 | Binary size (approved) | P4H-012 |
+| 6 | Production installers, signing, distribution (deferred; design only) | P4H-015 |
+| 7 | Rendering architecture reassessment (conditional; assessment only) | P4H-016 |
+| 8 | Full IDE performance assessment | P4H-001, P4H-017 |
+| 9 | Native hardware benchmarking | P4H-003 |
+| 10 | Performance regression infrastructure | P4H-002 |
+| Owner brief, section 7 | Startup and readiness; background work; process-tree governance; caches; security and reliability limitations | P4H-004, P4H-009 to P4H-011, P4H-013, P4H-014 |
+
+## Packages
+
+| Package | Title | Priority | Outcome |
+|---|---|---|---|
+| P4H-001 | Benchmark methodology, workloads and post-Phase 4 baseline | P0 | Fix the method, workloads and environment records for all Phase 4H measurements, and capture the baseline of the post-Phase 4 build before anything is optimised. |
+| P4H-002 | Performance regression infrastructure | P0 | Keep performance visible over time with stored raw results, workload budgets and leak detection, without timing gates on shared runners. |
+| P4H-003 | Native hardware benchmarking | P0 | Obtain or prepare reproducible physical-hardware results on Windows x64, macOS Apple Silicon, macOS Intel where available and Linux x64. |
+| P4H-004 | Startup, time to usable editor and semantic readiness | P1 | Find and remove avoidable startup cost with the full Phase 4 feature set present, measuring first frame, usable editor and semantic readiness separately. |
+| P4H-005 | Binary transport for large documents | P1 | Move large document contents between the core and the frontend without JSON escaping and extra copies, keeping revision and synchronisation guarantees. |
+| P4H-006 | Memory allocator evaluation | P1 | Run a controlled comparison of the platform allocators with mimalloc and any other justified candidate, and adopt a replacement only on measured benefit. |
+| P4H-007 | Adaptive editor view lifecycle | P1 | Replace the fixed four-view cache with a measured, memory-budgeted lifecycle that improves both memory and tab-switch latency. |
+| P4H-008 | Native WebView idle and rendering overhead **(checkpoint)** | P2 | Investigate engine-level idle cost on WebKitGTK, WKWebView and WebView2 and act only where the measured gain justifies it. |
+| P4H-009 | Background work, indexing and search at scale, watcher efficiency | P1 | Verify and tune scheduling, cancellation, indexing, search and file watching on large repositories and long sessions. |
+| P4H-010 | Language-service, debugger and process-tree resource governance | P1 | Account for and govern the whole process tree: language servers, hosts, debug adapters, terminals and WebView processes, in multi-root and polyglot workspaces. |
+| P4H-011 | Cache sizing and eviction audit | P1 | Inventory every cache and queue, confirm its bound and eviction policy, and size defaults from measurements. |
+| P4H-012 | Binary and archive size | P2 | Reduce executable, archive and distribution size on all platforms without harming runtime performance or the ability to symbolicate crashes. |
+| P4H-013 | Security hardening of outstanding limitations | P0 | Close or explicitly accept the outstanding security limitations in version control, trust, process isolation and credential handling. |
+| P4H-014 | Reliability and data integrity under stress **(checkpoint)** | P0 | Prove recovery and data integrity under long sessions and faults with the optimised build. |
+| P4H-015 | Distribution architecture assessment | P2 (design only) | Document a production distribution strategy for the owner's decision, without acquiring credentials or publishing anything. |
+| P4H-016 | Evidence-based rendering architecture reassessment | P2 (assessment only) | Reassess the rendering architecture from Phase 4H evidence and give a recommendation, without starting any migration. |
+| P4H-017 | Full performance assessment and Phase 4H acceptance **(checkpoint)** | P0 | Produce the comprehensive performance assessment and stop for owner review. |
+
+## Completion
+
+Phase 4H ends with the performance assessment and acceptance (P4H-017), then stops for owner review. Production distribution, signing, major architectural change and any rendering replacement need separate explicit approval.

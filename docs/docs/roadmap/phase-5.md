@@ -1,0 +1,77 @@
+---
+title: Phase 5 — Architect UI and UX maturity
+---
+
+# Sorite — Phase 5: Architect
+
+Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 5 starts after the owner accepts [Phase 4H](./phase-4h.md). The work queue is `/next-impl/phase-5/`.
+
+## Objective
+
+Refine Sorite into a cohesive, professional IDE following the Architect design direction, while preserving functionality, security, accessibility and the Phase 4H resource budgets. This is a UI and UX maturity phase, not a frontend rewrite.
+
+:::warning[Design reference needed]
+
+The specification refers to the agreed Architect V3 to V3.6 design direction. No mock-ups or prototype were in the repository when this plan was written. Package P5-001 needs them, or the owner's confirmation that the specification text is the whole reference.
+
+:::
+
+## Summary of the Architect specification
+
+- **Visual identity.** Sorite branding, the accumulation logo and "Intelligence by design". A compact blue-graphite look with subtle borders and restrained accents. Architect Dark and Light themes; existing themes keep working. Shared design tokens and components. Dark reference colours: background `#181e27`, panels `#151b23`, editor `#1b222c`, raised `#222c38`, borders `#303b49`, text `#d5deeb`, muted `#8796aa`, accent `#79aafa`, selection `#293e57`. Reference sizes: 44 px toolbar, 41 px rails, 38 px panel headers, 35 px editor tabs, 27 px status bar, adapted for scaling and accessibility.
+- **Workbench.** Top toolbar: logo, hamburger, branch selector, global search, run configuration, Run, Debug, settings cog. Hamburger: File, Open, Recent Projects, Close, Invalidate Caches, Exit. Left rail: Project, Search, Git, Tests; Debug above Terminal at the bottom. Right rail: AI Assistant, Databases, Structure, Dependencies, Resources. Clicking an active icon hides its panel without ending its session.
+- **Project explorer.** Project View by default from the shared project model, All Files, Open Files, Follow Active File, per-view persistence, lazy trees, no footer.
+- **Database explorer.** A tree of data sources with lazy metadata, connection-bound consoles and bounded results in the bottom dock; only approved backend capabilities, nothing simulated.
+- **Bottom dock.** Terminal, Debug, Problems, Output, Tests and Data. The debugger lives here with a predictive section that separates observed, static and speculative results.
+- **Settings hub.** One searchable popup: Preferences, Personalisation, Development, System; deep links, live theme preview, real persistence.
+- **Polish.** Editor chrome and popups, tool views, splash, welcome, recent projects, session restore, and a single-row status bar with Trusted and Index Ready on the left.
+- **Engineering.** Reuse existing services and commands; no mock data; keep revisions, undo, trust, credentials and recovery; keyboard, screen reader, contrast, IME and scaling; functional and visual regression tests; before and after resource comparisons.
+
+## Requirements and where they are planned
+
+| Spec section | Requirement area | Packages |
+|---|---|---|
+| 1, 10 | Reconciliation and the Architect reference | P5-001, P5-020 |
+| 2 | Visual identity, tokens, themes, components | P5-002 |
+| 9 | Functional and visual regression tests | P5-003 |
+| 3 | Toolbar, hamburger, rails, tool windows, layout | P5-004, P5-005 |
+| 4 | Project explorer | P5-006 |
+| 5 | Database explorer (depends on database approval) | P5-011 |
+| 6 | Bottom dock and debugging | P5-007, P5-008 |
+| 7 | Unified settings hub | P5-009, P5-010 |
+| 8 | Editor and application polish, status bar, welcome | P5-012, P5-013, P5-015 |
+| 9 | Accessibility, platform consistency, resource budgets | P5-014, P5-016, P5-017, P5-018 |
+| Owner brief, section 9 | Dogfooding and experimental artefacts | P5-019 |
+
+## Packages
+
+| Package | Title | Priority | Outcome |
+|---|---|---|---|
+| P5-001 | Reconciliation, UX audit and the Architect reference | P0 | Reconcile the Architect specification with the workbench as it exists after Phase 4H, audit the current UI, and write the single Architect reference that every later package implements. |
+| P5-002 | Design tokens, Architect themes and shared components | P0 | Implement the Architect design tokens, the Architect Dark and Light themes and a shared component set, and move existing views onto them. |
+| P5-003 | Visual and functional UI regression infrastructure | P0 | Add screenshot-based visual regression tests and workflow tests so later packages cannot silently break appearance or behaviour. |
+| P5-004 | Top toolbar and application menu | P1 | Build the Architect top toolbar and hamburger menu on the existing command infrastructure. |
+| P5-005 | Navigation rails, tool windows and layout persistence **(checkpoint)** | P1 | Arrange tool windows on the Architect rails with consistent show, hide, resize, maximise and persistence behaviour. |
+| P5-006 | Project explorer: Project View, All Files and Open Files | P1 | Make the explorer project-aware by default, with honest fallbacks and independent, persistent views. |
+| P5-007 | Bottom dock and debugger presentation | P1 | Move debugging into the shared bottom dock with a consistent session layout and a dedicated predictive section. |
+| P5-008 | Terminal, Problems, Output, Tests and profiling presentation | P1 | Polish the remaining bottom-dock tools with consistent controls and real execution state. |
+| P5-009 | Unified Settings and Customisation hub | P1 | Provide one searchable settings popup opened from the cog, replacing scattered settings, theme and extension surfaces. |
+| P5-010 | Languages and SDKs, extensions, themes and run configuration sections | P1 | Integrate toolchain, extension, theme and run-configuration management into the hub using the existing services and permission flows. |
+| P5-011 | Database explorer presentation **(checkpoint)** | P1 (gated) | Present databases as a hierarchical explorer with connection-bound SQL consoles and results in the bottom dock. |
+| P5-012 | Editor interface polish | P1 | Refine the editor surface and its popups into one consistent, quiet presentation. |
+| P5-013 | Tool views and status bar polish | P1 | Bring Git, Search, AI, Structure, Dependencies and Resources to the shared presentation and finish the status bar. |
+| P5-014 | Context menus, keyboard shortcuts and keymaps | P1 | Make every action reachable consistently by menu, palette and keyboard, with discoverable and editable shortcuts. |
+| P5-015 | Splash, welcome, recent projects and first launch | P1 | Polish the first minutes: splash, welcome, recent projects, opening a project, session restoration and first-launch setup. |
+| P5-016 | Errors, progress, cancellation and recovery workflows | P1 | Make failures understandable and recoverable, and make background work visible and cancellable. |
+| P5-017 | Accessibility, input, scaling and platform conventions **(checkpoint)** | P0 | Verify and complete accessibility, international input, scaling and native conventions on each platform. |
+| P5-018 | UI performance verification against Phase 4H budgets | P0 | Confirm the Architect workbench preserves the Phase 4H resource budgets and fix regressions. |
+| P5-019 | Daily-driver dogfooding and experimental artefacts | P0 | Use Sorite for real work across the corpus and on real machines, and keep experimental archives flowing for hands-on testing. |
+| P5-020 | Independent Phase 5 acceptance **(checkpoint)** | P0 | Trace every Phase 5 requirement to evidence, publish the unified Architect reference and stop for owner review. |
+
+## After Phase 5
+
+| Package | Title | Priority | Outcome |
+|---|---|---|---|
+| FINAL-001 | Final integrated acceptance and daily-driver readiness review **(checkpoint)** | P0 | Judge, across Phases 3 to 5 together, whether Sorite is a dependable daily-driver IDE, and hand over to ticket-driven development. |
+
+No framework migration, broad backend expansion, production signing, public release or paid infrastructure is authorised. After the final acceptance, development moves to tickets and release readiness.

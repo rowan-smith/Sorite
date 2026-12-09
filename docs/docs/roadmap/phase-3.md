@@ -149,6 +149,22 @@ Shared schema registry: exact/glob/project/user/local/document reference associa
 
 Real fixtures for GitHub Actions completion, Cargo/pyproject, package/tsconfig JSON/JSONC, Markdown fenced/link/preview/frontmatter, each representative lock dialect, nested ignore with real Git, EditorConfig applied, offline schema and authorised local HTTP fixture, malicious recursive refs/alias/HTML, stale diagnostics, AI off/no programming server. Dependency navigation completed in 028; schema resource accounting in 030.
 
+## 013A to 013E — Shared toolchain management (amendment 2026-12-09)
+
+**Priority:** P0. **Dependencies:** 005, 011, 013. **Blocks:** 014 to 017.
+
+The owner asked for language-independent toolchain management before the remaining language integrations, so that they use one service instead of each searching `PATH`. The design is in [toolchain management](../architecture/toolchains.md); the full requirements are in the queue files of the same ids.
+
+- **013A** — Toolchain model, discovery probes for operating-system, package-manager and version-manager locations, overrides, several versions and architectures, launch-environment handling, uniform diagnostics.
+- **013B** — Requirements read statically from ecosystem version files; resolution with an explanation; the runtime of an IDE service kept separate from the project's SDK.
+- **013C** — User-local managed installs from a verified catalogue: consent, checksum and signature checks, staging, progress, cancellation, recovery, offline use, licence review per tool. No system-wide changes, no installer scripts, no workspace-supplied sources.
+- **013D** — One Development Environment view; Rust, .NET, Python, Git and the debug adapters moved onto the service; private discovery removed.
+- **013E** — [Language compatibility](./language-compatibility.md) matrices generated from evidence-linked data; owner checkpoint for the toolchain subsystem.
+
+### Acceptance evidence
+
+Existing real-tool suites pass with `PATH` reduced to system directories; a .NET 8 project builds with its own SDK while its language server runs on a newer runtime; interrupted installs never leave a tool reported healthy; nothing is downloaded or executed without the stated consent; no verified matrix cell lacks evidence.
+
 ## 014 — Java bundled vertical slice
 
 **Priority:** P1. **Dependencies:** 005, 012, 013.
@@ -410,6 +426,10 @@ Independent requirement-by-requirement audit, no placeholder acceptance. Mixed m
 ### Acceptance evidence
 
 Run applicable fast/deep/extended real tools and native workflows; record commands, exact outcomes, environmental limits and open blockers; no deleting task until acceptance and independent approval. Preserve permanent spec/ledger and unrelated Phase 2.5 queue.
+
+## Amendments of 2026-12-09 to later tasks
+
+014 to 017 take discovery, selection and version requirements from the shared toolchain service and update the language compatibility data in the same commit. 018, 029, 030, 035, 038 and 039 carry smaller amendments recorded in their queue files. Deeper project models, indexing, solution-wide operations and the Architect redesign are planned in [Phase 4](./phase-4.md), [Phase 4H](./phase-4h.md) and [Phase 5](./phase-5.md); see the [remaining roadmap](./remaining-roadmap.md).
 
 ## Out of scope
 

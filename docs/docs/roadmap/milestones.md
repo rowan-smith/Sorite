@@ -39,3 +39,7 @@ Additional language modules (TypeScript server, Python, .NET) through the same c
 ## Phase 3: Daily-driver development platform
 
 The requested [Phase 3 specification](./phase-3.md) extends the shared core and primary WebView frontend across six ecosystems, version control, supporting-file intelligence, application shell and advanced developer tooling. Follow the [validation ledger](./phase-3-validation.md) for actual delivery and limitations; this is planned scope, not a feature-completion claim.
+
+## Phases 4, 4H and 5
+
+After Phase 3 the plan continues with [Phase 4](./phase-4.md) (deep language intelligence), [Phase 4H](./phase-4h.md) (performance and hardening) and [Phase 5](./phase-5.md) (the Architect UI and UX maturity phase), then a final acceptance. The order, checkpoints, risks and owner decisions are in the [remaining roadmap](./remaining-roadmap.md). All of it is planned scope, not delivered functionality.
