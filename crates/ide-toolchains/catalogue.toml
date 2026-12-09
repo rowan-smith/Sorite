@@ -1,0 +1,213 @@
+# Sorite's tool catalogue (format 1): which tools Sorite may fetch, from
+# where, pinned to which hash, under which licence. Data shipped with
+# Sorite; a workspace can never add entries, sources or URLs. Every
+# source is off until the owner decides which are enabled by default
+# (settings: [toolchains] sources = ["nodejs"]).
+format = 1
+reviewed = "2026-12-09"
+
+[[source]]
+id = "nodejs"
+name = "Node.js (nodejs.org)"
+host = "nodejs.org"
+
+[[source]]
+id = "dotnet"
+name = ".NET (Microsoft)"
+host = "builds.dotnet.microsoft.com"
+
+[[tool]]
+tool = "node"
+ecosystem = "javascript"
+class = "download"
+licence = "MIT (Node.js LICENSE; bundled components under their own permissive licences)"
+licence_review = "2026-12-09: github.com/nodejs/node/blob/v26.15.0/LICENSE read; nodejs.org/dist is the vendor's public download area; no account or licence acceptance needed. Hashes from nodejs.org/dist/v26.15.0/SHASUMS256.txt."
+source = "nodejs"
+
+[[tool.release]]
+version = "26.15.0"
+
+[[tool.release.artifact]]
+os = "linux"
+arch = "x86-64"
+libc = "gnu"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz"
+sha256 = "a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"
+size = 63894106
+archive = "tar-gz"
+strip = 1
+bin = "bin"
+checksums = "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt"
+cross_check = true
+
+[[tool.release.artifact]]
+os = "linux"
+arch = "aarch64"
+libc = "gnu"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz"
+sha256 = "7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"
+size = 63135532
+archive = "tar-gz"
+strip = 1
+bin = "bin"
+checksums = "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt"
+cross_check = true
+
+[[tool.release.artifact]]
+os = "macos"
+arch = "aarch64"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz"
+sha256 = "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
+size = 58355930
+archive = "tar-gz"
+strip = 1
+bin = "bin"
+checksums = "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt"
+cross_check = true
+
+[[tool.release.artifact]]
+os = "macos"
+arch = "x86-64"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-x64.tar.gz"
+sha256 = "4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06"
+size = 59860348
+archive = "tar-gz"
+strip = 1
+bin = "bin"
+checksums = "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt"
+cross_check = true
+
+[[tool.release.artifact]]
+os = "windows"
+arch = "x86-64"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip"
+sha256 = "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
+size = 41178511
+archive = "zip"
+strip = 1
+bin = "."
+checksums = "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt"
+cross_check = true
+
+[[tool.release.artifact]]
+os = "windows"
+arch = "aarch64"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-arm64.zip"
+sha256 = "bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b"
+size = 36840146
+archive = "zip"
+strip = 1
+bin = "."
+checksums = "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt"
+cross_check = true
+
+[[tool]]
+tool = "dotnet-sdk"
+ecosystem = "dotnet"
+class = "download"
+licence = "MIT on Linux and macOS; .NET Library License on Windows"
+licence_review = "2026-12-09: github.com/dotnet/core/blob/main/license-information.md read (product distributions: MIT on Linux/macOS, .NET Library License on Windows); downloads from the vendor's public builds.dotnet.microsoft.com need no account or acceptance. SHA-512 from the vendor's 10.0 releases.json; SHA-256 computed from the same downloads, each SHA-512 matching."
+source = "dotnet"
+
+[[tool.release]]
+version = "10.0.405"
+
+[[tool.release.artifact]]
+os = "linux"
+arch = "aarch64"
+libc = "gnu"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz"
+sha256 = "3b0d8c79e3d1344218bc998a5e6bef2024a6d033826d246911a23d810097af69"
+sha512 = "edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb"
+size = 235455556
+archive = "tar-gz"
+bin = "."
+checksums = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+
+[[tool.release.artifact]]
+os = "linux"
+arch = "x86-64"
+libc = "musl"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-musl-x64.tar.gz"
+sha256 = "ab944f35816d826cec0638191745c9a54f143463d190da9010b418bfd2d54c7a"
+sha512 = "d7de72e9bad1fa25a0316f5f4edef8019e2035f932b3e5e672339315b68fb74a2f06c90cce6543797bbbb0fa2732242e27f3e2acd13b546eb25aa238e2610d7e"
+size = 243181778
+archive = "tar-gz"
+bin = "."
+checksums = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+
+[[tool.release.artifact]]
+os = "linux"
+arch = "x86-64"
+libc = "gnu"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz"
+sha256 = "503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f"
+sha512 = "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5"
+size = 243163691
+archive = "tar-gz"
+bin = "."
+checksums = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+
+[[tool.release.artifact]]
+os = "macos"
+arch = "aarch64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz"
+sha256 = "e9a9245d260d7d1b988906d5758749454d2b1448fd3cabee219cf753eedcec32"
+sha512 = "4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543"
+size = 233688102
+archive = "tar-gz"
+bin = "."
+checksums = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+
+[[tool.release.artifact]]
+os = "macos"
+arch = "x86-64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz"
+sha256 = "760e29533f567fcf68635b7dcfb3518d268e2e1465986a50ce0a8f0a05a68610"
+sha512 = "7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5"
+size = 241733781
+archive = "tar-gz"
+bin = "."
+checksums = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+
+[[tool.release.artifact]]
+os = "windows"
+arch = "x86-64"
+url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip"
+sha256 = "d88229e853e254122027af63a802d62bbc70e3e83779b1a7adfebb00def9c794"
+sha512 = "0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282"
+size = 303609984
+archive = "zip"
+bin = "."
+checksums = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+
+[[tool]]
+tool = "python"
+ecosystem = "python"
+class = "guided"
+licence = "PSF License Agreement"
+licence_review = "2026-12-09: python.org ships platform installers (Windows .exe, macOS .pkg) that run with system changes; Sorite does not run installers, so it guides to the vendor page and rediscovers."
+guide = "https://www.python.org/downloads/"
+
+[[tool]]
+tool = "rustup"
+ecosystem = "rust"
+class = "guided"
+licence = "MIT or Apache-2.0"
+licence_review = "2026-12-09: rustup installs through a shell script or rustup-init executable that changes shell profiles; Sorite runs neither, so it guides to rustup.rs and rediscovers."
+guide = "https://rustup.rs/"
+
+[[tool]]
+tool = "cl"
+ecosystem = "cpp"
+class = "guided"
+licence = "Microsoft Visual Studio licence terms (Build Tools)"
+licence_review = "2026-12-09: the Build Tools installer requires accepting Microsoft's licence terms; Sorite never automates that acceptance, so it guides to the vendor page."
+guide = "https://visualstudio.microsoft.com/visual-cpp-build-tools/"
+
+[[tool]]
+tool = "java"
+ecosystem = "java"
+class = "discover-only"
+licence = "Varies by distribution (GPLv2 with Classpath Exception for OpenJDK builds; Oracle No-Fee Terms for Oracle JDK)"
+licence_review = "2026-12-09: no single vendor chosen yet (owner decision); Sorite finds existing JDKs only."

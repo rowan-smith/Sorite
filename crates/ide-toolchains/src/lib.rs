@@ -9,6 +9,7 @@
 pub mod arch;
 pub mod discover;
 pub mod host;
+pub mod install;
 pub mod launch;
 pub mod model;
 pub mod overrides;

@@ -122,6 +122,14 @@ impl Os {
             Self::Linux
         }
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+        }
+    }
 }
 
 /// A CPU architecture.

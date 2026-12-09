@@ -76,6 +76,12 @@ impl Host {
         host
     }
 
+    /// Set a variable probes may use (`SORITE_TOOLCHAINS`, the managed
+    /// installations' folder).
+    pub fn set_var(&mut self, name: &str, value: &str) {
+        self.env.insert(name.to_owned(), value.to_owned());
+    }
+
     /// An environment variable (names ignore case on Windows).
     pub fn var(&self, name: &str) -> Option<&str> {
         let found = if self.os == Os::Windows {
