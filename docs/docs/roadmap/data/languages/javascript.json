@@ -1,0 +1,82 @@
+{
+  "$schema": "./schema.json",
+  "id": "javascript",
+  "name": "JavaScript and TypeScript",
+  "order": 5,
+  "package": "015",
+  "provisioning": "managed",
+  "cells": {
+    "syntax": {
+      "status": "partial",
+      "summary": "TypeScript highlighting only; JavaScript, JSX and TSX planned.",
+      "evidence": [
+        "test:crates/ide-languages/src/syntax.rs::highlights_typescript"
+      ]
+    },
+    "language-versions": {
+      "status": "planned",
+      "summary": "Language levels per project.",
+      "package": "015"
+    },
+    "sdk-versions": {
+      "status": "planned",
+      "summary": "SDK or compiler selection per project.",
+      "package": "015"
+    },
+    "targets-runtimes": {
+      "status": "planned",
+      "summary": "Targets and runtimes per project.",
+      "package": "015"
+    },
+    "project-build": {
+      "status": "planned",
+      "summary": "Project and build system import.",
+      "package": "015, P4-009"
+    },
+    "semantic": {
+      "status": "planned",
+      "summary": "Language service.",
+      "package": "015"
+    },
+    "refactoring-inspections": {
+      "status": "planned",
+      "summary": "Server refactorings and inspections.",
+      "package": "015"
+    },
+    "debugging-testing": {
+      "status": "planned",
+      "summary": "Debugging and test results.",
+      "package": "019, 026"
+    },
+    "profiling-coverage": {
+      "status": "planned",
+      "summary": "Coverage (027) and profiling.",
+      "package": "027, 033"
+    },
+    "package-management": {
+      "status": "planned",
+      "summary": "Package views and updates.",
+      "package": "028, 029"
+    },
+    "framework-intelligence": {
+      "status": "planned",
+      "summary": "Framework-aware navigation and inspections.",
+      "package": "P4-021"
+    },
+    "os-architecture": {
+      "status": "planned",
+      "summary": "Platform limits recorded with the package.",
+      "package": "015"
+    },
+    "toolchain": {
+      "status": "implemented",
+      "summary": "nvm, fnm, Volta, asdf and mise probed; .nvmrc, .node-version, engines and packageManager read.",
+      "detail": "Node.js 26.15.0 installs from nodejs.org with verification when the nodejs source is enabled.",
+      "evidence": [
+        "test:crates/ide-languages/tests/toolchain_probes.rs::nested_nvmrc_files_resolve_per_project",
+        "test:crates/ide-core/tests/managed_toolchains.rs::real_installs_from_the_bundled_catalogue",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition"
+      ]
+    }
+  }
+}

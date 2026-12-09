@@ -150,7 +150,7 @@ def classify(paths: list[str], packages: dict) -> dict:
     dependencies = False
     web = False
     for path in paths:
-        if path.startswith("docs/"):
+        if path.startswith(("docs/", "tools/docs/")):
             docs = True
             continue
         if path.startswith(WEB_PREFIX):
