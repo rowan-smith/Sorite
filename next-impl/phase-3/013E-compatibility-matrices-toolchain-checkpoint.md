@@ -83,3 +83,15 @@ docs/docs/roadmap/language-compatibility.md; limitations.md; phase-3-validation.
 - Append a section for 013E to the ledger /docs/docs/roadmap/phase-3-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase3(013E): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** Toolchain subsystem and compatibility matrices are reviewed here, before 014–017 consume them. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## Amendment 2026-12-09 (b): review the crate split
+
+The checkpoint also reviews the ecosystem crate extraction from 013D (proposed ADR 0042, /docs/docs/adr/0042-ecosystem-language-crates.md) before 014–016 build new crates on it:
+
+- **Dependency boundaries:** the `cargo metadata` rule test passes; no `ide-lang-*` depends on another, on `ide-languages`, `ide-core` or UI code; `ide-language-api` and `ide-toolchains` depend on no provider crate. List any re-export or shim kept for compatibility and when it can go.
+- **Compatibility:** provider ids, manifests, settings and the contract version unchanged; the egui fallback and the WebView build both pass their suites.
+- **CI:** all three OSes green; test selection runs only the changed ecosystem and its dependants (show one example run).
+- **Performance (advisory):** clean and incremental build time, binary size, warm startup and idle memory compared with the pre-split numbers. No runtime improvement is expected; any regression is explained.
+- **Decisions for the owner:** whether ADR 0042 moves to Accepted, and the outcome for `ide-structured`, `ide-lsp` and `ide-syntax`.
+
+Load the architecture skill in addition to those named above.
