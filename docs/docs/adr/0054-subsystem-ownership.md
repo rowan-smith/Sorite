@@ -1,7 +1,7 @@
 # 0054: Subsystems own their state inside ide-core
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0001](./0001-rust-workspace-boundaries.md) and [0033](./0033-capability-and-command-contracts.md); audit findings A-2, A-8; specification: [crate architecture](../architecture/platform/crates.md#core-subsystem-ownership)
 
 ## Context

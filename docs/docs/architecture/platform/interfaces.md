@@ -85,6 +85,14 @@ pub enum ExecutionTarget {
     /// A named, user-configured target (WSL distribution, SSH host, container).
     Named(TargetId),
 }
+
+/// Where a workspace resource is. Opaque to frontends, which show `display`.
+/// Never an absolute path on a contract.
+pub struct ResourceId { pub target: ExecutionTarget, pub root: RootId, pub path: RelPath }
+
+/// Identifies an open document for its lifetime. Survives rename, move and
+/// reconnection; never encodes a path or a target.
+pub struct DocumentId(u64);
 ```
 
 ## Cancellation, deadlines and budgets
@@ -131,6 +139,10 @@ pub enum ContractError {
     Unsupported,
     Limit { what: &'static str },
     Unavailable(String),
+    /// The workspace host for this target is not connected. Local state is kept.
+    Disconnected,
+    /// The connection was lost while the operation ran. Not replayed automatically.
+    Interrupted,
     Failed(String),
 }
 ```
@@ -160,6 +172,10 @@ pub enum Invalidation {
     Extensions,
     Registry(RegistryKind),
     Presentation,
+    /// A workspace host reconnected or an epoch advanced: pull this area again.
+    Resync { target: ExecutionTarget },
+    /// Connection state of a target changed (connected, disconnected).
+    Target { target: ExecutionTarget },
 }
 
 pub enum RegistryKind { Commands, Providers, Capabilities, Presentation }

@@ -1,7 +1,7 @@
 # 0055: Extension platform: tiers, manifest format 4, activation and permissions
 
 - Status: Proposed. The executable runtime is deliberately not decided here.
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0005](./0005-extension-execution-model.md), [0033](./0033-capability-and-command-contracts.md) and [0051](./0051-contribution-registries.md); audit findings B-3, B-5, B-6, B-8, S-3, S-4; specification: [extension platform](../architecture/platform/extension-platform.md)
 
 ## Context

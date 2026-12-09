@@ -1,7 +1,7 @@
 # 0053: Caller identity and one access classification
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0007](./0007-workspace-trust.md), [0008](./0008-ai-boundary.md), [0011](./0011-trust-decisions-and-permission-epochs.md) and [0026](./0026-ai-tools-and-agent.md); audit findings C-5, D-4, S-2, S-3, S-7; specification: [security model](../architecture/platform/security-model.md)
 
 ## Context
