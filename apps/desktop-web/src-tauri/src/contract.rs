@@ -309,6 +309,8 @@ commands! {
     history_state: HistoryPathArgs => sorite_session_host::history::WireHistory;
     vcs_state: GenerationArgs => sorite_session_host::vcs::WireVcsState;
     vcs_refresh: GenerationArgs => ();
+    toolchain_list: GenerationArgs => sorite_session_host::toolchains::WireToolchains;
+    toolchain_rediscover: GenerationArgs => ();
     vcs_changes: VcsRepoArgs => Vec<sorite_session_host::vcs::WireVcsChange>;
     vcs_explain_ignore: PathArgs => Option<sorite_session_host::vcs::WireIgnoreExplanation>;
     vcs_ignore: PathArgs => ();
@@ -506,6 +508,10 @@ mod tests {
             sorite_session_host::vcs::WireRepoStatus,
             sorite_session_host::vcs::WireRepository,
             sorite_session_host::vcs::WireVcsState,
+            sorite_session_host::toolchains::WireInstallation,
+            sorite_session_host::toolchains::WireToolDiagnostic,
+            sorite_session_host::toolchains::WireShellImport,
+            sorite_session_host::toolchains::WireToolchains,
             sorite_session_host::vcs::WireVcsBadge,
             sorite_session_host::vcs::WireVcsChange,
             sorite_session_host::vcs::WireIgnoreExplanation,

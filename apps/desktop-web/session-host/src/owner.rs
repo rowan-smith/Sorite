@@ -130,6 +130,9 @@ pub struct OwnerOptions {
     )>,
     /// Digest of the generated command contract (reported in `hello`).
     pub contract_digest: Option<String>,
+    /// The machine toolchain discovery looks at instead of this one
+    /// (tests use a synthetic home and `PATH`).
+    pub toolchain_host: Option<ide_core::toolchains::Host>,
 }
 
 impl OwnerHandle {
@@ -143,6 +146,7 @@ impl OwnerHandle {
         let waker_tx = tx.clone();
         let ai_waker = tx.clone();
         let server_overrides = options.server_overrides;
+        let toolchain_host = options.toolchain_host;
         let contract_digest = options.contract_digest.clone();
         let config = options
             .config
@@ -156,6 +160,7 @@ impl OwnerHandle {
                 let workbench = WorkbenchState::load(&config.workbench_state());
                 let mut ide_options = IdeOptions::new(config.clone());
                 ide_options.server_overrides = server_overrides;
+                ide_options.toolchain_host = toolchain_host;
                 // A full channel already guarantees a wake-up; dropping the
                 // signal then is harmless.
                 ide_options.waker = Box::new(move || {
@@ -174,6 +179,7 @@ impl OwnerHandle {
                     tree_seen: 0,
                     history_seen: (0, 0),
                     vcs_seen: 0,
+                    toolchains_seen: 0,
                     vcs_ops_seen: 0,
                     roots_seen: (0, 0),
                     search_seen: 0,
@@ -380,6 +386,8 @@ pub struct Owner {
     pub(crate) history_seen: (u64, u64),
     /// The version control version last reported.
     pub(crate) vcs_seen: u64,
+    /// The toolchain snapshot version last reported.
+    pub(crate) toolchains_seen: u64,
     pub(crate) vcs_ops_seen: u64,
     /// Workspace epoch and roots generation last reported.
     pub(crate) roots_seen: (u64, u64),
@@ -501,6 +509,7 @@ pub const CAPABILITIES: &[&str] = &[
     "versionControlOperations",
     "versionControlHistory",
     "versionControlMerge",
+    "toolchains",
     "fileTransactions",
     "quickOpen",
     "workspaceSymbols",
@@ -622,6 +631,7 @@ impl Owner {
         self.report_vcs_operation_changes();
         self.report_vcs_history_changes();
         self.report_vcs_merge_changes();
+        self.report_toolchains_changes();
         self.report_search_changes();
         self.report_disk_changes();
         self.report_language_changes();
@@ -716,6 +726,7 @@ impl Owner {
             | Event::ExplorerChanged
             | Event::HistoryChanged
             | Event::VcsChanged
+            | Event::ToolchainsChanged
             | Event::SearchChanged
             | Event::LanguageChanged { .. }
             | Event::TasksChanged
