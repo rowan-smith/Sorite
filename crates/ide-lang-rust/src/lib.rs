@@ -11,6 +11,9 @@ use ide_language_api::support::ServerProvider;
 
 mod predict;
 mod providers;
+mod requirements;
+
+pub use requirements::{REQUIREMENT_FILES, read_version_files};
 
 /// Where Rust toolchains, rust-analyzer and native debug adapters live
 /// (data for the shared toolchain service).

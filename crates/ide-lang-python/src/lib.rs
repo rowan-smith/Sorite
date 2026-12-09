@@ -11,6 +11,10 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 mod predict;
 mod providers;
+mod requirements;
+
+pub use requirements::pep440;
+pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files};
 
 /// Where Python interpreters, Pyright and debugpy live (data for the
 /// shared toolchain service).

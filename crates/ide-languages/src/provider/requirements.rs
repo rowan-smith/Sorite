@@ -8,51 +8,67 @@
 //! path it names becomes at most the tool's name. Readers return
 //! requirements in priority order: a dedicated version file
 //! (`.nvmrc`) decides before a shared one (`.tool-versions`), which
-//! decides before a manifest range (`engines`). 013D moves each reader
-//! into its ecosystem's crate.
+//! decides before a manifest range (`engines`).
+//!
+//! Rust, .NET and Python read their own files in their ecosystem crates
+//! (ADR 0042); the shared reading lives in
+//! `ide_toolchains::requirements::read`. The JavaScript, Java and C++
+//! readers and the shared `.tool-versions` and mise files stay here until
+//! tasks 014 to 016 give those ecosystems crates.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use ide_toolchains::requirements::{
-    Comparator, Constraint, Op, Requirement, RequirementSource, Role, RollForward,
+use ide_language_api::prelude::RootMarker;
+pub use ide_toolchains::requirements::read::{MAX_FILE_BYTES, ProjectRequirements};
+use ide_toolchains::requirements::read::{
+    Parsed, ProjectReader, first_line, project, version_or_prefix,
 };
+use ide_toolchains::requirements::{Comparator, Constraint, Op, Requirement};
 
-/// Largest file read.
-pub const MAX_FILE_BYTES: u64 = 256 * 1024;
-/// Folders searched upwards from a project for version files.
-const MAX_ANCESTORS: usize = 16;
+#[cfg(feature = "python")]
+pub use ide_lang_python::pep440;
+
 /// Requirements kept per project.
 pub const MAX_REQUIREMENTS: usize = 64;
 
-/// Names whose change means the requirements must be read again.
-pub const REQUIREMENT_FILES: &[&str] = &[
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    "global.json",
-    ".python-version",
-    "pyproject.toml",
-    "pyvenv.cfg",
-    "environment.yml",
-    ".nvmrc",
-    ".node-version",
-    "package.json",
-    ".java-version",
-    ".sdkmanrc",
-    "pom.xml",
-    "build.gradle",
-    "build.gradle.kts",
-    ".tool-versions",
-    "mise.toml",
-    ".mise.toml",
-    "CMakePresets.json",
+/// Requirement files of the ecosystems without a crate yet, and the
+/// shared version files.
+const OTHER_REQUIREMENT_FILES: &[RootMarker] = &[
+    RootMarker::File(".nvmrc"),
+    RootMarker::File(".node-version"),
+    RootMarker::File("package.json"),
+    RootMarker::File(".java-version"),
+    RootMarker::File(".sdkmanrc"),
+    RootMarker::File("pom.xml"),
+    RootMarker::File("build.gradle"),
+    RootMarker::File("build.gradle.kts"),
+    RootMarker::File(".tool-versions"),
+    RootMarker::File("mise.toml"),
+    RootMarker::File(".mise.toml"),
+    RootMarker::File("CMakePresets.json"),
 ];
 
-/// What a project's files say it needs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProjectRequirements {
-    pub requirements: Vec<Requirement>,
-    /// Malformed or refused files, with the reason.
-    pub problems: Vec<(PathBuf, String)>,
+/// Whether a change to a file named `name` means the requirements must be
+/// read again.
+pub fn is_requirement_file(name: &str) -> bool {
+    let ecosystems: [&[RootMarker]; 3] = [
+        #[cfg(feature = "rust")]
+        ide_lang_rust::REQUIREMENT_FILES,
+        #[cfg(not(feature = "rust"))]
+        &[],
+        #[cfg(feature = "dotnet")]
+        ide_lang_dotnet::REQUIREMENT_FILES,
+        #[cfg(not(feature = "dotnet"))]
+        &[],
+        #[cfg(feature = "python")]
+        ide_lang_python::REQUIREMENT_FILES,
+        #[cfg(not(feature = "python"))]
+        &[],
+    ];
+    OTHER_REQUIREMENT_FILES
+        .iter()
+        .chain(ecosystems.into_iter().flatten())
+        .any(|m| m.matches(name))
 }
 
 /// Read the requirements of a project of `ecosystems` (probe ecosystem
@@ -60,22 +76,19 @@ pub struct ProjectRequirements {
 /// folder is `project`, looking for version files up to `boundary` (its
 /// workspace folder).
 pub fn read_project(project: &Path, boundary: &Path, ecosystems: &[&str]) -> ProjectRequirements {
-    let mut out = ProjectRequirements::default();
     let has = |e: &str| ecosystems.contains(&e);
-    let mut reader = Reader {
-        project,
-        boundary,
-        out: &mut out,
-    };
+    let mut reader = ProjectReader::new(project, boundary);
+    #[cfg(feature = "rust")]
     if has("rust") {
-        reader.nearest(&["rust-toolchain.toml", "rust-toolchain"], rust_toolchain);
+        ide_lang_rust::read_version_files(&mut reader);
     }
+    #[cfg(feature = "dotnet")]
     if has("dotnet") {
-        reader.nearest(&["global.json"], global_json);
-        reader.dotnet_projects();
+        ide_lang_dotnet::read_version_files(&mut reader);
     }
+    #[cfg(feature = "python")]
     if has("python") {
-        reader.nearest(&[".python-version"], python_version);
+        ide_lang_python::read_version_files(&mut reader);
     }
     if has("javascript") {
         reader.nearest(&[".nvmrc", ".node-version"], node_version);
@@ -93,10 +106,9 @@ pub fn read_project(project: &Path, boundary: &Path, ecosystems: &[&str]) -> Pro
         reader.nearest(&[".tool-versions"], |f, t| tool_versions(f, t, &tools));
         reader.nearest(&["mise.toml", ".mise.toml"], |f, t| mise(f, t, &tools));
     }
+    #[cfg(feature = "python")]
     if has("python") {
-        reader.here("pyproject.toml", pyproject);
-        reader.here(".venv/pyvenv.cfg", pyvenv);
-        reader.here("environment.yml", conda_environment);
+        ide_lang_python::read_manifests(&mut reader);
     }
     if has("javascript") {
         reader.here("package.json", package_json);
@@ -109,405 +121,7 @@ pub fn read_project(project: &Path, boundary: &Path, ecosystems: &[&str]) -> Pro
     if has("cpp") {
         reader.here("CMakePresets.json", cmake_presets);
     }
-    out.requirements.truncate(MAX_REQUIREMENTS);
-    out
-}
-
-type Parsed = Result<Vec<Requirement>, String>;
-
-struct Reader<'a> {
-    project: &'a Path,
-    boundary: &'a Path,
-    out: &'a mut ProjectRequirements,
-}
-
-impl Reader<'_> {
-    /// The nearest of `names` in the project folder or above it, up to the
-    /// boundary.
-    fn nearest(&mut self, names: &[&str], parse: impl Fn(&Path, &str) -> Parsed) {
-        for dir in self.project.ancestors().take(MAX_ANCESTORS) {
-            for name in names {
-                let file = dir.join(name);
-                if file.is_file() {
-                    self.read(&file, &parse);
-                    return;
-                }
-            }
-            if dir == self.boundary || !dir.starts_with(self.boundary) {
-                return;
-            }
-        }
-    }
-
-    fn here(&mut self, name: &str, parse: impl Fn(&Path, &str) -> Parsed) {
-        let file = self.project.join(name);
-        if file.is_file() {
-            self.read(&file, &parse);
-        }
-    }
-
-    fn read(&mut self, file: &Path, parse: &dyn Fn(&Path, &str) -> Parsed) {
-        match read_bounded(file).and_then(|text| parse(file, &text)) {
-            Ok(list) => self.out.requirements.extend(list),
-            Err(e) => self.out.problems.push((file.to_path_buf(), e)),
-        }
-    }
-
-    /// `TargetFramework(s)` of the project files in the project folder.
-    fn dotnet_projects(&mut self) {
-        let Ok(entries) = std::fs::read_dir(self.project) else {
-            return;
-        };
-        let mut files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                matches!(
-                    p.extension().and_then(|e| e.to_str()),
-                    Some("csproj" | "fsproj" | "vbproj")
-                )
-            })
-            .take(16)
-            .collect();
-        files.sort();
-        for f in files {
-            self.read(&f, &msbuild_project);
-        }
-    }
-}
-
-fn read_bounded(file: &Path) -> Result<String, String> {
-    let meta = std::fs::metadata(file).map_err(|e| e.to_string())?;
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(format!(
-            "larger than {} KiB; not read",
-            MAX_FILE_BYTES / 1024
-        ));
-    }
-    std::fs::read_to_string(file).map_err(|e| e.to_string())
-}
-
-fn project(
-    tool: &str,
-    constraint: Constraint,
-    file: &Path,
-    text: &str,
-    needle: &str,
-) -> Requirement {
-    Requirement {
-        tool: tool.into(),
-        role: Role::Project,
-        constraint,
-        source: RequirementSource::file(file, line_of(text, needle), needle.trim()),
-        architecture: None,
-    }
-}
-
-/// `x64`, `arm64`, `linux-x64`, `win-arm64`, `osx-x64`… as an
-/// architecture (`AnyCPU` and unknown names are none).
-fn architecture(name: &str) -> Option<ide_toolchains::Arch> {
-    use ide_toolchains::Arch;
-    match name.rsplit('-').next()?.to_ascii_lowercase().as_str() {
-        "x64" | "amd64" | "x86_64" => Some(Arch::X86_64),
-        "arm64" | "aarch64" => Some(Arch::Aarch64),
-        "x86" | "win32" => Some(Arch::X86),
-        "arm" => Some(Arch::Arm),
-        _ => None,
-    }
-}
-
-/// 1-based line of the first occurrence of `needle`.
-fn line_of(text: &str, needle: &str) -> Option<u32> {
-    let at = text.find(needle.trim())?;
-    Some(text[..at].matches('\n').count() as u32 + 1)
-}
-
-/// The first line that is not empty or a comment.
-fn first_line(text: &str) -> Option<&str> {
-    text.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with('#'))
-}
-
-/// `1.83.0` → exact; `1.83`, `20`, `v20` → prefix.
-fn version_or_prefix(raw: &str) -> Option<Constraint> {
-    let v = raw.trim().trim_start_matches(['v', 'V']);
-    let parts: Vec<&str> = v.split('.').collect();
-    if v.is_empty() || parts.iter().any(|p| p.is_empty()) {
-        return None;
-    }
-    let numeric = |p: &&str| p.chars().all(|c| c.is_ascii_digit());
-    if parts.iter().all(numeric) {
-        return Some(if parts.len() >= 3 {
-            Constraint::Exact(v.into())
-        } else {
-            Constraint::Prefix(v.into())
-        });
-    }
-    // `1.2.3-rc.1`, `3.13.0a1`: an exact pre-release.
-    if numeric(&parts[0]) && v.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        return Some(Constraint::Exact(v.into()));
-    }
-    None
-}
-
-// --- Rust -----------------------------------------------------------------
-
-/// `rust-toolchain.toml` (`[toolchain] channel`) or the legacy one-line
-/// `rust-toolchain`.
-fn rust_toolchain(file: &Path, text: &str) -> Parsed {
-    let channel = if file.extension().is_some_and(|e| e == "toml") {
-        let doc: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
-        let table = doc
-            .get("toolchain")
-            .and_then(|t| t.as_table())
-            .ok_or("no [toolchain] table")?;
-        if table.contains_key("path") {
-            return Err(
-                "`path` is not followed: a project file cannot name the tools to run".into(),
-            );
-        }
-        match table.get("channel") {
-            Some(c) => c.as_str().ok_or("`channel` is not a string")?.to_owned(),
-            None => return Ok(Vec::new()),
-        }
-    } else {
-        first_line(text).ok_or("empty")?.to_owned()
-    };
-    let constraint =
-        rust_channel(&channel).ok_or_else(|| format!("`{channel}` is not a toolchain"))?;
-    Ok(vec![project("rustc", constraint, file, text, &channel)])
-}
-
-fn rust_channel(channel: &str) -> Option<Constraint> {
-    let name = channel.split('-').next()?;
-    match name {
-        "stable" | "beta" | "nightly" => Some(Constraint::Channel(name.into())),
-        // `1.83.0-x86_64-unknown-linux-gnu`: the version part.
-        _ => version_or_prefix(name),
-    }
-}
-
-// --- .NET -----------------------------------------------------------------
-
-/// `global.json` `sdk`: `version`, `rollForward`, `allowPrerelease`;
-/// `paths` is refused.
-fn global_json(file: &Path, text: &str) -> Parsed {
-    let json: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let Some(sdk) = json.get("sdk") else {
-        return Ok(Vec::new());
-    };
-    if sdk.get("paths").is_some() {
-        return Err(
-            "`sdk.paths` is not followed: a project file cannot name where SDKs are".into(),
-        );
-    }
-    let version = sdk.get("version").and_then(|v| v.as_str());
-    let policy_name =
-        sdk.get("rollForward")
-            .and_then(|v| v.as_str())
-            .unwrap_or(if version.is_some() {
-                "latestPatch"
-            } else {
-                "latestMajor"
-            });
-    let policy = RollForward::parse(policy_name)
-        .ok_or_else(|| format!("unknown rollForward `{policy_name}`"))?;
-    let allow_prerelease = sdk
-        .get("allowPrerelease")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let constraint = match version {
-        Some(v) => {
-            if ide_toolchains::requirements::numbers(v).len() < 3 {
-                return Err(format!("`{v}` is not an SDK version"));
-            }
-            Constraint::RollForward {
-                version: v.into(),
-                policy,
-                allow_prerelease,
-                band: 100,
-            }
-        }
-        None => Constraint::Any,
-    };
-    let needle = version.map_or("\"sdk\"".to_owned(), |v| format!("\"{v}\""));
-    Ok(vec![project("dotnet-sdk", constraint, file, text, &needle)])
-}
-
-/// `TargetFramework`/`TargetFrameworks` as declared: each `netX.Y` needs
-/// that runtime, and the SDK must be at least the highest one. Conditional
-/// or computed values are unresolved, never guessed.
-fn msbuild_project(file: &Path, text: &str) -> Parsed {
-    let doc = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    let mut highest: Option<(u64, String)> = None;
-    // The declared target architecture (unconditional only).
-    let target = doc
-        .descendants()
-        .filter(|n| {
-            n.is_element()
-                && matches!(n.tag_name().name(), "PlatformTarget" | "RuntimeIdentifier")
-                && !n.ancestors().any(|a| a.attribute("Condition").is_some())
-        })
-        .find_map(|n| architecture(n.text().unwrap_or("").trim()));
-    for node in doc.descendants().filter(|n| {
-        n.is_element() && matches!(n.tag_name().name(), "TargetFramework" | "TargetFrameworks")
-    }) {
-        let value = node.text().unwrap_or("").trim();
-        let conditional = node.ancestors().any(|a| a.attribute("Condition").is_some());
-        if conditional || value.contains("$(") {
-            out.push(project(
-                "dotnet-runtime",
-                Constraint::Unresolved("the target framework is conditional or computed".into()),
-                file,
-                text,
-                value,
-            ));
-            continue;
-        }
-        for tfm in value.split(';').map(str::trim).filter(|t| !t.is_empty()) {
-            // `net8.0`, `net8.0-windows`; `net48` is .NET Framework.
-            let Some(rest) = tfm.strip_prefix("net") else {
-                continue;
-            };
-            let version = rest.split('-').next().unwrap_or("");
-            let parts = ide_toolchains::requirements::numbers(version);
-            if !version.contains('.') || parts.first().is_none_or(|m| *m < 5) {
-                continue;
-            }
-            out.push(project(
-                "dotnet-runtime",
-                Constraint::Prefix(format!("{}.{}", parts[0], parts.get(1).unwrap_or(&0))),
-                file,
-                text,
-                tfm,
-            ));
-            if highest.as_ref().is_none_or(|(m, _)| parts[0] > *m) {
-                highest = Some((parts[0], tfm.to_owned()));
-            }
-        }
-    }
-    for r in &mut out {
-        r.architecture = target;
-    }
-    if let Some((major, tfm)) = highest {
-        out.push(project(
-            "dotnet-sdk",
-            Constraint::Range(vec![vec![Comparator::new(
-                Op::Ge,
-                format!("{major}.0.100"),
-            )]]),
-            file,
-            text,
-            &tfm,
-        ));
-        if let Some(last) = out.last_mut() {
-            last.architecture = target;
-        }
-    }
-    Ok(out)
-}
-
-// --- Python ---------------------------------------------------------------
-
-/// pyenv's `.python-version`: the first version listed. Names that are
-/// not versions (`pypy3.10`, a virtualenv name) are unresolved.
-fn python_version(file: &Path, text: &str) -> Parsed {
-    let line = first_line(text).ok_or("empty")?;
-    let first = line.split_whitespace().next().unwrap_or(line);
-    let constraint = version_or_prefix(first).unwrap_or_else(|| {
-        Constraint::Unresolved(format!("`{first}` is a pyenv name, not a version"))
-    });
-    Ok(vec![project("python", constraint, file, text, first)])
-}
-
-/// `requires-python` of `[project]` (PEP 621).
-fn pyproject(file: &Path, text: &str) -> Parsed {
-    let doc: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
-    let Some(spec) = doc
-        .get("project")
-        .and_then(|p| p.get("requires-python"))
-        .and_then(|v| v.as_str())
-    else {
-        return Ok(Vec::new());
-    };
-    let constraint = pep440(spec).ok_or_else(|| format!("`{spec}` is not a version specifier"))?;
-    Ok(vec![project("python", constraint, file, text, spec)])
-}
-
-/// A `.venv` made by `python -m venv`: the version it was made with.
-fn pyvenv(file: &Path, text: &str) -> Parsed {
-    let version = text.lines().find_map(|l| {
-        let (k, v) = l.split_once('=')?;
-        matches!(k.trim(), "version" | "version_info").then(|| v.trim().to_owned())
-    });
-    let Some(version) = version else {
-        return Ok(Vec::new());
-    };
-    let constraint =
-        version_or_prefix(&version).ok_or_else(|| format!("`{version}` is not a version"))?;
-    Ok(vec![project("python", constraint, file, text, &version)])
-}
-
-/// A conda `environment.yml` dependency `python=3.11` (or `python>=3.10`).
-fn conda_environment(file: &Path, text: &str) -> Parsed {
-    let Some(entry) = text.lines().map(str::trim).find_map(|l| {
-        let item = l.strip_prefix('-')?.trim().trim_matches(['"', '\'']);
-        let rest = item.strip_prefix("python")?;
-        rest.starts_with(['=', '<', '>', '!', '~']).then_some(item)
-    }) else {
-        return Ok(Vec::new());
-    };
-    let spec = &entry["python".len()..];
-    // conda's `=3.11` is a prefix match; `==3.11.4` exact.
-    let constraint = if let Some(v) = spec.strip_prefix("==") {
-        version_or_prefix(v)
-    } else if let Some(v) = spec.strip_prefix('=') {
-        Some(Constraint::Prefix(v.trim_end_matches(".*").into()))
-    } else {
-        pep440(spec)
-    }
-    .ok_or_else(|| format!("`{entry}` is not a version"))?;
-    Ok(vec![project("python", constraint, file, text, entry)])
-}
-
-/// PEP 440 specifiers: `>=3.9,<3.13`, `~=3.10`, `==3.12.*`, `!=3.11.0`.
-pub fn pep440(spec: &str) -> Option<Constraint> {
-    let mut all = Vec::new();
-    for clause in spec.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-        let (op, version) = ["===", "~=", "==", "!=", ">=", "<=", ">", "<"]
-            .iter()
-            .find_map(|op| clause.strip_prefix(op).map(|v| (*op, v.trim())))?;
-        if version.is_empty() {
-            return None;
-        }
-        match (op, version.strip_suffix(".*")) {
-            ("==", Some(prefix)) => all.push(Comparator::new(Op::Prefix, prefix)),
-            ("!=", Some(prefix)) => all.push(Comparator::new(Op::NotPrefix, prefix)),
-            (_, Some(_)) => return None,
-            ("~=", None) => {
-                // `~=3.10` is `>=3.10, ==3.*`; `~=3.10.2` is `>=3.10.2, ==3.10.*`.
-                let parts: Vec<&str> = version.split('.').collect();
-                if parts.len() < 2 {
-                    return None;
-                }
-                all.push(Comparator::new(Op::Ge, version));
-                all.push(Comparator::new(
-                    Op::Prefix,
-                    parts[..parts.len() - 1].join("."),
-                ));
-            }
-            ("==" | "===", None) => all.push(Comparator::new(Op::Eq, version)),
-            ("!=", None) => all.push(Comparator::new(Op::Ne, version)),
-            (">=", None) => all.push(Comparator::new(Op::Ge, version)),
-            ("<=", None) => all.push(Comparator::new(Op::Le, version)),
-            (">", None) => all.push(Comparator::new(Op::Gt, version)),
-            ("<", None) => all.push(Comparator::new(Op::Lt, version)),
-            _ => return None,
-        }
-    }
-    (!all.is_empty()).then(|| Constraint::Range(vec![all]))
+    reader.finish(MAX_REQUIREMENTS)
 }
 
 // --- JavaScript -----------------------------------------------------------
@@ -935,6 +549,7 @@ fn cmake_presets(file: &Path, text: &str) -> Parsed {
     Ok(out)
 }
 
-#[cfg(test)]
+// The table covers every ecosystem, so it runs in the default build.
+#[cfg(all(test, feature = "rust", feature = "dotnet", feature = "python"))]
 #[path = "requirements_tests.rs"]
 mod tests;
