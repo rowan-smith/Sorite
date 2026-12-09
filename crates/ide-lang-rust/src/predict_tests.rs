@@ -1,5 +1,5 @@
 use super::*;
-use crate::predict::testing::{assigned, conditions, input, int, unreachable};
+use ide_language_api::predict::testing::{assigned, conditions, input, int, unreachable};
 
 const I32: IntType = IntType::fixed(true, 32);
 const U8: IntType = IntType::fixed(false, 8);

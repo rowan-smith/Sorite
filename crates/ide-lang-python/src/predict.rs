@@ -18,10 +18,12 @@ use std::ops::Range;
 
 use tree_sitter::Node;
 
-use super::{CancelToken, LanguageProvider, ProviderError, ProviderId, ProviderRole};
-use crate::predict::{
+use ide_language_api::predict::{
     Budget, Halt, IntType, PredictEnd, PredictInput, PredictKind, PredictResult, Recorder, Value,
     last_line_of, line_of, node_at_line, operator, parse, parse_decimal,
+};
+use ide_language_api::prelude::{
+    CancelToken, LanguageProvider, ProviderError, ProviderId, ProviderRole,
 };
 
 #[derive(Debug)]
@@ -32,7 +34,7 @@ pub(crate) struct PythonPrediction {
 impl PythonPrediction {
     pub(crate) fn new() -> Self {
         Self {
-            id: super::bundled::bundled_id("axiom.python/predict"),
+            id: ide_language_api::support::builtin_id("axiom.python/predict"),
         }
     }
 }
@@ -753,5 +755,5 @@ impl<'s> Interp<'s, '_> {
 }
 
 #[cfg(test)]
-#[path = "python_predict_tests.rs"]
+#[path = "predict_tests.rs"]
 mod tests;

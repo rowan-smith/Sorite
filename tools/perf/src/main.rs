@@ -517,7 +517,10 @@ fn main() -> Result<(), String> {
     }
 
     if options.rust_analyzer {
-        let mut ide = new_ide(&config, Some(ServerConfig::rust_analyzer()));
+        let mut ide = new_ide(
+            &config,
+            Some(ServerConfig::new("rust-analyzer", "rust-analyzer", &[])),
+        );
         ide.open_workspace(&root).map_err(|e| e.to_string())?;
         ide.set_workspace_trust(true).map_err(|e| e.to_string())?;
         let started = Instant::now();

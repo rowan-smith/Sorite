@@ -13,6 +13,7 @@ pub mod install;
 pub mod launch;
 pub mod model;
 pub mod overrides;
+pub mod path_search;
 pub mod probe;
 pub mod requirements;
 
@@ -23,4 +24,5 @@ pub use model::{
     Arch, Choice, Diagnostic, Health, Installation, Origin, Os, OverrideScope, Problem, Snapshot,
     Stats, ToolKind, VersionSource,
 };
+pub use path_search::{find_on_path, find_versioned_on_path};
 pub use probe::Probes;

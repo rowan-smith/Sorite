@@ -1,0 +1,46 @@
+//! The Python ecosystem (ADR 0042): projects and packages, interpreter
+//! selection, interpreter tasks, Pyright settings, the debugpy launch plan
+//! and prediction.
+//!
+//! Everything here implements `ide-language-api`; the registry in
+//! `ide-languages` composes it when its `python` feature is on.
+
+use std::sync::Arc;
+
+use ide_language_api::prelude::{LanguageProvider, ServerConfig};
+
+mod predict;
+mod providers;
+
+/// Where Python interpreters, Pyright and debugpy live (data for the
+/// shared toolchain service).
+pub const PROBES: &str = include_str!("probes.toml");
+
+/// Pyright's language server (MIT), installed by the user with npm or
+/// pip; it needs Node.js.
+pub fn pyright() -> ServerConfig {
+    ServerConfig::new("pyright", "pyright-langserver", &["--stdio"])
+}
+
+/// The Python providers.
+pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
+    vec![
+        Arc::new(providers::PythonProjects::new()),
+        Arc::new(providers::PythonToolchain::new()),
+        Arc::new(providers::PyrightSemantic::new()),
+        Arc::new(providers::PythonTasks::new()),
+        Arc::new(providers::PythonDebug::new()),
+        Arc::new(predict::PythonPrediction::new()),
+    ]
+}
+
+/// Largest manifest file read to name a target.
+const MAX_MANIFEST_READ: u64 = 256 * 1024;
+
+/// A small TOML file (a manifest), parsed; `None` when absent, too large
+/// or malformed.
+fn read_small_toml(path: &std::path::Path) -> Option<toml::Table> {
+    ide_language_api::support::read_small_file(path, MAX_MANIFEST_READ)?
+        .parse()
+        .ok()
+}

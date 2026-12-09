@@ -1,8 +1,9 @@
 //! Toolchain probes of the bundled ecosystems: data for the shared
 //! `ide-toolchains` service, which knows no ecosystem. Each file says
 //! where an ecosystem's SDKs, runtimes, compilers, language servers and
-//! debug adapters live on each system. Phase 3 task 013D moves each file
-//! into its ecosystem crate (ADR 0042).
+//! debug adapters live on each system. Ecosystems with their own crate
+//! (ADR 0042) carry their file; JavaScript, Java and C++ move with
+//! tasks 014 to 016.
 
 use std::sync::OnceLock;
 
@@ -10,9 +11,12 @@ use ide_toolchains::Probes;
 
 /// `(ecosystem, probe file)`.
 pub const PROBE_FILES: &[(&str, &str)] = &[
-    ("rust", include_str!("toolchains/rust.toml")),
-    ("python", include_str!("toolchains/python.toml")),
-    ("dotnet", include_str!("toolchains/dotnet.toml")),
+    #[cfg(feature = "rust")]
+    ("rust", ide_lang_rust::PROBES),
+    #[cfg(feature = "python")]
+    ("python", ide_lang_python::PROBES),
+    #[cfg(feature = "dotnet")]
+    ("dotnet", ide_lang_dotnet::PROBES),
     ("javascript", include_str!("toolchains/javascript.toml")),
     ("java", include_str!("toolchains/java.toml")),
     ("cpp", include_str!("toolchains/cpp.toml")),

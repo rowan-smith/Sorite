@@ -5,13 +5,7 @@
 //! defined in `ide-language-api` and re-exported here.
 
 mod bundled;
-mod csharp_predict;
-mod dotnet;
-mod python;
-mod python_predict;
 pub mod requirements;
-mod rust;
-mod rust_predict;
 pub mod toolchains;
 
 use std::collections::BTreeMap;
@@ -176,5 +170,10 @@ pub struct DiscoveryReport {
     pub truncated: bool,
 }
 
-#[cfg(test)]
+/// Most provider tests use the bundled ecosystems, so they run in the
+/// default build (every ecosystem on).
+#[cfg(all(test, feature = "rust", feature = "dotnet", feature = "python"))]
 mod tests;
+
+#[cfg(test)]
+mod feature_tests;

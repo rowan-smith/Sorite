@@ -1,0 +1,48 @@
+//! The Rust ecosystem (ADR 0042): Cargo projects, the Rust toolchain,
+//! Cargo tasks, the debug launch plan, prediction and rust-analyzer.
+//!
+//! Everything here implements `ide-language-api`; the registry in
+//! `ide-languages` composes it when its `rust` feature is on.
+
+use std::sync::Arc;
+
+use ide_language_api::prelude::{LanguageProvider, ServerConfig};
+use ide_language_api::support::ServerProvider;
+
+mod predict;
+mod providers;
+
+/// Where Rust toolchains, rust-analyzer and native debug adapters live
+/// (data for the shared toolchain service).
+pub const PROBES: &str = include_str!("probes.toml");
+
+/// rust-analyzer, found by the host on the toolchain's `PATH`.
+pub fn rust_analyzer() -> ServerConfig {
+    ServerConfig::new("rust-analyzer", "rust-analyzer", &[])
+}
+
+/// The Rust providers.
+pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
+    vec![
+        Arc::new(providers::CargoProjects::new()),
+        Arc::new(providers::RustToolchain::new()),
+        Arc::new(providers::CargoTasks::new()),
+        Arc::new(providers::RustDebug::new()),
+        Arc::new(predict::RustPrediction::new()),
+        Arc::new(ServerProvider::new(
+            "axiom.rust/rust-analyzer",
+            rust_analyzer(),
+        )),
+    ]
+}
+
+/// Largest manifest file read to name a target.
+const MAX_MANIFEST_READ: u64 = 256 * 1024;
+
+/// A small TOML file (a manifest), parsed; `None` when absent, too large
+/// or malformed.
+fn read_small_toml(path: &std::path::Path) -> Option<toml::Table> {
+    ide_language_api::support::read_small_file(path, MAX_MANIFEST_READ)?
+        .parse()
+        .ok()
+}

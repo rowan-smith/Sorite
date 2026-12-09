@@ -124,17 +124,23 @@ class Impact(unittest.TestCase):
 
     def test_transitive_dependants(self):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
-                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-debug", "ide-languages",
-                          "ide-process", "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs"])
+                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-debug", "ide-lang-dotnet",
+                          "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
+                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs"])
         self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-contracts", "ide-core",
-                          "ide-extensions", "ide-language-api", "ide-languages", "ide-schemas",
-                          "ide-vcs"])
+                          "ide-extensions", "ide-lang-dotnet", "ide-lang-python", "ide-lang-rust",
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-vcs"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
-                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-language-api",
+                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-dotnet",
+                          "ide-lang-python", "ide-lang-rust", "ide-language-api",
+                          "ide-languages", "ide-schemas"])
+        # An ecosystem crate affects only the registry and what sits above it.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
+                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",
                           "ide-languages", "ide-schemas"])
         self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
                         "ide-core depends on ide-contracts")
