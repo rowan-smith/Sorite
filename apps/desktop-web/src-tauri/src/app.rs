@@ -41,7 +41,7 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsRepoArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1448,6 +1448,51 @@ async fn history_restore(
 }
 
 #[tauri::command]
+async fn vcs_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::vcs::WireVcsState, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner.call(&generation, move |o| o.vcs_state()).await
+}
+
+#[tauri::command]
+async fn vcs_refresh(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner.call(&generation, move |o| o.vcs_refresh()).await
+}
+
+#[tauri::command]
+async fn vcs_changes(
+    host: State<'_, Host>,
+    args: VcsRepoArgs,
+) -> Result<Vec<sorite_session_host::vcs::WireVcsChange>, BridgeError> {
+    let VcsRepoArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_changes(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_explain_ignore(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<Option<sorite_session_host::vcs::WireIgnoreExplanation>, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_explain_ignore(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_ignore(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_ignore(&path))
+        .await
+}
+
+#[tauri::command]
 async fn history_deleted(
     host: State<'_, Host>,
     args: GenerationArgs,
@@ -2759,6 +2804,11 @@ pub fn build<R: Runtime>(
             symbol_results,
             open_symbol,
             history_state,
+            vcs_state,
+            vcs_refresh,
+            vcs_changes,
+            vcs_explain_ignore,
+            vcs_ignore,
             set_history_enabled,
             history_text,
             history_restore,

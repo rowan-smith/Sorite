@@ -1,0 +1,332 @@
+//! The Git provider.
+//!
+//! Discovery reads files only: a `.git` folder or pointer file, the common
+//! directory of linked worktrees, `HEAD` for the current branch or a
+//! detached head, `.gitmodules` for submodules that were never set up, and
+//! bare repositories (inspection only). Status runs the user's Git with the
+//! hardening in [`command`]; ignore decisions are made in-process
+//! ([`ignore`]), so the explorer, search and watcher never start Git.
+//!
+//! Why the Git CLI and not a library: it is the user's own Git, with exact
+//! status semantics (index refresh, renames, sparse checkouts, every index
+//! and object format) and no extra dependency to audit. `gix` was
+//! evaluated (MIT/Apache-2.0, pure Rust) and stays a candidate for
+//! in-process reads in later tasks; see ADR 0035.
+
+pub mod command;
+mod files;
+pub mod ignore;
+pub mod index;
+pub mod status;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub use files::canonicalize;
+pub use ignore::{GitIgnore, GlobalExcludes};
+
+use crate::model::{
+    CONTRACT_VERSION, Capability, Label, Offer, Repository, StatusReport, VcsError, capabilities,
+};
+use crate::provider::{IgnoreRules, StatusContext, VcsProvider};
+use files::{MAX_RULE_FILE_BYTES, common_dir, config_bool, pointer_target, read_bounded};
+
+pub const ID: &str = "git";
+pub const SUBMODULE: &str = "git.submodule";
+pub const WORKTREE: &str = "git.worktree";
+pub const BARE: &str = "git.bare";
+pub const DETACHED: &str = "git.detached";
+pub const UNINITIALISED: &str = "git.uninitialised";
+
+/// Submodules declared per repository that are looked at.
+const MAX_SUBMODULES: usize = 1_000;
+
+/// The Git provider.
+#[derive(Debug)]
+pub struct GitProvider {
+    git: Option<PathBuf>,
+    ignore: Arc<GitIgnore>,
+    operations: AtomicU64,
+}
+
+impl GitProvider {
+    /// `git` is the executable to run (absolute, from `PATH`); without one
+    /// discovery and ignore rules still work and status says Git is
+    /// missing.
+    pub fn new(git: Option<PathBuf>, global: GlobalExcludes) -> Self {
+        Self {
+            git,
+            ignore: Arc::new(GitIgnore::new(global)),
+            operations: AtomicU64::new(0),
+        }
+    }
+
+    /// Git from this process's `PATH`.
+    pub fn from_path(global: GlobalExcludes) -> Self {
+        Self::new(
+            command::find_git(crate::provider::process_path().as_deref()),
+            global,
+        )
+    }
+
+    pub fn git(&self) -> Option<&Path> {
+        self.git.as_deref()
+    }
+
+    /// The ignore rules as their concrete type.
+    pub fn git_ignore(&self) -> Arc<GitIgnore> {
+        self.ignore.clone()
+    }
+}
+
+impl VcsProvider for GitProvider {
+    fn id(&self) -> &str {
+        ID
+    }
+
+    fn label(&self) -> &str {
+        "Git"
+    }
+
+    fn offer(&self) -> Offer {
+        Offer {
+            contract_version: CONTRACT_VERSION,
+            capabilities: capabilities(&[Capability::Status, Capability::IgnoreRules]),
+            provider_capabilities: vec![
+                Label::new("git.index", "Staging area"),
+                Label::new("git.refs", "Branches and tags"),
+                Label::new(SUBMODULE, "Submodules"),
+                Label::new(WORKTREE, "Linked worktrees"),
+            ],
+        }
+    }
+
+    fn metadata_names(&self) -> &[&str] {
+        &[".git"]
+    }
+
+    fn probe(&self, dir: &Path) -> Vec<Repository> {
+        probe(dir)
+    }
+
+    fn status(&self, repo: &Repository, ctx: &StatusContext) -> Result<StatusReport, VcsError> {
+        if repo.provider != ID {
+            return Err(VcsError::Unsupported("another provider's repository"));
+        }
+        if !repo.initialised {
+            return Err(VcsError::NotInitialised);
+        }
+        if !repo.working_tree {
+            return Err(VcsError::Unsupported("status of a bare repository"));
+        }
+        let git = self
+            .git
+            .as_deref()
+            .ok_or_else(|| VcsError::ToolMissing("Git".into()))?;
+        let operation = self.operations.fetch_add(1, Ordering::Relaxed);
+        let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;
+        let out = command::run(
+            git,
+            &repo.root,
+            &repo.storage,
+            &filters,
+            &[
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--untracked-files=normal",
+                "--ignored=no",
+                "--ignore-submodules=dirty",
+                "--find-renames",
+            ],
+            ctx,
+            operation,
+        )?;
+        let mut report = status::parse(&repo.root, &out, ctx.max_files);
+        if report.revision.is_none() {
+            report.revision = repo.revision.clone();
+        }
+        Ok(report)
+    }
+
+    fn ignore_rules(&self) -> Option<Arc<dyn IgnoreRules>> {
+        Some(self.ignore.clone())
+    }
+
+    fn metadata_changed(&self, repo: &Repository, path: &Path) -> bool {
+        // Object writes alone change nothing the status shows.
+        let in_storage = path.starts_with(&repo.storage) || path.starts_with(&repo.common_storage);
+        in_storage
+            && !path
+                .components()
+                .any(|c| matches!(c.as_os_str().to_str(), Some("objects" | "logs")))
+            && path.extension().is_none_or(|e| e != "lock")
+    }
+}
+
+/// Repositories at `dir` (see [`VcsProvider::probe`]).
+pub fn probe(dir: &Path) -> Vec<Repository> {
+    let dot_git = dir.join(".git");
+    let mut found = Vec::new();
+    match fs::symlink_metadata(&dot_git) {
+        Ok(meta) if meta.is_dir() || meta.is_file() => {
+            let pointer = meta.is_file();
+            let storage = if pointer {
+                match pointer_target(&dot_git) {
+                    Some(target) if target.is_dir() => target,
+                    _ => {
+                        log::warn!("{} points to no Git directory", dot_git.display());
+                        return found;
+                    }
+                }
+            } else {
+                dot_git
+            };
+            let common = common_dir(&storage);
+            let mut labels = Vec::new();
+            if common != storage {
+                labels.push(Label::new(WORKTREE, "Linked worktree"));
+            } else if pointer
+                && storage
+                    .ancestors()
+                    .any(|a| a.file_name().is_some_and(|n| n == "modules"))
+            {
+                labels.push(Label::new(SUBMODULE, "Submodule"));
+            }
+            let revision = head(&storage, &mut labels);
+            found.push(Repository {
+                provider: ID.into(),
+                root: dir.to_path_buf(),
+                storage: storage.clone(),
+                common_storage: common.clone(),
+                working_tree: true,
+                initialised: true,
+                read_only: false,
+                labels,
+                revision,
+            });
+            found.extend(uninitialised_submodules(dir, &common));
+        }
+        _ => {
+            if is_bare(dir) {
+                let mut labels = vec![Label::new(BARE, "Bare repository")];
+                let revision = head(dir, &mut labels);
+                found.push(Repository {
+                    provider: ID.into(),
+                    root: dir.to_path_buf(),
+                    storage: dir.to_path_buf(),
+                    common_storage: dir.to_path_buf(),
+                    working_tree: false,
+                    initialised: true,
+                    read_only: true,
+                    labels,
+                    revision,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The branch `HEAD` names, or a detached label.
+fn head(storage: &Path, labels: &mut Vec<Label>) -> Option<String> {
+    let text = read_bounded(&storage.join("HEAD"), 4096)?;
+    let text = String::from_utf8_lossy(&text);
+    let text = text.trim();
+    if let Some(reference) = text.strip_prefix("ref:") {
+        let reference = reference.trim();
+        return Some(
+            reference
+                .strip_prefix("refs/heads/")
+                .unwrap_or(reference)
+                .to_owned(),
+        );
+    }
+    if text.len() >= 7 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        labels.push(Label::new(DETACHED, "Detached HEAD"));
+        return Some(format!("detached at {}", &text[..7]));
+    }
+    None
+}
+
+/// A bare repository: `HEAD`, `objects/` and `refs/` here and
+/// `core.bare = true`.
+fn is_bare(dir: &Path) -> bool {
+    let has = |name: &str, folder: bool| {
+        fs::symlink_metadata(dir.join(name))
+            .is_ok_and(|m| if folder { m.is_dir() } else { m.is_file() })
+    };
+    if !(has("HEAD", false) && has("objects", true) && has("refs", true)) {
+        return false;
+    }
+    read_bounded(&dir.join("config"), MAX_RULE_FILE_BYTES)
+        .map(|t| String::from_utf8_lossy(&t).into_owned())
+        .and_then(|config| config_bool(&config, "core", "bare"))
+        .unwrap_or(false)
+}
+
+/// Submodules `.gitmodules` declares whose folder has no `.git`.
+fn uninitialised_submodules(root: &Path, common: &Path) -> Vec<Repository> {
+    let Some(text) = read_bounded(&root.join(".gitmodules"), MAX_RULE_FILE_BYTES) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&text);
+    let mut found = Vec::new();
+    let mut name: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("[submodule") {
+            name = rest
+                .trim_end_matches(']')
+                .trim()
+                .trim_matches('"')
+                .to_owned()
+                .into();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("path") {
+            continue;
+        }
+        let relative = value.trim().trim_matches('"');
+        // Only plain relative paths inside the repository.
+        if relative.is_empty()
+            || Path::new(relative).is_absolute()
+            || relative
+                .split(['/', '\\'])
+                .any(|p| p == ".." || p == ".git")
+        {
+            continue;
+        }
+        let path = relative
+            .split('/')
+            .fold(root.to_path_buf(), |p, part| p.join(part));
+        if fs::symlink_metadata(path.join(".git")).is_ok() {
+            continue;
+        }
+        let module = name.clone().unwrap_or_else(|| relative.to_owned());
+        found.push(Repository {
+            provider: ID.into(),
+            root: path,
+            storage: common.join("modules").join(&module),
+            common_storage: common.join("modules").join(&module),
+            working_tree: true,
+            initialised: false,
+            read_only: true,
+            labels: vec![
+                Label::new(SUBMODULE, "Submodule"),
+                Label::new(UNINITIALISED, "Not initialised"),
+            ],
+            revision: None,
+        });
+        if found.len() >= MAX_SUBMODULES {
+            break;
+        }
+    }
+    found
+}

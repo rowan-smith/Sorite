@@ -122,7 +122,7 @@ fn git_ignored(repo: &Path, global: &Path, paths: &[&str]) -> Vec<String> {
 #[test]
 fn decisions_match_git_check_ignore() {
     let t = tree();
-    let service = Exclusions::new([], GlobalExcludes::File(t.global.clone()));
+    let service = Exclusions::with_git([], GlobalExcludes::File(t.global.clone()));
     let paths = [
         "a.log",
         "keep.log",
@@ -163,7 +163,7 @@ fn decisions_match_git_check_ignore() {
 
     // Tracked status is separate from the rule match.
     let tracked = service.status(&t.root.join("tracked.log"), false);
-    assert!(tracked.git_ignored && tracked.tracked && !tracked.ignored());
+    assert!(tracked.vcs_ignored && tracked.tracked && !tracked.ignored());
     // Folders: `build` is ignored, `src` is not, and holds tracked files.
     assert!(service.status(&t.root.join("build"), true).ignored());
     assert!(service.status(&t.root.join("src"), true).tracked);
@@ -172,7 +172,7 @@ fn decisions_match_git_check_ignore() {
 #[test]
 fn nested_repositories_and_case_are_their_own() {
     let t = tree();
-    let service = Exclusions::new([], GlobalExcludes::File(t.global.clone()));
+    let service = Exclusions::with_git([], GlobalExcludes::File(t.global.clone()));
     let inner = t.root.join("vendor/inner");
     // The outer `*.log` does not reach into the nested repository; its own
     // rules do.
@@ -190,7 +190,7 @@ fn nested_repositories_and_case_are_their_own() {
     // `git init` turns it on by itself on case-insensitive file systems
     // (macOS, Windows), so start from an explicit `false`.
     git(&t.root, &["config", "core.ignorecase", "false"]);
-    let service = Exclusions::new([], GlobalExcludes::File(t.global.clone()));
+    let service = Exclusions::with_git([], GlobalExcludes::File(t.global.clone()));
     let upper = t.root.join("upper.txt");
     assert!(!service.status(&upper, false).ignored());
     git(&t.root, &["config", "core.ignorecase", "true"]);
@@ -206,7 +206,7 @@ fn outside_a_repository_nothing_is_ignored_and_changes_invalidate() {
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     write(&base.join(".gitignore"), "*.log\n");
     write(&base.join("a.log"), "x\n");
-    let service = Exclusions::new(["node_modules".to_owned()], GlobalExcludes::None);
+    let service = Exclusions::with_git(["node_modules".to_owned()], GlobalExcludes::None);
     assert!(!service.status(&base.join("a.log"), false).ignored());
     // Indexing exclusions apply everywhere, by folder name.
     let deps = base.join("node_modules/pkg/index.js");
@@ -247,7 +247,7 @@ fn links_and_worktrees() {
     fs::create_dir_all(&outside).unwrap();
     write(&outside.join(".gitignore"), "*\n");
     std::os::unix::fs::symlink(&outside, t.root.join("link")).unwrap();
-    let service = Exclusions::new([], GlobalExcludes::None);
+    let service = Exclusions::with_git([], GlobalExcludes::None);
     assert!(
         !service
             .status(&t.root.join("link/file.txt"), false)
@@ -268,7 +268,7 @@ fn links_and_worktrees() {
     );
     write(&worktree.join("local-only.txt"), "x\n");
     write(&worktree.join("c.log"), "x\n");
-    let service = Exclusions::new([], GlobalExcludes::None);
+    let service = Exclusions::with_git([], GlobalExcludes::None);
     assert!(
         service
             .status(&worktree.join("local-only.txt"), false)

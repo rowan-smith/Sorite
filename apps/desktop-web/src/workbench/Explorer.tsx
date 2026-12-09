@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FolderReply, WireEntry } from "../bridge/protocol";
 import { countRender } from "../bridge/metering";
+import { badgeTitle, changeMark } from "./vcs";
 
 export interface ExplorerSource {
   listFolder(path: string): Promise<FolderReply>;
@@ -169,7 +170,7 @@ export function Explorer({
               tabIndex={(focus ?? rows[0]?.entry.path) === entry.path ? 0 : -1}
               className={`${entry.folder ? "tree-row folder" : "tree-row"}${entry.ignored ? " ignored" : ""}`}
               style={{ paddingLeft: 12 + depth * 14 }}
-              title={`${entry.path}${entry.symlink ? " (link)" : ""}${entry.ignored ? " (ignored by Git)" : ""}`}
+              title={`${entry.path}${entry.symlink ? " (link)" : ""}${entry.ignored ? " (ignored)" : ""}${entry.vcs ? ` (${badgeTitle(entry.vcs)})` : ""}`}
               onFocus={() => setFocus(entry.path)}
               onClick={() => (entry.folder ? toggle(entry.path) : open(entry.path))}
               onKeyDown={(e) => onKey(e, row, i)}
@@ -184,6 +185,11 @@ export function Explorer({
               {entry.name}
               {entry.symlink && <span className="muted"> ↗</span>}
               {depth === 0 && badge?.(entry.path) && <span className="muted"> ({badge(entry.path)})</span>}
+              {entry.vcs && (
+                <span className={`vcs-badge vcs-${entry.vcs.change}${entry.vcs.inherited ? " inherited" : ""}`} aria-label={badgeTitle(entry.vcs)}>
+                  {entry.vcs.inherited ? "•" : changeMark(entry.vcs.change).letter}
+                </span>
+              )}
             </button>
           );
         })}

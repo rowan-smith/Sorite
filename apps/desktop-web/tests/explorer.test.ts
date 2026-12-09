@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FolderReply, WireEntry } from "../src/bridge/generated/contract";
 import { parentOf, visibleRows } from "../src/workbench/Explorer";
 
-const file = (path: string): WireEntry => ({ name: path.split("/").pop() ?? path, path, folder: false, symlink: false, ignored: false });
+const file = (path: string): WireEntry => ({ name: path.split("/").pop() ?? path, path, folder: false, symlink: false, ignored: false, vcs: null });
 const folder = (path: string): WireEntry => ({ ...file(path), folder: true });
 const listed = (...entries: WireEntry[]): FolderReply => ({ status: "listed", entries, omitted: 0, error: null });
 

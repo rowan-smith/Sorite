@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-explain-ignore"
+description = "Enables the vcs_explain_ignore command without any pre-configured scope."
+commands.allow = ["vcs_explain_ignore"]
+
+[[permission]]
+identifier = "deny-vcs-explain-ignore"
+description = "Denies the vcs_explain_ignore command without any pre-configured scope."
+commands.deny = ["vcs_explain_ignore"]

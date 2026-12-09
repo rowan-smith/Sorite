@@ -78,6 +78,9 @@ pub mod history;
 #[path = "resources.rs"]
 pub mod resources;
 
+#[path = "vcs.rs"]
+pub mod vcs;
+
 #[path = "semantics.rs"]
 pub mod semantics;
 
@@ -261,6 +264,12 @@ pub struct IdeOptions {
     pub global_excludes: crate::exclusions::GlobalExcludes,
     /// Bounds of the file system watcher.
     pub watch: watch::WatchLimits,
+    /// Bounds of version control.
+    pub vcs: vcs::VcsLimits,
+    /// Version control providers after Git (tests add a synthetic one).
+    pub vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>>,
+    /// Git to run; `None` looks on `PATH` (absolute entries only).
+    pub git: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -287,6 +296,9 @@ impl IdeOptions {
             prediction: ide_languages::predict::PredictLimits::default(),
             global_excludes: crate::exclusions::GlobalExcludes::default(),
             watch: watch::WatchLimits::default(),
+            vcs: vcs::VcsLimits::default(),
+            vcs_providers: Vec::new(),
+            git: None,
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -452,6 +464,8 @@ pub struct Ide {
     exclusions: crate::exclusions::Exclusions,
     /// The shared file system watcher.
     watch: watch::WatchState,
+    /// Version control: providers, repositories and status.
+    vcs: vcs::VcsState,
     /// The workspace symbol query.
     symbols: symbols::SymbolState,
     /// Local history (off until turned on per root).
@@ -587,6 +601,18 @@ impl Ide {
         }
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
+        let git = options
+            .git
+            .clone()
+            .or_else(|| ide_vcs::git::command::find_git(std::env::var_os("PATH").as_deref()));
+        let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(
+            ide_vcs::git::GitProvider::new(git, options.global_excludes.clone()),
+        )];
+        vcs_providers.extend(options.vcs_providers);
+        let vcs = vcs::VcsState::new(vcs_providers, options.vcs, Arc::clone(&waker));
+        for refused in vcs.refused() {
+            notices.push(Notice::Warning(refused.reason.clone()));
+        }
         let mut ide = Self {
             selections,
             services: LanguageServiceManager::new(profile.resources.policy(), move || {
@@ -608,8 +634,9 @@ impl Ide {
                     .iter()
                     .map(|s| (*s).to_owned())
                     .chain(profile.workspace.excluded_dirs.iter().cloned()),
-                options.global_excludes,
+                vcs.ignore_rules(),
             ),
+            vcs,
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
@@ -1785,6 +1812,8 @@ impl Ide {
     pub fn check_external_changes_async(&mut self) {
         let ids: HashSet<DocumentId> = self.documents.keys().copied().collect();
         self.check_documents_async(&ids);
+        // Folders that are not watched (not expanded) may have changed too.
+        self.vcs_mark_all_dirty();
     }
 
     /// [`Ide::check_external_changes_async`] for some documents (the
@@ -2223,6 +2252,7 @@ impl Ide {
             events.push(IdeEvent::Changed);
         }
         self.watch_tick(now, &mut events);
+        self.vcs_tick(now, &mut events);
         for event in self.services.poll(now) {
             match event {
                 ManagerEvent::Ready { key } => {
@@ -2852,6 +2882,7 @@ impl Ide {
             self.debug.next_deadline(),
             self.recovery_deadline(),
             self.watch.next_deadline(),
+            self.vcs.next_deadline(),
         ]
         .into_iter()
         .flatten()

@@ -269,6 +269,15 @@ pub struct BreakpointArgs {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRepoArgs {
+    pub generation: String,
+    /// A repository id from `vcs_state`.
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PathArgs {
     pub generation: String,
     /// Workspace-relative, `/`-separated ("" is the folder itself).

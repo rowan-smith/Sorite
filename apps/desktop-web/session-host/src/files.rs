@@ -30,8 +30,12 @@ pub struct WireEntry {
     pub path: String,
     pub folder: bool,
     pub symlink: bool,
-    /// Ignored by Git rules and not tracked: shown dimmed, still opens.
+    /// Ignored by version control rules and not tracked: shown dimmed,
+    /// still opens.
     pub ignored: bool,
+    /// Version control badge (None while version control is off or the
+    /// entry is unchanged).
+    pub vcs: Option<crate::vcs::WireVcsBadge>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -95,6 +99,7 @@ impl Owner {
                         folder: true,
                         symlink: false,
                         ignored: false,
+                        vcs: self.vcs_badge(r.root()),
                     })
                     .collect(),
                 omitted: 0,
@@ -129,6 +134,7 @@ impl Owner {
                 folder: n.kind == NodeKind::Directory,
                 symlink: n.is_symlink,
                 ignored: n.ignored,
+                vcs: self.vcs_badge(&n.path),
             })
             .collect();
         Ok(FolderReply::Listed {

@@ -1181,7 +1181,7 @@ mod tests {
         let job = SearchJob {
             roots: vec![root.clone()],
             regex: Some(SearchQuery::literal("needle").compile().unwrap()),
-            exclusions: crate::exclusions::Exclusions::new(
+            exclusions: crate::exclusions::Exclusions::with_git(
                 [],
                 crate::exclusions::GlobalExcludes::None,
             ),

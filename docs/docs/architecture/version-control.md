@@ -1,11 +1,11 @@
 ---
-title: Version control (design)
+title: Version control
 ---
 
 # Version control
 
-:::info Design for Phase 3 tasks 006–010
-This page describes the agreed shape of the version control subsystem. It is implemented by tasks 006 to 010; until then the `sorite.vcs.*` contracts are listed as Unsupported. See proposed [ADR 0034](../adr/0034-provider-neutral-version-control.md).
+:::info Built in stages
+Task 006 built the shared layer (provider contract, repository registry, status model, ignore rules) and the Git provider's discovery, status and ignore support. Diffs, operations, history, annotations and conflicts follow in tasks 007 to 010; their `sorite.vcs.*` contracts are listed as Unsupported until then. See proposed [ADR 0034](../adr/0034-provider-neutral-version-control.md) and [ADR 0035](../adr/0035-git-provider-cli-and-read-policy.md).
 :::
 
 Sorite's version control is **provider-neutral**. A shared layer owns repositories, status, diffs, history, annotations, conflicts and operations; **providers** plug in behind versioned contracts. Git is the first provider. Others (Subversion, Mercurial, Perforce) can be added later without changing the core, the UI or other consumers.
@@ -49,14 +49,75 @@ flowchart TB
 
 Lazy activation, watcher-driven refresh, bounded caches and cancellation are part of the shared layer, so every provider gets them.
 
+## How it runs
+
+Code: `crates/ide-vcs` (contract, registry, status model, Git provider; UI-free) and `ide-core`'s `vcs.rs` (activation, refresh, cache, cancellation).
+
+```mermaid
+sequenceDiagram
+  participant P as Page
+  participant C as Core (vcs.rs)
+  participant R as Registry
+  participant G as Provider (Git)
+  P->>C: vcs_state (first call activates)
+  C->>R: discover roots (thread, files only)
+  R-->>C: repositories, deepest first
+  C->>G: status per repository (thread, cancellable)
+  G-->>C: StatusReport
+  C-->>P: vcsChanged; badges in list_folder
+  Note over C: watcher or focus marks a repository dirty;<br/>status is read again after 300 ms
+```
+
+- **Lazy.** Nothing is discovered or run until a consumer asks. The page asks once the workbench is idle after start.
+- **Discovery** walks each workspace root (bounded: 20,000 folders, depth 24, 512 repositories) and looks above it for an enclosing repository. It reads files only. Every provider probes every folder; the registry orders repositories deepest first, so the deepest one owns a path whatever its provider.
+- **Status** is read through the owning provider, two repositories at a time, at most 10,000 changes each (the report says when there were more). Each read has a cancellation flag; a change of folders, permissions or the workspace cancels everything and drops late results.
+- **Refresh.** A change in a repository's metadata or working tree (from the [watcher](./files-and-search.md#watching)) marks it dirty; it is read again after 300 ms of quiet. Folders nobody expanded are not watched, so the window regaining focus marks every repository dirty. New metadata (`.git`, `.gitmodules`) rediscovers.
+- **Views.** Consumers read cached, provider-neutral views: a repository list (provider, labels, revision, capabilities, status), each path's change, and each folder's strongest change below it. A nested repository's files belong to it, not to the outer one.
+
+| Consumer | Uses |
+|---|---|
+| Explorer | A badge per entry (M, A, D, R, U, !, a dot for a folder with changes); ignored entries dimmed; *Why Is This Ignored?* and *Ignore in Version Control* where the provider offers ignore rules |
+| Status bar | The repository owning the active file: revision and number of changes; click to refresh |
+| Command registry | *Refresh Version Control* |
+| Exclusions | Each provider's ignore rules, bounded by the registry's repositories |
+| Watcher | Each repository's metadata folders |
+
+## The Git provider
+
+| Part | How |
+|---|---|
+| Discovery | Files only: a `.git` folder or `gitdir:` pointer file; `commondir` for linked worktrees; `HEAD` for the branch or a detached head; `.gitmodules` for submodules never set up (they own their folder but have no status); bare repositories (`HEAD`, `objects/`, `refs/`, `core.bare`), inspection only |
+| Labels | `git.submodule`, `git.worktree`, `git.bare`, `git.detached`, `git.uninitialised` |
+| Status | The user's Git: `status --porcelain=v2 -z --branch --untracked-files=normal --ignored=no --ignore-submodules=dirty --find-renames`, mapped to the common changes; staged and unstaged become the `git.staged` and `git.unstaged` states, ahead/behind and upstream become details |
+| Ignore rules | In-process (no Git process): the rules described in [What is ignored](./files-and-search.md#what-is-ignored); an explanation names the file, line and pattern; a proposal appends an anchored, escaped rule to the repository's `.gitignore` as a reviewed edit |
+| Capabilities | Shared: `status`, `ignore`. Git-only (for Git commands in later tasks): `git.index`, `git.refs`, `git.submodule`, `git.worktree` |
+
+Git is found on `PATH` (absolute entries only, never a workspace folder). Without Git, discovery and ignore rules still work and the status bar says Git was not found.
+
+## Threat model and trusted invocation policy
+
+A repository is data that anyone may have written, including its configuration, attributes, hooks and `.gitmodules`. **Reading never runs code a repository controls, for any provider**, and so it needs no workspace trust. Discovery and ignore rules read files only. When Git must run, every read-only invocation is hardened:
+
+| Git would run | Prevented by |
+|---|---|
+| File system monitor (`core.fsmonitor`) | `-c core.fsmonitor=false` |
+| Clean/smudge filters and filter processes named by `.gitattributes` | Every filter configured anywhere is listed first (`git config --get-regexp`, which only reads files) and overridden with empty, non-required commands |
+| Hooks (`post-index-change` when the index is refreshed, any hook) | `--no-optional-locks` (the index is not rewritten) and `core.hooksPath` pointed at an empty location |
+| Submodule summaries and recursion | `status.submoduleSummary=false`, `submodule.recurse=false`, `--ignore-submodules=dirty` (each submodule is its own repository) |
+| External diff, text conversion, pager | `diff.external=` and `core.pager=cat`; status runs no diff |
+| Credential, askpass and remote helpers | `credential.helper=`, `core.askPass=`, `GIT_TERMINAL_PROMPT=0`, `protocol.allow=never` |
+| Anything else | Supervised process: minimal environment, no stdin, 30 s deadline, 32 MiB output limit, cancellation, killed with its tree on close |
+
+A test configures each of these with a program that leaves a marker file, proves that plain `git status` runs them, and proves the provider's read leaves no marker. Repositories owned by another user are refused by Git (`safe.directory`) and reported, not overridden. Operations that can run repository code (task 008 onwards) will need the folder's trust and a confirmation.
+
 ## Provider-specific concepts stay in the provider
 
 Git's index and staging, HEAD and refs, branches, rebase, stash, reflog, bisect, submodules, linked worktrees and the commit graph belong to the Git provider. They reach the UI as Git capabilities and Git-provider commands in the registry. A provider without staging shows no staging UI; nothing assumes there is a HEAD or an index.
 
 ## Validation
 
-A small **synthetic provider** used only in tests proves the contract is not Git-shaped: it discovers repositories, reports status, supplies diff bases, history, annotations and a conflict, and has no staging or branches. Tests run it beside Git in a mixed workspace. No other real VCS is integrated in Phase 3.
+A small **synthetic provider** used only in tests proves the contract is not Git-shaped. In 006 it discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. A provider written for a newer contract version is refused with a notice. Later tasks extend it with diff bases, history, annotations and a conflict. No other real VCS is integrated in Phase 3.
 
-## Security
+## Hosted services
 
-Read-only work never runs hooks, filters, external diff or text conversion, credential or remote helpers, signing or repository-controlled configuration, for any provider. Operations that can run such code need the folder's trust and an explicit confirmation. Hosted services (GitHub, GitLab in task 037) are a separate layer over a provider, not part of the provider contract.
+Hosted services (GitHub, GitLab in task 037) are a separate layer over a provider, not part of the provider contract.

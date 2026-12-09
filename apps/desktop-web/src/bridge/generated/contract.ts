@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -660,6 +660,92 @@ queryGeneration: number, symbols: Array<WireSymbol>,
  */
 pending: number, servers: number, truncated: boolean, errors: Array<string>, };
 
+export type WireLabel = { id: string, label: string, };
+
+export type WireVcsProvider = { id: string, label: string, 
+/**
+ * Shared capabilities (`status`, `ignore`).
+ */
+capabilities: Array<string>, 
+/**
+ * Provider-only capabilities (`git.index`).
+ */
+providerCapabilities: Array<WireLabel>, };
+
+export type WireRepoStatus = { "state": "loading" } | { "state": "ready", changes: number, truncated: boolean, details: Array<WireLabel>, } | { "state": "failed", message: string, } | { "state": "unavailable", reason: string, };
+
+export type WireRepository = { 
+/**
+ * Opaque; pass back to `vcs_changes`.
+ */
+id: string, provider: string, providerLabel: string, 
+/**
+ * Folder name, for people.
+ */
+name: string, 
+/**
+ * Workspace-relative root; "" when the repository encloses a folder.
+ */
+path: string, labels: Array<WireLabel>, revision: string | null, readOnly: boolean, initialised: boolean, workingTree: boolean, capabilities: Array<string>, providerCapabilities: Array<WireLabel>, status: WireRepoStatus, refreshing: boolean, };
+
+export type WireVcsState = { 
+/**
+ * Repositories are being looked for.
+ */
+discovering: boolean, providers: Array<WireVcsProvider>, 
+/**
+ * Providers not enabled, with the reason.
+ */
+refused: Array<string>, 
+/**
+ * Outermost first.
+ */
+repositories: Array<WireRepository>, };
+
+export type WireVcsBadge = { 
+/**
+ * `modified`, `added`, `deleted`, `renamed`, `copied`,
+ * `typechanged`, `untracked`, `ignored`, `conflicted`.
+ */
+change: string, 
+/**
+ * A folder showing the strongest change below it.
+ */
+inherited: boolean, provider: string, 
+/**
+ * Provider states, for the tooltip.
+ */
+states: Array<WireLabel>, };
+
+export type WireVcsChange = { 
+/**
+ * Workspace-relative; "" when outside every folder.
+ */
+path: string, change: string, 
+/**
+ * The old path of a rename or copy.
+ */
+from: string | null, states: Array<WireLabel>, };
+
+export type WireIgnoreExplanation = { 
+/**
+ * Workspace-relative rule file, or None outside the workspace (then
+ * `display` names it).
+ */
+source: string | null, display: string, line: number, pattern: string, 
+/**
+ * A re-including rule: the path is not ignored.
+ */
+negated: boolean, 
+/**
+ * The rule matched this folder above the path.
+ */
+viaParent: string | null, 
+/**
+ * The repository tracks the path, so no rule ignores it.
+ */
+tracked: boolean, };
+
 export type WireHistoryEntry = { 
 /**
  * Pass back to `history_text` and `history_restore`.
@@ -706,9 +792,15 @@ export type WireEntry = { name: string,
  */
 path: string, folder: boolean, symlink: boolean, 
 /**
- * Ignored by Git rules and not tracked: shown dimmed, still opens.
+ * Ignored by version control rules and not tracked: shown dimmed,
+ * still opens.
  */
-ignored: boolean, };
+ignored: boolean, 
+/**
+ * Version control badge (None while version control is off or the
+ * entry is unchanged).
+ */
+vcs: WireVcsBadge | null, };
 
 export type FolderReply = { "status": "loading" } | { "status": "listed", entries: Array<WireEntry>, 
 /**
@@ -1046,6 +1138,12 @@ export type HistoryPathArgs = { generation: string,
  */
 path: string, };
 
+export type VcsRepoArgs = { generation: string, 
+/**
+ * A repository id from `vcs_state`.
+ */
+id: string, };
+
 export type HistoryEnabledArgs = { generation: string, 
 /**
  * A workspace folder: "" for a single folder, else its label.
@@ -1273,6 +1371,11 @@ export interface Commands {
   symbol_results: { args: GenerationArgs; reply: WireSymbols | null };
   open_symbol: { args: OpenSymbolArgs; reply: null };
   history_state: { args: HistoryPathArgs; reply: WireHistory };
+  vcs_state: { args: GenerationArgs; reply: WireVcsState };
+  vcs_refresh: { args: GenerationArgs; reply: null };
+  vcs_changes: { args: VcsRepoArgs; reply: Array<WireVcsChange> };
+  vcs_explain_ignore: { args: PathArgs; reply: WireIgnoreExplanation | null };
+  vcs_ignore: { args: PathArgs; reply: null };
   set_history_enabled: { args: HistoryEnabledArgs; reply: null };
   history_text: { args: HistoryIdArgs; reply: WireHistoryText };
   history_restore: { args: HistoryRestoreArgs; reply: null };
@@ -1294,4 +1397,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "66e9b3f47e0bfe5b";
+export const CONTRACT_DIGEST = "68e7b7246d4db521";

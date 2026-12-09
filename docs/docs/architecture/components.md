@@ -12,6 +12,7 @@ Library crates and two binaries. Each owns one kind of state; nothing is shared 
 | `ide-process` | Supervised external processes: typed launch, minimal environment, owned process trees, bounded output, deadlines, reaping. | Decide whether something may run (callers check trust), know about protocols or the UI. |
 | `ide-languages` | Language registry, Tree-sitter grammars and syntax trees, the capability contract, LSP servers (run through `ide-process`) and their lifecycle. | Decide trust, own document text, depend on the UI. |
 | `ide-debug` | Debug Adapter Protocol client: bounded framing and validation, one session's state machine, suspend generations, observed values ([debugging](./debugging.md)). | Know about languages, decide trust, depend on the UI. |
+| `ide-vcs` | Version control: the provider contract and capability negotiation, the repository registry and path ownership across providers, the common status model, ignore rules, and the Git provider ([version control](./version-control.md)). | Decide trust, cache or schedule (the core does), depend on the UI, run repository code on a read. |
 | `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement. | Execute extension code (format 1 is declarative). |
 | `ide-ai` | AI request/context model, providers, cancellation. | Read files or documents; it receives explicit context. |
 | `ide-core` | The session: workspace and file tree, trust, open documents and their files, settings, profiles, themes, decorations, commands, and the bridge to language services. | Depend on egui or on `ide-ai`. |
@@ -30,6 +31,8 @@ flowchart LR
   languages --> process[ide-process]
   core --> debug[ide-debug]
   debug --> process
+  core --> vcs[ide-vcs]
+  vcs --> process
 ```
 
 ## Rules

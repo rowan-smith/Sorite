@@ -39,7 +39,15 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 - File operations run as transactions that are checked first but are not atomic across steps: a failure leaves the completed steps done, reported and undoable. Undo stops at a step whose result changed since.
 - Local history is opt-in per folder and takes whole-file copies at open, save, reload, reviewed changes and delete, not every keystroke. A file deleted outside the IDE keeps only its earlier copies. The egui fallback takes copies but has no history panel.
 - Find in Files: literal and regular-expression search, no search index. Workspace symbols come only from language servers that are already running (open a file of the language first).
-- Ignore rules come from Git files only (`.gitignore`, `info/exclude`, global excludes); there is no editor-specific ignore file yet. Ignore decisions are not a security boundary.
+- Ignore rules come from the version control provider (Git: `.gitignore`, `info/exclude`, global excludes); there is no editor-specific ignore file yet. Ignore decisions are not a security boundary.
+
+## Version control
+
+- Git is the only provider. Version control shows status (Explorer badges, status bar) and explains or proposes ignore rules; diffs, staging, commits, branches, history, blame and merges arrive in Phase 3 tasks 007 to 010.
+- Status needs Git on `PATH`. Repositories are looked for up to 20,000 folders and 24 levels deep per workspace folder, and at most 10,000 changes are listed per repository; beyond that the list is marked incomplete.
+- Changes in folders that are not expanded are picked up when the window regains focus, not immediately.
+- A submodule that was never initialised owns its folder but has no status; a bare repository is listed for inspection only.
+- The egui fallback shows no version control (ADR 0029).
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).
 - Multi-root workspaces: the AI agent's workspace tools and multi-file edit plans work in the first folder only; custom tasks run in the first folder unless they belong to a discovered project. Folder ownership on case-insensitive file systems relies on the platform's canonical paths, verified on Linux only. The egui fallback shows the first folder only.
 - Opening a file from the command line opens its nearest project folder: for a Cargo workspace member that is the member's folder, not the workspace root. Open the workspace folder itself to get workspace-wide tasks.

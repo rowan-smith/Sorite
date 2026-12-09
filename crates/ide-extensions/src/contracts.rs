@@ -239,15 +239,15 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.vcs.provider",
         version: 1,
         title: "Version control provider: discovery, repository ownership, status, ignore",
-        owner: "version control registry",
+        owner: "ide-vcs registry and providers (Git), driven by ide-core vcs",
         consumers: &[
             "Explorer",
             "status bar",
+            "command registry",
             "watcher",
             "exclusions",
-            "AI context",
         ],
-        status: planned("Phase 3 task 006"),
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.vcs.diff",
