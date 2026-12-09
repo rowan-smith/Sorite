@@ -125,6 +125,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.openFile", "Open Workspace…", "Workspace"),
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
+  localCommand("view.outline", "Show Outline"),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
   localCommand("view.toggleLeftSideBar", "Toggle Left Side Bar", "View"),
   localCommand("view.toggleRightSideBar", "Toggle Right Side Bar", "View"),
@@ -172,6 +173,7 @@ const VIEW_ICONS: Record<string, React.ReactNode> = {
   explorer: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M4 4h7l2 2h7v14H4z" fill="none" stroke="currentColor" strokeWidth="1.6" /> </svg>,
   search: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" /> <path d="M15 15l5 5" stroke="currentColor" strokeWidth="1.6" /> </svg>,
   debug: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M7 5v14l11-7z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /> </svg>,
+  outline: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M5 6h14M8 11h11M8 16h11M5 11v0M5 16v0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /> </svg>,
   history: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.6" /> <path d="M12 7v5l3 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /> </svg>,
   ai: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /> </svg>,
 };
@@ -965,6 +967,7 @@ export function App({ transport }: { transport: Transport }) {
     "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!viewShown("tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
+    "view.outline": host ? () => changeLayout(showView(layout, "outline")) : undefined,
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout(showView(layout, "history")) : undefined,
     "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
