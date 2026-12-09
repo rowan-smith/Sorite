@@ -32,6 +32,7 @@ fn req(tool: &str, constraint: Constraint) -> Requirement {
         role: Role::Project,
         constraint,
         source: RequirementSource::file("/p/.nvmrc", Some(1), "x"),
+        architecture: None,
     }
 }
 
@@ -368,4 +369,18 @@ fn matching_properties_hold_for_random_versions() {
             },
         }
     }
+}
+
+#[test]
+fn a_tool_for_another_architecture_than_the_target_is_reported() {
+    let mut x64 = inst("dotnet-runtime", Some("8.0.11"), "/dotnet", Origin::System);
+    x64.archs = vec![crate::model::Arch::X86_64];
+    let snap = snapshot(vec![x64]);
+    let mut want = req("dotnet-runtime", Constraint::Prefix("8.0".into()));
+    want.architecture = Some(crate::model::Arch::Aarch64);
+    let r = resolve(&want, &snap, None);
+    assert_eq!(chosen(&r), "8.0.11");
+    assert!(r.problems[0].contains("targets arm64"), "{:?}", r.problems);
+    want.architecture = Some(crate::model::Arch::X86_64);
+    assert!(resolve(&want, &snap, None).problems.is_empty());
 }

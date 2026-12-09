@@ -199,6 +199,20 @@ fn project(
         role: Role::Project,
         constraint,
         source: RequirementSource::file(file, line_of(text, needle), needle.trim()),
+        architecture: None,
+    }
+}
+
+/// `x64`, `arm64`, `linux-x64`, `win-arm64`, `osx-x64`… as an
+/// architecture (`AnyCPU` and unknown names are none).
+fn architecture(name: &str) -> Option<ide_toolchains::Arch> {
+    use ide_toolchains::Arch;
+    match name.rsplit('-').next()?.to_ascii_lowercase().as_str() {
+        "x64" | "amd64" | "x86_64" => Some(Arch::X86_64),
+        "arm64" | "aarch64" => Some(Arch::Aarch64),
+        "x86" | "win32" => Some(Arch::X86),
+        "arm" => Some(Arch::Arm),
+        _ => None,
     }
 }
 
@@ -328,6 +342,15 @@ fn msbuild_project(file: &Path, text: &str) -> Parsed {
     let doc = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     let mut highest: Option<(u64, String)> = None;
+    // The declared target architecture (unconditional only).
+    let target = doc
+        .descendants()
+        .filter(|n| {
+            n.is_element()
+                && matches!(n.tag_name().name(), "PlatformTarget" | "RuntimeIdentifier")
+                && !n.ancestors().any(|a| a.attribute("Condition").is_some())
+        })
+        .find_map(|n| architecture(n.text().unwrap_or("").trim()));
     for node in doc.descendants().filter(|n| {
         n.is_element() && matches!(n.tag_name().name(), "TargetFramework" | "TargetFrameworks")
     }) {
@@ -365,6 +388,9 @@ fn msbuild_project(file: &Path, text: &str) -> Parsed {
             }
         }
     }
+    for r in &mut out {
+        r.architecture = target;
+    }
     if let Some((major, tfm)) = highest {
         out.push(project(
             "dotnet-sdk",
@@ -376,6 +402,9 @@ fn msbuild_project(file: &Path, text: &str) -> Parsed {
             text,
             &tfm,
         ));
+        if let Some(last) = out.last_mut() {
+            last.architecture = target;
+        }
     }
     Ok(out)
 }

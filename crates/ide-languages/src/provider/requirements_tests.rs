@@ -397,3 +397,23 @@ fn ranges_parse_like_their_ecosystems() {
     let mr = maven_range("(,21]").unwrap();
     assert!(admits(&mr, "21") && !admits(&mr, "22"));
 }
+
+#[test]
+fn a_declared_target_architecture_is_kept() {
+    let got = read_one(
+        "app.csproj",
+        "dotnet",
+        "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework><RuntimeIdentifier>linux-arm64</RuntimeIdentifier></PropertyGroup></Project>",
+    );
+    assert!(
+        got.requirements
+            .iter()
+            .all(|r| r.architecture == Some(ide_toolchains::Arch::Aarch64))
+    );
+    let any = read_one(
+        "app.csproj",
+        "dotnet",
+        "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework><PlatformTarget>AnyCPU</PlatformTarget></PropertyGroup></Project>",
+    );
+    assert!(any.requirements.iter().all(|r| r.architecture.is_none()));
+}

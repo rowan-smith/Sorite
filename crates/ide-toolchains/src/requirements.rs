@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Installation, Origin, Snapshot, compare_versions};
+use crate::model::{Arch, Installation, Origin, Snapshot, compare_versions};
 
 /// Longest requirement text kept as written.
 pub const MAX_SOURCE_TEXT: usize = 200;
@@ -294,6 +294,10 @@ pub struct Requirement {
     pub role: Role,
     pub constraint: Constraint,
     pub source: RequirementSource,
+    /// The architecture the project targets, when its files say so
+    /// (`<PlatformTarget>arm64`, a `linux-x64` runtime identifier).
+    #[serde(default)]
+    pub architecture: Option<Arch>,
 }
 
 /// What [`resolve`] decided.
@@ -332,6 +336,30 @@ impl Resolution {
 /// Order: an override, then the user's selection, then the best fitting
 /// installation. Runs nothing.
 pub fn resolve(
+    requirement: &Requirement,
+    snapshot: &Snapshot,
+    selection: Option<&Path>,
+) -> Resolution {
+    let mut r = resolve_version(requirement, snapshot, selection);
+    // An installation built only for another architecture than the
+    // project targets: reported, not overruled.
+    if let (Some(target), Some(chosen)) = (requirement.architecture, r.chosen())
+        && !chosen.archs.is_empty()
+        && !chosen.archs.contains(&target)
+    {
+        let built: Vec<&str> = chosen.archs.iter().map(|a| a.label()).collect();
+        let problem = format!(
+            "{} is built for {}, but the project targets {}",
+            chosen.executable.display(),
+            built.join(", "),
+            target.label()
+        );
+        r.problems.push(problem);
+    }
+    r
+}
+
+fn resolve_version(
     requirement: &Requirement,
     snapshot: &Snapshot,
     selection: Option<&Path>,
