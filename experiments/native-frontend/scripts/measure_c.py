@@ -42,8 +42,15 @@ APPS = {
     "direct": (EXP / "sorite-direct-exp", [], "experiment: editor only, bare window, retained surface"),
     "direct-full": (EXP / "sorite-direct-exp", ["--full-redraw"], "experiment: editor only, bare window, whole window redrawn"),
     "slice-egui": (EXP / "slice-egui", [], "experiment: workbench slice, egui"),
-    "slice-iced": (EXP / "slice-iced", [], "experiment: workbench slice, Iced"),
-    "slice-slint": (EXP / "slice-slint", [], "experiment: workbench slice, Slint"),
+    "slice-iced": (EXP / "slice-iced", [], "experiment: workbench slice, Iced, default renderer (wgpu)"),
+    "slice-iced-sw": (EXP / "slice-iced", [], "experiment: workbench slice, Iced, software renderer (tiny-skia)"),
+    "slice-slint": (EXP / "slice-slint", [], "experiment: workbench slice, Slint, default renderer (FemtoVG, OpenGL)"),
+    "slice-slint-sw": (EXP / "slice-slint", [], "experiment: workbench slice, Slint, software renderer"),
+}
+ENV = {
+    "slice-iced-sw": {"ICED_BACKEND": "tiny-skia"},
+    "slice-slint": {"SLINT_BACKEND": "winit-femtovg"},
+    "slice-slint-sw": {"SLINT_BACKEND": "winit-software"},
 }
 
 
@@ -109,6 +116,7 @@ def main() -> int:
             cfg = base / f"cfg-{app}-{next(counter)}"
             cfg.mkdir()
             env = dict(os.environ)
+            env.update(ENV.get(app, {}))
             binary, extra, _ = APPS[app]
             if app == "egui":
                 env["AXIOM_CONFIG_DIR"] = str(cfg)
