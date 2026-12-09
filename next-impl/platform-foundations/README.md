@@ -1,6 +1,6 @@
 # Platform Foundations (provisionally Phase 3A): execution queue
 
-**Status: approved by the owner on 2026-12-10; in progress (PF-001 done).** Prepared from the Platform Architecture and Extensibility Audit (/docs/audits/platform/, kept as a dated historical record). ADRs 0050 to 0054 and 0058 are accepted with clarifications. The direction of ADRs 0055 to 0057 is approved and their formal acceptance is decided at the 013E checkpoint. This queue is part of the master order in /next-impl/README.md. **PF-001 begins when the current Phase 3 package reaches a safe integration point** (committed, pushed, tests passing, nothing half-migrated).
+**Status: approved by the owner on 2026-12-10; in progress (PF-001 and PF-002 done).** Prepared from the Platform Architecture and Extensibility Audit (/docs/audits/platform/, kept as a dated historical record). ADRs 0050 to 0054 and 0058 are accepted with clarifications. The direction of ADRs 0055 to 0057 is approved and their formal acceptance is decided at the 013E checkpoint. This queue is part of the master order in /next-impl/README.md. **PF-001 begins when the current Phase 3 package reaches a safe integration point** (committed, pushed, tests passing, nothing half-migrated).
 
 No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected by any package here; each needs the owner's separate approval. Marketplace, distribution, signing and revocation are deferred. AI control of the debugger stays excluded.
 
@@ -65,7 +65,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition,
 
 ## Order
 
-- PF-002: The `ide-contracts` crate (`002-ide-contracts-crate.md`; depends: PF-001; size M; R-05)
 - PF-003: Executable runtime evaluation, SDK requirements and licensing questions (written) (`003-runtime-evaluation-sdk-requirements.md`; depends: PF-001; size M; R-03 (part one), R-15, R-28)
   - **Checkpoint: Stage A is reviewed at the Phase 3 013E checkpoint**, together with ADR 0042 and the owner's pass over ADR statuses. PF-001 and PF-002 must be complete before Phase 3 013D starts; PF-003 before 013E.
 - PF-004: Typed invalidation events from the core (`004-core-invalidation-events.md`; depends: PF-002; Phase 3 013E; size M; R-02)

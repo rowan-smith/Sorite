@@ -36,7 +36,7 @@ flowchart TD
   tc[ide-toolchains] --> proc
 ```
 
-`ide-toolchains` exists since 013A and is not yet used by the core (013D connects it).
+`ide-toolchains` exists since 013A and is not yet used by the core (013D connects it). `ide-contracts` exists since PF-002 (not shown): `ide-vcs`, `ide-ai`, `ide-languages` and `ide-extensions` depend on it, and it depends on nothing in the workspace.
 
 ## Proposed structure
 
