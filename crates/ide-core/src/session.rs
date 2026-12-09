@@ -487,6 +487,12 @@ pub struct Ide {
     structured: ide_languages::structured::StructuredService,
     /// Outline or folds asked for before an analysis was ready.
     wanted: supporting::Wanted,
+    /// Structured documents edited since the last poll.
+    structured_pending: BTreeSet<DocumentId>,
+    /// Compiled `[schemas]` and built-in associations.
+    schema_associations: ide_schemas::Associations,
+    schema_cache: supporting::SchemaCache,
+    schema_download: Option<supporting::Download>,
     background: Background,
     /// What each background job was for, to apply or drop its result.
     jobs: HashMap<JobId, PendingJob>,
@@ -636,6 +642,10 @@ impl Ide {
                 Arc::clone(&waker),
             ),
             wanted: supporting::Wanted::default(),
+            structured_pending: BTreeSet::new(),
+            schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
+            schema_cache: supporting::SchemaCache::default(),
+            schema_download: None,
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
@@ -1404,11 +1414,9 @@ impl Ide {
             );
             syntax.posted = revision;
         }
-        if let Some(state) = &mut doc.structured {
-            state.skipped =
-                !self
-                    .structured
-                    .post(id.0, state.format, revision, doc.text.rope().clone());
+        if doc.structured.is_some() {
+            // Posted (with its schema decided again) at the next poll.
+            self.structured_pending.insert(id);
         }
         match doc.diagnostics_freshness {
             // Unknown base text: clearing is the only safe mapping.
@@ -2304,6 +2312,8 @@ impl Ide {
         self.semantics_tick(now);
         self.tasks_tick();
         self.debug_tick(now, &mut events);
+        self.flush_structured();
+        self.schema_download_tick(&mut events);
         if self.apply_syntax_updates() | self.apply_structured_results() | self.search_progressed()
         {
             events.push(IdeEvent::Changed);
@@ -2841,6 +2851,7 @@ impl Ide {
     /// applied (tests and headless tools; the UI never calls this).
     /// Returns `false` on timeout.
     pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
+        self.flush_structured();
         let done = self.syntax.wait_idle(timeout) & self.structured.wait_idle(timeout);
         self.apply_syntax_updates();
         self.apply_structured_results();

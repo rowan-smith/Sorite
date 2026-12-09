@@ -196,7 +196,9 @@ struct Pending {
 #[derive(Debug)]
 struct CompletionSession {
     doc: DocumentId,
-    key: ServiceKey,
+    /// The language service; `None` for proposals the core makes itself
+    /// (structured files with a schema).
+    key: Option<ServiceKey>,
     /// Start of the word being completed (char offset).
     anchor: usize,
     /// Caret when the request was sent; server ranges end here.
@@ -873,6 +875,10 @@ impl Ide {
         id: DocumentId,
         trigger: CompletionTrigger,
     ) -> Result<(), String> {
+        if let Some((typed, after_quote, items)) = self.structured_completions(id) {
+            self.start_structured_completion(id, typed, after_quote, items);
+            return Ok(());
+        }
         self.semantic_target(id, SemanticOp::Completion)?;
         let doc = &self.documents[&id];
         let caret = doc.selection.head;
@@ -885,7 +891,7 @@ impl Ide {
         let p = doc.text.char_to_utf16(caret);
         let session = CompletionSession {
             doc: id,
-            key: doc.service.clone().expect("checked"),
+            key: Some(doc.service.clone().expect("checked")),
             anchor,
             request_caret: caret,
             request_revision: doc.revision(),
@@ -922,6 +928,70 @@ impl Ide {
             return Err(err);
         }
         Ok(())
+    }
+
+    /// Open the popup with proposals the core made (no server request).
+    fn start_structured_completion(
+        &mut self,
+        id: DocumentId,
+        typed: usize,
+        after_quote: bool,
+        items: Vec<crate::session::supporting::StructuredCompletion>,
+    ) {
+        self.cancel_semantic(SemanticOp::CompletionResolve);
+        let doc = &self.documents[&id];
+        let caret = doc.selection.head;
+        let anchor = caret.saturating_sub(typed);
+        let line = doc.text.char_to_line(caret);
+        let line_start = doc.text.line_to_char(line);
+        let position = |offset: usize| {
+            let p = doc.text.char_to_utf16(offset);
+            lsp_types::Position::new(p.line, p.character)
+        };
+        let end = if after_quote { caret + 1 } else { caret };
+        let range = lsp_types::Range::new(position(anchor), position(end));
+        let items: Vec<CompletionItem> = items
+            .into_iter()
+            .map(|c| CompletionItem {
+                label: c.label.clone(),
+                kind: Some(if c.property {
+                    lsp_types::CompletionItemKind::PROPERTY
+                } else {
+                    lsp_types::CompletionItemKind::VALUE
+                }),
+                detail: c.detail,
+                documentation: c.documentation.map(|d| {
+                    lsp_types::Documentation::MarkupContent(lsp_types::MarkupContent {
+                        kind: lsp_types::MarkupKind::Markdown,
+                        value: d,
+                    })
+                }),
+                deprecated: Some(c.deprecated),
+                filter_text: Some(c.label),
+                text_edit: Some(CompletionTextEdit::Edit(lsp_types::TextEdit {
+                    range,
+                    new_text: c.insert,
+                })),
+                ..CompletionItem::default()
+            })
+            .collect();
+        let session = CompletionSession {
+            doc: id,
+            key: None,
+            anchor,
+            request_caret: caret,
+            request_revision: doc.revision(),
+            line,
+            line_prefix: doc.text.slice_to_string(line_start..anchor),
+            resolved: vec![true; items.len()],
+            items,
+            is_incomplete: false,
+            loading: false,
+            filtered: Vec::new(),
+            selected: 0,
+        };
+        self.semantic.completion = Some(session);
+        self.completion_refilter();
     }
 
     /// The completion popup's content, if it is open.
@@ -991,7 +1061,7 @@ impl Ide {
         if !session.resolved[index]
             && self
                 .services
-                .supports(&session.key, SemanticOp::CompletionResolve)
+                .supports_opt(session.key.as_ref(), SemanticOp::CompletionResolve)
         {
             let item = Box::new(session.items[index].clone());
             let doc = session.doc;
@@ -1014,7 +1084,7 @@ impl Ide {
         if session.resolved[index]
             || !self
                 .services
-                .supports(&session.key, SemanticOp::CompletionResolve)
+                .supports_opt(session.key.as_ref(), SemanticOp::CompletionResolve)
         {
             return;
         }
@@ -1046,10 +1116,12 @@ impl Ide {
         {
             return false;
         }
+        // Keys of structured files may contain `-` and `.`.
+        let structured = session.key.is_none();
         doc.text
             .slice_to_string(session.anchor..caret)
             .chars()
-            .all(is_word)
+            .all(|c| is_word(c) || (structured && matches!(c, '-' | '.')))
     }
 
     fn completion_refilter(&mut self) {
@@ -1206,7 +1278,10 @@ impl Ide {
         let doc_id = session.doc;
         let proposal = EditProposal {
             title: format!("Complete `{}`", item.label),
-            source: ProposalSource::LanguageServer(session.key.server_id.clone()),
+            source: match &session.key {
+                Some(key) => ProposalSource::LanguageServer(key.server_id.clone()),
+                None => ProposalSource::User,
+            },
             explanation: String::new(),
             evidence: Vec::new(),
             resources: Vec::new(),
@@ -1277,6 +1352,14 @@ impl Ide {
 
     /// Ask for hover information at a char offset (pointer rest).
     pub fn request_hover(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
+        if self.serves_structure(id) {
+            self.semantic.hover = self.structured_hover(id, offset).map(|text| HoverInfo {
+                doc: id,
+                offset,
+                text,
+            });
+            return Ok(());
+        }
         if self
             .semantic
             .hover

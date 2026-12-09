@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 
+pub mod context;
 mod json;
 pub mod schema;
 mod service;

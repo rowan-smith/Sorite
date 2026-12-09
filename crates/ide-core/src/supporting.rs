@@ -7,10 +7,14 @@
 //! server serves the document (an extension may contribute one), the
 //! server owns diagnostics, outline and folding and this stays quiet.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use ide_languages::lsp::semantic::Fold;
-use ide_languages::structured::{self, Analysis, Format};
+use ide_languages::structured::schema::{SchemaDoc, SchemaProblem, SchemaSet, info_at};
+use ide_languages::structured::{self, Analysis, Format, Limits, analyze};
+use ide_schemas::{Association, SchemaRef};
 
 use super::Ide;
 use crate::documents::DocumentId;
@@ -28,6 +32,59 @@ pub(crate) struct StructuredDoc {
     pub(crate) analysis: Option<(u64, Arc<Analysis>)>,
     /// The text was too large to analyse.
     pub(crate) skipped: bool,
+    /// The document's schema and why, once decided.
+    pub(crate) schema: Option<(Association, Result<Arc<SchemaSet>, String>)>,
+    /// Schema problems of the analysis in `analysis`.
+    pub(crate) schema_problems: Vec<SchemaProblem>,
+}
+
+/// A schema as loaded, or why it could not be.
+type Loaded = Result<Arc<SchemaSet>, String>;
+/// The outcome of a download, once it finished.
+type DownloadResult = Arc<std::sync::Mutex<Option<Result<Vec<String>, String>>>>;
+
+/// Loaded schemas, by reference (bounded).
+#[derive(Debug, Default)]
+pub(crate) struct SchemaCache {
+    sets: HashMap<SchemaRef, (Option<std::time::SystemTime>, Loaded)>,
+}
+
+/// Schemas kept loaded.
+const MAX_LOADED_SCHEMAS: usize = 32;
+/// Largest local or cached schema file read.
+const MAX_SCHEMA_BYTES: usize = 4 * 1024 * 1024;
+
+/// A schema download running in the background.
+#[derive(Debug)]
+pub(crate) struct Download {
+    pub(crate) url: String,
+    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) result: DownloadResult,
+}
+
+/// What the status bar and hover say about a document's schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaStatus {
+    /// Bundled schema name, URL or path.
+    pub name: String,
+    /// Why this schema applies.
+    pub provenance: String,
+    /// `None` when loaded; otherwise why it is not used.
+    pub problem: Option<String>,
+    /// A URL that can be downloaded (with the user's consent).
+    pub downloadable: Option<String>,
+    pub downloading: bool,
+}
+
+/// One completion proposal made by the core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuredCompletion {
+    pub label: String,
+    pub insert: String,
+    pub property: bool,
+    pub detail: Option<String>,
+    pub documentation: Option<String>,
+    pub deprecated: bool,
 }
 
 /// Outline and folding asked for while the analysis was running.
@@ -49,12 +106,186 @@ impl Ide {
             format,
             analysis: None,
             skipped: false,
+            schema: None,
+            schema_problems: Vec::new(),
         });
         self.post_structured(id);
     }
 
+    /// Post every document edited since the last poll.
+    pub(crate) fn flush_structured(&mut self) {
+        let ids: Vec<DocumentId> = std::mem::take(&mut self.structured_pending)
+            .into_iter()
+            .collect();
+        for id in ids {
+            self.post_structured(id);
+        }
+    }
+
+    /// Decide the document's schema and load it (cached).
+    fn decide_schema(&mut self, id: DocumentId) -> Option<Arc<SchemaSet>> {
+        if !self.settings.schemas.enabled {
+            if let Some(state) = self
+                .documents
+                .get_mut(&id)
+                .and_then(|d| d.structured.as_mut())
+            {
+                state.schema = None;
+            }
+            return None;
+        }
+        let doc = self.documents.get(&id)?;
+        let format = doc.structured.as_ref()?.format;
+        let rope = doc.text.rope();
+        let head_end = rope.len_chars().min(ide_schemas::associate_head_chars());
+        let head = rope.slice(..head_end).to_string();
+        let relative = match self.owner_root(&doc.path) {
+            Some(w) => doc
+                .path
+                .strip_prefix(w.root())
+                .unwrap_or(&doc.path)
+                .to_path_buf(),
+            None => doc.path.clone(),
+        };
+        let dir = doc
+            .path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        let association = self
+            .schema_associations
+            .associate(&relative, format, &head, &dir);
+        let loaded = association.as_ref().map(|a| self.load_schema(&a.schema));
+        let schema = loaded.as_ref().and_then(|l| l.as_ref().ok().cloned());
+        let state = self.documents.get_mut(&id)?.structured.as_mut()?;
+        state.schema = association.zip(loaded);
+        schema
+    }
+
+    fn load_schema(&mut self, reference: &SchemaRef) -> Result<Arc<SchemaSet>, String> {
+        let stamp = match reference {
+            SchemaRef::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+            _ => None,
+        };
+        if let Some((seen, loaded)) = self.schema_cache.sets.get(reference)
+            && *seen == stamp
+        {
+            return loaded.clone();
+        }
+        let loaded = self.read_schema(reference).map(Arc::new);
+        if self.schema_cache.sets.len() >= MAX_LOADED_SCHEMAS {
+            self.schema_cache.sets.clear();
+        }
+        self.schema_cache
+            .sets
+            .insert(reference.clone(), (stamp, loaded.clone()));
+        loaded
+    }
+
+    fn read_schema(&self, reference: &SchemaRef) -> Result<SchemaSet, String> {
+        match reference {
+            SchemaRef::Bundled(id) => {
+                let b = ide_schemas::bundled::find(id)
+                    .ok_or_else(|| format!("no built-in schema `{id}`"))?;
+                Ok(SchemaSet {
+                    main: SchemaDoc {
+                        id: b.base_url().to_owned(),
+                        root: b.value(),
+                    },
+                    others: Vec::new(),
+                })
+            }
+            SchemaRef::File(path) => {
+                let inside = self.roots.iter().any(|w| {
+                    crate::workspace::canonicalize(path).is_ok_and(|p| p.starts_with(w.root()))
+                });
+                if !inside {
+                    return Err(format!(
+                        "{} is outside the workspace folders",
+                        path.display()
+                    ));
+                }
+                let meta =
+                    std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                if meta.len() > MAX_SCHEMA_BYTES as u64 {
+                    return Err(format!(
+                        "{} is larger than {} MiB",
+                        path.display(),
+                        MAX_SCHEMA_BYTES >> 20
+                    ));
+                }
+                let text = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let root: serde_json::Value = serde_json::from_slice(&text)
+                    .map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
+                Ok(SchemaSet {
+                    main: SchemaDoc {
+                        id: format!("file://{}", path.display()),
+                        root: Arc::new(root),
+                    },
+                    others: Vec::new(),
+                })
+            }
+            SchemaRef::Url(url) => {
+                ide_schemas::fetch::check_url(url).map_err(|e| e.to_string())?;
+                let cache = self.paths.schema_cache();
+                let root = ide_schemas::fetch::cached(&cache, url, MAX_SCHEMA_BYTES)
+                    .ok_or_else(|| "not downloaded".to_owned())?;
+                // The schemas it references that were downloaded with it.
+                let mut others = Vec::new();
+                let mut stack = vec![(url.clone(), root.clone())];
+                while let Some((base, value)) = stack.pop() {
+                    if others.len() >= 16 {
+                        break;
+                    }
+                    let base = value
+                        .get("$id")
+                        .and_then(serde_json::Value::as_str)
+                        .map_or(base, str::to_owned);
+                    for r in schema_refs(&value) {
+                        let absolute = structured::schema::join_url(&base, &r);
+                        let absolute = absolute.split('#').next().unwrap_or("").to_owned();
+                        if absolute.is_empty()
+                            || absolute == *url
+                            || others.iter().any(|d: &SchemaDoc| d.id == absolute)
+                        {
+                            continue;
+                        }
+                        if let Some(b) = ide_schemas::bundled::find(&absolute) {
+                            others.push(SchemaDoc {
+                                id: absolute,
+                                root: b.value(),
+                            });
+                        } else if let Some(v) =
+                            ide_schemas::fetch::cached(&cache, &absolute, MAX_SCHEMA_BYTES)
+                        {
+                            others.push(SchemaDoc {
+                                id: absolute.clone(),
+                                root: Arc::new(v.clone()),
+                            });
+                            stack.push((absolute, v));
+                        }
+                    }
+                }
+                Ok(SchemaSet {
+                    main: SchemaDoc {
+                        id: url.clone(),
+                        root: Arc::new(root),
+                    },
+                    others,
+                })
+            }
+        }
+    }
+
     /// Send the current text for analysis (after an edit or a start).
     pub(crate) fn post_structured(&mut self, id: DocumentId) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        if doc.structured.is_none() {
+            return;
+        }
+        let schema = self.decide_schema(id);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -66,6 +297,7 @@ impl Ide {
             state.format,
             doc.text.revision().0,
             doc.text.rope().clone(),
+            schema,
         );
         state.skipped = !posted;
     }
@@ -104,6 +336,7 @@ impl Ide {
                 continue; // a newer text is on its way
             }
             state.analysis = Some((result.revision, Arc::clone(&result.analysis)));
+            state.schema_problems = result.schema_problems;
             if doc.service.is_some() {
                 continue;
             }
@@ -139,8 +372,31 @@ impl Ide {
         let doc = self.documents.get_mut(&id).expect("checked above");
         let len = doc.text.len_chars();
         let source = format.source();
-        let converted: Vec<DocumentDiagnostic> = analysis
-            .problems
+        let state = doc.structured.as_ref().expect("structured");
+        let mut problems: Vec<structured::Problem> = analysis.problems.clone();
+        problems.extend(state.schema_problems.iter().map(|p| structured::Problem {
+            range: p.range.clone(),
+            severity: p.severity,
+            message: p.message.clone(),
+            code: p.code,
+        }));
+        if let Some((association, Err(why))) = &state.schema {
+            let message = match &association.schema {
+                SchemaRef::Url(url) if why == "not downloaded" => {
+                    format!(
+                        "Schema {url} is not downloaded: run \"Download Schema\" to check this file with it"
+                    )
+                }
+                _ => format!("Schema {} is not used: {why}", association.reference),
+            };
+            problems.push(structured::Problem {
+                range: 0..0,
+                severity: structured::Severity::Info,
+                message,
+                code: "schema-unavailable",
+            });
+        }
+        let converted: Vec<DocumentDiagnostic> = problems
             .iter()
             .filter_map(|p| {
                 let severity = match p.severity {
@@ -160,6 +416,7 @@ impl Ide {
                 })
             })
             .collect();
+        let doc = self.documents.get_mut(&id).expect("checked above");
         let unchanged = doc.diagnostics == converted;
         doc.diagnostics = converted;
         doc.diagnostics_freshness = DiagnosticsFreshness::Versioned {
@@ -262,4 +519,243 @@ impl Ide {
             folds,
         });
     }
+
+    /// The analysis to answer a request at the current text: the stored
+    /// one when it is current, else a fresh parse of a small text.
+    fn current_analysis(&self, id: DocumentId) -> Option<(Format, Arc<Analysis>)> {
+        if let Some((format, a)) = self.structured_analysis(id) {
+            return Some((format, Arc::clone(a)));
+        }
+        let doc = self.documents.get(&id)?;
+        let state = doc.structured.as_ref()?;
+        if doc.text.len_bytes() > 1024 * 1024 {
+            return state
+                .analysis
+                .as_ref()
+                .map(|(_, a)| (state.format, Arc::clone(a)));
+        }
+        let text = doc.text.text();
+        Some((
+            state.format,
+            Arc::new(analyze(state.format, &text, Limits::default())),
+        ))
+    }
+
+    fn loaded_schema(&self, id: DocumentId) -> Option<Arc<SchemaSet>> {
+        match &self.documents.get(&id)?.structured.as_ref()?.schema {
+            Some((_, Ok(set))) => Some(Arc::clone(set)),
+            _ => None,
+        }
+    }
+
+    /// Schema proposals at the caret, with the number of chars typed
+    /// before it that they replace. `None` when the core does not serve
+    /// the document or it has no schema.
+    pub fn structured_completions(
+        &self,
+        id: DocumentId,
+    ) -> Option<(usize, bool, Vec<StructuredCompletion>)> {
+        if !self.serves_structure(id) {
+            return None;
+        }
+        let set = self.loaded_schema(id)?;
+        let (format, analysis) = self.current_analysis(id)?;
+        let doc = self.documents.get(&id)?;
+        let caret = doc.selection.head.min(doc.text.len_chars());
+        let first_line = doc.text.char_to_line(caret).saturating_sub(4000);
+        let from = doc.text.line_to_char(first_line);
+        let before = doc.text.rope().slice(from..caret).to_string();
+        let ctx = structured::context::context(format, &before, Some(&analysis))?;
+        let after_quote = ctx.in_quotes && doc.text.char_at(caret) == Some('"');
+        let items = structured::context::proposals(format, &set, &ctx, Some(&analysis))
+            .into_iter()
+            .map(|p| StructuredCompletion {
+                label: p.label.trim_matches('"').to_owned(),
+                insert: p.insert,
+                property: p.property,
+                detail: p.detail,
+                documentation: p.documentation,
+                deprecated: p.deprecated,
+            })
+            .collect();
+        Some((ctx.typed, after_quote, items))
+    }
+
+    /// Markdown describing the value or key at `offset` from the schema.
+    pub fn structured_hover(&self, id: DocumentId, offset: usize) -> Option<String> {
+        if !self.serves_structure(id) {
+            return None;
+        }
+        let set = self.loaded_schema(id)?;
+        let (_, analysis) = self.current_analysis(id)?;
+        let node = analysis.node_at(offset)?;
+        let path = analysis.path_of(node);
+        let info = info_at(&set, &path)?;
+        let mut text = String::new();
+        if let Some(title) = &info.title {
+            text.push_str(&format!("**{title}**\n\n"));
+        }
+        if let Some(d) = &info.description {
+            text.push_str(d);
+            text.push_str("\n\n");
+        }
+        if !info.types.is_empty() {
+            text.push_str(&format!("Type: `{}`", info.types.join(" | ")));
+            if let Some(d) = &info.default {
+                text.push_str(&format!(" · Default: `{d}`"));
+            }
+            text.push_str("\n\n");
+        }
+        if info.deprecated {
+            text.push_str("*Deprecated.*\n\n");
+        }
+        if let Some(status) = self.schema_status(id) {
+            text.push_str(&format!("Schema: {} ({})", status.name, status.provenance));
+        }
+        Some(text.trim_end().to_owned())
+    }
+
+    /// The document's schema and why it applies.
+    pub fn schema_status(&self, id: DocumentId) -> Option<SchemaStatus> {
+        let (association, loaded) = self
+            .documents
+            .get(&id)?
+            .structured
+            .as_ref()?
+            .schema
+            .as_ref()?;
+        let name = match &association.schema {
+            SchemaRef::Bundled(b) => {
+                ide_schemas::bundled::find(b).map_or((*b).to_owned(), |b| b.name.to_owned())
+            }
+            SchemaRef::Url(url) => url.clone(),
+            SchemaRef::File(path) => path.display().to_string(),
+        };
+        let downloadable = match (&association.schema, loaded) {
+            (SchemaRef::Url(url), Err(_)) if ide_schemas::fetch::check_url(url).is_ok() => {
+                Some(url.clone())
+            }
+            (SchemaRef::Url(url), Ok(_)) => Some(url.clone()),
+            _ => None,
+        };
+        Some(SchemaStatus {
+            name,
+            provenance: association.provenance.describe(),
+            problem: loaded.as_ref().err().cloned(),
+            downloading: self
+                .schema_download
+                .as_ref()
+                .is_some_and(|d| Some(&d.url) == downloadable.as_ref()),
+            downloadable,
+        })
+    }
+
+    /// Download (or refresh) the document's remote schema and the schemas
+    /// it references. Only after the user confirmed in the host: the
+    /// bridge passes `confirmed` from a native dialog.
+    pub fn download_schema(&mut self, id: DocumentId, confirmed: bool) -> Result<String, String> {
+        if !confirmed {
+            return Err("downloading a schema needs your confirmation".into());
+        }
+        if self.schema_download.is_some() {
+            return Err("a schema download is already running".into());
+        }
+        let url = self
+            .schema_status(id)
+            .and_then(|s| s.downloadable)
+            .ok_or("this file has no schema to download")?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = Arc::new(std::sync::Mutex::new(None));
+        let cache = self.paths.schema_cache();
+        let waker = Arc::clone(&self.waker);
+        let job = Download {
+            url: url.clone(),
+            cancel: Arc::clone(&cancel),
+            result: Arc::clone(&result),
+        };
+        let target = url.clone();
+        std::thread::Builder::new()
+            .name("schema-download".into())
+            .spawn(move || {
+                let outcome = ide_schemas::fetch::download(
+                    &target,
+                    &cache,
+                    ide_schemas::fetch::FetchLimits::default(),
+                    &cancel,
+                )
+                .map_err(|e| e.to_string());
+                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+                waker();
+            })
+            .map_err(|e| e.to_string())?;
+        self.schema_download = Some(job);
+        Ok(url)
+    }
+
+    /// Cancel a running schema download.
+    pub fn cancel_schema_download(&mut self) {
+        if let Some(d) = &self.schema_download {
+            d.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Apply a finished download: reload schemas and recheck documents.
+    pub(crate) fn schema_download_tick(&mut self, events: &mut Vec<crate::IdeEvent>) {
+        let Some(job) = &self.schema_download else {
+            return;
+        };
+        let Some(outcome) = job.result.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
+        let url = job.url.clone();
+        self.schema_download = None;
+        match outcome {
+            Ok(stored) => {
+                self.schema_cache.sets.clear();
+                events.push(crate::IdeEvent::Notice(crate::Notice::Info(format!(
+                    "Downloaded {} schema file{} from {url}",
+                    stored.len(),
+                    if stored.len() == 1 { "" } else { "s" }
+                ))));
+            }
+            Err(why) => events.push(crate::IdeEvent::Notice(crate::Notice::Warning(format!(
+                "Schema {url}: {why}"
+            )))),
+        }
+        let ids: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(_, d)| d.structured.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        self.structured_pending.extend(ids);
+        events.push(crate::IdeEvent::Changed);
+    }
+}
+
+/// `$ref` values that point to other documents (bounded walk).
+fn schema_refs(value: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![value];
+    let mut steps = 0;
+    while let Some(v) = stack.pop() {
+        steps += 1;
+        if steps > 200_000 || out.len() > 64 {
+            break;
+        }
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::String(r)) = map.get("$ref")
+                    && !r.starts_with('#')
+                    && !out.contains(r)
+                {
+                    out.push(r.clone());
+                }
+                stack.extend(map.values());
+            }
+            serde_json::Value::Array(list) => stack.extend(list),
+            _ => {}
+        }
+    }
+    out
 }
