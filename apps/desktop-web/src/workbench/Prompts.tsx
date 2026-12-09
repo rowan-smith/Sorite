@@ -14,6 +14,7 @@ export type Prompt =
   | { kind: "moveTo"; path: string; copy: boolean }
   | { kind: "delete"; path: string; unsaved: string | null }
   | { kind: "goToLine" }
+  | { kind: "compareRevision"; path: string }
   | { kind: "aiInstruction"; doc: string };
 
 export interface PromptActions {
@@ -25,6 +26,7 @@ export interface PromptActions {
   quitWithoutSaving(): void;
   saveAs(path: string): void;
   goToLine(text: string): void;
+  compareRevision(revision: string): void;
   editSelection(instruction: string): void;
   create(name: string): void;
   rename(name: string): void;
@@ -99,6 +101,8 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
       );
     case "goToLine":
       return <NameForm label="Go to line (line or line:column)" initial="" submit={actions.goToLine} button="Go" cancel={cancelButton} />;
+    case "compareRevision":
+      return <NameForm label={`Compare ${prompt.path} on disk with revision (branch, tag or commit)`} initial="HEAD" submit={actions.compareRevision} button="Compare" cancel={cancelButton} />;
     case "aiInstruction":
       return <NameForm label="Change the selection with AI (instruction)" initial="" submit={actions.editSelection} button="Preview…" cancel={cancelButton} />;
     case "create":

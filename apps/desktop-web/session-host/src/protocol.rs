@@ -85,6 +85,12 @@ pub enum Event {
     /// Repositories or their status changed: re-read the version control
     /// state (explorer badges follow with `explorerChanged`).
     VcsChanged,
+    /// Comparisons or documents' change marks were read again: pull
+    /// `vcs_comparison` and `vcs_document_changes` for those shown.
+    VcsDiffChanged {
+        comparisons: Vec<String>,
+        documents: Vec<String>,
+    },
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {

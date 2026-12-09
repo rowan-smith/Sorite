@@ -13,6 +13,7 @@
 //! evaluated (MIT/Apache-2.0, pure Rust) and stays a candidate for
 //! in-process reads in later tasks; see ADR 0035.
 
+pub mod changes;
 pub mod command;
 mod files;
 pub mod ignore;
@@ -27,8 +28,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub use files::canonicalize;
 pub use ignore::{GitIgnore, GlobalExcludes};
 
+use crate::diff::Snapshot;
 use crate::model::{
-    CONTRACT_VERSION, Capability, Label, Offer, Repository, StatusReport, VcsError, capabilities,
+    CONTRACT_VERSION, Capability, ChangeAction, ChangeRequest, Comparison, Label, Offer,
+    Repository, StatusReport, VcsError, capabilities,
 };
 use crate::provider::{IgnoreRules, StatusContext, VcsProvider};
 use files::{MAX_RULE_FILE_BYTES, common_dir, config_bool, pointer_target, read_bounded};
@@ -93,7 +96,11 @@ impl VcsProvider for GitProvider {
     fn offer(&self) -> Offer {
         Offer {
             contract_version: CONTRACT_VERSION,
-            capabilities: capabilities(&[Capability::Status, Capability::IgnoreRules]),
+            capabilities: capabilities(&[
+                Capability::Status,
+                Capability::IgnoreRules,
+                Capability::Content,
+            ]),
             provider_capabilities: vec![
                 Label::new("git.index", "Staging area"),
                 Label::new("git.refs", "Branches and tags"),
@@ -156,6 +163,61 @@ impl VcsProvider for GitProvider {
         Some(self.ignore.clone())
     }
 
+    fn base_revision(&self, repo: &Repository) -> Option<String> {
+        (repo.working_tree && repo.initialised).then(|| changes::INDEX.to_owned())
+    }
+
+    fn revision_label(&self, revision: &str) -> String {
+        if revision == changes::INDEX {
+            "Index (staged)".into()
+        } else {
+            revision.to_owned()
+        }
+    }
+
+    fn comparisons(&self, repo: &Repository) -> Vec<Comparison> {
+        if repo.working_tree && repo.initialised {
+            changes::comparisons()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn content(
+        &self,
+        repo: &Repository,
+        path: &Path,
+        revision: &str,
+        ctx: &StatusContext,
+    ) -> Result<Snapshot, VcsError> {
+        let git = self.session(repo, ctx)?;
+        let rel = changes::relative(repo, path)?;
+        git.content(&rel, revision)
+    }
+
+    fn change_actions(&self, repo: &Repository) -> Vec<ChangeAction> {
+        if repo.working_tree && repo.initialised && !repo.read_only {
+            changes::actions()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn apply_change(
+        &self,
+        repo: &Repository,
+        request: &ChangeRequest,
+        ctx: &StatusContext,
+    ) -> Result<(), VcsError> {
+        if repo.read_only {
+            return Err(VcsError::Refused("the repository is read-only".into()));
+        }
+        if !repo.working_tree {
+            return Err(VcsError::Unsupported("staging in a bare repository"));
+        }
+        self.session(repo, ctx)?.apply(request)
+    }
+
     fn metadata_changed(&self, repo: &Repository, path: &Path) -> bool {
         // Object writes alone change nothing the status shows.
         let in_storage = path.starts_with(&repo.storage) || path.starts_with(&repo.common_storage);
@@ -164,6 +226,34 @@ impl VcsProvider for GitProvider {
                 .components()
                 .any(|c| matches!(c.as_os_str().to_str(), Some("objects" | "logs")))
             && path.extension().is_none_or(|e| e != "lock")
+    }
+}
+
+impl GitProvider {
+    fn session<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ctx: &'a StatusContext,
+    ) -> Result<changes::Git<'a>, VcsError> {
+        if repo.provider != ID {
+            return Err(VcsError::Unsupported("another provider's repository"));
+        }
+        if !repo.initialised {
+            return Err(VcsError::NotInitialised);
+        }
+        let git = self
+            .git
+            .as_deref()
+            .ok_or_else(|| VcsError::ToolMissing("Git".into()))?;
+        let operation = self.operations.fetch_add(1, Ordering::Relaxed);
+        let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;
+        Ok(changes::Git {
+            git,
+            repo,
+            filters,
+            ctx,
+            operation,
+        })
     }
 }
 

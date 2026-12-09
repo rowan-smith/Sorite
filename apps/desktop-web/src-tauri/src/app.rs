@@ -41,7 +41,8 @@ use sorite_session_host::contract::{
     RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
     SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
     TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsRepoArgs,
+    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsApplyArgs, VcsCompareArgs,
+    VcsComparisonArgs, VcsRepoArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1463,6 +1464,79 @@ async fn vcs_refresh(host: State<'_, Host>, args: GenerationArgs) -> Result<(), 
 }
 
 #[tauri::command]
+async fn vcs_file_offer(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<Option<sorite_session_host::vcs_diff::WireFileOffer>, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_file_offer(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_compare(host: State<'_, Host>, args: VcsCompareArgs) -> Result<String, BridgeError> {
+    let VcsCompareArgs {
+        generation,
+        path,
+        left,
+        right,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_compare(&path, &left, &right))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_comparison(
+    host: State<'_, Host>,
+    args: VcsComparisonArgs,
+) -> Result<sorite_session_host::vcs_diff::WireComparison, BridgeError> {
+    let VcsComparisonArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_comparison(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_comparison(
+    host: State<'_, Host>,
+    args: VcsComparisonArgs,
+) -> Result<(), BridgeError> {
+    let VcsComparisonArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_comparison(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_apply_change(host: State<'_, Host>, args: VcsApplyArgs) -> Result<(), BridgeError> {
+    let VcsApplyArgs {
+        generation,
+        path,
+        action,
+        comparison,
+        selection,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_apply_change(&path, &action, comparison.as_deref(), selection.as_ref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_document_changes(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::vcs_diff::WireDocumentChanges>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_document_changes(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn vcs_changes(
     host: State<'_, Host>,
     args: VcsRepoArgs,
@@ -2808,6 +2882,12 @@ pub fn build<R: Runtime>(
             vcs_refresh,
             vcs_changes,
             vcs_explain_ignore,
+            vcs_file_offer,
+            vcs_compare,
+            vcs_comparison,
+            vcs_close_comparison,
+            vcs_apply_change,
+            vcs_document_changes,
             vcs_ignore,
             set_history_enabled,
             history_text,

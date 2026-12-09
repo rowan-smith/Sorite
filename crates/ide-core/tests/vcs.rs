@@ -378,13 +378,19 @@ fn the_provider_contract_is_listed_at_the_version_this_build_implements() {
         .find(|c| c.id == "sorite.vcs.provider")
         .unwrap();
     assert_eq!(spec.version, ide_vcs::CONTRACT_VERSION);
-    assert_eq!(
-        spec.status,
-        ide_core::extensions::contracts::ContractStatus::Implemented
-    );
+    for id in ["sorite.vcs.provider", "sorite.vcs.diff"] {
+        let spec = ide_core::extensions::contracts::CONTRACTS
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap();
+        assert_eq!(
+            spec.status,
+            ide_core::extensions::contracts::ContractStatus::Implemented,
+            "{id}"
+        );
+    }
     // Later VCS contracts stay unsupported until their tasks.
     for id in [
-        "sorite.vcs.diff",
         "sorite.vcs.operations",
         "sorite.vcs.history",
         "sorite.vcs.conflicts",

@@ -5,6 +5,11 @@ import type {
   WireVcsState,
   WireVcsChange,
   WireIgnoreExplanation,
+  WireComparison,
+  WireDiffSide,
+  WireDocumentChanges,
+  WireFileOffer,
+  WireSelection,
   WireHistoryText,
   WireDeletedFiles,
   WireFileOperation,
@@ -300,6 +305,36 @@ export class Host implements DocumentTransport {
   /** Propose a rule ignoring an entry; the review follows. */
   async vcsIgnore(path: string): Promise<void> {
     await this.transport.call("vcs_ignore", { generation: this.generation, path });
+  }
+
+  /** What can be compared and done for a file (null outside every
+   * repository that offers content). */
+  vcsFileOffer(path: string): Promise<WireFileOffer | null> {
+    return this.transport.call("vcs_file_offer", { generation: this.generation, path });
+  }
+
+  /** Start a comparison; `vcsDiffChanged` names it once it was read. */
+  vcsCompare(path: string, left: WireDiffSide, right: WireDiffSide): Promise<string> {
+    return this.transport.call("vcs_compare", { generation: this.generation, path, left, right });
+  }
+
+  vcsComparison(id: string): Promise<WireComparison> {
+    return this.transport.call("vcs_comparison", { generation: this.generation, id });
+  }
+
+  async vcsCloseComparison(id: string): Promise<void> {
+    await this.transport.call("vcs_close_comparison", { generation: this.generation, id });
+  }
+
+  /** Run a provider action on a file, or on lines chosen in a comparison;
+   * the outcome arrives as a notice. */
+  async vcsApplyChange(path: string, action: string, comparison: string | null, selection: WireSelection | null): Promise<void> {
+    await this.transport.call("vcs_apply_change", { generation: this.generation, path, action, comparison, selection });
+  }
+
+  /** A document's change marks (asking keeps them up to date). */
+  vcsDocumentChanges(doc: string): Promise<WireDocumentChanges | null> {
+    return this.transport.call("vcs_document_changes", { generation: this.generation, doc });
   }
 
   /** A file's local history (newest first); `historyChanged` follows a

@@ -86,6 +86,8 @@ fn env() -> Vec<(OsString, OsString)> {
         ("SSH_ASKPASS", ""),
         ("GIT_PAGER", "cat"),
         ("GIT_NO_REPLACE_OBJECTS", "1"),
+        // Paths are paths, never pathspec magic (`*`, `:(glob)`).
+        ("GIT_LITERAL_PATHSPECS", "1"),
         ("LC_ALL", "C"),
     ]
     .into_iter()
@@ -104,6 +106,21 @@ pub fn run(
     ctx: &StatusContext,
     operation: u64,
 ) -> Result<Vec<u8>, VcsError> {
+    run_with_input(git, repo_root, git_dir, filters, args, None, ctx, operation)
+}
+
+/// [`run`] with bytes written to Git's standard input.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_input(
+    git: &Path,
+    repo_root: &Path,
+    git_dir: &Path,
+    filters: &[String],
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    ctx: &StatusContext,
+    operation: u64,
+) -> Result<Vec<u8>, VcsError> {
     let mut spec = ProcessSpec::new(
         git,
         repo_root,
@@ -119,17 +136,28 @@ pub fn run(
     spec.env = env();
     spec.env.push(("GIT_DIR".into(), git_dir.into()));
     spec.env.push(("GIT_WORK_TREE".into(), repo_root.into()));
-    spec.stdin = Input::Null;
+    spec.stdin = if input.is_some() {
+        Input::Piped
+    } else {
+        Input::Null
+    };
     spec.stdout = OutputMode::Capture {
         limit: MAX_OUTPUT_BYTES,
     };
     spec.stderr = ErrorMode::Tail;
     spec.stderr_lines = 8;
     spec.deadline = Some(DEADLINE);
-    let handle = ctx.supervisor.spawn(spec, None).map_err(|e| match e {
+    let mut handle = ctx.supervisor.spawn(spec, None).map_err(|e| match e {
         ide_process::SpawnError::NotFound { .. } => VcsError::ToolMissing("Git".into()),
         other => VcsError::Failed(other.to_string()),
     })?;
+    if let (Some(bytes), Some(mut stdin)) = (input, handle.take_stdin()) {
+        // On a thread: Git may write output before it reads everything.
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let report = loop {
         if ctx.cancel.is_cancelled() {
             handle.kill();

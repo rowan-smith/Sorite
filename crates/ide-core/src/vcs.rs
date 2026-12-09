@@ -25,6 +25,9 @@ use ide_vcs::{
 };
 
 use super::Ide;
+
+#[path = "vcs_diff.rs"]
+pub mod diff;
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
 
 /// Bounds of the version control subsystem.
@@ -141,6 +144,7 @@ pub(crate) struct VcsState {
     waker: Arc<dyn Fn() + Send + Sync>,
     /// Bumped whenever a view changed.
     version: u64,
+    diffs: diff::DiffState,
 }
 
 impl std::fmt::Debug for VcsState {
@@ -177,6 +181,7 @@ impl VcsState {
             supervisor: ide_process::Supervisor::new(),
             waker,
             version: 0,
+            diffs: diff::DiffState::default(),
         }
     }
 
@@ -194,7 +199,10 @@ impl VcsState {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        self.refresh_at
+        match (self.refresh_at, self.diffs.next_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn cancel_all(&mut self) {
@@ -515,6 +523,7 @@ impl Ide {
         self.vcs.refresh_at = None;
         self.vcs.files.clear();
         self.vcs.folders.clear();
+        self.vcs.diffs.clear();
         self.exclusions.set_boundaries(Vec::new());
         self.vcs.version += 1;
     }
@@ -730,6 +739,7 @@ impl Ide {
                         }
                         Err(err) => RepoStatus::Failed(err.to_string()),
                     };
+                    self.vcs.diffs.bump_epoch(&key);
                     self.vcs.statuses.insert(key, status);
                     self.vcs.rebuild_index();
                     changed = true;
@@ -762,6 +772,7 @@ impl Ide {
         {
             self.vcs.refresh_at = Some(now);
         }
+        changed |= self.vcs_diff_tick(now);
         if changed {
             self.vcs.version += 1;
             events.push(super::IdeEvent::Changed);

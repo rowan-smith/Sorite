@@ -19,6 +19,9 @@ import { blinkIdleMs, blinkTimeout } from "./blink";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
 import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
 import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
+import { changeGutter, setChanges } from "./changes";
+import { changeMarks } from "../workbench/diffModel";
+import type { WireDocumentChanges } from "../bridge/protocol";
 import { bindInline, type InlineSource } from "./inline";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
@@ -85,6 +88,8 @@ interface Props {
     | undefined;
   /** The debugger's marks for a document; `events` says when they change. */
   debug?: { marks(doc: string): DebugMarks | null; events: Pick<SemanticEvents, "on"> } | undefined;
+  /** Version control change marks; `events` says when the core read them again. */
+  changes?: { get(doc: string): Promise<WireDocumentChanges | null>; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Inline AI suggestions; `events` says when the core's suggestion changed. */
   inline?: { source: InlineSource; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Drawing settings, read when the editor is created. */
@@ -119,14 +124,15 @@ export function Editor({
   decorations,
   breakpoints,
   debug,
+  changes,
   inline,
   display,
   views,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug });
-  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug };
+  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes });
+  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes };
   const requestDiagnosticsRef = useRef<() => void>(() => undefined);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -256,6 +262,21 @@ export function Editor({
       if (!disposed && dbg) target.dispatch({ effects: setDebugMarks.of(dbg.marks(opened.doc)) });
     };
     const unsubscribeDebug = dbg?.events.on(opened.doc, loadDebug);
+    // Change marks: drawn only for the revision the core diffed; while
+    // edits are on their way the old marks move with the text.
+    const vcsChanges = readOnly ? undefined : callbacks.current.changes;
+    const loadChanges = () => {
+      void vcsChanges?.get(opened.doc).then((reply) => {
+        if (disposed) return;
+        if (!reply) {
+          target.dispatch({ effects: setChanges.of(null) });
+          return;
+        }
+        if (reply.revision !== sync.confirmedRevision || sync.unconfirmed() > 0) return;
+        target.dispatch({ effects: setChanges.of(changeMarks(reply.hunks, reply.baseLines, reply.baseLabel, target.state.doc.lines)) });
+      }, () => undefined);
+    };
+    const unsubscribeChanges = vcsChanges?.events.on(opened.doc, loadChanges);
     const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, viewOrNull) : null;
     const unsubscribeInline = ghost && inline ? inline.events.on(opened.doc, ghost.refresh) : null;
     const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
@@ -289,6 +310,7 @@ export function Editor({
           keymap.of([...defaultKeymap, ...foldKeymap]),
           bp && !diag.includes("no-gutter") ? breakpointGutter(toggleBreakpoint) : [],
           diag.includes("no-gutter") ? [] : lineNumbers(),
+          vcsChanges && !diag.includes("no-gutter") ? changeGutter() : [],
           diag.includes("no-gutter") ? [] : foldGutter(),
           indentFolding,
           bracketMatching(),
@@ -390,6 +412,7 @@ export function Editor({
     requestDiagnostics();
     loadBreakpoints();
     loadDebug();
+    loadChanges();
     if (!diag.includes("no-focus")) view!.focus();
     // One handle for the editor's life: `view` rebuilds a parked view.
     const handle: EditorHandle = {
@@ -409,6 +432,7 @@ export function Editor({
       unsubscribeSemantic?.();
       unsubscribeBreakpoints?.();
       unsubscribeDebug?.();
+      unsubscribeChanges?.();
       unsubscribeInline?.();
       ghost?.dispose();
       semantic?.dispose();

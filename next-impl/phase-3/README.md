@@ -19,7 +19,6 @@ Owner requested Phase 3 and both addenda on 2026-12-09. Baseline 77b2f9398066446
 - 002 — Multi-root workspace ownership and trust (depends 001)
 - 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
 - 004 — Local history and extended document transactions (depends 002, 003)
-- 007 — Shared diffs and change decorations; Git staging (depends 004, 006)
 - 008 — VCS operation framework; Git repository and branch operations (depends 006, 007)
 - 009 — Shared history and annotations; Git commit graph (depends 006, 007, 008)
 - 010 — Shared three-way merge; Git submodules and worktrees (depends 004, 006, 007, 008, 009)

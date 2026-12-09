@@ -29,4 +29,5 @@ pub mod semantics;
 pub mod tasks;
 pub mod terminal;
 pub mod vcs;
+pub mod vcs_diff;
 pub mod workbench;

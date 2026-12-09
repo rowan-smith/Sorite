@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::diff::Snapshot;
 use crate::model::{
-    IgnoreExplanation, IgnoreProposal, IgnoreStatus, Offer, Repository, StatusReport, VcsError,
+    ChangeAction, ChangeRequest, Comparison, IgnoreExplanation, IgnoreProposal, IgnoreStatus,
+    Offer, Repository, StatusReport, VcsError,
 };
 
 /// A cancellation flag shared with a running request.
@@ -66,6 +68,47 @@ pub trait VcsProvider: Send + Sync + Debug {
     /// The provider's ignore rules, if it has any.
     fn ignore_rules(&self) -> Option<Arc<dyn IgnoreRules>> {
         None
+    }
+    /// The revision the working copy is compared with for change marks in
+    /// the editor (Git: the index). `None` without [`Capability::Content`].
+    ///
+    /// [`Capability::Content`]: crate::Capability::Content
+    fn base_revision(&self, _repo: &Repository) -> Option<String> {
+        None
+    }
+    /// A revision id for people (Git: `:index` is "Index").
+    fn revision_label(&self, revision: &str) -> String {
+        revision.to_owned()
+    }
+    /// Comparisons offered for files of `repo`, most useful first.
+    fn comparisons(&self, _repo: &Repository) -> Vec<Comparison> {
+        Vec::new()
+    }
+    /// A file's content at a provider revision. `path` is absolute in the
+    /// working tree; `old_path` names it before a rename. Read-only: runs
+    /// nothing the repository controls.
+    fn content(
+        &self,
+        _repo: &Repository,
+        _path: &Path,
+        _revision: &str,
+        _ctx: &StatusContext,
+    ) -> Result<Snapshot, VcsError> {
+        Err(VcsError::Unsupported("content"))
+    }
+    /// Provider actions that apply a comparison's changes.
+    fn change_actions(&self, _repo: &Repository) -> Vec<ChangeAction> {
+        Vec::new()
+    }
+    /// Run a change action. Changes repository state: the core checks
+    /// permission first and refreshes status after.
+    fn apply_change(
+        &self,
+        _repo: &Repository,
+        _request: &ChangeRequest,
+        _ctx: &StatusContext,
+    ) -> Result<(), VcsError> {
+        Err(VcsError::Unsupported("change actions"))
     }
     /// Whether a changed file means `repo`'s status may have changed
     /// (beyond ordinary working tree edits, which always do).

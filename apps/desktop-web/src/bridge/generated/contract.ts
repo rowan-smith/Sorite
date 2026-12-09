@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -746,6 +746,66 @@ viaParent: string | null,
  */
 tracked: boolean, };
 
+export type WireDiffSide = { "kind": "buffer" } | { "kind": "disk" } | { "kind": "revision", revision: string, };
+
+export type WireComparisonPreset = { id: string, label: string, left: WireDiffSide, right: WireDiffSide, };
+
+export type WireChangeAction = { id: string, label: string, left: WireDiffSide, right: WireDiffSide, 
+/**
+ * Single hunks and lines can be applied, not only the whole file.
+ */
+partial: boolean, };
+
+export type WireFileOffer = { provider: string, comparisons: Array<WireComparisonPreset>, actions: Array<WireChangeAction>, 
+/**
+ * The path before a rename.
+ */
+oldPath: string | null, };
+
+export type WireHunk = { oldStart: number, oldLen: number, newStart: number, newLen: number, };
+
+export type WireSideView = { side: WireDiffSide, label: string, 
+/**
+ * `text`, `binary`, `missing` or `tooLarge`.
+ */
+kind: string, text: string | null, size: number | null, };
+
+export type WireReadyComparison = { id: string, path: string, oldPath: string | null, provider: string, left: WireSideView, right: WireSideView, 
+/**
+ * None when a side is not text.
+ */
+hunks: Array<WireHunk> | null, 
+/**
+ * False when bounds made the diff coarse (one hunk).
+ */
+exact: boolean, lineEndingsDiffer: boolean, actions: Array<WireChangeAction>, 
+/**
+ * The editor holds unsaved changes to this file.
+ */
+unsaved: boolean, };
+
+export type WireComparison = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready" } & WireReadyComparison;
+
+export type WireDocumentChanges = { 
+/**
+ * The buffer revision the hunks are for.
+ */
+revision: string, hunks: Array<WireHunk>, exact: boolean, baseLabel: string, 
+/**
+ * The base's lines of each hunk (at most 200 each).
+ */
+baseLines: Array<Array<string>>, };
+
+export type WireSelection = { 
+/**
+ * Zero-based lines of the left side.
+ */
+oldLines: Array<number>, 
+/**
+ * Zero-based lines of the right side.
+ */
+newLines: Array<number>, };
+
 export type WireHistoryEntry = { 
 /**
  * Pass back to `history_text` and `history_restore`.
@@ -1144,6 +1204,32 @@ export type VcsRepoArgs = { generation: string,
  */
 id: string, };
 
+export type VcsCompareArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, left: WireDiffSide, right: WireDiffSide, };
+
+export type VcsComparisonArgs = { generation: string, 
+/**
+ * From `vcs_compare`.
+ */
+id: string, };
+
+export type VcsApplyArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, 
+/**
+ * A provider action id from `vcs_file_offer` (`git.stage`).
+ */
+action: string, 
+/**
+ * With `selection`: the comparison the lines were chosen in.
+ */
+comparison: string | null, selection: WireSelection | null, };
+
 export type HistoryEnabledArgs = { generation: string, 
 /**
  * A workspace folder: "" for a single folder, else its label.
@@ -1376,6 +1462,12 @@ export interface Commands {
   vcs_changes: { args: VcsRepoArgs; reply: Array<WireVcsChange> };
   vcs_explain_ignore: { args: PathArgs; reply: WireIgnoreExplanation | null };
   vcs_ignore: { args: PathArgs; reply: null };
+  vcs_file_offer: { args: PathArgs; reply: WireFileOffer | null };
+  vcs_compare: { args: VcsCompareArgs; reply: string };
+  vcs_comparison: { args: VcsComparisonArgs; reply: WireComparison };
+  vcs_close_comparison: { args: VcsComparisonArgs; reply: null };
+  vcs_apply_change: { args: VcsApplyArgs; reply: null };
+  vcs_document_changes: { args: DocArgs; reply: WireDocumentChanges | null };
   set_history_enabled: { args: HistoryEnabledArgs; reply: null };
   history_text: { args: HistoryIdArgs; reply: WireHistoryText };
   history_restore: { args: HistoryRestoreArgs; reply: null };
@@ -1397,4 +1489,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "68e7b7246d4db521";
+export const CONTRACT_DIGEST = "20fccedc6ae607b3";
