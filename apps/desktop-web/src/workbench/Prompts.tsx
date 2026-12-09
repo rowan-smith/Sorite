@@ -11,6 +11,7 @@ export type Prompt =
   | { kind: "saveAs"; path: string }
   | { kind: "create"; dir: string; folder: boolean }
   | { kind: "rename"; path: string; name: string }
+  | { kind: "moveTo"; path: string; copy: boolean }
   | { kind: "delete"; path: string; unsaved: string | null }
   | { kind: "goToLine" }
   | { kind: "aiInstruction"; doc: string };
@@ -27,6 +28,7 @@ export interface PromptActions {
   editSelection(instruction: string): void;
   create(name: string): void;
   rename(name: string): void;
+  moveTo(target: string): void;
   delete(discard: boolean): void;
 }
 
@@ -111,6 +113,16 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
       );
     case "rename":
       return <NameForm label={`Rename ${prompt.path}`} initial={prompt.name} submit={actions.rename} button="Rename" cancel={cancelButton} />;
+    case "moveTo":
+      return (
+        <NameForm
+          label={`${prompt.copy ? "Copy" : "Move"} ${prompt.path} to`}
+          initial={prompt.path}
+          submit={actions.moveTo}
+          button={prompt.copy ? "Copy" : "Move"}
+          cancel={cancelButton}
+        />
+      );
     case "delete":
       return (
         <div className="banner" role="alertdialog" aria-label="Delete">

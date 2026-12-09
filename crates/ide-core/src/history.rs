@@ -599,6 +599,8 @@ pub(crate) struct HistoryState {
     /// Writes, moves, clears and scans run one at a time, in order.
     queue: std::collections::VecDeque<HistoryJob>,
     store_busy: bool,
+    /// Changes whenever what history shows may have changed.
+    version: u64,
 }
 
 /// Store jobs waiting their turn; more are dropped (history is best
@@ -655,7 +657,14 @@ impl Ide {
         crate::fsio::replace_owned_file(&dir.join("enabled.toml"), text.as_bytes())
             .map_err(|e| describe(&e))?;
         self.history.enabled = next;
+        self.history.version += 1;
         Ok(())
+    }
+
+    /// Changes whenever local history (settings, copies, loaded texts)
+    /// may have changed.
+    pub fn history_version(&self) -> u64 {
+        self.history.version
     }
 
     /// Why `path` is not copied, if it is not (history off, secret,
@@ -749,6 +758,7 @@ impl Ide {
 
     /// History followed a rename of `from` to `to`.
     pub(crate) fn history_moved(&mut self, from: &Path, to: &Path) {
+        self.history.version += 1;
         if let Some(index) = &mut self.history.index {
             for entries in index.keys.values_mut() {
                 if let Some(path) = moved(&entries.path, from, to) {
@@ -990,6 +1000,7 @@ impl Ide {
             source: ProposalSource::User,
             explanation: format!("Replace the file with the copy kept as \u{201c}{when}\u{201d}."),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target,
                 edits: vec![edit],
@@ -999,6 +1010,7 @@ impl Ide {
 
     /// Remove kept copies: of one root folder's files, or all.
     pub fn clear_history(&mut self, root: Option<&Path>) {
+        self.history.version += 1;
         let keys = root.map(|root| {
             self.history
                 .index
@@ -1038,6 +1050,7 @@ impl Ide {
         outcome: HistoryOutcome,
         events: &mut Vec<IdeEvent>,
     ) {
+        self.history.version += 1;
         if !matches!(outcome, HistoryOutcome::Read(_)) {
             self.history.store_busy = false;
             if let Some(next) = self.history.queue.pop_front() {
@@ -1083,6 +1096,7 @@ impl Ide {
     /// Files were deleted through the IDE with copies taken by the delete
     /// job: read the store again when next asked.
     pub(crate) fn history_deleted(&mut self) {
+        self.history.version += 1;
         if !self.history.scanning {
             self.history.index = None;
         }

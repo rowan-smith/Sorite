@@ -48,6 +48,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView is the default frontend, egui a lightweight fallback | Accepted |
 | [0030](./0030-multi-root-workspaces.md) | Multi-root workspaces: ordered roots, one owner per path, per-root authority | Proposed |
 | [0031](./0031-shared-watcher-and-ignore-service.md) | One file watcher and one ignore service for every consumer | Proposed |
+| [0032](./0032-local-history-and-resource-transactions.md) | Local history and checked resource transactions | Proposed |
 
 ## Template
 

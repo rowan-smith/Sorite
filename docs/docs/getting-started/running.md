@@ -62,7 +62,8 @@ Every shortcut can be changed in `settings.toml` (see below). An empty string re
 
 ## Files, search and recovery
 
-- Right-click in the explorer for **New File…**, **New Folder…**, **Rename…** and **Delete…**. Renaming keeps open files and their unsaved changes; deleting asks first.
+- Right-click in the explorer for **New File…**, **New Folder…**, **Rename…**, **Duplicate**, **Move To…**, **Copy To…** and **Delete…**. Renaming and moving keep open files and their unsaved changes; deleting asks first; nothing is ever overwritten. **File Operations** in the Local History side bar lists recent operations with **Undo**.
+- **Local History** (clock icon in the activity bar) keeps private copies of a folder's files when they are opened, saved, reloaded or deleted, once you tick *Keep local copies*. Compare a copy with the editor or **Restore…** it through a review; deleted files are listed too. See [local history](../architecture/history-and-file-operations.md).
 - **Open Folder** and **Save As** have a **Browse…** button for the system picker.
 - **Find in Files** shows results by file and line; click one to open it there. **Replace All…** opens a review where you choose files and single changes. Accepted changes go into the editors unsaved; **Edit → Undo Last Multi-File Change** reverts them while nothing else was edited.
 - If Sorite quits without saving (a crash, a power cut), unsaved changes are offered back the next time the folder opens. Recovery never overwrites a file; see [recovery](../architecture/lifecycle.md#unsaved-change-recovery).
@@ -85,6 +86,7 @@ Settings live in the user config directory (`~/.config/axiom` on Linux; override
 |---|---|
 | `settings.toml` | Profile, theme, font size, disabled extensions, editor options, shortcuts, AI provider. |
 | `recovery/` | Copies of unsaved changes, kept until saved or discarded (private). |
+| `history/` | [Local history](../architecture/history-and-file-operations.md) copies, for folders where you turned it on (private). |
 | `trust.toml` | Folders you trusted. |
 | `profiles/*.toml` | Your own [profiles](../architecture/profiles.md). |
 | `extensions/<name>/extension.toml` | Your [extensions](../architecture/extensions.md). |
@@ -103,6 +105,13 @@ auto_completion = true      # suggestions while typing (Ctrl+Space always works)
 completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
 indent_guides = true        # indentation guides (WebView editor only for now)
 rainbow_brackets = false    # brackets coloured by depth (WebView editor only)
+
+[history]                   # local history, for folders where it is on
+max_age_days = 30
+max_entries_per_file = 50
+max_file_kib = 2048
+max_total_mib = 256
+exclude = ["*.log"]         # never copied (secrets are never copied anyway)
 
 [prediction]
 enabled = true              # predict the next steps while paused

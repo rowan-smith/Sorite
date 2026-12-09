@@ -48,6 +48,7 @@ fn proposal(changes: Vec<FileChange>) -> EditProposal {
         source: ProposalSource::User,
         explanation: "test".into(),
         evidence: Vec::new(),
+        resources: Vec::new(),
         changes,
     }
 }
@@ -524,7 +525,8 @@ fn language_server_edits_use_the_same_engine() {
         ide.proposal_from_lsp("rust-analyzer", "Fix", &versioned),
         Err(Conflict::Stale(_))
     ));
-    // Deleting files through a server is refused.
+    // Deleting files through a server is a reviewed file operation; it
+    // never runs without a review.
     let delete = lsp_types::WorkspaceEdit {
         document_changes: Some(lsp_types::DocumentChanges::Operations(vec![
             lsp_types::DocumentChangeOperation::Op(lsp_types::ResourceOp::Delete(
@@ -536,10 +538,12 @@ fn language_server_edits_use_the_same_engine() {
         ])),
         ..Default::default()
     };
-    assert!(
-        ide.proposal_from_lsp("rust-analyzer", "Delete", &delete)
-            .is_err()
-    );
+    let p = ide
+        .proposal_from_lsp("rust-analyzer", "Delete", &delete)
+        .unwrap();
+    assert_eq!(p.resources.len(), 1);
+    assert!(ide.apply_proposal(&p, &all).is_err());
+    assert!(a_path.exists());
 }
 
 fn closed_edit(f: &Fixture, file: &str) -> FileChange {

@@ -18,6 +18,7 @@ pub mod documents;
 pub mod editing;
 pub mod extensions;
 pub mod files;
+pub mod history;
 pub mod languages;
 pub mod navigation;
 pub mod owner;

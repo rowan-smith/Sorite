@@ -169,6 +169,7 @@ impl OwnerHandle {
                     known: HashMap::new(),
                     paths: HashMap::new(),
                     tree_seen: 0,
+                    history_seen: (0, 0),
                     roots_seen: (0, 0),
                     search_seen: 0,
                     tasks_seen: 0,
@@ -366,6 +367,9 @@ pub struct Owner {
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
     /// Explorer tree version last reported (`explorerChanged`).
     pub(crate) tree_seen: u64,
+    /// Local history and resource transaction versions last reported
+    /// (`historyChanged`).
+    pub(crate) history_seen: (u64, u64),
     /// Workspace epoch and roots generation last reported.
     pub(crate) roots_seen: (u64, u64),
     /// Search and quick-open state last reported (`searchChanged`).
@@ -463,6 +467,8 @@ pub const CAPABILITIES: &[&str] = &[
     "breakpoints",
     "explorer",
     "fileOps",
+    "localHistory",
+    "fileTransactions",
     "quickOpen",
     "workspaceSymbols",
     "searchFiles",
@@ -577,6 +583,7 @@ impl Owner {
         self.finish_opens();
         self.report_root_changes();
         self.report_file_changes();
+        self.report_history_changes();
         self.report_search_changes();
         self.report_disk_changes();
         self.report_language_changes();
@@ -663,6 +670,7 @@ impl Owner {
             | Event::ReviewRequested
             | Event::AppearanceChanged
             | Event::ExplorerChanged
+            | Event::HistoryChanged
             | Event::SearchChanged
             | Event::LanguageChanged { .. }
             | Event::TasksChanged

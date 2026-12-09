@@ -110,6 +110,8 @@ pub(crate) enum Job {
     Recovery(crate::session::recovery::RecoveryJob),
     /// Local history: copy, list, read, move or clear.
     History(crate::session::history::HistoryJob),
+    /// Run a resource transaction (or undo one), step by step.
+    Resources(crate::session::resources::ResourceJob),
     /// Copy what local history covers, then delete.
     DeleteWithHistory(
         crate::session::fileops::FileOp,
@@ -170,6 +172,7 @@ pub(crate) enum Outcome {
     Searched(crate::session::search::SearchOutput),
     AgentScanned(Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>),
     History(crate::session::history::HistoryOutcome),
+    Resources(crate::session::resources::ResourceOutcome),
     /// Cancelled before it started.
     Skipped,
 }
@@ -448,6 +451,7 @@ fn run(job: Job) -> Outcome {
         Job::Search(job) => Outcome::Searched(job.run()),
         Job::Recovery(job) => Outcome::FileOpDone(job.run()),
         Job::History(job) => Outcome::History(job.run()),
+        Job::Resources(job) => Outcome::Resources(job.run()),
         Job::DeleteWithHistory(op, capture) => {
             if let crate::session::fileops::FileOp::Delete(target) = &op {
                 capture.run(target);

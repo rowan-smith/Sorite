@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-operations"
+description = "Enables the file_operations command without any pre-configured scope."
+commands.allow = ["file_operations"]
+
+[[permission]]
+identifier = "deny-file-operations"
+description = "Denies the file_operations command without any pre-configured scope."
+commands.deny = ["file_operations"]

@@ -79,6 +79,9 @@ pub enum Event {
     },
     /// The explorer tree changed: re-read the folders shown.
     ExplorerChanged,
+    /// Local history or the recent file operations changed: re-read what
+    /// the history panel shows.
+    HistoryChanged,
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {

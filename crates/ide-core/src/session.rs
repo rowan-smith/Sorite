@@ -73,6 +73,9 @@ pub mod symbols;
 #[path = "history.rs"]
 pub mod history;
 
+#[path = "resources.rs"]
+pub mod resources;
+
 #[path = "semantics.rs"]
 pub mod semantics;
 
@@ -342,6 +345,12 @@ enum PendingJob {
     History {
         read: Option<String>,
     },
+    /// A resource transaction (or its undo).
+    Resources {
+        id: resources::ResourceTxnId,
+        undo: bool,
+        epoch: u64,
+    },
 }
 
 impl PendingJob {
@@ -358,7 +367,8 @@ impl PendingJob {
             | PendingJob::Recovery { .. }
             | PendingJob::Search { .. }
             | PendingJob::AgentScan { .. }
-            | PendingJob::History { .. } => None,
+            | PendingJob::History { .. }
+            | PendingJob::Resources { .. } => None,
         }
     }
 }
@@ -429,6 +439,8 @@ pub struct Ide {
     symbols: symbols::SymbolState,
     /// Local history (off until turned on per root).
     history: history::HistoryState,
+    /// File operation transactions.
+    resources: resources::ResourceState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -568,6 +580,7 @@ impl Ide {
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
             history: history::HistoryState::default(),
+            resources: resources::ResourceState::default(),
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
@@ -2455,6 +2468,9 @@ impl Ide {
                 }
                 (PendingJob::History { read }, Outcome::History(outcome)) => {
                     self.finish_history(read, outcome, events);
+                }
+                (PendingJob::Resources { id, undo, epoch }, Outcome::Resources(outcome)) => {
+                    self.finish_resources(id, undo, epoch, outcome, events);
                 }
 
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),

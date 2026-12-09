@@ -11,6 +11,8 @@ export interface DiffSource {
   disk: string;
   /** Right: the buffer. */
   buffer: string;
+  /** What each side shows, when not the file on disk and this editor. */
+  labels?: [string, string];
 }
 
 const readOnly = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers()];
@@ -57,7 +59,9 @@ export function DiffView({ source, close }: { source: DiffSource; close(): void 
     >
       <header>
         <span>{source.title}</span>
-        <span className="muted">Left: on disk. Right: this editor.{same ? " They are the same." : ""}</span>
+        <span className="muted">
+          Left: {source.labels?.[0] ?? "on disk"}. Right: {source.labels?.[1] ?? "this editor"}.{same ? " They are the same." : ""}
+        </span>
         <button type="button" autoFocus onClick={close}>
           Close
         </button>

@@ -15,6 +15,13 @@ import type {
 } from "./generated/contract";
 
 export type {
+  WireHistory,
+  WireHistoryEntry,
+  WireHistoryText,
+  WireDeletedFile,
+  WireDeletedFiles,
+  WireFileOperation,
+  WireResourceOp,
   ExtensionsReply,
   WireExtension,
   WireExtensionState,

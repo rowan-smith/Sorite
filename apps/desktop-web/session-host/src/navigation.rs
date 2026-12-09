@@ -39,6 +39,8 @@ pub(crate) struct NavState {
 struct PendingReview {
     proposal: EditProposal,
     preview: Vec<FilePreview>,
+    /// The proposal's file operations as checked for the review.
+    operations: Vec<ide_core::resources::ResourcePreview>,
     /// The agent's proposal: its answer goes back to the run.
     agent: bool,
 }
@@ -111,6 +113,9 @@ pub struct WireReview {
     pub explanation: String,
     pub evidence: Vec<String>,
     pub files: Vec<WireReviewFile>,
+    /// File operations (a rename that moves a file, say) run after the
+    /// text edits, in order; accepted or rejected with the whole change.
+    pub operations: Vec<String>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -212,12 +217,29 @@ impl Owner {
                 return false;
             }
         };
-        if preview.is_empty() {
+        let operations = match self.ide.preview_proposal_resources(&proposal) {
+            Ok(operations) => operations,
+            Err(conflicts) => {
+                let message = conflicts
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.emit_notice(&ide_core::Notice::Warning(format!(
+                    "The change cannot be applied: {message}"
+                )));
+                return false;
+            }
+        };
+        if preview.is_empty() && operations.is_empty() {
             self.emit_notice(&ide_core::Notice::Info("Nothing to change".into()));
             return false;
         }
         let edits: usize = preview.iter().map(|f| f.edits.len()).sum();
-        if preview.len() > MAX_REVIEW_FILES || edits > MAX_REVIEW_EDITS {
+        if preview.len() > MAX_REVIEW_FILES
+            || edits > MAX_REVIEW_EDITS
+            || operations.len() > MAX_REVIEW_FILES
+        {
             self.emit_notice(&ide_core::Notice::Warning(format!(
                 "“{}” changes {} files ({edits} edits), more than can be reviewed here",
                 proposal.title,
@@ -229,6 +251,7 @@ impl Owner {
         if let Some(old) = self.nav.review.replace(PendingReview {
             proposal,
             preview,
+            operations,
             agent,
         }) && old.agent
         {
@@ -331,6 +354,11 @@ impl Owner {
                         .collect(),
                 })
                 .collect(),
+            operations: review
+                .operations
+                .iter()
+                .map(|p| self.describe_op(&p.op))
+                .collect(),
         })
     }
 
@@ -365,10 +393,12 @@ impl Owner {
             })
             .collect();
         let accepted = |change: usize, edit: usize| !rejected.contains(&(change, edit));
-        match self
-            .ide
-            .apply_reviewed(&review.proposal, &accepted, &review.preview)
-        {
+        match self.ide.apply_reviewed_with_resources(
+            &review.proposal,
+            &accepted,
+            &review.preview,
+            &review.operations,
+        ) {
             Ok(_) => {
                 self.emit_notice(&ide_core::Notice::Info(format!(
                     "Applied “{}”. Review and save the changed files.",
