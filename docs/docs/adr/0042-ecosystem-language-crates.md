@@ -1,0 +1,104 @@
+# 0042: Language ecosystems move into their own crates, statically linked
+
+- Status: Proposed (direction endorsed by the owner on 2026-12-09; confirmed or amended at the 013E checkpoint)
+- Date: 2026-12-09
+- Builds on [0015](./0015-language-provider-contracts.md), [0033](./0033-capability-and-command-contracts.md) and the shared toolchain service (Phase 3 013A to 013C); Phase 3 tasks 013D, 013E and 014 to 017
+
+## Context
+
+`ide-languages` has grown to about 25,000 lines and holds unrelated responsibilities:
+
+- language registration and the capability and provider contracts;
+- Tree-sitter grammars and highlighting;
+- the LSP client, inbox and server lifecycle;
+- the Rust, C# and .NET, and Python project systems, toolchain lookup, tasks, debug plans and predictive debugging;
+- structured documents (JSON, YAML, TOML) and JSON Schema validation and completion.
+
+Java, JavaScript and TypeScript, and C and C++ (014 to 016) would add three more large ecosystems to the same crate. Ecosystem code would keep mixing with shared infrastructure, every change would rebuild and retest everything, and nothing in Cargo would stop one language from reaching into another.
+
+What the current code already gives us:
+
+- The provider contract in `ide_languages::provider` (ADR 0015) and the bundled registry (`bundled_providers`) are a natural seam: the core talks to providers only through it.
+- The Rust, .NET and Python providers use only `crate::language`, `crate::capability`, `crate::predict` and `crate::lsp::ServerConfig` from the rest of the crate. They do not use the LSP client or the syntax service.
+- The contract itself refers to `lsp::ServerConfig` and the prediction types. These are the shared types that couple it to LSP; they are plain data and can move with the contract.
+- `ide-schemas` depends on `ide-languages` only for `structured` (the format model and `join_url`).
+
+## Decision
+
+Split by **ecosystem**, not by individual language, as an **extraction, not a rewrite**. C# and the rest of .NET share infrastructure, as do JavaScript and TypeScript, and C and C++.
+
+```mermaid
+flowchart TD
+  FE[Desktop frontends] --> CORE[ide-core]
+  CORE --> LANGS[ide-languages<br/>registry and bundled composition]
+  LANGS --> RUST[ide-lang-rust]
+  LANGS --> NET[ide-lang-dotnet]
+  LANGS --> PY[ide-lang-python]
+  LANGS -.-> JAVA[ide-lang-java]
+  LANGS -.-> JS[ide-lang-javascript]
+  LANGS -.-> CPP[ide-lang-cpp]
+  RUST & NET & PY --> API[ide-language-api<br/>contracts and shared models]
+  RUST & NET & PY --> INFRA[shared infrastructure:<br/>toolchains, process, debug contracts]
+```
+
+Dashed crates arrive with 014 to 016. Shared infrastructure is used through explicit dependencies.
+
+### Crates
+
+| Crate | Responsibility | When |
+|---|---|---|
+| `ide-language-api` | Language ids and definitions, capability types, the provider contract and its models (projects, toolchain status, semantic config, task plans and parsers, launch plans, prediction input and output, the server launch description now in `lsp::ServerConfig`), `ProviderId`, `CancelToken`, `WorkspaceSnapshot` | 013D, required |
+| `ide-languages` | The registry, bundled provider composition and, until extracted, the LSP client, syntax service and structured documents | stays |
+| `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python` | Everything ecosystem-specific: projects, toolchain probes and requirement readers, semantic config, tasks and output parsers, debug launch plans, prediction, and their tests | 013D, required |
+| `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp` | The new ecosystems, written directly in their own crates | 014 to 016 |
+| `ide-toolchains` | Discovery, resolution and managed installs | 013A, already planned |
+| `ide-lsp`, `ide-syntax`, `ide-structured` | Shared LSP transport and lifecycle; Tree-sitter infrastructure; structured documents | only when justified (below) |
+
+`ide-schemas` already exists. The final crate names may change during extraction; the boundaries may not.
+
+### Dependency rules
+
+- `ide-language-api` depends on no Sorite crate except, if needed, `ide-text`. It never depends on `ide-languages`, `ide-core`, a provider crate or an LSP or Tree-sitter implementation.
+- An `ide-lang-*` crate depends on `ide-language-api` and on the shared infrastructure it uses (`ide-toolchains`, `ide-process`, and later the debug and test contracts). It never depends on another `ide-lang-*` crate, `ide-languages`, `ide-core`, a frontend or a UI toolkit.
+- `ide-toolchains` never depends on `ide-languages`, `ide-language-api` or a provider crate. Provider crates contribute probes and requirement readers to it.
+- `ide-languages` composes the provider crates, one Cargo feature per ecosystem, all on by default. It keeps re-exporting the moved public items, so `ide-core` and the frontends need no change beyond imports.
+- An automated check (a test over `cargo metadata`) enforces these rules in CI.
+
+### Optional infrastructure crates
+
+`ide-lsp`, `ide-syntax` and `ide-structured` are extracted only when the dependency graph justifies it, not as a mandatory reshuffle. A crate is justified when:
+
+- a provider crate or another shared crate needs the code but must not depend on `ide-languages` (for example, a provider that needs the LSP client itself, not only a server description); or
+- a consumer that needs only this part would otherwise pull in all ecosystems. `ide-schemas` needing `structured` is the first such case once `ide-languages` composes the provider crates; 013D decides between extracting `ide-structured` and accepting the extra dependency, and records the measurement.
+
+### What this does not do
+
+- **No dynamic loading.** No DLL or shared-library loading, no custom Rust plugin ABI and no runtime unloading. All crates are statically linked into the executables as today. Third-party language support stays in the extension model (ADR 0015 manifests now, the extension runtime later).
+- **No runtime gain by itself.** Splitting crates does not lower memory or speed up startup. Those come from lazy provider activation, bounded caches, on-demand language services and process cleanup, which stay required.
+- **No behaviour change.** The extraction moves code and tests; provider ids, manifests, settings and the provider contract version stay the same.
+
+## Consequences
+
+| Benefit | Expected |
+|---|---|
+| Maintainability, independent testing, dependency isolation | High |
+| Parallel and incremental compilation | Possible; measured in 013D and 013E |
+| Smaller builds with ecosystems turned off | Possible through Cargo features |
+| Lower runtime memory, faster startup, unloading | Not from this change |
+
+- The contract becomes a crate boundary, so changing it is visible and reviewed; `PROVIDER_CONTRACT_VERSION` keeps its meaning.
+- CI test selection gains one crate per ecosystem, so a change to Python tests only Python and its dependants.
+- More `Cargo.toml` files to keep in step; workspace dependencies and lints keep this small.
+- The fake language server binary stays with the LSP code it tests.
+
+## Alternatives considered
+
+- **Keep one crate and use modules.** Cheapest now, but nothing stops cross-language coupling, and every change rebuilds and retests all ecosystems.
+- **One crate per language** (separate C# and F#, JavaScript and TypeScript, C and C++). Duplicates shared project, SDK and debugging code.
+- **Split all infrastructure at once** (`ide-lsp`, `ide-syntax`, `ide-structured` in 013D). A large move with no consumer that needs it yet; it would delay 014.
+- **Dynamically loaded language modules or a Rust plugin ABI.** Rust has no stable ABI; this adds unsafe loading, versioning and signing problems for no current need.
+- **Split after 014 to 016.** The three new ecosystems would be written into the old crate and then moved, doing the work twice.
+
+## Validation
+
+The 013D and 013E sections of the [Phase 3 validation ledger](../roadmap/phase-3-validation.md) record the dependency check, unchanged test results, and build-time, binary-size, startup and memory comparisons.

@@ -108,3 +108,7 @@ crates/ide-core/src/toolchains.rs (existing interpreter listing); crates/ide-lan
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for 013A to the ledger /docs/docs/roadmap/phase-3-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase3(013A): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-09 (b): ecosystem language crates
+
+The owner endorsed splitting language implementations into ecosystem crates (proposed ADR 0042, /docs/docs/adr/0042-ecosystem-language-crates.md); the split itself happens in 013D. For this package: `ide-toolchains` must not depend on `ide-languages`, a future `ide-language-api` or any `ide-lang-*` crate. Define probes and requirement readers so that ecosystem crates can contribute them through `ide-toolchains`' own types, without the toolchain crate knowing any ecosystem. Ecosystem-specific probe code written here may live in `ide-languages` provider modules for now; 013D moves it with its ecosystem.

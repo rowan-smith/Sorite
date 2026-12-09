@@ -61,12 +61,13 @@ On 2026-12-09 the owner accepted the [frontend architecture review](./frontend-a
 ## Major changes to the earlier roadmap
 
 1. **Toolchain management moves forward into Phase 3** as packages 013A to 013E, before Java, JavaScript and TypeScript, and C and C++ (014 to 016), so those consume one service. The Phase 4 specification placed it late (workstream 4.13); Phase 4 keeps only the maturity work (P4-037). Design: [toolchain management](../architecture/toolchains.md).
-2. **Language compatibility matrices** become a maintained, evidence-linked record from 013E onward: [language compatibility](./language-compatibility.md).
-3. **A dogfooding corpus** of pinned real repositories is set up at the start of Phase 4 (P4-001) and used at every checkpoint, in Phase 4H workloads and in Phase 5 trials.
-4. **A semantic fact model** (P4-002) makes every result carry its provenance, and adds an analysis-host contract so LSP is not the ceiling.
-5. **Differentiation features are scheduled only after their foundations** and after their competitor comparison is verified (P4-001): cross-language relations, impacted tests, change impact, architecture rules, history context. See [differentiation](./differentiation.md).
-6. **Database tooling is kept as a gated pair** (P4-028, P4-029) with its Phase 5 explorer (P5-011), because the specification marks it as proposed.
-7. **Phase 5 follows the Architect specification** and does not repeat Phase 3 work: Phase 3 035 delivers function with the current presentation; Phase 5 restructures the presentation.
+2. **Language implementations move into ecosystem crates** (owner direction 2026-12-09): 013D extracts the provider contract into `ide-language-api` and moves Rust, .NET and Python into `ide-lang-*` crates while it migrates their discovery; 014 to 016 start in their own crates. An extraction, not a rewrite, with no dynamic loading. See [ADR 0042](../adr/0042-ecosystem-language-crates.md).
+3. **Language compatibility matrices** become a maintained, evidence-linked record from 013E onward: [language compatibility](./language-compatibility.md).
+4. **A dogfooding corpus** of pinned real repositories is set up at the start of Phase 4 (P4-001) and used at every checkpoint, in Phase 4H workloads and in Phase 5 trials.
+5. **A semantic fact model** (P4-002) makes every result carry its provenance, and adds an analysis-host contract so LSP is not the ceiling.
+6. **Differentiation features are scheduled only after their foundations** and after their competitor comparison is verified (P4-001): cross-language relations, impacted tests, change impact, architecture rules, history context. See [differentiation](./differentiation.md).
+7. **Database tooling is kept as a gated pair** (P4-028, P4-029) with its Phase 5 explorer (P5-011), because the specification marks it as proposed.
+8. **Phase 5 follows the Architect specification** and does not repeat Phase 3 work: Phase 3 035 delivers function with the current presentation; Phase 5 restructures the presentation.
 
 ## Critical path
 
@@ -120,6 +121,7 @@ These are proposals. Each becomes a proposed ADR in the package named, and none 
 | Recommendation | Package | Status |
 |---|---|---|
 | One shared toolchain service in its own crate, with declarative probes, requirement roles (project and IDE service), a verified catalogue and user-local managed installs | 013A to 013C | Proposed |
+| Language implementations in ecosystem crates (`ide-language-api` plus one `ide-lang-*` per ecosystem), statically linked, with Cargo-checked dependency rules; LSP, syntax and structured crates only where justified | 013D, 013E, 014 to 016 | Proposed (ADR 0042); direction endorsed by the owner
 | Importing the login-shell environment is opt-in, cached and time-limited; known locations are probed by default | 013A | Proposed; owner decision |
 | A semantic fact model with confidence classes and an optional analysis-host contract beyond LSP | P4-002 | Proposed |
 | A single persistent index store chosen by measurement, kept in the user cache, rebuilt on corruption | P4-003 | Proposed |
@@ -139,6 +141,7 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 | Supply the Architect V3 to V3.6 design artefacts, or confirm the specification text is the whole reference | P5-001 |
 | Approve or decline database tooling | before P4-028 |
 | Which download sources are enabled by default, and who maintains the tool catalogue | 013C |
+| Accept ADR 0042 and decide the `ide-structured`, `ide-lsp` and `ide-syntax` outcomes | 013E checkpoint |
 | Shell-environment import: opt-in as proposed, or on by default | 013A |
 | Which differentiation features proceed after the competitor verification | P4-001 |
 | Adopt an analysis host for one ecosystem first, and which | P4-014 |

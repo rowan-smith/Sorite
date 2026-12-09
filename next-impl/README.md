@@ -76,7 +76,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 
 ### Checkpoints
 
-- 013E: Toolchain subsystem and compatibility matrices are reviewed here, before 014–017 consume them.
+- 013E: Toolchain subsystem, compatibility matrices and the ecosystem crate split (ADR 0042, extracted in 013D) are reviewed here, before 014–017 consume them.
 - Phase 3 also keeps its existing stops after 018, 025, 030, 035, 036 and 039.
 - P4-006: Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus.
 - P4-010: Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices.

@@ -17,3 +17,7 @@ Run relevant locked Rust checks, WebView checks when affected, CI selection/clas
 ## Amendment 2026-12-09
 
 Rust, .NET and Python discovery was moved to the shared toolchain service in 013D; this package must build on it and not reintroduce provider-private discovery. `global.json`, `rust-toolchain.toml` and Python environment selection are resolved by 013B. The trusted MSBuild evaluation started here is completed and generalised in Phase 4 package P4-008; keep its process protocol versioned so it can be reused. Update the Rust, .NET and Python compatibility data in the same commit.
+
+## Amendment 2026-12-09 (b): ecosystem crates
+
+Rust, .NET and Python now live in `ide-lang-rust`, `ide-lang-dotnet` and `ide-lang-python` (013D, proposed ADR 0042, /docs/docs/adr/0042-ecosystem-language-crates.md). Make the improvements there and keep the dependency rules; anything two ecosystems share goes into `ide-language-api` or shared infrastructure, never into a dependency between provider crates.
