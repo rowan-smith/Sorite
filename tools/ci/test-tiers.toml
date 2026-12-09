@@ -18,7 +18,7 @@ ide-process = ["supervisor"]
 ide-schemas = ["real_files"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
-ide-toolchains = ["discovery"]
+ide-toolchains = ["discovery", "path_lookups"]
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
