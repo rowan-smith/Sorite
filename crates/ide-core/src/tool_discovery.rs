@@ -354,6 +354,7 @@ impl Ide {
         }
         if changed {
             self.migrate_toolchain_selections();
+            self.retry_failed_services();
             events.push(super::IdeEvent::Changed);
             if std::mem::take(&mut self.tools.again) {
                 self.toolchains_rediscover();

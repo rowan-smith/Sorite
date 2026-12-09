@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
+use ide_core::languages::LanguageId;
+use ide_core::languages::lsp::{ServerConfig, ServiceState};
 use ide_core::toolchain_install::{JobAction, ManagedOptions};
 use ide_core::{Ide, IdeOptions};
 use ide_toolchains::install::Platform;
@@ -75,6 +77,16 @@ fn serve(body: Vec<u8>) -> u16 {
 }
 
 fn ide(config: &Path, home: &Path, port: u16, archive: &[u8]) -> Ide {
+    ide_with(config, home, port, archive, Vec::new())
+}
+
+fn ide_with(
+    config: &Path,
+    home: &Path,
+    port: u16,
+    archive: &[u8],
+    servers: Vec<(LanguageId, Option<ServerConfig>)>,
+) -> Ide {
     let platform = Platform::current().unwrap();
     let arch = match platform.arch {
         Arch::X86_64 => "x86-64",
@@ -109,6 +121,7 @@ fn ide(config: &Path, home: &Path, port: u16, archive: &[u8]) -> Ide {
     );
     host.system_root = Some(home.join("system-root"));
     options.toolchain_host = Some(host);
+    options.server_overrides = servers;
     options.managed_toolchains = ManagedOptions {
         catalogue: Some(Arc::new(catalogue)),
         fetcher: Some(Arc::new(
@@ -321,4 +334,105 @@ fn real_installs_from_the_bundled_catalogue() {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+fn fake_server() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join("ide-fake-lsp");
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+/// 013D: a language server whose runtime is missing does not start; once
+/// the runtime is installed from the catalogue (a loopback fixture) and
+/// discovery finds it, the service starts with that runtime on its `PATH`
+/// without restarting the IDE.
+#[test]
+fn installing_a_missing_runtime_starts_the_language_service() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let archive = node_archive();
+    let port = serve(archive.clone());
+    let ws = base.join("ws");
+    std::fs::create_dir_all(ws.join("app")).unwrap();
+    std::fs::write(ws.join("pyproject.toml"), "[project]\nname = \"app\"\n").unwrap();
+    std::fs::write(ws.join("app/__init__.py"), "VALUE = 1\n").unwrap();
+    // A server that, like Pyright's launcher, needs `node` on its PATH.
+    let wrapper = base.join("bin/needs-node");
+    std::fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncommand -v node >/dev/null 2>&1 || {{ echo 'node: not found' >&2; exit 3; }}\nexec {}\n",
+            fake_server().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let server = ServerConfig::new("needs-node", &wrapper, &[]).needing(&["node"]);
+    let mut ide = ide_with(
+        &base.join("config"),
+        &base.join("home"),
+        port,
+        &archive,
+        vec![(LanguageId::new("python"), Some(server))],
+    );
+    ide.open_workspace(&ws).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let doc = ide.open_file(&ws.join("app/__init__.py")).unwrap();
+    let state = |ide: &Ide| {
+        ide.service_statuses()
+            .into_iter()
+            .find(|s| s.key.server_id == "needs-node")
+            .map(|s| s.state)
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        ide.poll(Instant::now());
+        if matches!(
+            state(&ide),
+            Some(ServiceState::Crashed { .. } | ServiceState::Failed { .. })
+        ) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", state(&ide));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only the launch environment's PATH (empty here): no runtime ahead.
+    assert_eq!(
+        ide.server_runtime_environment(&["node".to_owned()]),
+        vec![("PATH".to_owned(), String::new())]
+    );
+
+    let id = ide
+        .toolchain_install("node", None, false, true, false)
+        .unwrap();
+    assert_eq!(wait_job(&mut ide, id).unwrap(), "installed in 2 files");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        ide.poll(Instant::now());
+        if state(&ide) == Some(ServiceState::Running) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", state(&ide));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let env = ide.server_runtime_environment(&["node".to_owned()]);
+    let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
+    assert!(
+        std::env::split_paths(path)
+            .next()
+            .unwrap()
+            .starts_with(base.join("config").join("toolchains")),
+        "{path}"
+    );
+    assert!(ide.document(doc).is_some());
 }

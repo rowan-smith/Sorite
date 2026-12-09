@@ -184,8 +184,9 @@ impl Ide {
     /// ([`ServerConfig::runtimes`](ide_languages::lsp::ServerConfig)):
     /// each resolved through the toolchain service as an IDE-side service
     /// requirement, independent of every project's choice. `PATH` has the
-    /// runtimes' folders in front of the launch environment's; a runtime
-    /// that is not found adds nothing (the server reports it).
+    /// runtimes' folders in front of the launch environment's (also when
+    /// none is found: the server then reports the runtime missing rather
+    /// than finding one the service did not choose). No runtimes: empty.
     pub fn server_runtime_environment(&self, runtimes: &[String]) -> Vec<(String, String)> {
         let mut path: Vec<PathBuf> = Vec::new();
         let mut env: Vec<(String, String)> = Vec::new();
@@ -221,7 +222,7 @@ impl Ide {
                 }
             }
         }
-        if path.is_empty() && env.is_empty() {
+        if runtimes.is_empty() {
             return env;
         }
         for dir in &self.launch_environment().path {
