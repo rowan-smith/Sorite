@@ -9,6 +9,7 @@ import {
   SemanticEvents,
   type SemanticSource,
   hintsField,
+  lensesField,
   occurrencesField,
   outlineField,
   semanticField,
@@ -33,7 +34,7 @@ function source(states: SemanticState[]) {
   const src: SemanticSource = {
     semanticRequest: async () => ({ status: "requested" }),
     semanticAction: async (_doc, action) => void actions.push(action),
-    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null },
+    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null, lenses: null },
   };
   return { src, actions };
 }
@@ -57,6 +58,7 @@ const completionAt = (revision: string, anchor: number): SemanticState => ({
   hintsRange: null,
   hints: [],
   tokensRevision: null,
+  lenses: null,
 });
 
 describe("semantic popups", () => {
@@ -116,7 +118,7 @@ describe("semantic popups", () => {
       { title: "Replace ERROR with OK", kind: "quickfix", preferred: true, disabled: null },
       { title: "Other", kind: "quickfix", preferred: false, disabled: null },
     ];
-    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null });
+    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null, lenses: null });
     const { src } = source([state(), state(), { ...state(), codeActions: actions.slice(1) }]);
     const binding = semantics(src, sync, () => view as unknown as EditorView);
     binding.refresh();
@@ -167,10 +169,11 @@ describe("outline and occurrences", () => {
     hintsRange: [0, 35],
     hints: [{ at: 26, label: ": i32", kind: "type", padLeft: false, padRight: false }],
     tokensRevision: null,
+    lenses: [{ index: 0, at: 25, title: "2 references", runnable: true }],
   };
 
   it("fetches the outline of the confirmed revision and maps it through typing", async () => {
-    const view = fakeView(text, [outlineField, occurrencesField, hintsField, indentFolding]);
+    const view = fakeView(text, [outlineField, occurrencesField, hintsField, lensesField, indentFolding]);
     const sync = { doc: "1", confirmedRevision: "2", confirmedLen: text.length, unconfirmed: () => 0, settled: async () => undefined };
     let fetched = 0;
     const src: SemanticSource = {
@@ -216,6 +219,9 @@ describe("outline and occurrences", () => {
     const hints: number[] = [];
     view.state.field(hintsField).between(0, view.state.doc.length, (f) => void hints.push(f));
     expect(hints).toEqual([26]);
+    const lenses: number[] = [];
+    view.state.field(lensesField).between(0, view.state.doc.length, (f) => void lenses.push(f));
+    expect(lenses).toEqual([22]); // the start of the lens's line
     // Typing before them moves both; the same revision is not fetched again.
     view.dispatch({ changes: { from: 0, insert: "// x\n" } });
     expect(view.state.field(outlineField)?.items[2]?.nameAt).toBe(30);

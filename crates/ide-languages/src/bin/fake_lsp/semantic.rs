@@ -88,6 +88,7 @@ pub fn capabilities() -> Value {
         },
         "foldingRangeProvider": true,
         "implementationProvider": true,
+        "codeLensProvider": { "resolveProvider": true },
         "callHierarchyProvider": true,
         "typeHierarchyProvider": true,
         "inlayHintProvider": true,
@@ -322,6 +323,54 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             };
             store.insert(uri.to_owned(), (id, data));
             answer
+        }
+        // A lens per `fn NAME` (resolved later to "N references", the
+        // calls `NAME(`); `fn main` also gets a resolved run lens with a
+        // server command.
+        "textDocument/codeLens" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut out = Vec::new();
+            for (i, _) in text.match_indices("fn ") {
+                let name: String = text[i + 3..].chars().take_while(|c| is_word(*c)).collect();
+                let c = text[..i].chars().count();
+                let r = range(doc, c, c + 2);
+                out.push(json!({ "range": r, "data": { "uri": uri, "name": name } }));
+                if name == "main" {
+                    out.push(json!({ "range": r, "command": {
+                        "title": "$(play) Run", "command": "rust-analyzer.runSingle", "arguments": [] } }));
+                }
+            }
+            Value::Array(out)
+        }
+        "codeLens/resolve" => {
+            let data = &params["data"];
+            let (uri, name) = (
+                data["uri"].as_str().unwrap_or_default(),
+                data["name"].as_str().unwrap_or_default(),
+            );
+            let Some(Open { doc, .. }) = docs.get(uri) else {
+                return Some(params.clone());
+            };
+            let text = doc.text();
+            let needle = format!("{name}(");
+            let calls: Vec<Value> = text
+                .match_indices(&needle)
+                .filter(|(i, _)| !text[..*i].ends_with("fn "))
+                .map(|(i, _)| {
+                    let c = text[..i].chars().count();
+                    json!({ "uri": uri, "range": range(doc, c, c + name.chars().count()) })
+                })
+                .collect();
+            let mut lens = params.clone();
+            lens["command"] = json!({
+                "title": format!("{} references", calls.len()),
+                "command": "editor.action.showReferences",
+                "arguments": [uri, params["range"]["start"], calls],
+            });
+            lens
         }
         // Implementations of NAME: every `impl NAME for X` line.
         "textDocument/implementation" => {

@@ -1483,6 +1483,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         call_hierarchy: Some(Default::default()),
+        code_lens: Some(Default::default()),
         type_hierarchy: Some(Default::default()),
         semantic_tokens: Some(lsp_types::SemanticTokensClientCapabilities {
             requests: lsp_types::SemanticTokensClientCapabilitiesRequests {

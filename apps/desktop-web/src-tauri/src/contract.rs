@@ -556,6 +556,7 @@ mod tests {
             sorite_session_host::semantics::SemanticState,
             sorite_session_host::semantics::WireOccurrence,
             sorite_session_host::semantics::WireFold,
+            sorite_session_host::semantics::WireLens,
             sorite_session_host::semantics::WireInlayHint,
             sorite_session_host::semantics::WireOutlineEntry,
             sorite_session_host::semantics::WireOutline,

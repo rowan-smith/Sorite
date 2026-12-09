@@ -545,6 +545,54 @@ fn implementations_and_call_and_type_hierarchies_become_location_lists() {
 }
 
 #[test]
+fn code_lenses_resolve_and_only_allowlisted_commands_run() {
+    let source = "fn helper() {}\nfn main() {\n    helper();\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_code_lenses(main).is_ok()
+    });
+    poll_until(&mut f.ide, "resolved lenses", |ide, _| {
+        ide.code_lenses(main)
+            .is_some_and(|l| l.iter().filter(|l| l.title.is_some()).count() == 3)
+    });
+    let lenses = f.ide.code_lenses(main).unwrap().to_vec();
+    let titles: Vec<(Option<&str>, bool)> = lenses
+        .iter()
+        .map(|l| (l.title.as_deref(), l.runnable))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (Some("2 references"), true),
+            (Some("0 references"), true),
+            (Some("Run"), false),
+        ]
+    );
+    // An allowlisted command shows its locations; a server command is refused.
+    f.ide.run_code_lens(main, 0).unwrap();
+    let list = f.ide.locations().unwrap();
+    assert_eq!(list.title, "2 references");
+    assert_eq!(
+        list.items
+            .iter()
+            .map(|i| i.position.line)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    let err = f.ide.run_code_lens(main, 2).unwrap_err();
+    assert!(
+        err.contains("rust-analyzer.runSingle") && err.contains("not run"),
+        "{err}"
+    );
+    // Out of date after an edit.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.code_lenses(main).is_none());
+    assert!(f.ide.run_code_lens(main, 0).is_err());
+}
+
+#[test]
 fn references_formatting_rename_and_code_actions() {
     let main_text = "fn helper() {}   \nfn main() {\n    helper();\n    let bad = ERROR;\n}\n";
     let lib_text = "pub fn other() { helper(); }\n";

@@ -915,6 +915,35 @@ fn outline_and_occurrences_reach_the_page_in_utf16() {
             .is_err()
     );
 
+    // Code lenses: resolved titles reach the page; a server command is refused.
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::CodeLenses),
+        SemanticReply::Requested
+    );
+    let st = state_until(&s, &doc, "lenses", |st| {
+        st.lenses.as_ref().is_some_and(|l| l.len() == 3)
+    });
+    let lenses = st.lenses.unwrap();
+    let run = lenses.iter().find(|l| l.title == "Run").expect("run lens");
+    assert!(!run.runnable);
+    assert_eq!(run.at, utf16(main.find("fn main").unwrap()));
+    assert!(
+        lenses
+            .iter()
+            .any(|l| l.title == "0 references" && l.runnable)
+    );
+    let (d, index) = (doc.clone(), run.index);
+    let refused = owner.call_blocking(g, move |o| {
+        o.semantic_action(&d, &WireSemanticAction::RunLens { index })
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(sorite_session_host::protocol::BridgeError::Refused(_))
+        ),
+        "{refused:?}"
+    );
+
     // Typing makes all of it out of date.
     let revision = sync(&s, &doc, &revision, vec![typed(0, " ", 1)]);
     let st = state_until(&s, &doc, "cleared", |st| {

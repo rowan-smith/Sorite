@@ -56,6 +56,40 @@ enum Purpose {
     Tool(u64),
     /// The first step of a hierarchy: the item at the caret, then this.
     Hierarchy(Hierarchy),
+    /// Resolve code lens `index` of the held lenses.
+    Lens(usize),
+}
+
+/// Lens commands the editor runs itself. Every other server command is
+/// shown but never run: servers do not get generic command execution.
+/// Each takes `[uri, position, locations, ...]` (the VS Code convention).
+pub const CLIENT_LENS_COMMANDS: &[&str] = &[
+    "editor.action.showReferences",
+    "editor.action.goToLocations",
+    "editor.action.peekLocations",
+    "rust-analyzer.showReferences",
+    "java.show.references",
+    "java.show.implementations",
+];
+/// Unresolved lenses resolved per revision (the rest show no title).
+pub const MAX_LENS_RESOLVE: usize = 200;
+
+/// One code lens: a title above a line; `runnable` when clicking it does
+/// something (an allowlisted command).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LensItem {
+    pub range: Range<usize>,
+    pub title: Option<String>,
+    pub runnable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct HeldLenses {
+    doc: DocumentId,
+    revision: ide_text::Revision,
+    items: Vec<LensItem>,
+    raw: Vec<lsp_types::CodeLens>,
+    resolved: usize,
 }
 
 /// Which hierarchy list to show for the symbol at the caret.
@@ -332,6 +366,7 @@ pub(crate) struct SemanticState {
     hints: Option<InlayHints>,
     /// The char range of the inlay-hint request in flight.
     hints_asked: Option<Range<usize>>,
+    lenses: Option<HeldLenses>,
     /// The last semantic tokens (kept after edits as the base of a delta).
     tokens: Option<SemanticTokens>,
     /// Counts full and delta requests sent (diagnostics and tests).
@@ -1343,6 +1378,136 @@ impl Ide {
         Ok(())
     }
 
+    /// Ask for code lenses (kept per revision; resolved a few at a time).
+    pub fn request_code_lenses(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.code_lenses(id).is_some()
+            || self
+                .semantic
+                .pending
+                .get(&SemanticOp::CodeLens)
+                .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::CodeLens, Purpose::Plain)
+    }
+
+    /// Code lenses for `id` at its current revision.
+    pub fn code_lenses(&self, id: DocumentId) -> Option<&[LensItem]> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .lenses
+            .as_ref()
+            .filter(|l| l.doc == id && l.revision == revision)
+            .map(|l| l.items.as_slice())
+    }
+
+    pub fn lenses_document(&self) -> Option<DocumentId> {
+        self.semantic.lenses.as_ref().map(|l| l.doc)
+    }
+
+    /// Run lens `index`: only allowlisted client commands (a location
+    /// list); anything else is refused, never sent back to the server.
+    pub fn run_code_lens(&mut self, id: DocumentId, index: usize) -> Result<(), String> {
+        let revision = self.documents.get(&id).ok_or("no document")?.revision();
+        let held = self
+            .semantic
+            .lenses
+            .as_ref()
+            .filter(|l| l.doc == id && l.revision == revision)
+            .ok_or("the code lenses are out of date")?;
+        let lens = held.raw.get(index).ok_or("no such code lens")?;
+        let command = lens
+            .command
+            .as_ref()
+            .ok_or("this code lens has no action")?;
+        if !CLIENT_LENS_COMMANDS.contains(&command.command.as_str()) {
+            return Err(format!(
+                "“{}” asks the language server to run `{}`; server commands are not run",
+                command.title, command.command
+            ));
+        }
+        let locations = ide_languages::lsp::semantic::command_locations(command)
+            .ok_or("the code lens has no locations")?;
+        let title = command.title.clone();
+        let mut locations = locations;
+        locations.truncate(ide_languages::lsp::semantic::MAX_LOCATIONS);
+        let (items, _) = self.location_items(locations);
+        if items.is_empty() {
+            return Err("nothing to show".into());
+        }
+        self.semantic.locations = Some(LocationList {
+            references: true,
+            title,
+            items,
+        });
+        Ok(())
+    }
+
+    fn lens_item(text: &ide_text::Document, lens: &lsp_types::CodeLens) -> Option<LensItem> {
+        let s = text.checked_utf16_to_char(to_utf16(lens.range.start))?;
+        let e = text
+            .checked_utf16_to_char(to_utf16(lens.range.end))
+            .unwrap_or(s);
+        let title = lens.command.as_ref().map(|c| {
+            let mut t: String = c
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            // Codicon markers such as `$(play)` mean nothing here.
+            while let Some(a) = t.find("$(") {
+                let Some(b) = t[a..].find(')') else { break };
+                t.replace_range(a..a + b + 1, "");
+            }
+            t.trim().to_owned()
+        });
+        let runnable = lens
+            .command
+            .as_ref()
+            .is_some_and(|c| CLIENT_LENS_COMMANDS.contains(&c.command.as_str()));
+        Some(LensItem {
+            range: s..e.max(s),
+            title: title.filter(|t| !t.is_empty()),
+            runnable,
+        })
+    }
+
+    /// Resolve the next lens without a command, one request at a time.
+    fn resolve_next_lens(&mut self, id: DocumentId) {
+        let Some(held) = self.semantic.lenses.as_mut().filter(|l| l.doc == id) else {
+            return;
+        };
+        if held.resolved >= MAX_LENS_RESOLVE {
+            return;
+        }
+        let Some(index) = held
+            .raw
+            .iter()
+            .position(|l| l.command.is_none() && l.data.is_some())
+        else {
+            return;
+        };
+        held.resolved += 1;
+        let lens = held.raw[index].clone();
+        if self
+            .semantic_target(id, SemanticOp::CodeLensResolve)
+            .is_err()
+        {
+            return;
+        }
+        if let Err(err) = self.send_semantic(
+            id,
+            SemanticRequest::CodeLensResolve(Box::new(lens)),
+            Purpose::Lens(index),
+        ) {
+            log::debug!("code lens not resolved: {err}");
+        }
+    }
+
     /// Semantic tokens for `id` at its current revision.
     pub fn semantic_tokens(&self, id: DocumentId) -> Option<&SemanticTokens> {
         let revision = self.documents.get(&id)?.revision();
@@ -2033,6 +2198,8 @@ impl Ide {
                         | SemanticOp::InlayHints
                         | SemanticOp::SemanticTokens
                         | SemanticOp::SemanticTokensDelta
+                        | SemanticOp::CodeLens
+                        | SemanticOp::CodeLensResolve
                 ) || message != "cancelled"
                 {
                     if matches!(
@@ -2044,6 +2211,8 @@ impl Ide {
                             | SemanticOp::InlayHints
                             | SemanticOp::SemanticTokens
                             | SemanticOp::SemanticTokensDelta
+                            | SemanticOp::CodeLens
+                            | SemanticOp::CodeLensResolve
                             | SemanticOp::SignatureHelp
                             | SemanticOp::Completion
                             | SemanticOp::CompletionResolve
@@ -2332,6 +2501,52 @@ impl Ide {
                     offset: pending.ticket.caret.unwrap_or_default(),
                     ranges,
                 });
+            }
+            SemanticResponse::Lenses(raw) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let mut kept = Vec::new();
+                let mut items = Vec::new();
+                for lens in raw {
+                    if let Some(item) = Self::lens_item(&doc.text, &lens) {
+                        items.push(item);
+                        kept.push(lens);
+                    }
+                }
+                self.semantic.lenses = Some(HeldLenses {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    items,
+                    raw: kept,
+                    resolved: 0,
+                });
+                self.resolve_next_lens(id);
+            }
+            SemanticResponse::Lens(lens) => {
+                let Purpose::Lens(index) = pending.purpose else {
+                    return;
+                };
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let item = Self::lens_item(&doc.text, &lens);
+                if let Some(held) = self
+                    .semantic
+                    .lenses
+                    .as_mut()
+                    .filter(|l| l.doc == id && l.revision == pending.ticket.revision)
+                    && index < held.raw.len()
+                {
+                    let mut lens = *lens;
+                    // A lens that resolves to no command is not asked again.
+                    lens.data = lens.command.is_some().then_some(lens.data).flatten();
+                    held.raw[index] = lens;
+                    if let Some(item) = item {
+                        held.items[index] = item;
+                    }
+                }
+                self.resolve_next_lens(id);
             }
             SemanticResponse::CallItems(items) => {
                 let Purpose::Hierarchy(kind) = pending.purpose else {
