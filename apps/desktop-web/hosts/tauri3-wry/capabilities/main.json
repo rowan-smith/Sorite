@@ -169,6 +169,7 @@
     "allow-semantic-action",
     "allow-semantic-state",
     "allow-semantic-outline",
+    "allow-semantic-tokens",
     "allow-locations",
     "allow-location-action",
     "allow-attach-document",

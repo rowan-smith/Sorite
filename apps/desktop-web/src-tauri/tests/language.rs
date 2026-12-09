@@ -883,6 +883,38 @@ fn outline_and_occurrences_reach_the_page_in_utf16() {
     });
     assert!(backwards.is_err(), "a reversed range is refused");
 
+    // Semantic tokens, as UTF-16 document offsets for the asked lines.
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::SemanticTokens),
+        SemanticReply::Requested
+    );
+    state_until(&s, &doc, "tokens", |st| st.tokens_revision.is_some());
+    let d = doc.clone();
+    let tokens = owner
+        .call_blocking(g, move |o| o.semantic_tokens(&d, 4, 6))
+        .unwrap()
+        .expect("tokens");
+    let named: Vec<(usize, u32, &str)> = tokens
+        .data
+        .chunks(4)
+        .map(|t| (t[0] as usize, t[1], tokens.types[t[2] as usize].as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (utf16(main.find("fn main").unwrap()), 2, "keyword"),
+            (utf16(main.find("main").unwrap()), 4, "function"),
+            (utf16(main.find("let").unwrap()), 3, "keyword"),
+            (utf16(main.find("x = 1").unwrap()), 1, "variable"),
+        ]
+    );
+    let d = doc.clone();
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.semantic_tokens(&d, 5, 4))
+            .is_err()
+    );
+
     // Typing makes all of it out of date.
     let revision = sync(&s, &doc, &revision, vec![typed(0, " ", 1)]);
     let st = state_until(&s, &doc, "cleared", |st| {
@@ -890,6 +922,7 @@ fn outline_and_occurrences_reach_the_page_in_utf16() {
             && st.occurrences.is_empty()
             && st.folds.is_none()
             && st.hints.is_empty()
+            && st.tokens_revision.is_none()
     });
     assert_eq!(st.revision, revision);
     let d = doc.clone();

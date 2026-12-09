@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { SemanticState, WireSemanticAction } from "../src/bridge/generated/contract";
 import { indentFolding } from "../src/editor/folding";
 import {
+  decodeTokens,
   SemanticEvents,
   type SemanticSource,
   hintsField,
@@ -32,7 +33,7 @@ function source(states: SemanticState[]) {
   const src: SemanticSource = {
     semanticRequest: async () => ({ status: "requested" }),
     semanticAction: async (_doc, action) => void actions.push(action),
-    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [] },
+    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null },
   };
   return { src, actions };
 }
@@ -55,6 +56,7 @@ const completionAt = (revision: string, anchor: number): SemanticState => ({
   folds: null,
   hintsRange: null,
   hints: [],
+  tokensRevision: null,
 });
 
 describe("semantic popups", () => {
@@ -114,7 +116,7 @@ describe("semantic popups", () => {
       { title: "Replace ERROR with OK", kind: "quickfix", preferred: true, disabled: null },
       { title: "Other", kind: "quickfix", preferred: false, disabled: null },
     ];
-    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [] });
+    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null });
     const { src } = source([state(), state(), { ...state(), codeActions: actions.slice(1) }]);
     const binding = semantics(src, sync, () => view as unknown as EditorView);
     binding.refresh();
@@ -164,6 +166,7 @@ describe("outline and occurrences", () => {
     ],
     hintsRange: [0, 35],
     hints: [{ at: 26, label: ": i32", kind: "type", padLeft: false, padRight: false }],
+    tokensRevision: null,
   };
 
   it("fetches the outline of the confirmed revision and maps it through typing", async () => {
@@ -237,5 +240,24 @@ describe("outline and occurrences", () => {
     await tick();
     expect(view.state.field(outlineField)).toBeNull();
     binding.dispose();
+  });
+});
+
+describe("semantic tokens", () => {
+  it("decode to theme classes, mapped, with modifiers and unknown types skipped", () => {
+    const tokens = decodeTokens(
+      {
+        revision: "1",
+        types: ["function", "variable", "weird"],
+        modifiers: ["declaration", "deprecated", "defaultLibrary"],
+        data: [0, 2, 0, 0, 5, 3, 1, 4, 9, 1, 2, 0, 12, 2, 2, 6, 20, 1, 2, 0],
+      },
+      (pos) => pos + 1,
+    );
+    expect(tokens).toEqual([
+      { from: 1, to: 3, cls: "cm-st tok-function" },
+      { from: 6, to: 9, cls: "cm-st tok-variable cm-st-library" },
+      { from: 13, to: 15, cls: "cm-st cm-st-deprecated cm-st-library" },
+    ]);
   });
 });

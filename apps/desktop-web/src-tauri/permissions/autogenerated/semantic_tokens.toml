@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-tokens"
+description = "Enables the semantic_tokens command without any pre-configured scope."
+commands.allow = ["semantic_tokens"]
+
+[[permission]]
+identifier = "deny-semantic-tokens"
+description = "Denies the semantic_tokens command without any pre-configured scope."
+commands.deny = ["semantic_tokens"]

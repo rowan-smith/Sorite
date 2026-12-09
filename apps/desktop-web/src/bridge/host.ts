@@ -66,6 +66,7 @@ import type {
   SemanticReply,
   SemanticState,
   WireOutline,
+  WireTokens,
   LocationsReply,
   ReviewOutcome,
   WireLocationAction,
@@ -872,6 +873,10 @@ export class Host implements DocumentTransport {
   }
 
   /** What the core's popups show for a document (UTF-16, at `revision`). */
+  semanticTokens(doc: string, fromLine: number, toLine: number): Promise<WireTokens | null> {
+    return this.transport.call("semantic_tokens", { generation: this.generation, doc, fromLine, toLine });
+  }
+
   semanticOutline(doc: string): Promise<WireOutline | null> {
     return this.transport.call("semantic_outline", { generation: this.generation, doc });
   }

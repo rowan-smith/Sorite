@@ -662,6 +662,7 @@ impl Owner {
             self.ide.occurrences_document(),
             self.ide.folds_document(),
             self.ide.hints_document(),
+            self.ide.tokens_document(),
         ];
         let mut current = Vec::new();
         for id in docs.into_iter().flatten() {
