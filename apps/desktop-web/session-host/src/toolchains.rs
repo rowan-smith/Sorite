@@ -10,8 +10,10 @@
 
 use std::path::Path;
 
+use ide_core::ProjectsState;
 use ide_core::tool_discovery::ShellImport;
 use ide_core::toolchains::launch::LaunchKind;
+use ide_core::toolchains::requirements::{Outcome, Resolution, Role};
 use ide_core::toolchains::{Health, Installation, VersionSource};
 use serde::Serialize;
 
@@ -22,6 +24,8 @@ use crate::protocol::{BridgeError, Event};
 const MAX_WIRE_INSTALLATIONS: usize = 2_000;
 /// Diagnostics returned by one call.
 const MAX_WIRE_DIAGNOSTICS: usize = 500;
+/// Candidates listed per requirement.
+const MAX_WIRE_CANDIDATES: usize = 20;
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -94,6 +98,76 @@ pub struct WireToolchains {
     pub cancelled: bool,
     /// Bounds were hit (here or in discovery): not everything is listed.
     pub truncated: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireCandidate {
+    pub executable: String,
+    pub version: Option<String>,
+    pub origin: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRequirement {
+    pub tool: String,
+    /// `project` or `service`.
+    pub role: String,
+    /// Workspace path of the file that states it.
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    /// As written.
+    pub text: String,
+    /// The constraint in words.
+    pub wanted: String,
+    /// `chosen`, `ambiguous` or `none`.
+    pub outcome: String,
+    pub chosen: Option<WireCandidate>,
+    pub explanation: String,
+    pub problems: Vec<String>,
+    /// The tool's usable installations, for choosing one.
+    pub candidates: Vec<WireCandidate>,
+    /// The requirement that decides for this tool (others are checked
+    /// against it).
+    pub deciding: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireFileProblem {
+    pub file: String,
+    pub message: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireProjectToolchains {
+    pub project: String,
+    pub language: String,
+    pub root: String,
+    pub requirements: Vec<WireRequirement>,
+    pub file_problems: Vec<WireFileProblem>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRequirements {
+    pub reading: bool,
+    pub projects: Vec<WireProjectToolchains>,
+}
+
+fn candidate(i: &ide_core::toolchains::Installation) -> WireCandidate {
+    WireCandidate {
+        executable: text(&i.executable),
+        version: i.version.clone(),
+        origin: i.origin.describe(),
+    }
 }
 
 fn text(path: &Path) -> String {
@@ -232,6 +306,132 @@ impl Owner {
         Ok(())
     }
 
+    /// What each project needs and what it gets. The first call starts
+    /// reading the projects' version files; `toolchainsChanged` follows.
+    pub fn toolchain_requirements(&mut self) -> Result<WireRequirements, BridgeError> {
+        if self.ide.workspace().is_none() {
+            return Err(BridgeError::NoWorkspace);
+        }
+        let view = self.ide.project_toolchains();
+        self.toolchains_seen = self.ide.toolchains_version();
+        let snapshot = self.ide.toolchains();
+        let projects = view
+            .projects
+            .iter()
+            .map(|p| {
+                let mut deciding_seen: Vec<(&str, Role)> = Vec::new();
+                WireProjectToolchains {
+                    project: p.project.clone(),
+                    language: p.language.clone(),
+                    root: self.wire_path(&p.root),
+                    requirements: p
+                        .resolutions
+                        .iter()
+                        .map(|r| {
+                            let key = (r.requirement.tool.as_str(), r.requirement.role);
+                            let deciding = !deciding_seen.contains(&key);
+                            deciding_seen.push(key);
+                            self.wire_requirement(r, snapshot.as_deref(), deciding)
+                        })
+                        .collect(),
+                    file_problems: p
+                        .file_problems
+                        .iter()
+                        .map(|(f, m)| WireFileProblem {
+                            file: self.wire_path(f),
+                            message: m.clone(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Ok(WireRequirements {
+            reading: view.reading,
+            projects,
+        })
+    }
+
+    fn wire_requirement(
+        &self,
+        r: &Resolution,
+        snapshot: Option<&ide_core::toolchains::Snapshot>,
+        deciding: bool,
+    ) -> WireRequirement {
+        let req = &r.requirement;
+        WireRequirement {
+            tool: req.tool.clone(),
+            role: match req.role {
+                Role::Project => "project",
+                Role::Service => "service",
+            }
+            .into(),
+            file: req.source.file.as_deref().map(|f| self.wire_path(f)),
+            line: req.source.line,
+            text: req.source.text.clone(),
+            wanted: req.constraint.describe(),
+            outcome: match r.outcome {
+                Outcome::Chosen(_) => "chosen",
+                Outcome::Ambiguous(_) => "ambiguous",
+                Outcome::None => "none",
+            }
+            .into(),
+            chosen: r.chosen().map(candidate),
+            explanation: r.explanation.clone(),
+            problems: r.problems.clone(),
+            candidates: candidates(snapshot, &req.tool),
+            deciding,
+        }
+    }
+
+    /// Choose (or forget) the installation of `tool` for `project`. The
+    /// page names an entry of the requirement's `candidates`; it never
+    /// sends a path of its own.
+    pub fn toolchain_select(
+        &mut self,
+        project: &str,
+        tool: &str,
+        index: Option<usize>,
+        executable: Option<&str>,
+    ) -> Result<(), BridgeError> {
+        if tool.is_empty() || tool.len() > 64 {
+            return Err(BridgeError::invalid("tool"));
+        }
+        match self.ide.projects() {
+            ProjectsState::Ready(r) if r.projects.iter().any(|p| p.id == project) => {}
+            _ => return Err(BridgeError::NotFound("project".into())),
+        }
+        let path = match index {
+            Some(i) => {
+                let snapshot = self.ide.toolchains();
+                let list = candidates(snapshot.as_deref(), tool);
+                let entry = list
+                    .get(i)
+                    .ok_or_else(|| BridgeError::invalid("toolchain index"))?;
+                if executable != Some(entry.executable.as_str()) {
+                    return Err(BridgeError::Refused(
+                        "the toolchain list changed; choose again".into(),
+                    ));
+                }
+                snapshot
+                    .as_deref()
+                    .and_then(|s| {
+                        s.of(tool)
+                            .iter()
+                            .find(|i| text(&i.executable) == entry.executable)
+                    })
+                    .map(|i| i.executable.clone())
+                    .map(Some)
+                    .ok_or_else(|| BridgeError::Refused("the toolchain list changed; choose again".into()))?
+            }
+            None => None,
+        };
+        self.ide
+            .select_project_tool(project, tool, path.as_deref())
+            .map_err(BridgeError::Refused)?;
+        self.report_toolchains_changes();
+        Ok(())
+    }
+
     pub(crate) fn report_toolchains_changes(&mut self) {
         let seen = self.ide.toolchains_version();
         if seen != self.toolchains_seen {
@@ -239,4 +439,18 @@ impl Owner {
             self.emit(Event::ToolchainsChanged);
         }
     }
+}
+
+/// The usable installations of `tool`, in precedence order (bounded).
+fn candidates(snapshot: Option<&ide_core::toolchains::Snapshot>, tool: &str) -> Vec<WireCandidate> {
+    snapshot
+        .map(|s| {
+            s.of(tool)
+                .iter()
+                .filter(|i| i.health.usable())
+                .take(MAX_WIRE_CANDIDATES)
+                .map(candidate)
+                .collect()
+        })
+        .unwrap_or_default()
 }

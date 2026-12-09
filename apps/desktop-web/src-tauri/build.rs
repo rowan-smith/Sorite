@@ -130,6 +130,8 @@ fn sorite_commands() -> &'static [&'static str] {
         "vcs_refresh",
         "toolchain_list",
         "toolchain_rediscover",
+        "toolchain_requirements",
+        "toolchain_select",
         "vcs_changes",
         "vcs_explain_ignore",
         "vcs_ignore",

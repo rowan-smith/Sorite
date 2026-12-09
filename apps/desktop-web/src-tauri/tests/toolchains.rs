@@ -128,3 +128,99 @@ fn the_listing_activates_discovery_and_follows_snapshots() {
         "no rediscovery event"
     );
 }
+
+/// A project's requirements reach the page with their explanation, and
+/// a choice is made by naming a listed candidate, never a path.
+#[test]
+fn requirements_and_choices_through_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let home = base.join("home");
+    let ws = base.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let dotnet = home.join(".dotnet");
+    script(&dotnet.join("dotnet"), "exit 1");
+    for sdk in ["8.0.404", "8.0.100"] {
+        fs::create_dir_all(dotnet.join("sdk").join(sdk)).unwrap();
+    }
+    fs::write(
+        ws.join("app.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>",
+    )
+    .unwrap();
+    fs::write(ws.join("global.json"), r#"{"sdk":{"version":"8.0.100"}}"#).unwrap();
+    let env = BTreeMap::from([("PATH".to_owned(), String::new())]);
+    let mut host = Host::new(Os::current(), Arch::current(), Some(home), env);
+    host.system_root = Some(base.join("system-root"));
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(base.join("config")),
+        workspace: Some(ws),
+        toolchain_host: Some(host),
+        ..Default::default()
+    });
+    let g = owner.generation().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let wire = loop {
+        let w = owner
+            .call_blocking(&g, |o| o.toolchain_requirements())
+            .unwrap();
+        if !w.reading
+            && w.projects
+                .first()
+                .is_some_and(|p| !p.requirements.is_empty())
+        {
+            break w;
+        }
+        assert!(Instant::now() < deadline, "{w:#?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let project = &wire.projects[0];
+    let sdk = project
+        .requirements
+        .iter()
+        .find(|r| r.tool == "dotnet-sdk" && r.deciding)
+        .unwrap();
+    assert_eq!(sdk.file.as_deref(), Some("global.json"));
+    assert_eq!(sdk.outcome, "chosen");
+    // latestPatch from 8.0.100: the newest patch of the 8.0.1xx band,
+    // which is 8.0.100 here (8.0.404 is another band).
+    assert_eq!(
+        sdk.chosen.as_ref().unwrap().version.as_deref(),
+        Some("8.0.100")
+    );
+    assert_eq!(sdk.candidates.len(), 2);
+
+    let id = project.project.clone();
+    let pick = sdk
+        .candidates
+        .iter()
+        .position(|c| c.version.as_deref() == Some("8.0.404"))
+        .unwrap();
+    let stale = owner.call_blocking(&g, {
+        let id = id.clone();
+        move |o| o.toolchain_select(&id, "dotnet-sdk", Some(pick), Some("/elsewhere/dotnet"))
+    });
+    assert!(matches!(stale, Err(BridgeError::Refused(_))));
+    let exe = sdk.candidates[pick].executable.clone();
+    owner
+        .call_blocking(&g, {
+            let id = id.clone();
+            move |o| o.toolchain_select(&id, "dotnet-sdk", Some(pick), Some(&exe))
+        })
+        .unwrap();
+    let after = owner
+        .call_blocking(&g, |o| o.toolchain_requirements())
+        .unwrap();
+    let sdk = after.projects[0]
+        .requirements
+        .iter()
+        .find(|r| r.tool == "dotnet-sdk" && r.deciding)
+        .unwrap();
+    assert_eq!(
+        sdk.chosen.as_ref().unwrap().version.as_deref(),
+        Some("8.0.404")
+    );
+    assert!(sdk.explanation.contains("you selected it"));
+    // The selection does not fit global.json: reported.
+    assert!(!sdk.problems.is_empty());
+}

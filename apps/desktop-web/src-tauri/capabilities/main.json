@@ -122,6 +122,8 @@
     "allow-vcs-state",
     "allow-toolchain-list",
     "allow-toolchain-rediscover",
+    "allow-toolchain-requirements",
+    "allow-toolchain-select",
     "allow-vcs-refresh",
     "allow-vcs-changes",
     "allow-vcs-explain-ignore",

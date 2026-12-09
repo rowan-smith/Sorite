@@ -818,6 +818,45 @@ launch: string, shellImport: WireShellImport, millis: bigint, spawned: number, c
  */
 truncated: boolean, };
 
+export type WireCandidate = { executable: string, version: string | null, origin: string, };
+
+export type WireRequirement = { tool: string, 
+/**
+ * `project` or `service`.
+ */
+role: string, 
+/**
+ * Workspace path of the file that states it.
+ */
+file: string | null, line: number | null, 
+/**
+ * As written.
+ */
+text: string, 
+/**
+ * The constraint in words.
+ */
+wanted: string, 
+/**
+ * `chosen`, `ambiguous` or `none`.
+ */
+outcome: string, chosen: WireCandidate | null, explanation: string, problems: Array<string>, 
+/**
+ * The tool's usable installations, for choosing one.
+ */
+candidates: Array<WireCandidate>, 
+/**
+ * The requirement that decides for this tool (others are checked
+ * against it).
+ */
+deciding: boolean, };
+
+export type WireFileProblem = { file: string, message: string, };
+
+export type WireProjectToolchains = { project: string, language: string, root: string, requirements: Array<WireRequirement>, fileProblems: Array<WireFileProblem>, };
+
+export type WireRequirements = { reading: boolean, projects: Array<WireProjectToolchains>, };
+
 export type WireVcsBadge = { 
 /**
  * `modified`, `added`, `deleted`, `renamed`, `copied`,
@@ -1762,6 +1801,8 @@ export type ProjectArgs = { generation: string, project: string, };
 
 export type SelectToolchainArgs = { generation: string, project: string, index: number | null, };
 
+export type ToolchainSelectArgs = { generation: string, project: string, tool: string, index: number | null, executable: string | null, };
+
 export type SaveTaskArgs = { generation: string, draft: WireTaskDraft, };
 
 export type TerminalOpenArgs = { generation: string, rows: number, cols: number, };
@@ -1964,6 +2005,8 @@ export interface Commands {
   vcs_refresh: { args: GenerationArgs; reply: null };
   toolchain_list: { args: GenerationArgs; reply: WireToolchains };
   toolchain_rediscover: { args: GenerationArgs; reply: null };
+  toolchain_requirements: { args: GenerationArgs; reply: WireRequirements };
+  toolchain_select: { args: ToolchainSelectArgs; reply: null };
   vcs_changes: { args: VcsRepoArgs; reply: Array<WireVcsChange> };
   vcs_explain_ignore: { args: PathArgs; reply: WireIgnoreExplanation | null };
   vcs_ignore: { args: PathArgs; reply: null };
@@ -2020,4 +2063,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "9dd85faaa2acef01";
+export const CONTRACT_DIGEST = "5619c326201e5265";
