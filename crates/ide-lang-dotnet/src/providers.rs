@@ -435,6 +435,17 @@ impl LanguageProvider for DotnetProjects {
     fn root_markers(&self) -> &[RootMarker] {
         DOTNET_MARKERS
     }
+    fn manifest_files(&self) -> &[RootMarker] {
+        &[
+            RootMarker::File("global.json"),
+            RootMarker::File("Directory.Build.props"),
+            RootMarker::Suffix(".csproj"),
+            RootMarker::Suffix(".fsproj"),
+            RootMarker::Suffix(".vbproj"),
+            RootMarker::Suffix(".sln"),
+            RootMarker::Suffix(".slnx"),
+        ]
+    }
     fn discover_projects(
         &self,
         snapshot: &WorkspaceSnapshot,

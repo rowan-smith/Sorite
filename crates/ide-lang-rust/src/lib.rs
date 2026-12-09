@@ -29,10 +29,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::CargoTasks::new()),
         Arc::new(providers::RustDebug::new()),
         Arc::new(predict::RustPrediction::new()),
-        Arc::new(ServerProvider::new(
-            "axiom.rust/rust-analyzer",
-            rust_analyzer(),
-        )),
+        Arc::new(
+            ServerProvider::new("axiom.rust/rust-analyzer", rust_analyzer())
+                .with_lens_commands(&["rust-analyzer.showReferences"]),
+        ),
     ]
 }
 

@@ -1113,6 +1113,28 @@ impl Ide {
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
 
+    /// The innermost discovered project containing `file` whose debug
+    /// provider launches single source files
+    /// ([`LanguageProvider::debugs_single_files`]), so the file itself can
+    /// be offered as a debug target.
+    pub fn single_file_debug_project(&self, file: &Path) -> Option<&ProjectDescriptor> {
+        let ProjectsState::Ready(report) = self.projects() else {
+            return None;
+        };
+        report
+            .projects
+            .iter()
+            .filter(|p| file.starts_with(&p.root))
+            .filter(|p| {
+                self.languages
+                    .get(&p.language)
+                    .and_then(|l| l.providers.get(ProviderRole::Debug))
+                    .and_then(|id| self.providers.get(id))
+                    .is_some_and(|provider| provider.debugs_single_files())
+            })
+            .max_by_key(|p| p.root.components().count())
+    }
+
     /// A debugger launch plan for a source program in the workspace (for
     /// languages that run sources directly, such as a Python script), with
     /// the project's selected toolchain. Needs workspace execution trust.

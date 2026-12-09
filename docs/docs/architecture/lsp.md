@@ -127,7 +127,7 @@ Where Sorite differs from what servers may offer:
 | Commands (`command` on code actions, `workspace/executeCommand`) | Never runs them; command-only actions are listed as unavailable. |
 | Resource operations in a `WorkspaceEdit` (create, rename, delete files) | Refuses the whole edit. |
 | Snippets | Expands tabstops, placeholders (mirrored to empty copies of the same stop), choices (first value), variables (their default) and escapes. The first stop is selected; linked copies become extra selections that edit together; Tab and Shift+Tab move between stops and Escape leaves. Transforms fall back to the label. |
-| Commands on code lenses | Runs only the client-side location commands in `CLIENT_LENS_COMMANDS`; the rest are shown and refused. |
+| Commands on code lenses | Runs only client-side location commands (`GENERIC_LENS_COMMANDS` plus those each language provider declares); the rest are shown and refused. |
 | Insert/replace completion edits | Uses the insert range only (insert mode). |
 | Position encodings other than UTF-16 | Refuses the server. |
 | Trigger characters | Uses single-character triggers, at most 32. |

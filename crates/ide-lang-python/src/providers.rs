@@ -197,6 +197,14 @@ impl LanguageProvider for PythonProjects {
     fn root_markers(&self) -> &[RootMarker] {
         PYTHON_MARKERS
     }
+    fn manifest_files(&self) -> &[RootMarker] {
+        &[
+            RootMarker::File("pyproject.toml"),
+            RootMarker::File("setup.py"),
+            RootMarker::File("setup.cfg"),
+            RootMarker::File("requirements.txt"),
+        ]
+    }
     fn discover_projects(
         &self,
         snapshot: &WorkspaceSnapshot,
@@ -987,6 +995,10 @@ impl LanguageProvider for PythonDebug {
     }
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Debug]
+    }
+    /// A Python source file runs as a program under the interpreter.
+    fn debugs_single_files(&self) -> bool {
+        true
     }
     /// debugpy's adapter speaking DAP over stdio (`python -m
     /// debugpy.adapter`), run by the selected interpreter. The adapter

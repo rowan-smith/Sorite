@@ -73,12 +73,8 @@ pub enum DebugAction {
 /// whose debug provider runs sources, and executables of finished builds.
 pub fn targets(ide: &Ide, active_file: Option<PathBuf>) -> Vec<DebugTarget> {
     let mut targets = Vec::new();
-    if let (Some(path), ide_core::ProjectsState::Ready(report)) = (active_file, ide.projects())
-        && let Some(project) = report
-            .projects
-            .iter()
-            .filter(|p| path.starts_with(&p.root) && p.language.as_str() == "python")
-            .max_by_key(|p| p.root.components().count())
+    if let Some(path) = active_file
+        && let Some(project) = ide.single_file_debug_project(&path)
     {
         targets.push(DebugTarget::Program {
             project: project.id.clone(),
