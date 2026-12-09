@@ -169,6 +169,14 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
 
 
+## From the frontend feasibility experiment
+
+Backend improvement candidates found by the [frontend feasibility experiment](./frontend-feasibility-ledger.md). They are independent of any frontend decision and none is scheduled.
+
+| Item | Why it matters |
+|---|---|
+| Core typing rules for several carets | The core's edit command applies its typing rules (closing pairs, automatic indentation, typing over a closer, smart backspace) to one selection. A frontend with several carets must either mirror the rules, as the WebView editor does in `conveniences.ts` with shared test vectors, or apply plain replacements through the replica transaction, as the native experiment does. A core command that takes every selection and applies the rules to each as one transaction and one undo step would remove the mirror, make every frontend behave the same, and let the typing vectors cover several carets. Needs a decision on how overlapping results merge and on selections of record for more than one caret. |
+
 ## After Phase 5
 
 Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The final acceptance (FINAL-001) turns these into tickets. None is scheduled.
