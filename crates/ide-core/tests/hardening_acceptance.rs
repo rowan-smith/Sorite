@@ -48,6 +48,8 @@ fn options(config: &Path) -> IdeOptions {
             args: Vec::new(),
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         }),
     )];
     options

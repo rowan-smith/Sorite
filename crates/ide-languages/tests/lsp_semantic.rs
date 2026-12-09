@@ -25,6 +25,8 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         args: args.iter().map(|a| (*a).to_owned()).collect(),
         settings: None,
         inherit_env: Vec::new(),
+        runtimes: Vec::new(),
+        env: Vec::new(),
     }
 }
 

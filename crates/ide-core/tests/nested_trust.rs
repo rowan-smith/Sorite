@@ -63,6 +63,8 @@ fn fixture(parent: bool, child: bool) -> Fixture {
             args: Vec::new(),
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);

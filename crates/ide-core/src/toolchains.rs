@@ -290,6 +290,7 @@ impl Ide {
         {
             config.command = path.to_path_buf();
         }
+        config.env = self.server_runtime_environment(&config.runtimes);
         let Some(project) = project else {
             return config;
         };
