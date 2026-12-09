@@ -1,0 +1,23 @@
+//! Shared toolchain model and discovery (Phase 3 task 013A).
+//!
+//! Ecosystems contribute [`probe::Probes`] (data); this crate expands
+//! them on a [`host::Host`], finds installations with their origin,
+//! version, architecture and health, applies explicit overrides, and
+//! describes problems with one [`model::Diagnostic`] shape. It knows no
+//! ecosystem and depends on no language crate.
+
+pub mod arch;
+pub mod discover;
+pub mod host;
+pub mod launch;
+pub mod model;
+pub mod probe;
+
+pub use discover::{Limits, Options, Override, discover};
+pub use host::{Host, Registry, RunLimits, RunOutcome, Runner, SupervisedRunner};
+pub use launch::{Imported, LaunchEnvironment, LaunchKind};
+pub use model::{
+    Arch, Choice, Diagnostic, Health, Installation, Origin, Os, OverrideScope, Problem, Snapshot,
+    Stats, ToolKind, VersionSource,
+};
+pub use probe::Probes;
