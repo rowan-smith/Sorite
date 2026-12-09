@@ -253,11 +253,12 @@ impl WatchState {
         let mut arrived = false;
         if let Some(rx) = &self.events {
             for event in rx.try_iter().take(self.limits.max_queued_events) {
-                arrived = true;
                 match event {
-                    // Reads (ours included: discovery, search) change nothing.
+                    // Reads (ours included: discovery, search) change
+                    // nothing and start no batch.
                     Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => {}
                     Ok(event) => {
+                        arrived = true;
                         if event.need_rescan() {
                             self.rescan = true;
                         }
@@ -270,6 +271,7 @@ impl WatchState {
                         }
                     }
                     Err(err) => {
+                        arrived = true;
                         log::debug!("watch error: {err}");
                         self.rescan = true;
                     }
@@ -294,6 +296,21 @@ impl WatchState {
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         [self.deadline, self.next_poll].into_iter().flatten().min()
+    }
+
+    /// Why the watcher wants a wakeup (diagnostics).
+    pub(crate) fn wakeup_reason(&self) -> Option<String> {
+        self.next_deadline()?;
+        Some(format!(
+            "watch: batch {:?}, poll {:?}, rescan {}, pending {:?}, polled {:?}",
+            self.deadline
+                .map(|t| t.saturating_duration_since(Instant::now())),
+            self.next_poll
+                .map(|t| t.saturating_duration_since(Instant::now())),
+            self.rescan,
+            self.pending,
+            self.polled.keys().collect::<Vec<_>>(),
+        ))
     }
 }
 

@@ -532,7 +532,11 @@ fn the_last_edit_is_backed_up_without_another_event() {
     assert!(due <= Instant::now() + Duration::from_millis(200));
     std::thread::sleep(due.saturating_duration_since(Instant::now()));
     settle(&mut ide);
-    assert!(ide.next_wakeup().is_none(), "nothing left to write");
+    assert!(
+        ide.next_wakeup().is_none(),
+        "nothing left to write: {:?}",
+        ide.wakeup_reasons()
+    );
     ide.abandon_for_tests();
     let ide = ide_with(&f, limits());
     let key = ide.recoverable()[0].key.clone();

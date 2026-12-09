@@ -434,6 +434,30 @@ Not run here: macOS and Windows (CI on push); the hook/filter sentinel test is U
 - Gutter marks compare with the index only; other bases are available in the diff view.
 - The egui fallback has no diff or staging UI (ADR 0029).
 
+## Corrective changes after 007 (CI on 316f4a6 and 8ad3081)
+
+Extended CI run 48226172649 failed on Windows and macOS; Linux was green.
+
+- **Windows, `ide-vcs` status unit test.** The expected paths were built
+  with `/` inside one `join`, so they never matched the `\`-separated paths
+  the provider returns. The test now joins component by component; the
+  provider was already correct.
+- **Windows, `staging::revisions_are_validated_and_converted_paths_refused`.**
+  The test file `*.txt` cannot exist on Windows (OS error 123), so the
+  pathspec-magic check never ran there. It now uses `[f].txt`, a valid name
+  on every platform that, read as a glob, would match the tracked `f.txt`;
+  the provider must still report it as missing from the index
+  (`GIT_LITERAL_PATHSPECS=1`).
+- **macOS, `files::the_last_edit_is_backed_up_without_another_event`**
+  (regressed with 006). After the last snapshot something still asked for a
+  wakeup. One cause is fixed: a watcher batch was armed by *any* drained
+  event, including read (`Access`) events that the batch then ignores, so
+  reads of watched folders (Git discovery and status read metadata since
+  006) kept scheduling empty batches. Only events that can change something
+  now arm the batch. The test's failure message now names every pending
+  wakeup source (`Ide::wakeup_reasons`, test/diagnostic only) so a remaining
+  cause on macOS is identified rather than guessed.
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
