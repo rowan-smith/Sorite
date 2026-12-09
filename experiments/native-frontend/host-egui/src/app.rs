@@ -54,6 +54,10 @@ impl Default for Args {
     }
 }
 
+/// Lines on either side of the caret that assistive technology is given,
+/// besides the visible ones.
+const A11Y_MARGIN: usize = 200;
+
 struct Pane {
     doc: Option<DocumentId>,
     /// One view per document shown in this pane: scroll position and
@@ -61,11 +65,13 @@ struct Pane {
     views: HashMap<DocumentId, View>,
     scene: Scene,
     last_press: Option<(Instant, Pos2, u8)>,
+    /// What assistive technology was last given, to resolve its requests.
+    a11y: Option<editor_view::A11yTree>,
 }
 
 impl Pane {
     fn new() -> Self {
-        Self { doc: None, views: HashMap::new(), scene: Scene::default(), last_press: None }
+        Self { doc: None, views: HashMap::new(), scene: Scene::default(), last_press: None, a11y: None }
     }
 }
 
@@ -394,6 +400,33 @@ impl App {
         view.set_size(size.x, size.y);
         view.set_wrap(wrap);
         let cache = self.decos.entry(doc_id).or_default();
+        // An assistive client moves the caret or the selection, possibly to
+        // a line that is not on screen. The accessible window follows.
+        let requests: Vec<egui::accesskit::TextSelection> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::SetTextSelection,
+                        target_node,
+                        data: Some(egui::accesskit::ActionData::SetTextSelection(sel)),
+                        ..
+                    }) if *target_node == id.accesskit_id() => Some(*sel),
+                    _ => None,
+                })
+                .collect()
+        });
+        if let (Some(sel), Some(tree)) = (requests.last(), &self.panes[index].a11y) {
+            let resolve = |p: &egui::accesskit::TextPosition| {
+                tree.lines.iter().find(|l| id.with(("line", l.line)).accesskit_id() == p.node).map(|l| View::a11y_position(l, p.character_index))
+            };
+            if let (Some(anchor), Some(head)) = (resolve(&sel.anchor), resolve(&sel.focus)) {
+                view.set_selections(vec![editor_view::Sel::new(anchor, head)]);
+                let src = CoreSource { ide: &self.ide, id: doc_id, cache };
+                view.reveal(&mut self.shared, &src);
+                self.last_input = Instant::now();
+            }
+        }
         if !actions.is_empty() {
             self.last_input = Instant::now();
         }
@@ -435,7 +468,8 @@ impl App {
         let caret = view.caret_rect(&mut self.shared, &src);
         let tree = ctx
             .accesskit_node_builder(id, |_| ())
-            .map(|()| view.a11y(&mut self.shared, &src));
+            .map(|()| view.a11y_window(&mut self.shared, &src, A11Y_MARGIN));
+        pane.a11y = tree.clone();
         pane.views.insert(doc_id, view);
         self.perf.editor_ms += started.elapsed().as_secs_f64() * 1000.0;
 
@@ -523,8 +557,10 @@ impl App {
                     widths.push(0.0);
                     node.set_value(format!("{}\n", line.text));
                     node.set_character_lengths(lengths);
-                    node.set_character_positions(positions);
-                    node.set_character_widths(widths);
+                    if line.visible {
+                        node.set_character_positions(positions);
+                        node.set_character_widths(widths);
+                    }
                     node.set_word_starts(line.word_starts.clone());
                     let min = at(tree.x, line.y);
                     node.set_bounds(ak::Rect {
