@@ -1087,9 +1087,12 @@ impl Ide {
             .config
             .project
             .as_deref()
-            .and_then(|id| match &self.projects {
-                ProjectsState::Ready(report) => report.projects.iter().find(|p| p.id == id),
-                _ => None,
+            // While discovery re-runs after a manifest change (a build
+            // writes `Cargo.lock`, for example), the previous report still
+            // names the project.
+            .and_then(|id| {
+                self.current_or_stale_projects()
+                    .and_then(|report| report.projects.iter().find(|p| p.id == id))
             })
             .ok_or("the task has no discovered project to debug")?;
         let provider = self
@@ -1127,7 +1130,7 @@ impl Ide {
         let program = inside(&authorization.root, &authorization.root, program)
             .filter(|p| p.is_file())
             .ok_or("the program must be a file inside the open folder")?;
-        let ProjectsState::Ready(report) = &self.projects else {
+        let Some(report) = self.current_or_stale_projects() else {
             return Err("projects have not been discovered yet".into());
         };
         let project = report

@@ -107,7 +107,8 @@
               "path": { "type": "string", "description": "An executable, or a folder holding it directly or in `bin`." }
             }
           }
-        }
+        },
+        "sources": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [], "description": "Catalogue sources Sorite may download tools from, such as `nodejs` or `dotnet`. Empty by default: every download source is off until listed here, and each download still asks for confirmation." }
       }
     }
   },

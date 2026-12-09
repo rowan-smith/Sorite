@@ -294,7 +294,8 @@ fn services_get_their_own_environment() {
         Origin::Managed,
     );
     let env = service_environment(&runtime, &[("DOTNET_ROOT".into(), "{root}".into())]);
-    assert_eq!(env[0], ("PATH".into(), "/opt/dotnet10/bin".into()));
+    let bin = std::path::Path::new("/opt/dotnet10").join("bin");
+    assert_eq!(env[0], ("PATH".into(), bin.to_string_lossy().into_owned()));
     assert_eq!(env[1], ("DOTNET_ROOT".into(), "/opt/dotnet10".into()));
 }
 
