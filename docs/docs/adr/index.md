@@ -70,6 +70,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0056](./0056-ai-platform-and-interoperability.md) | AI as a platform capability; interoperability as a requirement, protocol undecided | Proposed; direction approved 2026-12-10, formal acceptance at the 013E checkpoint |
 | [0057](./0057-execution-targets-and-remote-boundaries.md) | Execution targets and boundaries that keep remote development possible | Proposed; direction approved 2026-12-10, formal acceptance at the 013E checkpoint |
 | [0058](./0058-unified-proposals.md) | One plain-data proposal model for text and file changes | Accepted 2026-12-10 with clarifications |
+| [0059](./0059-shared-toolchain-discovery.md) | One shared toolchain discovery service, probes as data | Proposed |
 
 ## Template
 

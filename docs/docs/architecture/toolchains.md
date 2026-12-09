@@ -1,12 +1,12 @@
 ---
-title: Toolchain management (proposed)
+title: Toolchain management
 ---
 
 # Toolchain management
 
-:::info[Status: proposed design]
+:::info[Status: discovery implemented; the rest proposed]
 
-Nothing on this page is implemented. It is the design that Phase 3 packages 013A to 013E will build and record as ADRs. Today each language provider searches `PATH` on its own.
+Discovery (013A, [ADR 0059](../adr/0059-shared-toolchain-discovery.md)) is implemented and described under [Discovery as built](#discovery-as-built). Requirements and resolution (013B), managed installs (013C), and the Development Environment view with the provider migration (013D) are still the proposed design. Until 013D, language providers still search `PATH` on their own.
 
 :::
 
@@ -33,6 +33,19 @@ flowchart LR
 - **Requirements** are read statically from files such as `rust-toolchain.toml`, `global.json`, `.python-version`, `.nvmrc`, `.java-version` and `.tool-versions`.
 - **Resolution** picks an installation for each requirement and explains the choice, or explains why none fits.
 - **Managed installs** are user-local, verified downloads that the user approves.
+
+## Discovery as built
+
+- **Crate.** `ide-toolchains` holds the model (`model.rs`), the probe format (`probe.rs`), discovery (`discover.rs`), architecture detection from file headers (`arch.rs`: ELF, Mach-O including universal, PE; Rosetta and Windows on Arm emulation), the machine description (`host.rs`), launch environment and shell import (`launch.rs`), and override files (`overrides.rs`). It depends on no language crate.
+- **Probes.** One TOML file per ecosystem: `rust`, `python`, `dotnet`, `javascript`, `java`, `cpp` and `native-debug` in `ide-languages` `provider/toolchains/`, and `git` in `ide-vcs`. They cover rustup, pyenv and pyenv-win, conda, uv, nvm, fnm, Volta, SDKMAN, jenv, asdf, mise, Homebrew, the Windows registry, `vswhere`, `xcode-select`, `/usr/libexec/java_home` and the .NET install folders. Package managers' shared command folders (Homebrew, MacPorts, Nix, Snap, Flatpak, Scoop, Chocolatey, WinGet) and the system's `/usr/bin` are searched for every tool that may be on `PATH`, before `PATH` itself.
+- **Precedence.** Project, workspace and user overrides, then Sorite-managed, version manager, package manager or vendor, system, and `PATH`. A newer version comes before an older one. If two installations are equal, nothing is picked silently (`Choice::Ambiguous`).
+- **Versions.** Read from a metadata file first (`release`, `multirust-channel-manifest.toml`, `pyvenv.cfg`…), then from the installation path, and only then by running the tool. A run is supervised, takes at most 3 s, reads at most 64 KiB, and is never done for launchers or for binaries inside a workspace folder without execution permission.
+- **Health.** `ok`, `confined` (Snap or Flatpak), `broken` (not executable, dangling link), `wrong architecture`, `inaccessible`. Missing tools get a diagnostic that names the tool, the reason and up to 12 places searched.
+- **When it runs.** An ecosystem activates when projects of its languages are found, when version control starts (Git), or when the toolchain listing is opened. It runs again on request and when a probe's version file (`.python-version`, `rust-toolchain.toml`, `global.json`, `.nvmrc`…) or an override file changes. It never runs on a timer. A newer run cancels an older one; results are immutable snapshots.
+- **Bounds.** 512 roots per tool, 1,024 entries per folder, 4,096 installations, 16 commands per run, 1 MiB per metadata file, 64 KiB per override file and 64 overrides per file, 256 folders with override files. When a bound is hit, the snapshot is marked truncated.
+- **Overrides.** User overrides are set in settings (`[[toolchains.override]] tool, path`). Workspace and project overrides are set in `.sorite/toolchains.toml` (`[[override]] tool, path`, relative to that folder). Folder files are applied only where programs may run, and are reported otherwise. An override that does not point at the tool is a diagnostic, never a silent fallback.
+- **Launch environment.** Sorite records whether it was started from a terminal or the desktop. The login-shell import is off by default (`[toolchains] import_login_shell = true` turns it on). It runs `SHELL -l -c /usr/bin/env -0` once, for at most 5 s and 1 MiB, and only its `PATH` is used. Sorite never edits `PATH`, profiles or the registry.
+- **Bridge.** `toolchain_list` and `toolchain_rediscover`, and the `toolchainsChanged` event.
 
 ## Two kinds of requirement
 
