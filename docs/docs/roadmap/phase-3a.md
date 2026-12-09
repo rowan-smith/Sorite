@@ -5,9 +5,9 @@ sidebar_label: Phase 3A (platform foundations)
 
 # Phase 3A: platform foundations
 
-:::info[Status: approved on 2026-12-10, not started]
+:::info[Status: approved on 2026-12-10, in progress (Stage A)]
 
-The owner approved Phase 3A with the recommended sequencing, accepted ADRs 0050 to 0054 and 0058 with clarifications, approved the direction of ADRs 0055 to 0057 (formal acceptance at the 013E checkpoint), and approved the amendments to the roadmap and queued packages, which are now applied. PF-001 begins when the current Phase 3 package reaches a safe integration point. No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected without separate approval. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.
+The owner approved Phase 3A with the recommended sequencing, accepted ADRs 0050 to 0054 and 0058 with clarifications, approved the direction of ADRs 0055 to 0057 (formal acceptance at the 013E checkpoint), and approved the amendments to the roadmap and queued packages, which are now applied. PF-001 is done: the baseline and reconciliation are in the [Phase 3A validation ledger](./phase-3a-validation.md). No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected without separate approval. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.
 
 :::
 
@@ -171,7 +171,7 @@ Phase 3A adds no feature that another package already plans. Where scopes touch,
 
 | Existing package | Relationship |
 |---|---|
-| 013B, 013C (in progress) | Unchanged. PF-012 consolidates network clients after 013C lands. |
+| 013B, 013C (done) | Unchanged. PF-012 consolidates network clients now that 013C has landed. |
 | 013D, 013E | Amended: build `ide-language-api` on `ide-contracts`; remove the six language leaks; extend the dependency test; record build times. The 013E checkpoint also reviews Stage A and the ADR statuses. |
 | 014 to 017 | One line each: commands and settings are registered, not matched (PF-007 precedes them in the recommended order); otherwise unchanged. Core-first, as the native frontend plan already says. |
 | 018 run and debug profiles; 019 debugger | Use the command registry, invalidations and the supervised-service policy. |
@@ -276,4 +276,4 @@ Still requiring separate approval: an executable extension runtime, a remote tra
 
 ## Evidence and ledger
 
-Phase 3A records its evidence in `docs/docs/roadmap/phase-3a-validation.md`, created by PF-001, in the same form as the Phase 3 ledger. No result is recorded there yet.
+Phase 3A records its evidence in the [Phase 3A validation ledger](./phase-3a-validation.md), created by PF-001, in the same form as the Phase 3 ledger. It holds the baseline that budgets B-1 to B-9 are compared with.
