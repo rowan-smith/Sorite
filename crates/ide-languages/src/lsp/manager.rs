@@ -1559,8 +1559,10 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
                         "refactor.extract",
                         "refactor.inline",
                         "refactor.rewrite",
+                        "refactor.move",
                         "source",
                         "source.organizeImports",
+                        "source.fixAll",
                     ]
                     .into_iter()
                     .map(String::from)

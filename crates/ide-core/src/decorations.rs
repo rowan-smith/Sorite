@@ -212,6 +212,7 @@ mod tests {
             severity: Severity::Warning,
             message: "m".into(),
             source: Some("s".into()),
+            code: None,
         }];
         let mut out = Vec::new();
         diagnostic_decorations(&doc, &diagnostics, 1..2, &mut out);

@@ -66,6 +66,8 @@ import type {
   SemanticReply,
   SemanticState,
   WireOutline,
+  WireTemplate,
+  WireInspectionAction,
   WireTokens,
   LocationsReply,
   ReviewOutcome,
@@ -875,6 +877,15 @@ export class Host implements DocumentTransport {
   /** What the core's popups show for a document (UTF-16, at `revision`). */
   semanticTokens(doc: string, fromLine: number, toLine: number): Promise<WireTokens | null> {
     return this.transport.call("semantic_tokens", { generation: this.generation, doc, fromLine, toLine });
+  }
+
+  /** Change how an inspection rule is shown (saved to settings). */
+  async inspection(action: WireInspectionAction): Promise<void> {
+    await this.transport.call("inspection", { generation: this.generation, action });
+  }
+
+  semanticTemplates(doc: string): Promise<WireTemplate[]> {
+    return this.transport.call("semantic_templates", { generation: this.generation, doc });
   }
 
   semanticOutline(doc: string): Promise<WireOutline | null> {

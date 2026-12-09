@@ -168,17 +168,17 @@ use sorite_session_host::contract::{
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
     FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
-    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, LayoutArgs, LinesArgs,
-    LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs,
-    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
-    RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
-    VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs,
-    VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs,
-    VcsRevisionChangeArgs, VcsRunArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs,
+    ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs,
+    ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs,
+    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
+    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs,
+    VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs,
+    VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs,
+    VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs,
+    VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
 };
 
 commands! {
@@ -225,6 +225,8 @@ commands! {
     semantic_action: SemanticActionArgs => ();
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
     semantic_outline: DocArgs => Option<sorite_session_host::semantics::WireOutline>;
+    semantic_templates: DocArgs => Vec<sorite_session_host::semantics::WireTemplate>;
+    inspection: InspectionArgs => ();
     semantic_tokens: LinesArgs => Option<sorite_session_host::semantics::WireTokens>;
     locations: GenerationArgs => Option<sorite_session_host::navigation::LocationsReply>;
     location_action: LocationActionArgs => ();
@@ -547,6 +549,7 @@ mod tests {
             sorite_session_host::files::FileOpReply,
             sorite_session_host::semantics::WireSemanticRequest,
             sorite_session_host::semantics::WireHierarchy,
+            sorite_session_host::semantics::WireActionScope,
             sorite_session_host::semantics::SemanticReply,
             sorite_session_host::semantics::WireSemanticAction,
             sorite_session_host::semantics::WireCompletionEntry,
@@ -557,6 +560,7 @@ mod tests {
             sorite_session_host::semantics::WireOccurrence,
             sorite_session_host::semantics::WireFold,
             sorite_session_host::semantics::WireLens,
+            sorite_session_host::semantics::WireTemplate,
             sorite_session_host::semantics::WireInlayHint,
             sorite_session_host::semantics::WireOutlineEntry,
             sorite_session_host::semantics::WireOutline,
@@ -618,6 +622,9 @@ mod tests {
             ReviewAnswerArgs,
             ThemeArgs,
             LinesArgs,
+            InspectionArgs,
+            sorite_session_host::diagnostics::WireInspectionAction,
+            sorite_session_host::diagnostics::WireInspectionLevel,
             BreakpointArgs,
             PathArgs,
             CreateArgs,

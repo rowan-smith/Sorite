@@ -23,7 +23,6 @@ The owner asked for shared toolchain management before the remaining language wo
 - 002 — Multi-root workspace ownership and trust (depends 001)
 - 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
 - 004 — Local history and extended document transactions (depends 002, 003)
-- 012 — Advanced semantic intelligence, refactoring and inspections (depends 004, 005, 011)
 - 013 — Supporting files, shared schemas and EditorConfig (depends 003, 005, 012)
 - 013A — Shared toolchain model, discovery and launch environment (depends 005, 013)
 - 013B — Project requirement detection and version resolution (depends 013A)

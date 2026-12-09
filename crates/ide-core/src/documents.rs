@@ -131,6 +131,8 @@ pub struct DocumentDiagnostic {
     pub severity: Severity,
     pub message: String,
     pub source: Option<String>,
+    /// The server's code for the rule (numbers as text).
+    pub code: Option<String>,
 }
 
 #[derive(Debug)]
@@ -147,6 +149,8 @@ pub struct OpenDocument {
     pub preferred_column: Option<usize>,
     /// Syntax state mirrored from the background syntax worker.
     pub(crate) syntax: Option<SyntaxState>,
+    /// Structured analysis (JSON, YAML, TOML) mirrored from its worker.
+    pub(crate) structured: Option<crate::session::supporting::StructuredDoc>,
     pub diagnostics: Vec<DocumentDiagnostic>,
     /// How far `diagnostics` can be trusted for the current text.
     pub diagnostics_freshness: DiagnosticsFreshness,

@@ -1,0 +1,344 @@
+//! Which schema a document uses, with provenance.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use globset::{GlobBuilder, GlobMatcher};
+use ide_languages::structured::Format;
+use regex::Regex;
+
+use crate::bundled::{self, BUNDLED, Bundled};
+
+/// Characters of a document looked at for an in-document reference.
+pub const HEAD_CHARS: usize = 4096;
+/// User associations kept.
+pub const MAX_USER_ASSOCIATIONS: usize = 256;
+
+/// Where a schema lives.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SchemaRef {
+    Bundled(&'static str),
+    /// An `https://` URL (or `http://` on a loopback host).
+    Url(String),
+    /// A local file (the core checks it is inside a workspace folder).
+    File(PathBuf),
+}
+
+/// Why a document uses its schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Provenance {
+    /// `$schema`, a `yaml-language-server` modeline or `#:schema`.
+    Document,
+    /// The user's `[schemas] associations` entry with this pattern.
+    User(String),
+    /// The bundled file pattern.
+    Bundled(String),
+    /// The document's content (Kubernetes `apiVersion` and `kind`).
+    Content(String),
+}
+
+impl Provenance {
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Document => "referenced by the file".into(),
+            Self::User(glob) => format!("your association `{glob}`"),
+            Self::Bundled(glob) => format!("built in for `{glob}`"),
+            Self::Content(what) => format!("detected from {what}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Association {
+    pub schema: SchemaRef,
+    pub provenance: Provenance,
+    /// The reference as written (URL, path or bundled id).
+    pub reference: String,
+}
+
+struct Pattern {
+    matcher: GlobMatcher,
+    by_name: bool,
+    glob: String,
+}
+
+impl Pattern {
+    fn new(glob: &str) -> Option<Self> {
+        let by_name = !glob.contains('/');
+        let pattern = if by_name || glob.starts_with("**/") {
+            glob.to_owned()
+        } else {
+            format!("**/{}", glob.trim_start_matches('/'))
+        };
+        let matcher = GlobBuilder::new(&pattern)
+            .literal_separator(true)
+            .build()
+            .ok()?
+            .compile_matcher();
+        Some(Self {
+            matcher,
+            by_name,
+            glob: glob.to_owned(),
+        })
+    }
+
+    fn matches(&self, path: &Path) -> bool {
+        if self.by_name {
+            path.file_name().is_some_and(|n| self.matcher.is_match(n))
+        } else {
+            self.matcher.is_match(path)
+        }
+    }
+}
+
+/// Compiled associations: the user's, then the bundled ones.
+pub struct Associations {
+    user: Vec<(Pattern, String)>,
+    bundled: Vec<(Pattern, &'static Bundled)>,
+}
+
+impl std::fmt::Debug for Associations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Associations")
+            .field("user", &self.user.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Associations {
+    pub fn new(user: &BTreeMap<String, String>) -> Self {
+        let user = user
+            .iter()
+            .take(MAX_USER_ASSOCIATIONS)
+            .filter_map(|(glob, target)| Some((Pattern::new(glob)?, target.clone())))
+            .collect();
+        let bundled = BUNDLED
+            .iter()
+            .flat_map(|b| {
+                b.file_match
+                    .iter()
+                    .filter_map(move |g| Some((Pattern::new(g)?, b)))
+            })
+            .collect();
+        Self { user, bundled }
+    }
+
+    /// The schema of the document at `path` (relative to its workspace
+    /// folder when it has one) whose text starts with `head`. References
+    /// that are paths resolve against `dir`, the document's folder.
+    pub fn associate(
+        &self,
+        path: &Path,
+        format: Format,
+        head: &str,
+        dir: &Path,
+    ) -> Option<Association> {
+        if let Some(reference) = document_reference(format, head) {
+            return Some(Association {
+                schema: resolve(&reference, dir),
+                provenance: Provenance::Document,
+                reference,
+            });
+        }
+        let longest =
+            |a: &&(Pattern, String), b: &&(Pattern, String)| a.0.glob.len().cmp(&b.0.glob.len());
+        if let Some((pattern, target)) = self
+            .user
+            .iter()
+            .filter(|(p, _)| p.matches(path))
+            .max_by(longest)
+        {
+            return Some(Association {
+                schema: resolve(target, dir),
+                provenance: Provenance::User(pattern.glob.clone()),
+                reference: target.clone(),
+            });
+        }
+        if let Some((pattern, b)) = self.bundled.iter().find(|(p, _)| p.matches(path)) {
+            return Some(Association {
+                schema: SchemaRef::Bundled(b.id),
+                provenance: Provenance::Bundled(pattern.glob.clone()),
+                reference: b.id.to_owned(),
+            });
+        }
+        if format == Format::Yaml {
+            return kubernetes(head);
+        }
+        None
+    }
+}
+
+/// Resolve a reference as written: a bundled id or URL, a remote URL, or
+/// a path relative to `dir`.
+pub fn resolve(reference: &str, dir: &Path) -> SchemaRef {
+    if let Some(b) = bundled::find(reference) {
+        return SchemaRef::Bundled(b.id);
+    }
+    let lower = reference.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return SchemaRef::Url(reference.to_owned());
+    }
+    let path = reference.strip_prefix("file://").unwrap_or(reference);
+    SchemaRef::File(dir.join(path))
+}
+
+fn head(text: &str) -> &str {
+    match text.char_indices().nth(HEAD_CHARS) {
+        Some((i, _)) => &text[..i],
+        None => text,
+    }
+}
+
+/// A schema named inside the document: `"$schema"` (JSON), a
+/// `# yaml-language-server: $schema=` modeline (YAML), or `#:schema`
+/// (TOML). References to the JSON Schema meta-schemas are ignored: such
+/// a document is itself a schema.
+pub fn document_reference(format: Format, text: &str) -> Option<String> {
+    static JSON: OnceLock<Regex> = OnceLock::new();
+    static YAML: OnceLock<Regex> = OnceLock::new();
+    static TOML: OnceLock<Regex> = OnceLock::new();
+    let text = head(text);
+    let found = match format {
+        Format::Json | Format::Jsonc => JSON
+            .get_or_init(|| Regex::new(r#""\$schema"\s*:\s*"([^"\s]{1,2048})""#).expect("valid"))
+            .captures(text),
+        Format::Yaml => YAML
+            .get_or_init(|| {
+                Regex::new(r"(?m)^\s*#\s*yaml-language-server\s*:\s*\$schema=(\S{1,2048})")
+                    .expect("valid")
+            })
+            .captures(text),
+        Format::Toml => TOML
+            .get_or_init(|| Regex::new(r"(?m)^#:schema\s+(\S{1,2048})").expect("valid"))
+            .captures(text),
+    }?;
+    let reference = found.get(1)?.as_str().to_owned();
+    (!reference.contains("json-schema.org/")).then_some(reference)
+}
+
+/// Kubernetes objects the bundled schemas cover, by `apiVersion` and `kind`.
+fn kubernetes(text: &str) -> Option<Association> {
+    static KIND: OnceLock<Regex> = OnceLock::new();
+    static VERSION: OnceLock<Regex> = OnceLock::new();
+    let text = head(text);
+    let kind = KIND.get_or_init(|| Regex::new(r"(?m)^kind:\s*([A-Za-z]+)\s*$").expect("valid"));
+    let version =
+        VERSION.get_or_init(|| Regex::new(r"(?m)^apiVersion:\s*(\S+)\s*$").expect("valid"));
+    let kind = kind.captures(text)?.get(1)?.as_str();
+    let version = version.captures(text)?.get(1)?.as_str();
+    let id = match (version, kind) {
+        ("v1", "Service") => "kubernetes-service",
+        ("v1", "ConfigMap") => "kubernetes-configmap",
+        _ => return None,
+    };
+    Some(Association {
+        schema: SchemaRef::Bundled(id),
+        provenance: Provenance::Content(format!("`apiVersion: {version}` and `kind: {kind}`")),
+        reference: id.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(
+        a: &Associations,
+        path: &str,
+        format: Format,
+        head: &str,
+    ) -> Option<(SchemaRef, Provenance)> {
+        a.associate(Path::new(path), format, head, Path::new("/ws/dir"))
+            .map(|x| (x.schema, x.provenance))
+    }
+
+    #[test]
+    fn document_reference_user_bundled_and_content_in_order() {
+        let mut user = BTreeMap::new();
+        user.insert("deploy/*.yaml".to_owned(), "schemas/deploy.json".to_owned());
+        user.insert(
+            "special.json".to_owned(),
+            "https://example.test/s.json".to_owned(),
+        );
+        user.insert("Cargo.toml".to_owned(), "cargo".to_owned());
+        let a = Associations::new(&user);
+        assert_eq!(
+            pick(&a, ".github/workflows/ci.yml", Format::Yaml, "on: push\n"),
+            Some((
+                SchemaRef::Bundled("github-workflow"),
+                Provenance::Bundled(".github/workflows/*.yml".into())
+            ))
+        );
+        assert_eq!(
+            pick(
+                &a,
+                "Cargo.toml",
+                Format::Toml,
+                "#:schema ./local.json\n[package]\n"
+            ),
+            Some((
+                SchemaRef::File("/ws/dir/./local.json".into()),
+                Provenance::Document
+            ))
+        );
+        assert_eq!(
+            pick(&a, "Cargo.toml", Format::Toml, "[package]\n").map(|x| x.1),
+            Some(Provenance::User("Cargo.toml".into())),
+            "the user's association wins over the built-in one"
+        );
+        assert_eq!(
+            pick(&a, "x/deploy/a.yaml", Format::Yaml, "a: 1\n").map(|x| x.0),
+            Some(SchemaRef::File("/ws/dir/schemas/deploy.json".into()))
+        );
+        assert_eq!(
+            pick(&a, "special.json", Format::Json, "{}").map(|x| x.0),
+            Some(SchemaRef::Url("https://example.test/s.json".into()))
+        );
+        assert_eq!(
+            pick(
+                &a,
+                "data.json",
+                Format::Json,
+                "{\"$schema\": \"https://json.schemastore.org/package.json\"}"
+            )
+            .map(|x| x.0),
+            Some(SchemaRef::Bundled("package")),
+            "a known URL uses the bundled copy"
+        );
+        assert_eq!(
+            pick(
+                &a,
+                "s.json",
+                Format::Json,
+                "{\"$schema\": \"http://json-schema.org/draft-07/schema#\"}"
+            ),
+            None
+        );
+        assert_eq!(
+            pick(
+                &a,
+                "x.yaml",
+                Format::Yaml,
+                "# yaml-language-server: $schema=https://h.test/x.json\na: 1\n"
+            )
+            .map(|x| x.0),
+            Some(SchemaRef::Url("https://h.test/x.json".into()))
+        );
+        assert_eq!(
+            pick(
+                &a,
+                "svc.yaml",
+                Format::Yaml,
+                "apiVersion: v1\nkind: Service\nmetadata:\n  name: x\n"
+            )
+            .map(|x| x.0),
+            Some(SchemaRef::Bundled("kubernetes-service"))
+        );
+        assert_eq!(pick(&a, "notes.yaml", Format::Yaml, "a: 1\n"), None);
+        assert_eq!(
+            pick(&a, "tsconfig.build.json", Format::Jsonc, "{}").map(|x| x.0),
+            Some(SchemaRef::Bundled("tsconfig"))
+        );
+    }
+}

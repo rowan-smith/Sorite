@@ -61,6 +61,86 @@ enum Purpose {
     /// Format on save: apply the edits, then save (also when formatting
     /// fails or goes stale, so saving never depends on the server).
     SaveAfter,
+    /// Code actions of one scope (refactorings, imports).
+    Actions(ActionScope),
+}
+
+/// Which code actions to ask for. Every scope is the server's own actions
+/// (no edit is invented here); the scope only filters by kind and, for
+/// whole-document scopes, picks the single matching action at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActionScope {
+    /// Everything at the selection (quick fixes and the rest).
+    All,
+    /// Refactorings at the selection (extract, inline, rewrite such as
+    /// change signature, move).
+    Refactor,
+    /// Extract variable, function, method, interface….
+    Extract,
+    /// Move an item (to another module or file).
+    Move,
+    /// Sort and clean the document's imports.
+    OrganizeImports,
+    /// Remove the document's unused imports.
+    RemoveUnusedImports,
+    /// Fix everything the server can fix in the document.
+    FixAll,
+}
+
+impl ActionScope {
+    /// Kinds sent as `only` (prefixes: `refactor` covers `refactor.extract`).
+    pub fn kinds(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::All => None,
+            Self::Refactor => Some(&["refactor"]),
+            Self::Extract => Some(&["refactor.extract"]),
+            Self::Move => Some(&["refactor.move"]),
+            Self::OrganizeImports => Some(&["source.organizeImports"]),
+            // Servers offer this as a quick fix on unused-import
+            // diagnostics or as an organize-imports variant.
+            Self::RemoveUnusedImports => Some(&["quickfix", "source"]),
+            Self::FixAll => Some(&["source.fixAll"]),
+        }
+    }
+
+    /// Applies to the whole document, not the selection.
+    pub fn whole_document(self) -> bool {
+        matches!(
+            self,
+            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll
+        )
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "code actions",
+            Self::Refactor => "refactorings",
+            Self::Extract => "extractions",
+            Self::Move => "moves",
+            Self::OrganizeImports => "import organization",
+            Self::RemoveUnusedImports => "unused imports to remove",
+            Self::FixAll => "fixes for the whole file",
+        }
+    }
+
+    /// Whether an action the server sent belongs to the scope.
+    pub fn admits(self, action: &CodeActionOrCommand) -> bool {
+        let Some(kinds) = self.kinds() else {
+            return true;
+        };
+        let CodeActionOrCommand::CodeAction(a) = action else {
+            return false;
+        };
+        let kind = a.kind.as_ref().map(|k| k.as_str()).unwrap_or("");
+        let kind_ok = kinds
+            .iter()
+            .any(|k| kind == *k || kind.starts_with(&format!("{k}.")));
+        if self == Self::RemoveUnusedImports {
+            let title = a.title.to_lowercase();
+            return kind_ok && title.contains("unused") && title.contains("import");
+        }
+        kind_ok
+    }
 }
 
 /// Lens commands the editor runs itself. Every other server command is
@@ -306,6 +386,7 @@ pub struct Problem {
     pub severity: Severity,
     pub message: String,
     pub source: Option<String>,
+    pub code: Option<String>,
     /// Zero-based line and UTF-16 column.
     pub position: Utf16Position,
 }
@@ -1122,7 +1203,6 @@ impl Ide {
                 _ => None,
             })
             .sum();
-        let target = (range.start as isize + shift) as usize + caret_in_text;
         let doc_id = session.doc;
         let proposal = EditProposal {
             title: format!("Complete `{}`", item.label),
@@ -1140,30 +1220,46 @@ impl Ide {
         };
         self.apply_local(&proposal)?;
         let base = (range.start as isize + shift) as usize;
-        let fields = snippet_session(fields, caret_in_text, base);
-        if let Some(doc) = self.documents.get_mut(&doc_id) {
-            let len = doc.text.len_chars();
-            let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
-                anchor: r.start.min(len),
-                head: r.end.min(len),
-            });
-            doc.selection = ranges.next().unwrap_or(Selection::caret(target.min(len)));
-            doc.secondary_selections = ranges.collect();
-            self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
-                doc: doc_id,
-                revision: doc.revision(),
-                fields,
-            });
-        }
+        self.start_snippet(doc_id, base, caret_in_text, fields);
         if item.command.is_some() {
             log::debug!("completion command for `{}` not run", item.label);
         }
         Ok(())
     }
 
+    /// After inserting snippet text at `base`: select its first tab stop
+    /// (linked places as several selections) and offer the stops, or put
+    /// the caret at `caret` (within the text) when there are none.
+    pub(crate) fn start_snippet(
+        &mut self,
+        doc_id: DocumentId,
+        base: usize,
+        caret: usize,
+        fields: Vec<Vec<Range<usize>>>,
+    ) {
+        let fields = snippet_session(fields, caret, base);
+        let Some(doc) = self.documents.get_mut(&doc_id) else {
+            return;
+        };
+        let len = doc.text.len_chars();
+        let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
+            anchor: r.start.min(len),
+            head: r.end.min(len),
+        });
+        doc.selection = ranges
+            .next()
+            .unwrap_or(Selection::caret((base + caret).min(len)));
+        doc.secondary_selections = ranges.collect();
+        self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
+            doc: doc_id,
+            revision: doc.revision(),
+            fields,
+        });
+    }
+
     /// Apply a single-document proposal as one undo step, outside the
     /// multi-file journal (completion, formatting).
-    fn apply_local(&mut self, proposal: &EditProposal) -> Result<(), String> {
+    pub(crate) fn apply_local(&mut self, proposal: &EditProposal) -> Result<(), String> {
         let id = self
             .apply_proposal(proposal, &|_, _| true)
             .map_err(|conflicts| {
@@ -1219,6 +1315,9 @@ impl Ide {
     /// Ask for the document's outline. Kept until the document changes;
     /// asking again for the same revision is free.
     pub fn request_outline(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.request_structured_outline(id) {
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let revision = doc.revision();
         if self
@@ -1238,6 +1337,16 @@ impl Ide {
             return Ok(());
         }
         self.send_semantic(id, SemanticRequest::DocumentSymbols, Purpose::Plain)
+    }
+
+    /// Store an outline produced by the core itself (structured files).
+    pub(crate) fn semantic_set_outline(&mut self, outline: Outline) {
+        self.semantic.outline = Some(outline);
+    }
+
+    /// Store folds produced by the core itself (structured files).
+    pub(crate) fn semantic_set_folds(&mut self, folds: Folds) {
+        self.semantic.folds = Some(folds);
     }
 
     /// The latest outline for `id`, if it matches the document's revision.
@@ -1292,6 +1401,9 @@ impl Ide {
 
     /// Ask for the server's folding ranges (kept per revision).
     pub fn request_folds(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.request_structured_folds(id) {
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let revision = doc.revision();
         if self.folds(id).is_some()
@@ -1973,8 +2085,25 @@ impl Ide {
     /// Ask for code actions (quick fixes) at the selection, passing the
     /// diagnostics that overlap it.
     pub fn request_code_actions(&mut self, id: DocumentId) -> Result<(), String> {
+        self.request_code_actions_in(id, ActionScope::All)
+    }
+
+    /// Ask for the code actions of one scope: at the selection, or for the
+    /// whole document (imports, fix all). The answer is filtered to the
+    /// scope; a whole-document scope with exactly one action proposes it
+    /// for review at once.
+    pub fn request_code_actions_in(
+        &mut self,
+        id: DocumentId,
+        scope: ActionScope,
+    ) -> Result<(), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
-        let range = doc.selection.range();
+        let range = if scope.whole_document() {
+            0..doc.text.len_chars()
+        } else {
+            doc.selection.range()
+        };
+        let limit = if scope.whole_document() { 500 } else { 50 };
         let start = doc.text.char_to_utf16(range.start);
         let end = doc.text.char_to_utf16(range.end);
         let lsp_range = lsp_types::Range::new(
@@ -1996,7 +2125,7 @@ impl Ide {
                 .diagnostics
                 .iter()
                 .filter(|d| overlaps(&d.range))
-                .take(50)
+                .take(limit)
                 .cloned()
                 .collect(),
             None => doc
@@ -2017,7 +2146,7 @@ impl Ide {
                     }
                 })
                 .filter(|d| overlaps(&d.range))
-                .take(50)
+                .take(limit)
                 .collect(),
         };
         self.send_semantic(
@@ -2025,8 +2154,15 @@ impl Ide {
             SemanticRequest::CodeActions {
                 range: lsp_range,
                 diagnostics,
+                only: scope
+                    .kinds()
+                    .map(|k| k.iter().map(|k| (*k).to_owned()).collect()),
             },
-            Purpose::Plain,
+            if scope == ActionScope::All {
+                Purpose::Plain
+            } else {
+                Purpose::Actions(scope)
+            },
         )
     }
 
@@ -2146,6 +2282,103 @@ impl Ide {
         }
     }
 
+    // ---- inspections ------------------------------------------------------------
+
+    /// Set a rule's level in the active profile (or the base rules when no
+    /// profile is active); `None` removes the override. Saved to
+    /// settings.toml and applied to open documents at once.
+    pub fn set_inspection_level(
+        &mut self,
+        rule: &str,
+        level: Option<crate::inspections::Level>,
+    ) -> Result<(), String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > 200 {
+            return Err("the rule name is empty or too long".into());
+        }
+        let settings = &mut self.settings.inspections;
+        let table = if settings.profile.is_empty() {
+            &mut settings.rules
+        } else {
+            settings
+                .profiles
+                .entry(settings.profile.clone())
+                .or_default()
+        };
+        match level {
+            Some(level) => {
+                if table.len() >= crate::inspections::MAX_RULES && !table.contains_key(rule) {
+                    return Err("too many inspection rules".into());
+                }
+                table.insert(rule.to_owned(), level);
+            }
+            None => {
+                table.remove(rule);
+            }
+        }
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Turn a rule off for files matching `path` (a glob relative to the
+    /// workspace folder; empty: every file).
+    pub fn suppress_inspection(&mut self, rule: &str, path: &str) -> Result<(), String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > 200 || path.chars().count() > 400 {
+            return Err("the rule or path is empty or too long".into());
+        }
+        if !path.is_empty() && globset::Glob::new(path).is_err() {
+            return Err(format!("`{path}` is not a valid pattern"));
+        }
+        let list = &mut self.settings.inspections.suppress;
+        let entry = crate::inspections::Suppression {
+            rule: rule.to_owned(),
+            path: path.to_owned(),
+        };
+        if !list.contains(&entry) {
+            if list.len() >= crate::inspections::MAX_SUPPRESSIONS {
+                return Err("too many suppressions".into());
+            }
+            list.push(entry);
+        }
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Choose the active inspection profile (empty: none).
+    pub fn set_inspection_profile(&mut self, profile: &str) -> Result<(), String> {
+        if !profile.is_empty() && !self.settings.inspections.profiles.contains_key(profile) {
+            return Err(format!("no inspection profile `{profile}`"));
+        }
+        self.settings.inspections.profile = profile.to_owned();
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Convert the open documents' last published diagnostics again (after
+    /// the inspection settings changed). Documents whose diagnostics are
+    /// for another version wait for the server's next publication.
+    pub(crate) fn reapply_inspections(&mut self) {
+        let mut again = Vec::new();
+        for doc in self.documents.values() {
+            let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
+                continue;
+            };
+            if let Some(stored) = self.semantic.diagnostics.files.get(&doc.path)
+                && stored.server == key.server_id
+                && stored.version.is_none_or(|v| v == doc.lsp_version())
+            {
+                again.push((key, uri, stored.version, stored.diagnostics.clone()));
+            }
+        }
+        for (key, uri, version, diagnostics) in again {
+            self.apply_diagnostics(&key, &uri, version, diagnostics);
+        }
+    }
+
     // ---- problems ---------------------------------------------------------------
 
     /// Problems in the folder, grouped by file: most severe files first.
@@ -2164,6 +2397,7 @@ impl Ide {
                     severity: d.severity,
                     message: d.message.clone(),
                     source: d.source.clone(),
+                    code: d.code.clone(),
                     position: doc.text.char_to_utf16(d.range.start),
                 })
                 .collect();
@@ -2173,6 +2407,7 @@ impl Ide {
                 problems,
             });
         }
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
         for (path, stored) in &self.semantic.diagnostics.files {
             if self
                 .documents
@@ -2187,11 +2422,24 @@ impl Ide {
                 problems: stored
                     .diagnostics
                     .iter()
-                    .map(|d| Problem {
-                        severity: Severity::from_lsp(d.severity),
-                        message: d.message.clone(),
-                        source: d.source.clone(),
-                        position: to_utf16(d.range.start),
+                    .filter_map(|d| {
+                        let code = d.code.as_ref().map(super::code_text);
+                        let relative = match self.owner_root(path) {
+                            Some(w) => path.strip_prefix(w.root()).unwrap_or(path),
+                            None => path.as_path(),
+                        };
+                        Some(Problem {
+                            severity: inspections.severity(
+                                Severity::from_lsp(d.severity),
+                                d.source.as_deref(),
+                                code.as_deref(),
+                                relative,
+                            )?,
+                            message: d.message.clone(),
+                            source: d.source.clone(),
+                            code,
+                            position: to_utf16(d.range.start),
+                        })
                     })
                     .collect(),
             });
@@ -2576,17 +2824,35 @@ impl Ide {
                     )))),
                 }
             }
-            SemanticResponse::CodeActions(actions) => {
+            SemanticResponse::CodeActions(mut actions) => {
+                let scope = match pending.purpose {
+                    Purpose::Actions(scope) => scope,
+                    _ => ActionScope::All,
+                };
+                actions.retain(|a| scope.admits(a));
+                let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
                 if actions.is_empty() {
                     events.push(IdeEvent::Notice(Notice::Info(
-                        "No code actions here".into(),
+                        if scope == ActionScope::All {
+                            "No code actions here".into()
+                        } else {
+                            format!("No {} here", scope.label())
+                        },
                     )));
                 } else {
+                    let single =
+                        scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
                     self.semantic.code_actions = Some(CodeActionMenu {
                         doc: id,
                         key: pending.key.clone(),
                         actions,
                     });
+                    if single {
+                        match self.choose_code_action(0) {
+                            Ok(more) => events.extend(more),
+                            Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
+                        }
+                    }
                 }
             }
             SemanticResponse::CodeAction(action) => {

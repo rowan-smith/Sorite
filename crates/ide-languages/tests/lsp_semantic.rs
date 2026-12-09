@@ -323,6 +323,7 @@ fn hover_signature_references_format_rename_and_actions_decode() {
             SemanticRequest::CodeActions {
                 range,
                 diagnostics: vec![diagnostic],
+                only: None,
             },
             7,
         )

@@ -500,3 +500,6 @@ body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .cm-lens-run { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .cm-lens-run:hover, .cm-lens-run:focus-visible { color: var(--fg); text-decoration: underline; }
 .cm-snippet-field { background: color-mix(in srgb, var(--accent) 14%, transparent); outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 2px; }
+.cm-editor .cm-sticky { position: absolute; top: 0; right: 0; z-index: 3; background: var(--ed-bg); border-bottom: 1px solid var(--border, #393b40); box-shadow: 0 2px 4px rgb(0 0 0 / 25%); font-family: var(--font-mono, monospace); line-height: inherit; }
+.cm-sticky-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; cursor: pointer; color: var(--ed-fg); }
+.cm-sticky-line:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }

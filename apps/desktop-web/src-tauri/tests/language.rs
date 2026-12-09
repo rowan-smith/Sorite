@@ -962,3 +962,81 @@ fn outline_and_occurrences_reach_the_page_in_utf16() {
             .is_none()
     );
 }
+
+#[test]
+fn templates_expand_in_utf16_with_linked_stops_and_refuse_stale_text() {
+    let main = "// é😀\nfn main() {\n    fori\n}\n";
+    let s = session_with(&[("src/main.rs", main)], |config| {
+        fs::create_dir_all(config).unwrap();
+        fs::write(
+            config.join("settings.toml"),
+            "[[template]]\nprefix = \"fori\"\nbody = \"for ${1:i} in 0..${2:n} { $1 }$0\"\n",
+        )
+        .unwrap();
+    });
+    let (owner, g) = (&s.owner, &s.g);
+    let opened = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let (doc, revision) = (opened.doc.clone(), opened.state.revision.clone());
+    let d = doc.clone();
+    let templates = owner
+        .call_blocking(g, move |o| o.semantic_templates(&d))
+        .unwrap();
+    assert_eq!(templates[0].prefix, "fori");
+    assert!(!templates[0].surround);
+    assert!(templates.iter().any(|t| t.surround), "built-in surrounds");
+
+    let utf16 = |text: &str, byte: usize| text[..byte].encode_utf16().count();
+    let from = utf16(main, main.find("fori").unwrap());
+    let expand = |revision: String| {
+        let d = doc.clone();
+        owner.call_blocking(g, move |o| {
+            o.semantic_action(
+                &d,
+                &WireSemanticAction::ExpandTemplate {
+                    index: 0,
+                    revision,
+                    from,
+                    to: from + 4,
+                },
+            )
+        })
+    };
+    assert!(expand("999".into()).is_err(), "a stale revision is refused");
+    expand(revision).unwrap();
+    // The page learns of the core's edit at once.
+    wait_for(
+        &s.events,
+        "documentChanged",
+        |e| matches!(e, Event::DocumentChanged { doc: d, .. } if *d == doc),
+    );
+    let d = doc.clone();
+    let snapshot = owner
+        .call_blocking(g, move |o| o.document_snapshot(&d))
+        .unwrap();
+    let after = snapshot.text.clone();
+    assert!(after.contains("    for i in 0..n { i }\n"), "{after}");
+    let d = doc.clone();
+    let st = owner
+        .call_blocking(g, move |o| o.semantic_state(&d))
+        .unwrap();
+    let i = utf16(&after, after.find("for i").unwrap() + 4);
+    let linked = utf16(&after, after.find("{ i }").unwrap() + 2);
+    let n = utf16(&after, after.find("..n").unwrap() + 2);
+    let end = utf16(&after, after.find("{ i }").unwrap() + 5);
+    assert_eq!(
+        st.snippet,
+        Some(vec![
+            vec![(i, i + 1), (linked, linked + 1)],
+            vec![(n, n + 1)],
+            vec![(end, end)],
+        ])
+    );
+    let d = doc.clone();
+    let state = owner
+        .call_blocking(g, move |o| o.document_state(&d))
+        .unwrap();
+    assert_eq!(state.selection, (i, i + 1));
+    assert_eq!(state.secondary, vec![(linked, linked + 1)]);
+}

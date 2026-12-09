@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::documents::DocumentId;
+use ide_core::documents::{DocumentId, Severity};
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
@@ -1001,4 +1001,248 @@ fn workspace_symbols_stream_from_running_servers_and_go_stale() {
     std::thread::sleep(Duration::from_millis(50));
     f.ide.poll(Instant::now());
     assert!(f.ide.workspace_symbols().is_none(), "nothing stale appears");
+}
+
+#[test]
+fn live_and_surround_templates_expand_with_tab_stops_and_undo_as_one_step() {
+    let settings = r#"
+[editor]
+tab_size = 2
+
+[[template]]
+prefix = "iflet"
+body = "if let ${1:Some(x)} = ${2:value} {\n\t$1$0\n}"
+description = "if let"
+languages = ["rust"]
+
+[[template]]
+prefix = "pyonly"
+body = "pass"
+languages = ["python"]
+
+[[template]]
+prefix = "dbg"
+body = "dbg!(${TM_SELECTED_TEXT:expr})"
+"#;
+    let source = "fn main() {\n    iflet\n    a + b;\n}\n";
+    let mut f = fixture_with_settings(&[], &[("src/main.rs", source)], settings);
+    let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let list = f.ide.templates_for(main);
+    let prefixes: Vec<&str> = list.iter().map(|t| t.prefix.as_str()).collect();
+    assert_eq!(
+        &prefixes[..2],
+        ["iflet", "dbg"],
+        "other languages' templates are left out"
+    );
+    assert!(list[1].surround && !list[0].surround);
+    assert!(
+        list.iter().any(|t| t.prefix == "(" && t.surround),
+        "built-in surrounds"
+    );
+
+    // Live: the typed prefix becomes the template, indented like its line,
+    // tabs as two spaces; the first stop is selected and linked with `$1`.
+    let doc = f.ide.document(main).unwrap();
+    let start = doc.text.byte_to_char(source.find("iflet").unwrap());
+    f.ide.expand_template(main, 0, start..start + 5).unwrap();
+    let after = text(&f.ide, main);
+    assert_eq!(
+        after,
+        "fn main() {\n    if let Some(x) = value {\n      Some(x)\n    }\n    a + b;\n}\n"
+    );
+    let doc = f.ide.document(main).unwrap();
+    let first = doc.text.byte_to_char(after.find("Some(x) =").unwrap());
+    let linked = doc
+        .text
+        .byte_to_char(after.find("      Some(x)").unwrap() + 6);
+    assert_eq!(
+        (doc.selection.anchor, doc.selection.head),
+        (first, first + 7)
+    );
+    assert_eq!(
+        doc.secondary_selections
+            .iter()
+            .map(|s| (s.anchor, s.head))
+            .collect::<Vec<_>>(),
+        [(linked, linked + 7)]
+    );
+    let fields = &f.ide.snippet_fields(main).unwrap().fields;
+    assert_eq!(fields.len(), 3, "$1, $2 and the final stop");
+    f.ide.undo(main);
+    assert_eq!(text(&f.ide, main), source);
+
+    // Surround: the selection becomes the variable's value.
+    let doc = f.ide.document(main).unwrap();
+    let a = doc.text.byte_to_char(source.find("a + b").unwrap());
+    f.ide.expand_template(main, 1, a..a + 5).unwrap();
+    assert!(text(&f.ide, main).contains("    dbg!(a + b);\n"));
+    let doc = f.ide.document(main).unwrap();
+    assert_eq!(doc.selection.head, a + 11, "caret after the template");
+    assert!(f.ide.snippet_fields(main).is_none(), "no stops to visit");
+
+    // Bad indexes and ranges are refused without edits.
+    let before = text(&f.ide, main);
+    assert!(f.ide.expand_template(main, 99, 0..0).is_err());
+    assert!(f.ide.expand_template(main, 1, 5..usize::MAX).is_err());
+    assert_eq!(text(&f.ide, main), before);
+}
+
+#[test]
+fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
+    use ide_core::semantics::ActionScope;
+    let source =
+        "use zeta;\nuse unused_thing;\nuse alpha;\nfn main() {\n    let total = 1 + 2;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let titles = |ide: &Ide| -> Vec<String> {
+        ide.code_actions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.title)
+            .collect()
+    };
+
+    // Refactor: every refactoring the server sent, never its quick fix.
+    caret_after(&mut f.ide, main, "1 + ");
+    f.ide
+        .request_code_actions_in(main, ActionScope::Refactor)
+        .unwrap();
+    poll_until(&mut f.ide, "refactorings", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    assert_eq!(
+        titles(&f.ide),
+        ["Extract into variable", "Inline variable", "Move to module"]
+    );
+    f.ide.close_code_actions();
+    // Extract and Move narrow further (the server ignores `only`).
+    f.ide
+        .request_code_actions_in(main, ActionScope::Extract)
+        .unwrap();
+    poll_until(&mut f.ide, "extractions", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    assert_eq!(titles(&f.ide), ["Extract into variable"]);
+    // Choosing it is a reviewed proposal, as for any code action.
+    let events = f.ide.choose_code_action(0).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, IdeEvent::Review(p) if p.title == "Extract into variable")),
+        "{events:?}"
+    );
+    assert_eq!(text(&f.ide, main), source, "nothing applied before review");
+    f.ide
+        .request_code_actions_in(main, ActionScope::Move)
+        .unwrap();
+    poll_until(&mut f.ide, "moves", |ide, _| ide.code_actions().is_some());
+    assert_eq!(titles(&f.ide), ["Move to module"]);
+    f.ide.close_code_actions();
+
+    // Organize imports: one action for the whole file, proposed at once.
+    f.ide
+        .request_code_actions_in(main, ActionScope::OrganizeImports)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "organize imports", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Organize imports");
+
+    // Remove unused imports: only the matching quick fix, at once.
+    f.ide
+        .request_code_actions_in(main, ActionScope::RemoveUnusedImports)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "remove unused imports", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Remove all unused imports");
+
+    // Nothing in scope: a notice, no menu.
+    f.ide
+        .request_code_actions_in(main, ActionScope::FixAll)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "fix all", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(_)))
+    });
+    assert!(
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(n) if format!("{n:?}").contains("No fixes for the whole file here"))),
+        "{events:?}"
+    );
+    assert!(f.ide.code_actions().is_none());
+}
+
+#[test]
+fn inspection_levels_profiles_and_suppressions_follow_the_settings() {
+    use ide_core::inspections::Level;
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            ("src/main.rs", "fn main() {}\n// ERROR LINT PUBLISH_OTHER\n"),
+            ("src/other.rs", "fn x() {\n    oops();\n}\n"),
+        ],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let shown = |ide: &Ide| -> Vec<(String, Severity, Option<String>)> {
+        ide.document(main)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .map(|d| (d.message.clone(), d.severity, d.code.clone()))
+            .collect()
+    };
+    poll_until(&mut f.ide, "diagnostics", |ide, _| shown(ide).len() == 2);
+    assert!(shown(&f.ide).contains(&("lint warning".into(), Severity::Warning, Some("42".into()))));
+
+    // A level for `source/code` changes the severity at once (no new
+    // publication needed) and is saved.
+    f.ide
+        .set_inspection_level("fake-lint/42", Some(Level::Error))
+        .unwrap();
+    assert!(shown(&f.ide).contains(&("lint warning".into(), Severity::Error, Some("42".into()))));
+    let saved = fs::read_to_string(f._dir.path().join("config").join("settings.toml")).unwrap();
+    assert!(
+        saved.contains("[inspections.rules]") && saved.contains("\"fake-lint/42\" = \"error\""),
+        "{saved}"
+    );
+    f.ide.set_inspection_level("42", Some(Level::Off)).unwrap();
+    assert!(
+        shown(&f.ide).contains(&("lint warning".into(), Severity::Error, Some("42".into()))),
+        "`source/code` wins over `code`"
+    );
+    f.ide.set_inspection_level("fake-lint/42", None).unwrap();
+    assert_eq!(shown(&f.ide).len(), 1, "now `code` decides: off");
+    f.ide.set_inspection_level("42", None).unwrap();
+    assert_eq!(shown(&f.ide).len(), 2);
+
+    // Suppressing by source for a folder hides them in the editor and the
+    // problems list, including files that are not open.
+    let problems = |ide: &Ide| {
+        ide.problems()
+            .iter()
+            .map(|p| p.problems.len())
+            .sum::<usize>()
+    };
+    poll_until(&mut f.ide, "problems", |ide, _| problems(ide) == 3);
+    f.ide.suppress_inspection("fake-lsp", "src/**").unwrap();
+    assert_eq!(shown(&f.ide).len(), 1, "only the lint is left");
+    assert_eq!(problems(&f.ide), 1, "{:?}", f.ide.problems());
+    f.ide.suppress_inspection("fake-lint", "").unwrap();
+    assert!(shown(&f.ide).is_empty());
+    assert_eq!(problems(&f.ide), 0);
+    assert!(
+        f.ide.suppress_inspection("x", "[[").is_err(),
+        "invalid globs are refused"
+    );
+
+    // Profiles: unknown ones are refused.
+    assert!(f.ide.set_inspection_profile("strict").is_err());
+    f.ide.set_inspection_profile("").unwrap();
 }
