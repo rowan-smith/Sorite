@@ -58,6 +58,8 @@ Each phase starts only after the owner accepts the one before it.
 
 On 2026-12-09 the owner accepted the [frontend architecture review](./frontend-architecture-review.md) in principle and asked for a bounded [feasibility experiment](./frontend-feasibility.md) on a native workbench and editor with on-demand WebViews. It runs beside Phase 3 on its own branch. The rendering reassessment (P4H-016) is brought forward into that experiment, so the frontend direction is decided before Phase 3 package 035 and before Phase 5. Until then the WebView stays the default and ADR 0029 is unchanged. If a migration is later approved, Phase 5 and the frontend parts of the queues will be re-planned.
 
+On 2026-12-10, at Gate 2, the owner asked for an architectural recommendation and a migration plan. They are **proposed** in [ADR 0044](../adr/0044-native-workbench-and-editor.md) and the [native frontend migration specification](./native-frontend-migration.md), which also proposes how the Phase 3, 4, 4H and 5 queues would change. Nothing in this roadmap changes until the owner accepts them.
+
 ## Major changes to the earlier roadmap
 
 1. **Toolchain management moves forward into Phase 3** as packages 013A to 013E, before Java, JavaScript and TypeScript, and C and C++ (014 to 016), so those consume one service. The Phase 4 specification placed it late (workstream 4.13); Phase 4 keeps only the maturity work (P4-037). Design: [toolchain management](../architecture/toolchains.md).

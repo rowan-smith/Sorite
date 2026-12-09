@@ -454,6 +454,10 @@ Independently of the frontend question, three findings are worth having in any o
 
 Closing the investigation here and staying on the WebView is a sound reading of the same evidence: the WebView meets the product's needs today, its measured costs are known, and every native advantage shown here is from a virtual machine.
 
+### Owner decision, 2026-12-10
+
+The owner did not take the recommendation above as the outcome. The decision at Gate 2 is that the evidence is sufficient to select an architecture and plan a migration towards a native workbench and editor with on-demand WebViews; that Stage A moves into implementation and hardening; and that hardware performance and accessibility verification stay mandatory before production. The plan is the proposed [ADR 0044](../adr/0044-native-workbench-and-editor.md) and the [native frontend migration specification](./native-frontend-migration.md). The measurements, gaps and risks recorded in this ledger are unchanged by the decision and are carried into that plan's register of uncertainties.
+
 ### Budget
 
 The specification proposed five working days for Stage C. The stage was done in one continuous session by an agent and was not tracked in days; it stopped when each task had a result or a stated gap, not at a spent budget.
