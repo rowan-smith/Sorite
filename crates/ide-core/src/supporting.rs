@@ -8,6 +8,7 @@
 //! server owns diagnostics, outline and folding and this stays quiet.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -19,7 +20,7 @@ use ide_languages::structured::markdown::{
 };
 use ide_languages::structured::schema::{SchemaDoc, SchemaProblem, SchemaSet, info_at};
 use ide_languages::structured::{self, Analysis, Format, Limits, analyze};
-use ide_schemas::{Association, SchemaRef};
+use ide_schemas::{Association, ProjectAssociations, SchemaRef};
 
 use super::Ide;
 use crate::documents::DocumentId;
@@ -128,6 +129,15 @@ impl Ide {
 
     /// Post every document edited since the last poll.
     pub(crate) fn flush_structured(&mut self) {
+        if std::mem::take(&mut self.project_schemas_edited) {
+            let all: Vec<DocumentId> = self
+                .documents
+                .iter()
+                .filter(|(_, d)| d.structured.is_some())
+                .map(|(id, _)| *id)
+                .collect();
+            self.structured_pending.extend(all);
+        }
         let ids: Vec<DocumentId> = std::mem::take(&mut self.structured_pending)
             .into_iter()
             .collect();
@@ -166,14 +176,79 @@ impl Ide {
             .parent()
             .map(std::path::Path::to_path_buf)
             .unwrap_or_default();
-        let association = self
-            .schema_associations
-            .associate(&relative, format, &head, &dir);
+        let root = self.owner_root(&doc.path).map(|w| w.root().to_path_buf());
+        let project = root.and_then(|root| self.project_schemas(&root));
+        let association = self.schema_associations.associate_in(
+            &relative,
+            format,
+            &head,
+            &dir,
+            project.as_deref(),
+        );
         let loaded = association.as_ref().map(|a| self.load_schema(&a.schema));
         let schema = loaded.as_ref().and_then(|l| l.as_ref().ok().cloned());
         let state = self.documents.get_mut(&id)?.structured.as_mut()?;
         state.schema = association.zip(loaded);
         schema
+    }
+
+    /// The associations of the project at `root` (its
+    /// [`ide_schemas::PROJECT_FILE`]): from the open buffer when the file
+    /// is open, else from disk, cached until the file changes. An invalid
+    /// file is reported once and ignored.
+    fn project_schemas(&mut self, root: &Path) -> Option<Arc<ProjectAssociations>> {
+        let file = root.join(ide_schemas::PROJECT_FILE);
+        let (stamp, text) = match self.documents.values().find(|d| d.path == file) {
+            Some(doc) => (
+                ProjectStamp::Buffer(doc.id, doc.revision()),
+                Some(doc.text.text()),
+            ),
+            None => {
+                let meta = std::fs::metadata(&file).ok().filter(|m| m.is_file());
+                let stamp = ProjectStamp::Disk(meta.as_ref().map(|m| (m.modified().ok(), m.len())));
+                (stamp, None)
+            }
+        };
+        if let Some((cached, value)) = self.project_schemas.get(root)
+            && *cached == stamp
+        {
+            return value.clone();
+        }
+        let text = match (&stamp, text) {
+            (_, Some(text)) => Some(text),
+            (ProjectStamp::Disk(Some((_, len))), None)
+                if *len <= ide_schemas::MAX_PROJECT_FILE_BYTES =>
+            {
+                std::fs::read_to_string(&file).ok()
+            }
+            (ProjectStamp::Disk(Some(_)), None) => {
+                self.notices.push(crate::Notice::Warning(format!(
+                    "{} is larger than {} KiB and is ignored",
+                    ide_schemas::PROJECT_FILE,
+                    ide_schemas::MAX_PROJECT_FILE_BYTES / 1024
+                )));
+                None
+            }
+            _ => None,
+        };
+        let value = text.and_then(|text| match parse_project_schemas(root, &text) {
+            Ok(project) => Some(Arc::new(project)),
+            Err(e) => {
+                if !matches!(stamp, ProjectStamp::Buffer(..)) {
+                    self.notices.push(crate::Notice::Warning(format!(
+                        "{} is ignored: {e}",
+                        ide_schemas::PROJECT_FILE
+                    )));
+                }
+                None
+            }
+        });
+        if self.project_schemas.len() >= 64 && !self.project_schemas.contains_key(root) {
+            self.project_schemas.clear();
+        }
+        self.project_schemas
+            .insert(root.to_path_buf(), (stamp, value.clone()));
+        value
     }
 
     fn load_schema(&mut self, reference: &SchemaRef) -> Result<Arc<SchemaSet>, String> {
@@ -838,6 +913,84 @@ impl Ide {
     }
 
     /// Markdown describing the value or key at `offset` from the schema.
+    /// Quick fixes for a structured file the core serves: a value the
+    /// schema rejects can be changed to one it allows (its enum, const,
+    /// boolean, default and examples). Each is an ordinary reviewed edit.
+    pub(crate) fn structured_code_actions(
+        &self,
+        id: DocumentId,
+        range: std::ops::Range<usize>,
+    ) -> Vec<lsp_types::CodeActionOrCommand> {
+        const MAX_PER_VALUE: usize = 8;
+        const MAX_ACTIONS: usize = 50;
+        let mut out = Vec::new();
+        let (Some(set), Some((format, analysis)), Some(doc)) = (
+            self.loaded_schema(id),
+            self.current_analysis(id),
+            self.documents.get(&id),
+        ) else {
+            return out;
+        };
+        let Some(uri) = ide_languages::lsp::path_to_uri(&doc.path) else {
+            return out;
+        };
+        let text = doc.text.text();
+        let position = |at: usize| {
+            let p = doc.text.char_to_utf16(at.min(doc.text.len_chars()));
+            lsp_types::Position::new(p.line, p.character)
+        };
+        for d in doc.diagnostics.iter().filter(|d| {
+            d.code.as_deref() == Some("schema")
+                && d.range.start <= range.end
+                && range.start <= d.range.end
+        }) {
+            let Some(node) = analysis.node_at(d.range.start) else {
+                continue;
+            };
+            let n = &analysis.nodes[node];
+            if !n.children.is_empty() || n.range != d.range {
+                continue;
+            }
+            let current: String = text
+                .chars()
+                .skip(n.range.start)
+                .take(n.range.len())
+                .collect();
+            let path = analysis.path_of(node);
+            for value in structured::schema::value_completions(&set, &path)
+                .into_iter()
+                .map(|c| value_text(format, &c.label))
+                .filter(|v| *v != current)
+                .take(MAX_PER_VALUE)
+            {
+                if out.len() >= MAX_ACTIONS {
+                    return out;
+                }
+                let edit = lsp_types::TextEdit {
+                    range: lsp_types::Range::new(position(n.range.start), position(n.range.end)),
+                    new_text: value.clone(),
+                };
+                out.push(lsp_types::CodeActionOrCommand::CodeAction(
+                    lsp_types::CodeAction {
+                        title: format!("Change to {value}"),
+                        kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![lsp_types::Diagnostic {
+                            range: edit.range,
+                            message: d.message.clone(),
+                            ..Default::default()
+                        }]),
+                        edit: Some(lsp_types::WorkspaceEdit {
+                            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        out
+    }
+
     pub fn structured_hover(&self, id: DocumentId, offset: usize) -> Option<String> {
         if !self.serves_structure(id) {
             return None;
@@ -1023,4 +1176,64 @@ fn schema_refs(value: &serde_json::Value) -> Vec<String> {
         }
     }
     out
+}
+
+/// What a cached project association file was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectStamp {
+    Buffer(DocumentId, ide_text::Revision),
+    Disk(Option<(Option<std::time::SystemTime>, u64)>),
+}
+
+pub(crate) type ProjectSchemas =
+    HashMap<std::path::PathBuf, (ProjectStamp, Option<Arc<ProjectAssociations>>)>;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFile {
+    #[serde(default)]
+    associations: std::collections::BTreeMap<String, String>,
+}
+
+fn parse_project_schemas(root: &Path, text: &str) -> Result<ProjectAssociations, String> {
+    let file: ProjectFile = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+    Ok(ProjectAssociations::new(root, &file.associations))
+}
+
+/// A schema value (a JSON literal) as it is written in `format`: JSON
+/// literals are valid TOML and YAML, but YAML usually leaves simple
+/// strings unquoted.
+fn value_text(format: Format, literal: &str) -> String {
+    if format == Format::Yaml
+        && let Some(inner) = literal.strip_prefix('"').and_then(|l| l.strip_suffix('"'))
+        && inner
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+        && !matches!(
+            inner.to_ascii_lowercase().as_str(),
+            "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "y" | "n"
+        )
+    {
+        return inner.to_owned();
+    }
+    literal.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_values_are_written_in_the_document_format() {
+        assert_eq!(value_text(Format::Yaml, "\"push\""), "push");
+        assert_eq!(value_text(Format::Yaml, "\"on\""), "\"on\"");
+        assert_eq!(value_text(Format::Yaml, "\"2021\""), "\"2021\"");
+        assert_eq!(value_text(Format::Yaml, "\"a b\""), "\"a b\"");
+        assert_eq!(value_text(Format::Toml, "\"push\""), "\"push\"");
+        assert_eq!(value_text(Format::Json, "true"), "true");
+    }
 }

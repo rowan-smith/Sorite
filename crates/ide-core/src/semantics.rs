@@ -2223,6 +2223,19 @@ impl Ide {
         } else {
             doc.selection.range()
         };
+        if self.serves_structure(id) {
+            // Structured files the core serves get its own quick fixes.
+            let actions = self.structured_code_actions(id, range);
+            let key = ServiceKey {
+                root: PathBuf::new(),
+                server_id: "Sorite".into(),
+            };
+            let mut events = Vec::new();
+            self.present_code_actions(id, key, scope, actions, &mut events);
+            self.pending_events.extend(events);
+            (self.waker)();
+            return Ok(());
+        }
         let limit = if scope.whole_document() { 500 } else { 50 };
         let start = doc.text.char_to_utf16(range.start);
         let end = doc.text.char_to_utf16(range.end);
@@ -2361,6 +2374,42 @@ impl Ide {
         let mut events = Vec::new();
         self.propose_code_action(&menu.key, action, &mut events);
         Ok(events)
+    }
+
+    /// Show a code-action menu (or propose the single whole-document
+    /// action at once).
+    pub(crate) fn present_code_actions(
+        &mut self,
+        id: DocumentId,
+        key: ServiceKey,
+        scope: ActionScope,
+        mut actions: Vec<CodeActionOrCommand>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        actions.retain(|a| scope.admits(a));
+        let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
+        if actions.is_empty() {
+            events.push(IdeEvent::Notice(Notice::Info(
+                if scope == ActionScope::All {
+                    "No code actions here".into()
+                } else {
+                    format!("No {} here", scope.label())
+                },
+            )));
+        } else {
+            let single = scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
+            self.semantic.code_actions = Some(CodeActionMenu {
+                doc: id,
+                key,
+                actions,
+            });
+            if single {
+                match self.choose_code_action(0) {
+                    Ok(more) => events.extend(more),
+                    Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
+                }
+            }
+        }
     }
 
     fn propose_code_action(
@@ -2944,36 +2993,12 @@ impl Ide {
                     )))),
                 }
             }
-            SemanticResponse::CodeActions(mut actions) => {
+            SemanticResponse::CodeActions(actions) => {
                 let scope = match pending.purpose {
                     Purpose::Actions(scope) => scope,
                     _ => ActionScope::All,
                 };
-                actions.retain(|a| scope.admits(a));
-                let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
-                if actions.is_empty() {
-                    events.push(IdeEvent::Notice(Notice::Info(
-                        if scope == ActionScope::All {
-                            "No code actions here".into()
-                        } else {
-                            format!("No {} here", scope.label())
-                        },
-                    )));
-                } else {
-                    let single =
-                        scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
-                    self.semantic.code_actions = Some(CodeActionMenu {
-                        doc: id,
-                        key: pending.key.clone(),
-                        actions,
-                    });
-                    if single {
-                        match self.choose_code_action(0) {
-                            Ok(more) => events.extend(more),
-                            Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
-                        }
-                    }
-                }
+                self.present_code_actions(id, pending.key.clone(), scope, actions, events);
             }
             SemanticResponse::CodeAction(action) => {
                 self.semantic.code_actions = None;

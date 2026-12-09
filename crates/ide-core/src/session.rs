@@ -501,6 +501,11 @@ pub struct Ide {
     /// Compiled `[schemas]` and built-in associations.
     schema_associations: ide_schemas::Associations,
     schema_cache: supporting::SchemaCache,
+    /// Project schema associations per workspace folder.
+    project_schemas: supporting::ProjectSchemas,
+    /// The project association file was edited: re-post every structured
+    /// document at the next poll.
+    project_schemas_edited: bool,
     schema_download: Option<supporting::Download>,
     background: Background,
     /// What each background job was for, to apply or drop its result.
@@ -659,6 +664,8 @@ impl Ide {
             structured_pending: BTreeSet::new(),
             schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
             schema_cache: supporting::SchemaCache::default(),
+            project_schemas: HashMap::new(),
+            project_schemas_edited: false,
             schema_download: None,
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
@@ -1437,6 +1444,10 @@ impl Ide {
         if let Some(state) = &mut doc.structured {
             // Posted (with its schema decided again) at the next poll.
             self.structured_pending.insert(id);
+            if doc.path.ends_with(ide_schemas::PROJECT_FILE) {
+                // Every structured document decides its schema again.
+                self.project_schemas_edited = true;
+            }
             if let Some(lock) = state.lockfile.filter(|_| !state.warned) {
                 state.warned = true;
                 self.notices.push(Notice::Warning(format!(

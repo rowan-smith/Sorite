@@ -904,3 +904,145 @@ fn nested_ignore_patterns_agree_with_git() {
         "Git ignores exactly what the pattern explanation lists"
     );
 }
+
+#[test]
+fn schema_values_get_reviewable_quick_fixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(&root).unwrap();
+    let manifest = "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2019\"\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let id = ide.open_file(&root.join("Cargo.toml")).unwrap();
+    settle_poll(&mut ide, |ide| codes(ide, id).iter().any(|c| c == "schema"));
+    let at = manifest.find("2019").unwrap();
+    ide.set_selection(
+        id,
+        ide_core::text::Selection {
+            anchor: at,
+            head: at,
+        },
+    );
+    ide.request_code_actions(id).unwrap();
+    let _ = ide.poll(std::time::Instant::now());
+    let titles: Vec<String> = ide
+        .code_actions()
+        .expect("a menu of fixes")
+        .into_iter()
+        .map(|a| a.title)
+        .collect();
+    assert!(
+        titles.contains(&"Change to \"2021\"".to_owned()),
+        "{titles:?}"
+    );
+    let index = titles
+        .iter()
+        .position(|t| t == "Change to \"2021\"")
+        .unwrap();
+    let events = ide.choose_code_action(index).unwrap();
+    let proposal = events
+        .into_iter()
+        .find_map(|e| match e {
+            ide_core::IdeEvent::Review(p) => Some(p),
+            _ => None,
+        })
+        .expect("the fix is proposed for review");
+    assert_eq!(
+        ide.document(id).unwrap().text.text(),
+        manifest,
+        "nothing changes before review"
+    );
+    ide.apply_proposal(&proposal, &|_, _| true).unwrap();
+    assert!(
+        ide.document(id)
+            .unwrap()
+            .text
+            .text()
+            .contains("edition = \"2021\"")
+    );
+    settle_poll(&mut ide, |ide| {
+        !codes(ide, id).iter().any(|c| c == "schema")
+    });
+
+    // Nothing to fix elsewhere.
+    ide.set_selection(id, ide_core::text::Selection { anchor: 0, head: 0 });
+    ide.request_code_actions(id).unwrap();
+    let _ = ide.poll(std::time::Instant::now());
+    assert!(ide.code_actions().is_none());
+}
+
+#[test]
+fn project_schema_associations_rank_below_the_users_and_follow_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join(".sorite")).unwrap();
+    fs::create_dir_all(root.join("conf")).unwrap();
+    fs::create_dir_all(root.join("schemas")).unwrap();
+    fs::write(
+        root.join("schemas/conf.json"),
+        r#"{"type": "object", "required": ["name"]}"#,
+    )
+    .unwrap();
+    let project = "[associations]\n\"conf/*.json\" = \"schemas/conf.json\"\n";
+    fs::write(root.join(".sorite/schemas.toml"), project).unwrap();
+    fs::write(root.join("conf/app.json"), "{}").unwrap();
+    fs::write(root.join("conf/other.json"), "{}").unwrap();
+    // The user's own association wins over the project's.
+    let mut ide = new_ide(
+        &dir.path().join("config"),
+        "[schemas.associations]\n\"other.json\" = \"cargo\"\n",
+    );
+    ide.open_workspace(&root).unwrap();
+    let app = ide.open_file(&root.join("conf/app.json")).unwrap();
+    let other = ide.open_file(&root.join("conf/other.json")).unwrap();
+    settle_poll(&mut ide, |ide| {
+        codes(ide, app).iter().any(|c| c == "schema")
+    });
+    let status = ide.schema_status(app).unwrap();
+    assert_eq!(
+        status.provenance, "the project's association `conf/*.json`",
+        "{status:?}"
+    );
+    assert!(status.problem.is_none(), "{status:?}");
+    assert_eq!(
+        ide.schema_status(other).unwrap().provenance,
+        "your association `other.json`"
+    );
+
+    // Editing the project file (unsaved) applies at once.
+    let file = ide.open_file(&root.join(".sorite/schemas.toml")).unwrap();
+    replace(
+        &mut ide,
+        file,
+        0..project.chars().count(),
+        "[associations]\n",
+    );
+    settle_poll(&mut ide, |ide| {
+        ide.schema_status(app).is_none() && !codes(ide, app).iter().any(|c| c == "schema")
+    });
+
+    // An invalid file is ignored with a notice, never half-applied.
+    replace(
+        &mut ide,
+        file,
+        0.."[associations]\n".chars().count(),
+        "[associations]\n\"conf/*.json\" = \"schemas/conf.json\"\nunknown = 1\n",
+    );
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let _ = ide.poll(std::time::Instant::now());
+    }
+    assert!(ide.schema_status(app).is_none(), "nothing half-applied");
+    // Fixing it applies the association again.
+    let len = ide.document(file).unwrap().text.len_chars();
+    replace(
+        &mut ide,
+        file,
+        0..len,
+        "[associations]\n\"conf/*.json\" = \"schemas/conf.json\"\n",
+    );
+    settle_poll(&mut ide, |ide| {
+        codes(ide, app).iter().any(|c| c == "schema")
+    });
+}
