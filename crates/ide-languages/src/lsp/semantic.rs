@@ -385,6 +385,9 @@ pub enum SemanticRequest {
     CodeActions {
         range: Range,
         diagnostics: Vec<Diagnostic>,
+        /// Kinds asked for (`None`: every kind). Servers may ignore it,
+        /// so callers filter the answer too.
+        only: Option<Vec<String>>,
     },
     CodeActionResolve(Box<CodeAction>),
     /// Symbols matching `query` anywhere the server knows (its project and,
@@ -557,19 +560,26 @@ impl SemanticRequest {
                 new_name: new_name.clone(),
                 work_done_progress_params: Default::default(),
             }),
-            SemanticRequest::CodeActions { range, diagnostics } => {
-                serde_json::to_value(CodeActionParams {
-                    text_document: document(),
-                    range: *range,
-                    context: CodeActionContext {
-                        diagnostics: diagnostics.clone(),
-                        only: None,
-                        trigger_kind: Some(CodeActionTriggerKind::INVOKED),
-                    },
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                })
-            }
+            SemanticRequest::CodeActions {
+                range,
+                diagnostics,
+                only,
+            } => serde_json::to_value(CodeActionParams {
+                text_document: document(),
+                range: *range,
+                context: CodeActionContext {
+                    diagnostics: diagnostics.clone(),
+                    only: only.as_ref().map(|kinds| {
+                        kinds
+                            .iter()
+                            .map(|k| lsp_types::CodeActionKind::from(k.clone()))
+                            .collect()
+                    }),
+                    trigger_kind: Some(CodeActionTriggerKind::INVOKED),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
             SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
             SemanticRequest::DocumentSymbols => serde_json::to_value(DocumentSymbolParams {
                 text_document: document(),

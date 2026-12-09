@@ -61,6 +61,86 @@ enum Purpose {
     /// Format on save: apply the edits, then save (also when formatting
     /// fails or goes stale, so saving never depends on the server).
     SaveAfter,
+    /// Code actions of one scope (refactorings, imports).
+    Actions(ActionScope),
+}
+
+/// Which code actions to ask for. Every scope is the server's own actions
+/// (no edit is invented here); the scope only filters by kind and, for
+/// whole-document scopes, picks the single matching action at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActionScope {
+    /// Everything at the selection (quick fixes and the rest).
+    All,
+    /// Refactorings at the selection (extract, inline, rewrite such as
+    /// change signature, move).
+    Refactor,
+    /// Extract variable, function, method, interface….
+    Extract,
+    /// Move an item (to another module or file).
+    Move,
+    /// Sort and clean the document's imports.
+    OrganizeImports,
+    /// Remove the document's unused imports.
+    RemoveUnusedImports,
+    /// Fix everything the server can fix in the document.
+    FixAll,
+}
+
+impl ActionScope {
+    /// Kinds sent as `only` (prefixes: `refactor` covers `refactor.extract`).
+    pub fn kinds(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::All => None,
+            Self::Refactor => Some(&["refactor"]),
+            Self::Extract => Some(&["refactor.extract"]),
+            Self::Move => Some(&["refactor.move"]),
+            Self::OrganizeImports => Some(&["source.organizeImports"]),
+            // Servers offer this as a quick fix on unused-import
+            // diagnostics or as an organize-imports variant.
+            Self::RemoveUnusedImports => Some(&["quickfix", "source"]),
+            Self::FixAll => Some(&["source.fixAll"]),
+        }
+    }
+
+    /// Applies to the whole document, not the selection.
+    pub fn whole_document(self) -> bool {
+        matches!(
+            self,
+            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll
+        )
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "code actions",
+            Self::Refactor => "refactorings",
+            Self::Extract => "extractions",
+            Self::Move => "moves",
+            Self::OrganizeImports => "import organization",
+            Self::RemoveUnusedImports => "unused imports to remove",
+            Self::FixAll => "fixes for the whole file",
+        }
+    }
+
+    /// Whether an action the server sent belongs to the scope.
+    pub fn admits(self, action: &CodeActionOrCommand) -> bool {
+        let Some(kinds) = self.kinds() else {
+            return true;
+        };
+        let CodeActionOrCommand::CodeAction(a) = action else {
+            return false;
+        };
+        let kind = a.kind.as_ref().map(|k| k.as_str()).unwrap_or("");
+        let kind_ok = kinds
+            .iter()
+            .any(|k| kind == *k || kind.starts_with(&format!("{k}.")));
+        if self == Self::RemoveUnusedImports {
+            let title = a.title.to_lowercase();
+            return kind_ok && title.contains("unused") && title.contains("import");
+        }
+        kind_ok
+    }
 }
 
 /// Lens commands the editor runs itself. Every other server command is
@@ -1988,8 +2068,25 @@ impl Ide {
     /// Ask for code actions (quick fixes) at the selection, passing the
     /// diagnostics that overlap it.
     pub fn request_code_actions(&mut self, id: DocumentId) -> Result<(), String> {
+        self.request_code_actions_in(id, ActionScope::All)
+    }
+
+    /// Ask for the code actions of one scope: at the selection, or for the
+    /// whole document (imports, fix all). The answer is filtered to the
+    /// scope; a whole-document scope with exactly one action proposes it
+    /// for review at once.
+    pub fn request_code_actions_in(
+        &mut self,
+        id: DocumentId,
+        scope: ActionScope,
+    ) -> Result<(), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
-        let range = doc.selection.range();
+        let range = if scope.whole_document() {
+            0..doc.text.len_chars()
+        } else {
+            doc.selection.range()
+        };
+        let limit = if scope.whole_document() { 500 } else { 50 };
         let start = doc.text.char_to_utf16(range.start);
         let end = doc.text.char_to_utf16(range.end);
         let lsp_range = lsp_types::Range::new(
@@ -2011,7 +2108,7 @@ impl Ide {
                 .diagnostics
                 .iter()
                 .filter(|d| overlaps(&d.range))
-                .take(50)
+                .take(limit)
                 .cloned()
                 .collect(),
             None => doc
@@ -2032,7 +2129,7 @@ impl Ide {
                     }
                 })
                 .filter(|d| overlaps(&d.range))
-                .take(50)
+                .take(limit)
                 .collect(),
         };
         self.send_semantic(
@@ -2040,8 +2137,15 @@ impl Ide {
             SemanticRequest::CodeActions {
                 range: lsp_range,
                 diagnostics,
+                only: scope
+                    .kinds()
+                    .map(|k| k.iter().map(|k| (*k).to_owned()).collect()),
             },
-            Purpose::Plain,
+            if scope == ActionScope::All {
+                Purpose::Plain
+            } else {
+                Purpose::Actions(scope)
+            },
         )
     }
 
@@ -2591,17 +2695,35 @@ impl Ide {
                     )))),
                 }
             }
-            SemanticResponse::CodeActions(actions) => {
+            SemanticResponse::CodeActions(mut actions) => {
+                let scope = match pending.purpose {
+                    Purpose::Actions(scope) => scope,
+                    _ => ActionScope::All,
+                };
+                actions.retain(|a| scope.admits(a));
+                let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
                 if actions.is_empty() {
                     events.push(IdeEvent::Notice(Notice::Info(
-                        "No code actions here".into(),
+                        if scope == ActionScope::All {
+                            "No code actions here".into()
+                        } else {
+                            format!("No {} here", scope.label())
+                        },
                     )));
                 } else {
+                    let single =
+                        scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
                     self.semantic.code_actions = Some(CodeActionMenu {
                         doc: id,
                         key: pending.key.clone(),
                         actions,
                     });
+                    if single {
+                        match self.choose_code_action(0) {
+                            Ok(more) => events.extend(more),
+                            Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
+                        }
+                    }
                 }
             }
             SemanticResponse::CodeAction(action) => {

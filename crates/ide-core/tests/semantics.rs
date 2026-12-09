@@ -1086,3 +1086,95 @@ body = "dbg!(${TM_SELECTED_TEXT:expr})"
     assert!(f.ide.expand_template(main, 1, 5..usize::MAX).is_err());
     assert_eq!(text(&f.ide, main), before);
 }
+
+#[test]
+fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
+    use ide_core::semantics::ActionScope;
+    let source =
+        "use zeta;\nuse unused_thing;\nuse alpha;\nfn main() {\n    let total = 1 + 2;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let titles = |ide: &Ide| -> Vec<String> {
+        ide.code_actions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.title)
+            .collect()
+    };
+
+    // Refactor: every refactoring the server sent, never its quick fix.
+    caret_after(&mut f.ide, main, "1 + ");
+    f.ide
+        .request_code_actions_in(main, ActionScope::Refactor)
+        .unwrap();
+    poll_until(&mut f.ide, "refactorings", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    assert_eq!(
+        titles(&f.ide),
+        ["Extract into variable", "Inline variable", "Move to module"]
+    );
+    f.ide.close_code_actions();
+    // Extract and Move narrow further (the server ignores `only`).
+    f.ide
+        .request_code_actions_in(main, ActionScope::Extract)
+        .unwrap();
+    poll_until(&mut f.ide, "extractions", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    assert_eq!(titles(&f.ide), ["Extract into variable"]);
+    // Choosing it is a reviewed proposal, as for any code action.
+    let events = f.ide.choose_code_action(0).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, IdeEvent::Review(p) if p.title == "Extract into variable")),
+        "{events:?}"
+    );
+    assert_eq!(text(&f.ide, main), source, "nothing applied before review");
+    f.ide
+        .request_code_actions_in(main, ActionScope::Move)
+        .unwrap();
+    poll_until(&mut f.ide, "moves", |ide, _| ide.code_actions().is_some());
+    assert_eq!(titles(&f.ide), ["Move to module"]);
+    f.ide.close_code_actions();
+
+    // Organize imports: one action for the whole file, proposed at once.
+    f.ide
+        .request_code_actions_in(main, ActionScope::OrganizeImports)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "organize imports", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Organize imports");
+
+    // Remove unused imports: only the matching quick fix, at once.
+    f.ide
+        .request_code_actions_in(main, ActionScope::RemoveUnusedImports)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "remove unused imports", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Remove all unused imports");
+
+    // Nothing in scope: a notice, no menu.
+    f.ide
+        .request_code_actions_in(main, ActionScope::FixAll)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "fix all", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(_)))
+    });
+    assert!(
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(n) if format!("{n:?}").contains("No fixes for the whole file here"))),
+        "{events:?}"
+    );
+    assert!(f.ide.code_actions().is_none());
+}

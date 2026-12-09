@@ -25,7 +25,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import type { WireChangeAction, WireDiffSide, WireHierarchy, WireSelection } from "../bridge/protocol";
+import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, WireSelection } from "../bridge/protocol";
 import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
@@ -999,6 +999,12 @@ export function App({ transport }: { transport: Transport }) {
     "language.showSupertypes": hierarchyCommand("supertypes"),
     "language.showSubtypes": hierarchyCommand("subtypes"),
     "language.quickFix": semanticCommand("codeActions"),
+    "language.refactor": actionsCommand("refactor"),
+    "language.extract": actionsCommand("extract"),
+    "language.move": actionsCommand("move"),
+    "language.organizeImports": actionsCommand("organizeImports"),
+    "language.removeUnusedImports": actionsCommand("removeUnusedImports"),
+    "language.fixAll": actionsCommand("fixAll"),
     "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!viewShown("tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
@@ -1504,6 +1510,10 @@ export function App({ transport }: { transport: Transport }) {
   ) {
     // The view may mount after this list is built: look it up when run.
     return active && host?.has("semantics") ? () => editor.current?.semantic?.request({ kind }) : undefined;
+  }
+
+  function actionsCommand(scope: WireActionScope) {
+    return active && host?.has("semantics") ? () => editor.current?.semantic?.request({ kind: "actions", scope }) : undefined;
   }
 
   function hierarchyCommand(of: WireHierarchy) {

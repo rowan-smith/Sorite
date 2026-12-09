@@ -3023,6 +3023,23 @@ impl Ide {
             }
             ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
             ids::QUICK_FIX => self.request_code_actions(need()?)?,
+            ids::REFACTOR
+            | ids::EXTRACT
+            | ids::MOVE_SYMBOL
+            | ids::ORGANIZE_IMPORTS
+            | ids::REMOVE_UNUSED_IMPORTS
+            | ids::FIX_ALL => {
+                use semantics::ActionScope as S;
+                let scope = match id {
+                    ids::REFACTOR => S::Refactor,
+                    ids::EXTRACT => S::Extract,
+                    ids::MOVE_SYMBOL => S::Move,
+                    ids::ORGANIZE_IMPORTS => S::OrganizeImports,
+                    ids::REMOVE_UNUSED_IMPORTS => S::RemoveUnusedImports,
+                    _ => S::FixAll,
+                };
+                self.request_code_actions_in(need()?, scope)?
+            }
             ids::TRIGGER_SUGGEST => self.request_completion(
                 need()?,
                 ide_languages::lsp::semantic::CompletionTrigger::Invoked,

@@ -55,6 +55,10 @@ pub enum WireSemanticRequest {
     Hierarchy { of: WireHierarchy },
     /// Code actions (quick fixes) at the selection.
     CodeActions,
+    /// The server's code actions of one scope: refactorings at the
+    /// selection, or the document's imports and fixes. A whole-document
+    /// scope with one action goes to review at once.
+    Actions { scope: WireActionScope },
     /// The document's outline (symbols); fetch it with `semantic_outline`
     /// once `outlineRevision` matches.
     Outline,
@@ -71,6 +75,18 @@ pub enum WireSemanticRequest {
     /// Semantic tokens (a delta when the server offers it); fetch them
     /// with `semantic_tokens` once `tokensRevision` matches.
     SemanticTokens,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireActionScope {
+    Refactor,
+    Extract,
+    Move,
+    OrganizeImports,
+    RemoveUnusedImports,
+    FixAll,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -381,6 +397,18 @@ impl Owner {
                 },
             ),
             WireSemanticRequest::CodeActions => self.ide.request_code_actions(id),
+            WireSemanticRequest::Actions { scope } => {
+                use ide_core::semantics::ActionScope as S;
+                let scope = match scope {
+                    WireActionScope::Refactor => S::Refactor,
+                    WireActionScope::Extract => S::Extract,
+                    WireActionScope::Move => S::Move,
+                    WireActionScope::OrganizeImports => S::OrganizeImports,
+                    WireActionScope::RemoveUnusedImports => S::RemoveUnusedImports,
+                    WireActionScope::FixAll => S::FixAll,
+                };
+                self.ide.request_code_actions_in(id, scope)
+            }
             WireSemanticRequest::Outline => self.ide.request_outline(id),
             WireSemanticRequest::Occurrences { at } => {
                 let Some(offset) = text.checked_utf16_offset_to_char(*at) else {
