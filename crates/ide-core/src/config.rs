@@ -94,7 +94,11 @@ const MAX_WORKBENCH_STATE_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkbenchState {
+    /// The global layout: used for a folder without its own.
     pub layout: WorkbenchLayout,
+    /// Layouts of recently opened workspaces (by root path), most recent
+    /// first, at most [`MAX_RECENT_FOLDERS`].
+    pub workspace_layouts: Vec<WorkspaceLayout>,
     /// Most recent first, at most [`MAX_RECENT_FOLDERS`].
     pub recent: Vec<PathBuf>,
 }
@@ -107,9 +111,33 @@ pub struct WorkbenchLayout {
     pub sidebar_width: u32,
     pub panel_visible: bool,
     pub panel_height: u32,
-    /// The sidebar view shown (`explorer`, ...).
+    /// The left sidebar view shown (`explorer`, ...).
     pub activity: String,
+    /// The right sidebar.
+    pub right_visible: bool,
+    pub right_width: u32,
+    pub right_activity: String,
+    /// The bottom panel view shown.
+    pub panel_activity: String,
+    /// Views moved from their default place: view id → `left`, `right` or
+    /// `bottom`. Unknown views are kept (an extension may come back).
+    pub docks: BTreeMap<String, String>,
+    /// View ids in the order the user arranged them (others follow in
+    /// their default order).
+    pub order: Vec<String>,
+    /// Distraction-free: only the editors are shown.
+    pub zen: bool,
 }
+
+/// A workspace's own layout in [`WorkbenchState::workspace_layouts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceLayout {
+    pub root: PathBuf,
+    pub layout: WorkbenchLayout,
+}
+
+/// Views a layout may place or order (bounded state).
+pub const MAX_LAYOUT_VIEWS: usize = 64;
 
 impl Default for WorkbenchLayout {
     fn default() -> Self {
@@ -119,6 +147,13 @@ impl Default for WorkbenchLayout {
             panel_visible: false,
             panel_height: 200,
             activity: "explorer".into(),
+            right_visible: false,
+            right_width: 320,
+            right_activity: "ai".into(),
+            panel_activity: "output".into(),
+            docks: BTreeMap::new(),
+            order: Vec::new(),
+            zen: false,
         }
     }
 }
@@ -126,22 +161,67 @@ impl Default for WorkbenchLayout {
 impl WorkbenchLayout {
     /// Sizes within bounds; an unusable activity name becomes the default.
     pub fn clamped(mut self) -> Self {
+        let defaults = Self::default();
         self.sidebar_width = self.sidebar_width.clamp(120, 800);
+        self.right_width = self.right_width.clamp(120, 800);
         self.panel_height = self.panel_height.clamp(60, 1200);
-        let valid = !self.activity.is_empty()
-            && self.activity.len() <= 32
-            && self
-                .activity
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-');
-        if !valid {
-            self.activity = Self::default().activity;
+        if !view_id(&self.activity) {
+            self.activity = defaults.activity;
         }
+        if !view_id(&self.right_activity) {
+            self.right_activity = defaults.right_activity;
+        }
+        if !view_id(&self.panel_activity) {
+            self.panel_activity = defaults.panel_activity;
+        }
+        self.docks
+            .retain(|id, dock| view_id(id) && matches!(dock.as_str(), "left" | "right" | "bottom"));
+        while self.docks.len() > MAX_LAYOUT_VIEWS {
+            let last = self.docks.keys().next_back().cloned().unwrap_or_default();
+            self.docks.remove(&last);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.order
+            .retain(|id| view_id(id) && seen.insert(id.clone()));
+        self.order.truncate(MAX_LAYOUT_VIEWS);
         self
     }
 }
 
+/// A view or activity id: short, ASCII letters, digits and `-` or `.`.
+fn view_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
 impl WorkbenchState {
+    /// The layout for a workspace: its own, or the global one.
+    pub fn layout_for(&self, root: Option<&Path>) -> WorkbenchLayout {
+        root.and_then(|r| self.workspace_layouts.iter().find(|w| w.root == r))
+            .map_or_else(|| self.layout.clone(), |w| w.layout.clone())
+    }
+
+    /// Store a layout as the global one and, with a root, as that
+    /// workspace's own (most recent first, bounded).
+    pub fn set_layout(&mut self, root: Option<&Path>, layout: WorkbenchLayout) {
+        let layout = layout.clamped();
+        if let Some(root) = root {
+            self.workspace_layouts.retain(|w| w.root != root);
+            self.workspace_layouts.insert(
+                0,
+                WorkspaceLayout {
+                    root: root.to_path_buf(),
+                    layout: layout.clone(),
+                },
+            );
+            self.workspace_layouts.truncate(MAX_RECENT_FOLDERS);
+        }
+        self.layout = layout;
+    }
+
     /// Load the state; anything missing, unreadable or damaged gives
     /// defaults (it is only convenience state).
     pub fn load(path: &Path) -> Self {
@@ -153,6 +233,10 @@ impl WorkbenchState {
             .and_then(|text| toml::from_str(text).ok())
             .unwrap_or_default();
         state.layout = state.layout.clamped();
+        state.workspace_layouts.truncate(MAX_RECENT_FOLDERS);
+        for w in &mut state.workspace_layouts {
+            w.layout = std::mem::take(&mut w.layout).clamped();
+        }
         state.recent.truncate(MAX_RECENT_FOLDERS);
         state
     }

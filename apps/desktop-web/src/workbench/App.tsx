@@ -36,6 +36,9 @@ import { SemanticEvents } from "../editor/semantics";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { CommandPalette } from "./CommandPalette";
 import { enabledIn, invocationOf, listedIn, localCommand, type CommandScene } from "./commandModel";
+import { moveTab, orderTabs, rememberClosed, takeClosed } from "./tabsModel";
+import { copyLineDown, deleteLine, moveLineDown, moveLineUp } from "@codemirror/commands";
+import { activeIn, dockVisible, hideView, isShown, moveView, reorderView, resetLayout, showView, toggleDock, toggleView, viewDef, viewsIn, type Dock } from "./dock";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
 import { FindBar } from "./FindBar";
 import { LocationsView } from "./Locations";
@@ -122,6 +125,17 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
+  localCommand("view.toggleLeftSideBar", "Toggle Left Side Bar", "View"),
+  localCommand("view.toggleRightSideBar", "Toggle Right Side Bar", "View"),
+  localCommand("view.togglePanel", "Toggle Bottom Panel", "View"),
+  localCommand("view.distractionFree", "Toggle Distraction-Free Mode", "View"),
+  localCommand("view.resetLayout", "Reset Layout", "View"),
+  localCommand("view.reopenClosedEditor", "Reopen Closed Editor", "View"),
+  localCommand("view.togglePinEditor", "Pin or Unpin Editor", "View", ["editor"]),
+  localCommand("editor.duplicateLine", "Duplicate Line", "Edit", ["editor"]),
+  localCommand("editor.moveLineUp", "Move Line Up", "Edit", ["editor"]),
+  localCommand("editor.moveLineDown", "Move Line Down", "Edit", ["editor"]),
+  localCommand("editor.deleteLine", "Delete Line", "Edit", ["editor"]),
   localCommand("vcs.operations", "Version Control Operations…", "Version Control", ["workspace"]),
   localCommand("vcs.history", "Show Repository History", "Version Control", ["workspace"]),
   localCommand("vcs.fileHistory", "Show File History", "Version Control", ["editor"]),
@@ -144,7 +158,24 @@ const DEFAULT_LAYOUT: WireLayout = {
   panelVisible: false,
   panelHeight: 200,
   activity: "explorer",
+  rightVisible: false,
+  rightWidth: 320,
+  rightActivity: "ai",
+  panelActivity: "output",
+  docks: {},
+  order: [],
+  zen: false,
 };
+
+const VIEW_ICONS: Record<string, React.ReactNode> = {
+  explorer: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M4 4h7l2 2h7v14H4z" fill="none" stroke="currentColor" strokeWidth="1.6" /> </svg>,
+  search: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" /> <path d="M15 15l5 5" stroke="currentColor" strokeWidth="1.6" /> </svg>,
+  debug: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M7 5v14l11-7z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /> </svg>,
+  history: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.6" /> <path d="M12 7v5l3 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /> </svg>,
+  ai: <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"> <path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /> </svg>,
+};
+
+const DOCK_NAMES: Record<Dock, string> = { left: "Left Side", right: "Right Side", bottom: "Bottom Panel" };
 
 /** `transport` reaches the session host; main.tsx picks the adapter. */
 export function App({ transport }: { transport: Transport }) {
@@ -282,7 +313,32 @@ export function App({ transport }: { transport: Transport }) {
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [panelTab, setPanelTab] = useState<"problems" | "locations" | "tasks" | "terminal" | "output">("output");
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(new Set());
+  const closedFiles = useRef<string[]>([]);
+  const dragTab = useRef<string | null>(null);
+  const layoutNow = useRef(layout);
+  layoutNow.current = layout;
+  /** Views this session can offer (a capability, an open folder). */
+  const viewAvailable = (id: string): boolean => {
+    switch (id) {
+      case "search":
+        return !!workspace && !!host?.has("searchFiles");
+      case "debug":
+        return !!workspace && !!host?.has("debugger");
+      case "history":
+        return !!workspace && !!host?.has("localHistory");
+      case "ai":
+        return !!host?.has("ai");
+      case "tasks":
+        return !!workspace && !!host?.has("tasks");
+      case "terminal":
+        return !!workspace && !!host?.has("terminal");
+      default:
+        return true;
+    }
+  };
+  const viewShown = (id: string) => isShown(layout, id, viewAvailable);
+  const panelTab = activeIn(layout, "bottom", viewAvailable);
   const [locations, setLocations] = useState<LocationsReply | null>(null);
   const [review, setReview] = useState<WireReview | null>(null);
   const [splits, setSplits] = useState<ReadonlySet<string>>(new Set());
@@ -290,9 +346,10 @@ export function App({ transport }: { transport: Transport }) {
   const navigateRef = useRef<(doc: string, line: number, character: number) => void>(() => undefined);
   const layoutRef = useRef<(patch: Partial<WireLayout>) => void>(() => undefined);
   useEffect(() => {
-    problemsShown.current = layout.panelVisible && panelTab === "problems";
+    problemsShown.current = viewShown("problems");
     if (problemsShown.current && problemsStale.current) problemsRefresh.request();
-  }, [layout.panelVisible, panelTab, problemsRefresh]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, problemsRefresh]);
   useEffect(() => () => problemsRefresh.dispose(), [problemsRefresh]);
   const [compare, setCompare] = useState<DiffBlock | null>(null);
   const handles = useRef(new Map<string, EditorHandle>()).current;
@@ -392,6 +449,8 @@ export function App({ transport }: { transport: Transport }) {
     pendingOpen.current?.abort();
     handles.clear();
     setTabs([]);
+    setPinned(new Set());
+    closedFiles.current = [];
     setActive(null);
     setDocUi({});
     setPrompt(null);
@@ -509,6 +568,10 @@ export function App({ transport }: { transport: Transport }) {
         case "workspaceChanged":
           // Every document of the old folder is closed on the host.
           resetForWorkspace(event.workspace);
+          // Each workspace keeps its own layout (the core stores it).
+          if (hostRef.current?.has("workbenchState")) {
+            void hostRef.current.workbenchState().then((st) => setLayout(st.layout), () => undefined);
+          }
           break;
         case "diagnosticsChanged":
           // Leading edge: the host already sends at most one per turn, and
@@ -528,8 +591,7 @@ export function App({ transport }: { transport: Transport }) {
           void hostRef.current?.locations().then((list) => {
             setLocations(list);
             if (list) {
-              setPanelTab("locations");
-              layoutRef.current({ panelVisible: true });
+              layoutRef.current(showView(layoutNow.current, "locations"));
             }
           }, () => undefined);
           break;
@@ -766,11 +828,30 @@ export function App({ transport }: { transport: Transport }) {
     }
     try {
       await host.close(doc, force);
+      closedFiles.current = rememberClosed(closedFiles.current, tab.path);
+      setPinned((p) => (p.has(doc) ? new Set([...p].filter((d) => d !== doc)) : p));
       dropTab(doc);
       setPrompt(null);
     } catch (err) {
       if (isBridgeError(err) && err.kind === "refused") setPrompt({ kind: "close", doc, path: tab.path });
       else fail("Could not close", err);
+    }
+  };
+
+  const togglePin = (doc: string) => setPinned((p) => (p.has(doc) ? new Set([...p].filter((d) => d !== doc)) : new Set([...p, doc])));
+
+  const reopenClosed = () => {
+    const [path, rest] = takeClosed(closedFiles.current, new Set(tabs.map((t) => t.path)));
+    closedFiles.current = rest;
+    if (path) void open(path);
+    else say("info", "No closed editor to reopen");
+  };
+
+  const lineCommand = (run: (view: EditorView) => boolean) => () => {
+    const view = editor.current?.view;
+    if (view) {
+      run(view);
+      view.focus();
     }
   };
 
@@ -878,10 +959,10 @@ export function App({ transport }: { transport: Transport }) {
     "language.gotoDefinition": semanticCommand("definition"),
     "language.findReferences": semanticCommand("references"),
     "language.quickFix": semanticCommand("codeActions"),
-    "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!(layout.panelVisible && panelTab === "tasks")) : undefined,
+    "view.toggleTasks": workspace && host?.has("tasks") ? () => showTasks(!viewShown("tasks")) : undefined,
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
-    "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout({ activity: "history", sidebarVisible: true }) : undefined,
+    "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout(showView(layout, "history")) : undefined,
     "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
     "vcs.history":
@@ -913,8 +994,19 @@ export function App({ transport }: { transport: Transport }) {
     "vcs.nextChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, true) : undefined,
     "vcs.previousChange": active && host?.has("versionControlDiff") ? () => editor.current && gotoChange(editor.current.view, false) : undefined,
     "vcs.operations": workspace && host?.has("versionControlOperations") ? () => setOperationsFor(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
+    "view.toggleLeftSideBar": () => changeLayout(toggleDock(layout, "left")),
+    "view.toggleRightSideBar": () => changeLayout(toggleDock(layout, "right")),
+    "view.togglePanel": () => changeLayout(toggleDock(layout, "bottom")),
+    "view.distractionFree": () => changeLayout({ zen: !layout.zen }),
+    "view.resetLayout": () => changeLayout(resetLayout()),
+    "view.reopenClosedEditor": host ? reopenClosed : undefined,
+    "view.togglePinEditor": active ? () => togglePin(active) : undefined,
+    "editor.duplicateLine": active ? lineCommand(copyLineDown) : undefined,
+    "editor.moveLineUp": active ? lineCommand(moveLineUp) : undefined,
+    "editor.moveLineDown": active ? lineCommand(moveLineDown) : undefined,
+    "editor.deleteLine": active ? lineCommand(deleteLine) : undefined,
     "vcs.refresh": workspace && host?.has("versionControl") ? () => void host.vcsRefresh().catch((err: unknown) => fail("Could not refresh version control", err)) : undefined,
-    "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!(layout.sidebarVisible && layout.activity === "debug")) : undefined,
+    "view.toggleDebug": workspace && host?.has("debugger") ? () => showDebug(!viewShown("debug")) : undefined,
     "debug.startOrContinue":
       workspace && host?.has("debugger")
         ? () => {
@@ -932,10 +1024,7 @@ export function App({ transport }: { transport: Transport }) {
     "terminal.new": workspace && host?.has("terminal") ? () => void newTerminal() : undefined,
     "tasks.configure": workspace && host?.has("tasks") ? () => void editTask(taskSelected) : undefined,
     "tasks.runTask": workspace && host?.has("tasks") ? () => void pickTask() : undefined,
-    "view.toggleProblems": () => {
-      setPanelTab("problems");
-      changeLayout({ panelVisible: !(layout.panelVisible && panelTab === "problems") });
-    },
+    "view.toggleProblems": () => changeLayout(toggleView(layout, "problems", viewAvailable)),
     "view.focusEditor": active ? () => editor.current?.view.focus() : undefined,
     "app.nextTab": tabs.length > 1 ? () => cycleTab(1) : undefined,
     "app.previousTab": tabs.length > 1 ? () => cycleTab(-1) : undefined,
@@ -995,9 +1084,9 @@ export function App({ transport }: { transport: Transport }) {
   }, [host, workspace, aiTick]);
 
   function showAi(tab: "chat" | "agent") {
-    const shown = layout.sidebarVisible && layout.activity === "ai" && aiTab === tab;
+    const shown = viewShown("ai") && aiTab === tab;
     setAiTab(tab);
-    changeLayout({ activity: "ai", sidebarVisible: !shown });
+    changeLayout(shown ? hideView(layout, "ai") : showView(layout, "ai"));
   }
 
   /** Lets the core see the active editor's edits and selection first. */
@@ -1079,7 +1168,7 @@ export function App({ transport }: { transport: Transport }) {
   }
 
   function showDebug(visible = true) {
-    changeLayout({ activity: "debug", sidebarVisible: visible });
+    changeLayout(visible ? showView(layout, "debug") : hideView(layout, "debug"));
   }
 
   async function startDebugging(target?: WireTargetOption) {
@@ -1117,8 +1206,7 @@ export function App({ transport }: { transport: Transport }) {
   }
 
   function showTasks(visible = true) {
-    setPanelTab("tasks");
-    changeLayout({ panelVisible: visible });
+    changeLayout(visible ? showView(layout, "tasks") : hideView(layout, "tasks"));
   }
 
   async function runTaskAction(action: "build" | "test") {
@@ -1151,8 +1239,7 @@ export function App({ transport }: { transport: Transport }) {
 
   async function newTerminal() {
     if (!host) return;
-    setPanelTab("terminal");
-    changeLayout({ panelVisible: true });
+    changeLayout(showView(layout, "terminal"));
     try {
       setTerminal((await host.openTerminal(24, 80)).id);
       // The panel fits it to its size and takes the keyboard.
@@ -1206,7 +1293,7 @@ export function App({ transport }: { transport: Transport }) {
     const view = editor.current?.view;
     const sel = view?.state.selection.main;
     const picked = view && sel && !sel.empty && sel.to - sel.from <= 200 ? view.state.sliceDoc(sel.from, sel.to) : "";
-    changeLayout({ activity: "search", sidebarVisible: true });
+    changeLayout(showView(layout, "search"));
     setSearchFocus((f) => ({ key: f.key + 1, initial: picked.includes("\n") ? "" : picked }));
   }
 
@@ -1633,9 +1720,10 @@ export function App({ transport }: { transport: Transport }) {
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
       label: "Close Others",
-      run: () => tabs.filter((t) => t.doc !== doc.doc).forEach((t) => void closeTab(t.doc, false)),
+      run: () => tabs.filter((t) => t.doc !== doc.doc && !pinned.has(t.doc)).forEach((t) => void closeTab(t.doc, false)),
       disabled: tabs.length < 2,
     },
+    { label: pinned.has(doc.doc) ? "Unpin" : "Pin", run: () => togglePin(doc.doc) },
     { label: "Copy Path", run: () => void navigator.clipboard.writeText(doc.path) },
     ...(doc.doc === active ? contributedItems("tabContext") : []),
   ];
@@ -1731,134 +1819,14 @@ export function App({ transport }: { transport: Transport }) {
       fail("File operation failed", err);
     }
   };
-  const style = {
-    "--sidebar-width": `${layout.sidebarVisible ? layout.sidebarWidth : 0}px`,
-    "--panel-height": `${layout.panelVisible ? layout.panelHeight : 0}px`,
-  } as React.CSSProperties;
+  // ---- views and docks ------------------------------------------------------
 
-  return (
-    <div className={`workbench${layout.sidebarVisible ? "" : " no-sidebar"}`} style={style}>
-      {diagCss && <style>{diagCss}</style>}
-      <header className="toolbar" role="toolbar" aria-label="Workbench">
-        <span className="title">{workspace?.name ?? "Sorite"}</span>
-        <button type="button" onClick={() => void switchWorkspace(false)}>Open Folder…</button>
-        <button type="button" disabled={!active} onClick={() => editor.current?.sync.save()}>Save</button>
-        <button type="button" disabled={!active} onClick={() => tab && setPrompt({ kind: "saveAs", path: tab.path })}>
-          Save As…
-        </button>
-        <button type="button" disabled={!active} onClick={() => void reloadDocument(false)}>Reload</button>
-        <span className="spacer" />
-        <button type="button" onClick={() => setPalette(true)}>Commands…</button>
-        {contributedItems("toolbar").map((item) => (
-          <button key={item.label} type="button" disabled={item.disabled} onClick={item.run}>
-            {item.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          aria-pressed={layout.panelVisible}
-          onClick={() => changeLayout({ panelVisible: !layout.panelVisible })}
-        >
-          Panel
-        </button>
-      </header>
-      <nav className="activitybar" aria-label="Views">
-        <button
-          type="button"
-          aria-label="Explorer"
-          title="Explorer"
-          aria-pressed={layout.sidebarVisible && layout.activity === "explorer"}
-          onClick={() =>
-            layout.activity === "explorer"
-              ? changeLayout({ sidebarVisible: !layout.sidebarVisible })
-              : changeLayout({ activity: "explorer", sidebarVisible: true })
-          }
-        >
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-            <path d="M4 4h7l2 2h7v14H4z" fill="none" stroke="currentColor" strokeWidth="1.6" />
-          </svg>
-        </button>
-        {host?.has("searchFiles") && (
-          <button
-            type="button"
-            aria-label="Search"
-            title="Search"
-            aria-pressed={layout.sidebarVisible && layout.activity === "search"}
-            onClick={() =>
-              layout.activity === "search"
-                ? changeLayout({ sidebarVisible: !layout.sidebarVisible })
-                : changeLayout({ activity: "search", sidebarVisible: true })
-            }
-          >
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M15 15l5 5" stroke="currentColor" strokeWidth="1.6" />
-            </svg>
-          </button>
-        )}
-        {host?.has("debugger") && workspace && (
-          <button
-            type="button"
-            aria-label="Run and Debug"
-            title="Run and Debug"
-            aria-pressed={layout.sidebarVisible && layout.activity === "debug"}
-            onClick={() => (layout.activity === "debug" ? changeLayout({ sidebarVisible: !layout.sidebarVisible }) : showDebug())}
-          >
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <path d="M7 5v14l11-7z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-            </svg>
-          </button>
-        )}
-        {host?.has("localHistory") && workspace && (
-          <button
-            type="button"
-            aria-label="Local History"
-            title="Local History"
-            aria-pressed={layout.sidebarVisible && layout.activity === "history"}
-            onClick={() =>
-              layout.activity === "history"
-                ? changeLayout({ sidebarVisible: !layout.sidebarVisible })
-                : changeLayout({ activity: "history", sidebarVisible: true })
-            }
-          >
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M12 7v5l3 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </button>
-        )}
-        {host?.has("ai") && (
-          <button
-            type="button"
-            aria-label="AI"
-            title="AI"
-            aria-pressed={layout.sidebarVisible && layout.activity === "ai"}
-            onClick={() =>
-              layout.activity === "ai" ? changeLayout({ sidebarVisible: !layout.sidebarVisible }) : changeLayout({ activity: "ai", sidebarVisible: true })
-            }
-          >
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-            </svg>
-          </button>
-        )}
-      </nav>
-      <aside
-        className="sidebar"
-        aria-label={
-          layout.activity === "search"
-            ? "Search"
-            : layout.activity === "debug"
-              ? "Run and Debug"
-              : layout.activity === "ai"
-                ? "AI"
-                : layout.activity === "history"
-                  ? "Local History"
-                  : "Explorer"
-        }
-        hidden={!layout.sidebarVisible}
-      >
-        {host && layout.activity === "ai" && host.has("ai") ? (
+  /** A view's contents, wherever it is docked. Only the view a dock shows is
+   * rendered: a hidden view draws nothing and subscribes to nothing. */
+  const renderView = (id: string): React.ReactNode => {
+    if (id === "explorer" || id === "search" || id === "debug" || id === "history" || id === "ai") {
+      return (
+host && id === "ai" && host.has("ai") ? (
           <AiPanel
             source={host}
             state={aiState}
@@ -1868,7 +1836,7 @@ export function App({ transport }: { transport: Transport }) {
             started={(start) => void aiStarted(start)}
             fail={fail}
           />
-        ) : host && workspace && layout.activity === "debug" && host.has("debugger") ? (
+        ) : host && workspace && id === "debug" && host.has("debugger") ? (
           <DebugPanel
             source={host}
             state={debugState}
@@ -1879,7 +1847,7 @@ export function App({ transport }: { transport: Transport }) {
             start={(t) => void startDebugging(t)}
             fail={fail}
           />
-        ) : host && workspace && layout.activity === "history" && host.has("localHistory") ? (
+        ) : host && workspace && id === "history" && host.has("localHistory") ? (
           <HistoryPanel
             source={host}
             tick={historyTick}
@@ -1894,7 +1862,7 @@ export function App({ transport }: { transport: Transport }) {
             }
             fail={fail}
           />
-        ) : host && workspace && layout.activity === "search" && host.has("searchFiles") ? (
+        ) : host && workspace && id === "search" && host.has("searchFiles") ? (
           <SearchView
             source={host}
             tick={searchTick}
@@ -1917,14 +1885,121 @@ export function App({ transport }: { transport: Transport }) {
           />
         ) : (
           <h2>No folder</h2>
-        )}
-        {host && (
+        )
+    );
+    }
+    return (
+id === "problems" ? (
+                  <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
+                ) : id === "tasks" && host && workspace ? (
+                  <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} task={taskSelected} selectTask={setTaskSelected} edit={(t) => void editTask(t)} fail={fail} />
+                ) : id === "terminal" && host && workspace ? (
+                  <TerminalPanel source={host} listTick={terminalsTick} screenTicks={terminalTicks} active={terminal} setActive={setTerminal} fail={fail} />
+                ) : id === "locations" ? (
+                  <LocationsView list={locations} open={(index) => void host?.locationAction({ kind: "open", index })} />
+                ) : output.length === 0 ? (
+                  <p className="muted">No messages.</p>
+                ) : (
+                  <ol className="output">
+                    {output.map((n, i) => (
+                      <li key={i} className={n.level}>
+                        <time>{new Date(n.at).toLocaleTimeString()}</time> {n.text}
+                      </li>
+                    ))}
+                  </ol>
+                )
+    );
+  };
+
+  const viewMenu = (e: React.MouseEvent | React.KeyboardEvent, id: string) => {
+    const dock = dockOfView(id);
+    const items = (["left", "right", "bottom"] as const)
+      .filter((d) => d !== dock)
+      .map((d) => ({ label: `Move to ${DOCK_NAMES[d]}`, run: () => changeLayout(moveView(layout, id, d)) }));
+    items.push(
+      { label: "Move Up", run: () => changeLayout(reorderView(layout, id, -1, viewAvailable)) },
+      { label: "Move Down", run: () => changeLayout(reorderView(layout, id, 1, viewAvailable)) },
+      { label: "Hide", run: () => changeLayout(hideView(layout, id)) },
+    );
+    setMenu(menuAt(e, items));
+  };
+  const dockOfView = (id: string): Dock => (viewsIn(layout, "right", viewAvailable).some((v) => v.id === id) ? "right" : viewsIn(layout, "bottom", viewAvailable).some((v) => v.id === id) ? "bottom" : "left");
+
+  const rail = (dock: "left" | "right") => (
+    <nav className={dock === "left" ? "activitybar" : "activitybar right"} aria-label={dock === "left" ? "Views" : "Right views"} hidden={layout.zen}>
+      {viewsIn(layout, dock, viewAvailable).map((v) => (
+        <button
+          key={v.id}
+          type="button"
+          aria-label={v.title}
+          title={v.title}
+          aria-pressed={viewShown(v.id)}
+          onClick={() => (v.id === "debug" && !viewShown("debug") ? showDebug() : changeLayout(toggleView(layout, v.id, viewAvailable)))}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            viewMenu(e, v.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+              e.preventDefault();
+              viewMenu(e, v.id);
+            }
+          }}
+        >
+          {VIEW_ICONS[v.id] ?? <span className="view-letter" aria-hidden="true">{v.title.slice(0, 1)}</span>}
+        </button>
+      ))}
+    </nav>
+  );
+
+  const leftView = activeIn(layout, "left", viewAvailable);
+  const rightView = activeIn(layout, "right", viewAvailable);
+  const leftShown = dockVisible(layout, "left") && leftView !== null;
+  const rightShown = dockVisible(layout, "right") && rightView !== null;
+  const panelShown = dockVisible(layout, "bottom") && panelTab !== null;
+  const hasRightRail = !layout.zen && viewsIn(layout, "right", viewAvailable).length > 0;
+
+  const style = {
+    gridTemplateColumns: `${layout.zen ? 0 : 44}px ${leftShown ? layout.sidebarWidth : 0}px ${leftShown ? 4 : 0}px minmax(0, 1fr) ${rightShown ? 4 : 0}px ${rightShown ? layout.rightWidth : 0}px ${hasRightRail ? 44 : 0}px`,
+    "--panel-height": `${panelShown ? layout.panelHeight : 0}px`,
+  } as React.CSSProperties;
+
+  return (
+    <div className={layout.zen ? "workbench zen" : "workbench"} style={style}>
+      {diagCss && <style>{diagCss}</style>}
+      <header className="toolbar" role="toolbar" aria-label="Workbench">
+        <span className="title">{workspace?.name ?? "Sorite"}</span>
+        <button type="button" onClick={() => void switchWorkspace(false)}>Open Folder…</button>
+        <button type="button" disabled={!active} onClick={() => editor.current?.sync.save()}>Save</button>
+        <button type="button" disabled={!active} onClick={() => tab && setPrompt({ kind: "saveAs", path: tab.path })}>
+          Save As…
+        </button>
+        <button type="button" disabled={!active} onClick={() => void reloadDocument(false)}>Reload</button>
+        <span className="spacer" />
+        <button type="button" onClick={() => setPalette(true)}>Commands…</button>
+        {contributedItems("toolbar").map((item) => (
+          <button key={item.label} type="button" disabled={item.disabled} onClick={item.run}>
+            {item.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-pressed={panelShown}
+          onClick={() => changeLayout(toggleDock(layout, "bottom"))}
+        >
+          Panel
+        </button>
+      </header>
+      {rail("left")}
+      <aside className="sidebar" aria-label={leftView ? (viewDef(leftView)?.title ?? leftView) : "Side bar"} hidden={!leftShown}>
+        {leftShown && leftView && renderView(leftView)}
+        {host && leftView === "explorer" && (
           <button type="button" className="open-folder" onClick={() => void switchWorkspace(false)}>
             Open Folder…
           </button>
         )}
       </aside>
-      {layout.sidebarVisible ? (
+      {leftShown ? (
         <Splitter
           label="Resize sidebar"
           orientation="vertical"
@@ -1940,10 +2015,25 @@ export function App({ transport }: { transport: Transport }) {
       )}
       <main className="main">
         <div className="tabs" role="tablist" aria-label="Open editors">
-          {tabs.map((t) => (
+          {orderTabs(tabs, pinned).map((t) => (
             <div
               key={t.doc}
-              className="tab"
+              className={pinned.has(t.doc) ? "tab pinned" : "tab"}
+              draggable
+              onDragStart={(e) => {
+                dragTab.current = t.doc;
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                if (dragTab.current && dragTab.current !== t.doc) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const from = dragTab.current;
+                dragTab.current = null;
+                if (from) setTabs((all) => moveTab(all, pinned, from, t.doc));
+              }}
+              onDragEnd={() => (dragTab.current = null)}
               role="tab"
               aria-selected={t.doc === active}
               tabIndex={t.doc === active ? 0 : -1}
@@ -1961,6 +2051,7 @@ export function App({ transport }: { transport: Transport }) {
                 }
               }}
             >
+              {pinned.has(t.doc) && <span className="pin-mark" aria-label="pinned">📌</span>}
               <span>{t.path.split("/").pop()}</span>
               {isDirty(t.doc) && <span className="dirty-dot" aria-label="modified"> •</span>}
               <button
@@ -2220,7 +2311,7 @@ export function App({ transport }: { transport: Transport }) {
             </div>
           )}
         </div>
-        {layout.panelVisible && (
+        {panelShown && panelTab && (
           <>
             <Splitter
               label="Resize panel"
@@ -2234,9 +2325,19 @@ export function App({ transport }: { transport: Transport }) {
             />
             <section className="panel" aria-label="Panel">
               <div className="panel-tabs" role="tablist">
-                {(["problems", "locations", ...(host?.has("tasks") && workspace ? (["tasks"] as const) : []), ...(host?.has("terminal") && workspace ? (["terminal"] as const) : []), "output"] as const).map((p) => (
-                  <button key={p} type="button" role="tab" aria-selected={panelTab === p} onClick={() => setPanelTab(p)}>
-                    {p === "problems" ? "Problems" : p === "locations" ? "References" : p === "tasks" ? "Tasks" : p === "terminal" ? "Terminal" : "Output"}
+                {viewsIn(layout, "bottom", viewAvailable).map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={panelTab === v.id}
+                    onClick={() => changeLayout(showView(layout, v.id))}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      viewMenu(e, v.id);
+                    }}
+                  >
+                    {v.title}
                   </button>
                 ))}
                 <button type="button" className="panel-close" aria-label="Close panel" onClick={() => changeLayout({ panelVisible: false })}>
@@ -2244,30 +2345,30 @@ export function App({ transport }: { transport: Transport }) {
                 </button>
               </div>
               <div className="panel-body" role="tabpanel">
-                {panelTab === "problems" ? (
-                  <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
-                ) : panelTab === "tasks" && host && workspace ? (
-                  <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} task={taskSelected} selectTask={setTaskSelected} edit={(t) => void editTask(t)} fail={fail} />
-                ) : panelTab === "terminal" && host && workspace ? (
-                  <TerminalPanel source={host} listTick={terminalsTick} screenTicks={terminalTicks} active={terminal} setActive={setTerminal} fail={fail} />
-                ) : panelTab === "locations" ? (
-                  <LocationsView list={locations} open={(index) => void host?.locationAction({ kind: "open", index })} />
-                ) : output.length === 0 ? (
-                  <p className="muted">No messages.</p>
-                ) : (
-                  <ol className="output">
-                    {output.map((n, i) => (
-                      <li key={i} className={n.level}>
-                        <time>{new Date(n.at).toLocaleTimeString()}</time> {n.text}
-                      </li>
-                    ))}
-                  </ol>
-                )}
+                {renderView(panelTab)}
               </div>
             </section>
           </>
         )}
       </main>
+      {rightShown ? (
+        <div className="rsplit">
+          <Splitter
+            label="Resize right side bar"
+            orientation="vertical"
+            value={layout.rightWidth}
+            min={120}
+            max={800}
+            direction={-1}
+            onChange={(v) => changeLayout({ rightWidth: v }, false)}
+            onCommit={(v) => changeLayout({ rightWidth: v })}
+          />
+        </div>
+      ) : null}
+      <aside className="sidebar right" aria-label={rightView ? (viewDef(rightView)?.title ?? rightView) : "Right side bar"} hidden={!rightShown}>
+        {rightShown && rightView && renderView(rightView)}
+      </aside>
+      {hasRightRail && rail("right")}
       <footer className="status">
         {workspace && <PermissionButtons root={isMultiRoot(workspace) ? (rootOfPath(workspace, tab?.path ?? "") ?? workspace.roots[0] ?? null) : null} workspace={workspace} set={(root, permission, granted) => void (root ? setRootPermission(root, permission, granted) : setPermission(permission, granted))} />}
         {profile && <span title="Active profile">Profile: {profile}</span>}

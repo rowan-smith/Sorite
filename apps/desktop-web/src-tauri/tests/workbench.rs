@@ -178,10 +178,29 @@ fn layout_and_recent_folders_persist_and_recent_reopens_by_index() {
                 panel_visible: true,
                 panel_height: 300,
                 activity: "explorer".into(),
+                right_visible: true,
+                right_width: 10,
+                right_activity: "no spaces!".into(),
+                panel_activity: "terminal".into(),
+                docks: [
+                    ("history".to_owned(), "right".to_owned()),
+                    ("problems".to_owned(), "sideways".to_owned()),
+                ]
+                .into(),
+                order: vec!["search".into(), "explorer".into(), "search".into()],
+                zen: false,
             })
         })
         .unwrap();
     assert_eq!(saved.sidebar_width, 800, "clamped");
+    assert_eq!(saved.right_width, 120, "clamped");
+    assert_eq!(saved.right_activity, "ai", "an unusable id is the default");
+    assert_eq!(
+        saved.docks.into_iter().collect::<Vec<_>>(),
+        [("history".to_owned(), "right".to_owned())],
+        "only real docks are kept"
+    );
+    assert_eq!(saved.order, ["search", "explorer"], "no duplicates");
     drop(owner);
     // Another session: the layout is back, and "two" goes first.
     let (owner, g) = start(dir.path(), "two");
@@ -202,4 +221,24 @@ fn layout_and_recent_folders_persist_and_recent_reopens_by_index() {
     );
     let info = owner.call_blocking(&g, |o| Ok(o.workbench_info())).unwrap();
     assert_eq!(info.recent[0].name, "one");
+    // "one" kept the layout saved while it was open (right rail shown).
+    assert!(info.layout.right_visible);
+    // Back in "two": save a layout of its own without the right rail.
+    let reply = owner
+        .call_blocking(&g, |o| o.open_recent(1, false))
+        .unwrap();
+    assert!(matches!(&reply, WorkspaceSwitch::Opened { workspace } if workspace.name == "two"));
+    let mut other = owner
+        .call_blocking(&g, |o| Ok(o.workbench_info()))
+        .unwrap()
+        .layout;
+    other.right_visible = false;
+    owner.call_blocking(&g, |o| o.save_layout(other)).unwrap();
+    // "one" still opens with its own layout, not the last one saved.
+    owner
+        .call_blocking(&g, |o| o.open_recent(1, false))
+        .unwrap();
+    let info = owner.call_blocking(&g, |o| Ok(o.workbench_info())).unwrap();
+    assert_eq!(info.recent[0].name, "one");
+    assert!(info.layout.right_visible, "one's own layout");
 }
