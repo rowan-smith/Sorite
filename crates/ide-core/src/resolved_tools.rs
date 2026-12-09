@@ -17,7 +17,7 @@ use std::sync::Arc;
 use ide_languages::LanguageId;
 use ide_languages::provider::{ProjectDescriptor, ResolvedTools};
 use ide_toolchains::discover::ecosystems_for;
-use ide_toolchains::requirements::resolve;
+use ide_toolchains::requirements::{Constraint, Requirement, RequirementSource, Role, resolve};
 use ide_toolchains::{Host, Options, Override, OverrideScope, Snapshot};
 
 use super::Ide;
@@ -185,6 +185,61 @@ impl Ide {
             if seen.insert(dir.clone()) {
                 env.path.push(dir.clone());
             }
+        }
+        env
+    }
+
+    /// The environment a language server gets for the runtimes it needs
+    /// ([`ServerConfig::runtimes`](ide_languages::lsp::ServerConfig)):
+    /// each resolved through the toolchain service as an IDE-side service
+    /// requirement, independent of every project's choice. `PATH` has the
+    /// runtimes' folders in front of the launch environment's; a runtime
+    /// that is not found adds nothing (the server reports it).
+    pub fn server_runtime_environment(&self, runtimes: &[String]) -> Vec<(String, String)> {
+        let mut path: Vec<PathBuf> = Vec::new();
+        let mut env: Vec<(String, String)> = Vec::new();
+        for tool in runtimes.iter().take(MAX_TOOL_DIRS) {
+            let ecosystems: Vec<String> = super::tool_discovery::all_probes()
+                .iter()
+                .filter(|p| p.set.tools.iter().any(|t| t.id == *tool))
+                .map(|p| p.ecosystem().to_owned())
+                .collect();
+            if ecosystems.is_empty() {
+                continue;
+            }
+            let (snapshot, _) = self.snapshot_for(&ecosystems);
+            let requirement = Requirement {
+                tool: tool.clone(),
+                role: Role::Service,
+                constraint: Constraint::Any,
+                source: RequirementSource::service("language server runtime"),
+                architecture: None,
+            };
+            let resolution = resolve(&requirement, &snapshot, None);
+            let Some(variables) = self.service_environment(&resolution) else {
+                continue;
+            };
+            for (name, value) in variables {
+                if name == "PATH" {
+                    let dir = PathBuf::from(value);
+                    if !path.contains(&dir) {
+                        path.push(dir);
+                    }
+                } else if !env.iter().any(|(n, _)| *n == name) {
+                    env.push((name, value));
+                }
+            }
+        }
+        if path.is_empty() && env.is_empty() {
+            return env;
+        }
+        for dir in &self.launch_environment().path {
+            if !path.contains(dir) {
+                path.push(dir.clone());
+            }
+        }
+        if let Ok(value) = std::env::join_paths(&path) {
+            env.insert(0, ("PATH".to_owned(), value.to_string_lossy().into_owned()));
         }
         env
     }

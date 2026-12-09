@@ -83,6 +83,8 @@ fn session_with(files: &[(&str, &str)], setup: impl FnOnce(&Path)) -> Session {
                 args: vec!["--semantic".into()],
                 settings: None,
                 inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
             }),
         )],
         ..Default::default()

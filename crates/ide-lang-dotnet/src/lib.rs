@@ -23,7 +23,9 @@ pub const PROBES: &str = include_str!("probes.toml");
 /// csharp-ls (MIT), a Roslyn-based C# server the user installs with
 /// `dotnet tool install --global csharp-ls`.
 pub fn csharp_ls() -> ServerConfig {
-    ServerConfig::new("csharp-ls", "csharp-ls", &[]).inheriting(&["DOTNET_", "NUGET_"])
+    ServerConfig::new("csharp-ls", "csharp-ls", &[])
+        .inheriting(&["DOTNET_", "NUGET_"])
+        .needing(&["dotnet-runtime"])
 }
 
 /// The .NET providers.

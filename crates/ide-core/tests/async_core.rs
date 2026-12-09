@@ -61,6 +61,8 @@ fn ide_with(f: &Fixture, args: &[&str], background: BackgroundLimits) -> Ide {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         }),
     )];
     options.background = background;

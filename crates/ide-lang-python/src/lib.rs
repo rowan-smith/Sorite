@@ -23,7 +23,7 @@ pub const PROBES: &str = include_str!("probes.toml");
 /// Pyright's language server (MIT), installed by the user with npm or
 /// pip; it needs Node.js.
 pub fn pyright() -> ServerConfig {
-    ServerConfig::new("pyright", "pyright-langserver", &["--stdio"])
+    ServerConfig::new("pyright", "pyright-langserver", &["--stdio"]).needing(&["node"])
 }
 
 /// The Python providers.

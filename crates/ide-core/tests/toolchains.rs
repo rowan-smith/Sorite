@@ -97,6 +97,8 @@ impl Fixture {
             ],
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         };
         options.server_overrides = vec![
             (
@@ -283,4 +285,70 @@ fn a_broken_environment_is_shown_and_cannot_be_chosen() {
     let err = ide.select_toolchain(PROJECT, Some(&venv)).unwrap_err();
     assert!(err.contains("the environment is broken"), "{err}");
     assert_eq!(ide.selected_toolchain(PROJECT), None);
+}
+
+/// A language server's own runtime (Node for Pyright, the .NET runtime
+/// for csharp-ls) comes from the toolchain service, never from `PATH`:
+/// only the server's environment gets its folder and variables.
+#[cfg(unix)]
+#[test]
+fn server_runtimes_are_resolved_by_the_toolchain_service() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let machine = dir.path().join("machine");
+    let home = machine.join("home");
+    let exe = |path: PathBuf| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let node_bin = home.join(".nvm/versions/node/v22.4.0/bin");
+    exe(node_bin.join("node"));
+    let dotnet = home.join(".dotnet");
+    exe(dotnet.join("dotnet"));
+    fs::create_dir_all(dotnet.join("shared/Microsoft.NETCore.App/9.0.1")).unwrap();
+    let empty = machine.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".to_owned(), empty.to_string_lossy().into_owned());
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(home.clone()),
+        env,
+    );
+    host.system_root = Some(machine.clone());
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    options.toolchain_host = Some(host);
+    let ide = Ide::new(options);
+
+    let node = ide.server_runtime_environment(&["node".to_owned()]);
+    let path = &node.iter().find(|(k, _)| k == "PATH").unwrap().1;
+    let mut dirs = std::env::split_paths(path);
+    assert_eq!(dirs.next().unwrap(), node_bin);
+    assert!(node.iter().all(|(k, _)| k == "PATH"), "{node:?}");
+
+    let runtime = ide.server_runtime_environment(&["dotnet-runtime".to_owned()]);
+    let root = &runtime.iter().find(|(k, _)| k == "DOTNET_ROOT").unwrap().1;
+    assert_eq!(Path::new(root), dotnet);
+
+    // A runtime nobody has installed adds nothing; the server reports it.
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config2")));
+    let mut bare = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(empty.clone()),
+        Default::default(),
+    );
+    bare.system_root = Some(empty);
+    options.toolchain_host = Some(bare);
+    let ide = Ide::new(options);
+    assert!(
+        ide.server_runtime_environment(&["node".to_owned()])
+            .is_empty()
+    );
+    assert!(
+        ide.server_runtime_environment(&["no-such-tool".to_owned()])
+            .is_empty()
+    );
 }

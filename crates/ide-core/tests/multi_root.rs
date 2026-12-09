@@ -56,6 +56,8 @@ fn fake_server() -> ServerConfig {
         args: Vec::new(),
         settings: None,
         inherit_env: Vec::new(),
+        runtimes: Vec::new(),
+        env: Vec::new(),
     }
 }
 

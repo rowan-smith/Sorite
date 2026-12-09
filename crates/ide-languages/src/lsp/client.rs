@@ -301,6 +301,11 @@ impl LspClient {
         .args(&config.args);
         spec.env_policy = EnvPolicy::Minimal;
         spec.inherit_prefixes = config.inherit_env.clone();
+        spec.env = config
+            .env
+            .iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
         spec.stdin = Input::Piped;
         spec.stdout = OutputMode::Piped;
         spec.stderr_lines = STDERR_TAIL_LINES;

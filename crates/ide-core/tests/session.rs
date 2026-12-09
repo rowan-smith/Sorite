@@ -65,6 +65,8 @@ fn ide(fixture: &Fixture) -> Ide {
             args: Vec::new(),
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         }),
     )];
     Ide::new(options)
@@ -304,6 +306,8 @@ fn missing_language_server_degrades_gracefully() {
             args: Vec::new(),
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);

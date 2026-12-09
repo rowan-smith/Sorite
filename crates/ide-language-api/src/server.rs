@@ -19,6 +19,15 @@ pub struct ServerConfig {
     /// besides the minimal set the process supervisor always passes.
     /// Variables that look like secrets are never passed.
     pub inherit_env: Vec<String>,
+    /// Tool ids (from the probes) of runtimes the server itself needs,
+    /// such as `node` for Pyright or `dotnet-runtime` for csharp-ls. The
+    /// host resolves each through the toolchain service, independent of
+    /// any project's choice, and fills [`Self::env`].
+    pub runtimes: Vec<String>,
+    /// Variables set for the server process only (`PATH` with the
+    /// runtimes' folders first, `DOTNET_ROOT`…). Filled by the host from
+    /// [`Self::runtimes`]; never passed to project tasks.
+    pub env: Vec<(String, String)>,
 }
 
 impl ServerConfig {
@@ -32,7 +41,15 @@ impl ServerConfig {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
             inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
         }
+    }
+
+    /// The same server, needing these runtimes ([`Self::runtimes`]).
+    pub fn needing(mut self, runtimes: &[&str]) -> Self {
+        self.runtimes = runtimes.iter().map(|r| (*r).to_owned()).collect();
+        self
     }
 
     /// The same server, passing on variables with these prefixes
