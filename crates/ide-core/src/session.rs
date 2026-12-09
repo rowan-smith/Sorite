@@ -93,6 +93,9 @@ pub mod templates;
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
+#[path = "linefiles.rs"]
+pub(crate) mod linefiles;
+
 #[path = "terminals.rs"]
 pub mod terminals;
 
@@ -511,6 +514,10 @@ pub struct Ide {
     workspace_epoch: u64,
     next_tag: u64,
     notices: Vec<Notice>,
+    /// EditorConfig properties per open document (read on open, again on
+    /// save, and dropped when an `.editorconfig` is saved).
+    pub(crate) editorconfigs:
+        std::sync::Mutex<HashMap<DocumentId, Arc<crate::editorconfig::EditorConfig>>>,
     /// Saved toolchain choices per (workspace, project).
     selections: toolchains::Selections,
     /// Largest file opened, reloaded or compared, in bytes.
@@ -709,6 +716,7 @@ impl Ide {
             workspace_epoch: 0,
             next_tag: 0,
             notices,
+            editorconfigs: std::sync::Mutex::default(),
             journal: transaction::Journal::default(),
             next_untitled: 0,
             recovery,
@@ -1284,6 +1292,7 @@ impl Ide {
         }
         self.syntax.close(id.0);
         self.structured.close(id.0);
+        self.forget_editorconfig(id);
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
@@ -1296,7 +1305,11 @@ impl Ide {
             return;
         };
         let mut selection = doc.selection;
-        let options = self.settings.editor.edit_options();
+        let mut options = self.settings.editor.edit_options();
+        options.indent_unit = self.indent_unit_of(id);
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         let typed = match &command {
             EditCommand::Type(text) => Some(text.clone()),
             _ => None,
@@ -1521,6 +1534,9 @@ impl Ide {
     /// disk unless the user acknowledged that exact version (see
     /// [`Ide::overwrite`] and [`Ide::keep_buffer_over_disk`]).
     pub fn save(&mut self, id: DocumentId) -> Result<(), SaveError> {
+        if !self.is_saving(id) {
+            self.apply_editorconfig_before_save(id);
+        }
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
@@ -1603,6 +1619,7 @@ impl Ide {
             self.resave.insert(id);
             return Ok(());
         }
+        self.apply_editorconfig_before_save(id);
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
         };

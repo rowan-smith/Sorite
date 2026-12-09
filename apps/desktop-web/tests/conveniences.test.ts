@@ -6,7 +6,7 @@ interface Case {
   text: string;
   selection: [number, number];
   command: string;
-  options: "default" | "plain" | "closeOnly";
+  options: "default" | "plain" | "closeOnly" | "tabs";
   result: string;
   after: [number, number];
 }
@@ -17,6 +17,7 @@ const OPTIONS: Record<Case["options"], ConvenienceOptions> = {
   default: { autoIndent: true, autoClose: true },
   plain: { autoIndent: false, autoClose: false },
   closeOnly: { autoIndent: false, autoClose: true },
+  tabs: { autoIndent: true, autoClose: true, indentUnit: "\t" },
 };
 const doc = (s: string) => ({ length: s.length, sliceString: (from: number, to = s.length) => s.slice(from, to) });
 

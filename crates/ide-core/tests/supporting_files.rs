@@ -678,3 +678,229 @@ fn lockfiles_and_line_formats_without_a_server() {
         .collect();
     assert_eq!(names, ["root", "*", "indent_style"]);
 }
+
+fn hover_at(ide: &mut Ide, id: ide_core::documents::DocumentId, needle: &str) -> String {
+    let at = ide.document(id).unwrap().text.text().find(needle).unwrap();
+    ide.request_hover(id, at).unwrap();
+    ide.hover().map(|h| h.text.clone()).unwrap_or_default()
+}
+
+#[test]
+fn git_files_explain_document_and_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("target/debug")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("target/debug/app"), "").unwrap();
+    fs::write(root.join("src/main.rs"), "").unwrap();
+    fs::write(root.join("a.log"), "").unwrap();
+    fs::write(root.join("src/b.log"), "").unwrap();
+    fs::write(root.join(".gitignore"), "/target/\n*.log\n!src/b.log\nsr\n").unwrap();
+    fs::write(root.join(".gitattributes"), "*.sh text eol=lf\n").unwrap();
+    fs::write(
+        root.join(".gitmodules"),
+        "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = https://example.com/lib.git\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".editorconfig"),
+        "root = true\n[*]\nindent_style = space\nindent_\n",
+    )
+    .unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let ignore = ide.open_file(&root.join(".gitignore")).unwrap();
+    let attributes = ide.open_file(&root.join(".gitattributes")).unwrap();
+    let modules = ide.open_file(&root.join(".gitmodules")).unwrap();
+    let editorconfig = ide.open_file(&root.join(".editorconfig")).unwrap();
+    settle(&mut ide);
+
+    // The ignore matcher explains each pattern.
+    let target = ide.pattern_matches(ignore, 0).unwrap();
+    assert_eq!(target.paths, [std::path::PathBuf::from("target")]);
+    let logs = ide.pattern_matches(ignore, 1).unwrap();
+    assert_eq!(
+        logs.paths,
+        [
+            std::path::PathBuf::from("a.log"),
+            std::path::PathBuf::from("src/b.log")
+        ]
+    );
+    let negated = ide.pattern_matches(ignore, 2).unwrap();
+    assert!(negated.negated);
+    assert_eq!(negated.paths, [std::path::PathBuf::from("src/b.log")]);
+    let hover = hover_at(&mut ide, ignore, "*.log");
+    assert!(
+        hover.contains("Matches 2 paths") && hover.contains("`a.log`"),
+        "{hover}"
+    );
+    // Go to Definition lists the files.
+    let caret = ide
+        .document(ignore)
+        .unwrap()
+        .text
+        .text()
+        .find("*.log")
+        .unwrap();
+    ide.set_selection(
+        ignore,
+        ide_core::text::Selection {
+            anchor: caret,
+            head: caret,
+        },
+    );
+    ide.goto_definition(ignore).unwrap();
+    assert_eq!(ide.locations().unwrap().items.len(), 2);
+    // Path completion next to the file.
+    assert_eq!(complete_at_end_of(&mut ide, ignore, "\nsr"), ["src"]);
+    ide.completion_close();
+
+    // Attribute and property documentation, completion of keys.
+    assert!(hover_at(&mut ide, attributes, "eol=lf").contains("Line ending in the working tree"));
+    let path_hover = hover_at(&mut ide, modules, "path =");
+    assert!(path_hover.contains("does not exist yet"), "{path_hover}");
+    assert!(hover_at(&mut ide, editorconfig, "indent_style").contains("tabs or spaces"));
+    let keys = complete_at_end_of(&mut ide, editorconfig, "indent_");
+    assert!(keys.contains(&"indent_size".to_owned()), "{keys:?}");
+}
+
+#[test]
+fn editorconfig_is_applied_to_typing_formatting_and_saving() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(".editorconfig"),
+        "root = true\n[*]\nindent_style = space\nindent_size = 2\ntrim_trailing_whitespace = true\n\
+         insert_final_newline = true\nend_of_line = crlf\n[Makefile]\nindent_style = tab\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/a.txt"), "x  \ny").unwrap();
+    fs::write(root.join("Makefile"), "all:\n").unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let a = ide.open_file(&root.join("src/a.txt")).unwrap();
+    let make = ide.open_file(&root.join("Makefile")).unwrap();
+    assert_eq!(ide.indent_unit_of(a), ide_core::text::IndentUnit::Spaces(2));
+    assert_eq!(ide.indent_unit_of(make), ide_core::text::IndentUnit::Tab);
+    let f = ide.formatting_of(a).unwrap();
+    assert_eq!((f.tab_size, f.insert_spaces), (2, true));
+    // Typing an indentation uses the unit.
+    ide.set_selection(make, ide_core::text::Selection { anchor: 5, head: 5 });
+    ide.edit(make, ide_core::text::EditCommand::Indent);
+    assert_eq!(ide.document(make).unwrap().text.text(), "all:\n\t");
+    // Saving trims, adds the final newline and writes CRLF; undo restores.
+    ide.save(a).unwrap();
+    assert_eq!(fs::read(root.join("src/a.txt")).unwrap(), b"x\r\ny\r\n");
+    assert_eq!(ide.document(a).unwrap().text.text(), "x\ny\n");
+    assert!(!ide.document(a).unwrap().is_dirty());
+}
+
+#[test]
+fn yaml_anchors_navigate_and_json_formats_in_the_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("conf.yml"),
+        "base: &defaults\n  a: 1\none: *defaults\ntwo:\n  <<: *defaults\n",
+    )
+    .unwrap();
+    fs::write(root.join("data.json"), "{\"a\":[1,2],\"b\":{}}").unwrap();
+    fs::write(root.join("broken.json"), "{\"a\":").unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let yaml = ide.open_file(&root.join("conf.yml")).unwrap();
+    let json = ide.open_file(&root.join("data.json")).unwrap();
+    let broken = ide.open_file(&root.join("broken.json")).unwrap();
+    settle(&mut ide);
+
+    // An alias goes to its anchor; the anchor lists its aliases.
+    let text = ide.document(yaml).unwrap().text.text();
+    let alias = text.find("*defaults").unwrap() + 1;
+    ide.set_selection(
+        yaml,
+        ide_core::text::Selection {
+            anchor: alias,
+            head: alias,
+        },
+    );
+    ide.goto_definition(yaml).unwrap();
+    let head = ide.document(yaml).unwrap().selection.head;
+    assert_eq!(
+        ide.document(yaml).unwrap().text.char_to_line(head),
+        1,
+        "at the anchored mapping"
+    );
+    let events = ide.poll(std::time::Instant::now());
+    assert!(events.contains(&ide_core::IdeEvent::Navigate(yaml)));
+    ide.find_references(yaml).unwrap();
+    let refs = ide.locations().unwrap();
+    assert_eq!(refs.items.len(), 3, "{refs:?}");
+
+    // JSON is formatted in the core with the document's indentation.
+    ide.format_document(json).unwrap();
+    assert_eq!(
+        ide.document(json).unwrap().text.text(),
+        "{\n    \"a\": [\n        1,\n        2\n    ],\n    \"b\": {}\n}\n"
+    );
+    assert!(ide.format_document(broken).is_err());
+}
+
+#[test]
+fn nested_ignore_patterns_agree_with_git() {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("git is not installed: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("sub/deep")).unwrap();
+    fs::create_dir_all(root.join("other")).unwrap();
+    for f in [
+        "sub/x.tmp",
+        "sub/deep/y.tmp",
+        "other/z.tmp",
+        "sub/keep.tmp",
+        "sub/a.txt",
+    ] {
+        fs::write(root.join(f), "").unwrap();
+    }
+    fs::write(root.join("sub/.gitignore"), "*.tmp\n!keep.tmp\n/a.txt\n").unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+    git(&["init", "-q"]);
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let ignore = ide.open_file(&root.join("sub/.gitignore")).unwrap();
+    settle(&mut ide);
+    let rescued = ide.pattern_matches(ignore, 1).unwrap();
+    assert!(rescued.negated, "`!keep.tmp` re-includes what it matches");
+    let ours: Vec<String> = [0, 2]
+        .iter()
+        .flat_map(|&line| ide.pattern_matches(ignore, line).unwrap().paths)
+        .filter(|p| !rescued.paths.contains(p))
+        .map(|p| format!("sub/{}", p.display()))
+        .collect();
+    let out = git(&["ls-files", "--others", "--ignored", "--exclude-standard"]);
+    let mut theirs: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    theirs.sort();
+    let mut ours_sorted = ours.clone();
+    ours_sorted.sort();
+    assert_eq!(
+        ours_sorted, theirs,
+        "Git ignores exactly what the pattern explanation lists"
+    );
+}
