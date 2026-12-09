@@ -22,8 +22,10 @@ pub struct Host {
     pub path: Vec<PathBuf>,
     /// `PATH` of the imported login shell, when the user enabled it.
     pub login_path: Vec<PathBuf>,
-    /// Where the system's own folders (`/usr/bin`, `/opt/homebrew/bin`…)
-    /// are looked for instead of `/` (tests describe a machine there).
+    /// Where the system's own folders (`/usr/bin`, `/opt/homebrew/bin`,
+    /// a probe's literal `/usr/lib/jvm/*`…) are looked for instead of `/`
+    /// (tests describe a machine there). Paths reached through `~` or a
+    /// variable are not moved.
     pub system_root: Option<PathBuf>,
 }
 
