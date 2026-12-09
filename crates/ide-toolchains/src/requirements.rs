@@ -299,7 +299,7 @@ pub struct Requirement {
 /// What [`resolve`] decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Chosen(Installation),
+    Chosen(Box<Installation>),
     /// Two or more fit equally well: nothing is picked silently.
     Ambiguous(Vec<Installation>),
     None,
@@ -369,7 +369,7 @@ pub fn resolve(
             o.origin.describe()
         );
         return done(
-            Outcome::Chosen((*o).clone()),
+            Outcome::Chosen(Box::new((*o).clone())),
             explanation,
             Vec::new(),
             problems,
@@ -392,7 +392,7 @@ pub fn resolve(
                     s.executable.display()
                 );
                 return done(
-                    Outcome::Chosen((*s).clone()),
+                    Outcome::Chosen(Box::new((*s).clone())),
                     explanation,
                     Vec::new(),
                     problems,
@@ -484,7 +484,7 @@ pub fn resolve(
         best.origin.describe()
     );
     done(
-        Outcome::Chosen(best.clone()),
+        Outcome::Chosen(Box::new(best.clone())),
         explanation,
         Vec::new(),
         problems,

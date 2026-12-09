@@ -17,6 +17,7 @@ mod csharp_predict;
 mod dotnet;
 mod python;
 mod python_predict;
+pub mod requirements;
 mod rust;
 mod rust_predict;
 mod snapshot;
