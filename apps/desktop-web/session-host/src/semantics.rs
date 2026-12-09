@@ -23,6 +23,7 @@ use crate::protocol::BridgeError;
 pub const MAX_SELECT_DELTA: isize = 1000;
 /// Code actions returned for one menu.
 pub const MAX_CODE_ACTIONS: usize = 200;
+pub const MAX_OCCURRENCES: usize = 1000;
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
@@ -46,6 +47,11 @@ pub enum WireSemanticRequest {
     References,
     /// Code actions (quick fixes) at the selection.
     CodeActions,
+    /// The document's outline (symbols); fetch it with `semantic_outline`
+    /// once `outlineRevision` matches.
+    Outline,
+    /// Occurrences of the symbol at a UTF-16 offset.
+    Occurrences { at: usize },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -152,6 +158,43 @@ pub struct WireSignature {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
+pub struct WireOccurrence {
+    /// UTF-16 `[from, to)`.
+    pub from: usize,
+    pub to: usize,
+    pub write: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct WireOutlineEntry {
+    pub name: String,
+    pub detail: Option<String>,
+    /// LSP symbol kind (1 file ... 26 type parameter).
+    pub kind: u32,
+    /// The whole symbol, UTF-16 `[from, to)`.
+    pub from: usize,
+    pub to: usize,
+    /// Where its name starts (navigation target).
+    pub name_at: usize,
+    pub depth: usize,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireOutline {
+    /// The core revision the offsets belong to.
+    pub revision: String,
+    pub entries: Vec<WireOutlineEntry>,
+    /// The server answered more than the bounds allow.
+    pub truncated: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
 pub struct SemanticState {
     /// The core revision the offsets belong to.
     pub revision: String,
@@ -160,6 +203,10 @@ pub struct SemanticState {
     pub signature: Option<WireSignature>,
     /// The code-action menu at the selection (empty: none offered).
     pub code_actions: Option<Vec<WireCodeAction>>,
+    /// Set when an outline for this revision is ready (`semantic_outline`).
+    pub outline_revision: Option<String>,
+    /// Occurrences of the symbol last asked about, for this revision.
+    pub occurrences: Vec<WireOccurrence>,
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -205,6 +252,13 @@ impl Owner {
             WireSemanticRequest::Definition => self.ide.goto_definition(id),
             WireSemanticRequest::References => self.ide.find_references(id),
             WireSemanticRequest::CodeActions => self.ide.request_code_actions(id),
+            WireSemanticRequest::Outline => self.ide.request_outline(id),
+            WireSemanticRequest::Occurrences { at } => {
+                let Some(offset) = text.checked_utf16_offset_to_char(*at) else {
+                    return Err(BridgeError::invalid("occurrence offset"));
+                };
+                self.ide.request_occurrences(id, offset)
+            }
         };
         Ok(match result {
             Ok(()) => SemanticReply::Requested,
@@ -271,6 +325,31 @@ impl Owner {
         Ok(())
     }
 
+    /// The outline of `doc` at its current revision (`None`: not ready or
+    /// out of date; ask with the `outline` request).
+    pub fn semantic_outline(&self, doc: &str) -> Result<Option<WireOutline>, BridgeError> {
+        let id = self.document_id(doc)?;
+        let text = &self.ide.document(id).expect("exists").text;
+        let at = |c: usize| text.char_to_utf16_offset(c.min(text.len_chars()));
+        Ok(self.ide.outline(id).map(|o| WireOutline {
+            revision: o.revision.0.to_string(),
+            entries: o
+                .entries
+                .iter()
+                .map(|e| WireOutlineEntry {
+                    name: bounded(&e.name),
+                    detail: e.detail.as_deref().map(bounded),
+                    kind: e.kind,
+                    from: at(e.range.start),
+                    to: at(e.range.end),
+                    name_at: at(e.selection.start),
+                    depth: e.depth,
+                })
+                .collect(),
+            truncated: o.truncated,
+        }))
+    }
+
     pub fn semantic_state(&self, doc: &str) -> Result<SemanticState, BridgeError> {
         let id = self.document_id(doc)?;
         Ok(self.state_of(id))
@@ -326,12 +405,31 @@ impl Owner {
                     })
                     .collect()
             });
+        let at = |c: usize| text.char_to_utf16_offset(c.min(text.len_chars()));
+        let outline_revision = self.ide.outline(id).map(|o| o.revision.0.to_string());
+        let occurrences = self
+            .ide
+            .occurrences(id)
+            .map(|o| {
+                o.ranges
+                    .iter()
+                    .take(MAX_OCCURRENCES)
+                    .map(|(r, write)| WireOccurrence {
+                        from: at(r.start),
+                        to: at(r.end),
+                        write: *write,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         SemanticState {
             revision: text.revision().0.to_string(),
             completion,
             hover,
             signature,
             code_actions,
+            outline_revision,
+            occurrences,
         }
     }
 
@@ -344,6 +442,8 @@ impl Owner {
             self.ide.hover().map(|x| x.doc),
             self.ide.signature_help().map(|s| s.doc),
             self.ide.code_actions_document(),
+            self.ide.outline_document(),
+            self.ide.occurrences_document(),
         ];
         let mut any = false;
         for id in docs.into_iter().flatten() {

@@ -224,6 +224,7 @@ commands! {
     semantic_request: SemanticArgs => sorite_session_host::semantics::SemanticReply;
     semantic_action: SemanticActionArgs => ();
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
+    semantic_outline: DocArgs => Option<sorite_session_host::semantics::WireOutline>;
     locations: GenerationArgs => Option<sorite_session_host::navigation::LocationsReply>;
     location_action: LocationActionArgs => ();
     attach_document: DocArgs => OpenedDocument;
@@ -551,6 +552,9 @@ mod tests {
             sorite_session_host::semantics::WireHover,
             sorite_session_host::semantics::WireSignature,
             sorite_session_host::semantics::SemanticState,
+            sorite_session_host::semantics::WireOccurrence,
+            sorite_session_host::semantics::WireOutlineEntry,
+            sorite_session_host::semantics::WireOutline,
             sorite_session_host::semantics::WireCodeAction,
             sorite_session_host::navigation::WireLocation,
             sorite_session_host::navigation::LocationsReply,

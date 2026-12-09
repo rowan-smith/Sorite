@@ -1196,6 +1196,17 @@ async fn semantic_state(
 }
 
 #[tauri::command]
+async fn semantic_outline(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::semantics::WireOutline>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.semantic_outline(&doc))
+        .await
+}
+
+#[tauri::command]
 async fn locations(
     host: State<'_, Host>,
     args: GenerationArgs,
@@ -3277,6 +3288,7 @@ pub fn build<R: Runtime>(
             semantic_request,
             semantic_action,
             semantic_state,
+            semantic_outline,
             locations,
             location_action,
             attach_document,

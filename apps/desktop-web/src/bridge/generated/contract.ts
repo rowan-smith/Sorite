@@ -1053,7 +1053,7 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, };
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
@@ -1099,7 +1099,45 @@ revision: string, completion: WireCompletion | null, hover: WireHover | null, si
 /**
  * The code-action menu at the selection (empty: none offered).
  */
-codeActions: Array<WireCodeAction> | null, };
+codeActions: Array<WireCodeAction> | null, 
+/**
+ * Set when an outline for this revision is ready (`semantic_outline`).
+ */
+outlineRevision: string | null, 
+/**
+ * Occurrences of the symbol last asked about, for this revision.
+ */
+occurrences: Array<WireOccurrence>, };
+
+export type WireOccurrence = { 
+/**
+ * UTF-16 `[from, to)`.
+ */
+from: number, to: number, write: boolean, };
+
+export type WireOutlineEntry = { name: string, detail: string | null, 
+/**
+ * LSP symbol kind (1 file ... 26 type parameter).
+ */
+kind: number, 
+/**
+ * The whole symbol, UTF-16 `[from, to)`.
+ */
+from: number, to: number, 
+/**
+ * Where its name starts (navigation target).
+ */
+nameAt: number, depth: number, };
+
+export type WireOutline = { 
+/**
+ * The core revision the offsets belong to.
+ */
+revision: string, entries: Array<WireOutlineEntry>, 
+/**
+ * The server answered more than the bounds allow.
+ */
+truncated: boolean, };
 
 export type WireCodeAction = { title: string, kind: string | null, preferred: boolean, 
 /**
@@ -1659,6 +1697,7 @@ export interface Commands {
   semantic_request: { args: SemanticArgs; reply: SemanticReply };
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };
+  semantic_outline: { args: DocArgs; reply: WireOutline | null };
   locations: { args: GenerationArgs; reply: LocationsReply | null };
   location_action: { args: LocationActionArgs; reply: null };
   attach_document: { args: DocArgs; reply: OpenedDocument };
@@ -1792,4 +1831,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "1ce9f7b311230d52";
+export const CONTRACT_DIGEST = "61763b10ae594209";

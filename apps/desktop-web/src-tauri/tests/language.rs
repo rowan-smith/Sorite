@@ -786,3 +786,79 @@ fn workspace_symbols_stream_to_the_page_and_open_where_they_are() {
             .is_none()
     );
 }
+
+#[test]
+fn outline_and_occurrences_reach_the_page_in_utf16() {
+    let main = "// 😀\nmod tools {\n    fn helper() {}\n}\nfn main() {\n    let x = 1;\n    x = x + 2;\n}\n";
+    let s = session(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/main.rs", main),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    let opened = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let (doc, revision) = (opened.doc.clone(), opened.state.revision.clone());
+    // Wait until the server answers (it starts lazily).
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if request(&s, &doc, &revision, WireSemanticRequest::Outline) == SemanticReply::Requested {
+            let st = state_until(&s, &doc, "outline", |st| st.outline_revision.is_some());
+            assert_eq!(st.outline_revision.as_deref(), Some(revision.as_str()));
+            break;
+        }
+        assert!(Instant::now() < deadline, "server never answered");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let d = doc.clone();
+    let outline = owner
+        .call_blocking(g, move |o| o.semantic_outline(&d))
+        .unwrap()
+        .expect("outline");
+    let utf16 = |byte: usize| main[..byte].encode_utf16().count();
+    let names: Vec<(&str, usize, usize)> = outline
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.depth, e.name_at))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("tools", 0, utf16(main.find("tools").unwrap())),
+            ("helper", 1, utf16(main.find("helper").unwrap())),
+            ("main", 0, utf16(main.find("main").unwrap())),
+        ]
+    );
+
+    let at_x = utf16(main.find("x = x").unwrap());
+    assert_eq!(
+        request(
+            &s,
+            &doc,
+            &revision,
+            WireSemanticRequest::Occurrences { at: at_x }
+        ),
+        SemanticReply::Requested
+    );
+    let st = state_until(&s, &doc, "occurrences", |st| !st.occurrences.is_empty());
+    let found: Vec<(usize, bool)> = st.occurrences.iter().map(|o| (o.from, o.write)).collect();
+    let x1 = utf16(main.find("x = 1").unwrap());
+    assert_eq!(found, [(x1, true), (at_x, true), (at_x + 4, false)]);
+
+    // Typing makes both out of date.
+    let revision = sync(&s, &doc, &revision, vec![typed(0, " ", 1)]);
+    let st = state_until(&s, &doc, "cleared", |st| {
+        st.outline_revision.is_none() && st.occurrences.is_empty()
+    });
+    assert_eq!(st.revision, revision);
+    let d = doc.clone();
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.semantic_outline(&d))
+            .unwrap()
+            .is_none()
+    );
+}

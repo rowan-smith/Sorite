@@ -1116,6 +1116,16 @@ impl Ide {
             .filter(|o| o.doc == id && o.revision == revision)
     }
 
+    /// The document the stored outline belongs to (current or not).
+    pub fn outline_document(&self) -> Option<DocumentId> {
+        self.semantic.outline.as_ref().map(|o| o.doc)
+    }
+
+    /// The document the stored occurrences belong to (current or not).
+    pub fn occurrences_document(&self) -> Option<DocumentId> {
+        self.semantic.occurrences.as_ref().map(|o| o.doc)
+    }
+
     /// Ask for the occurrences of the symbol at a char offset.
     pub fn request_occurrences(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
@@ -1763,11 +1773,15 @@ impl Ide {
                         | SemanticOp::CompletionResolve
                         | SemanticOp::Hover
                         | SemanticOp::SignatureHelp
+                        | SemanticOp::DocumentSymbols
+                        | SemanticOp::DocumentHighlight
                 ) || message != "cancelled"
                 {
                     if matches!(
                         op,
                         SemanticOp::Hover
+                            | SemanticOp::DocumentSymbols
+                            | SemanticOp::DocumentHighlight
                             | SemanticOp::SignatureHelp
                             | SemanticOp::Completion
                             | SemanticOp::CompletionResolve
