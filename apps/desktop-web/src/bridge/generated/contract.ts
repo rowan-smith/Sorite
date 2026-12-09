@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "toolchainsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -777,6 +777,46 @@ refused: Array<string>,
  * Outermost first.
  */
 repositories: Array<WireRepository>, };
+
+export type WireInstallation = { tool: string, ecosystem: string, 
+/**
+ * Kind label (`Compiler`, `Language server`…).
+ */
+kind: string, version: string | null, 
+/**
+ * Where the version came from, or why it is unknown.
+ */
+versionFrom: string, archs: Array<string>, root: string, executable: string, 
+/**
+ * How it was found (`rustup`, `PATH`, `user override`…).
+ */
+origin: string, 
+/**
+ * `ok`, `confined`, `broken`, `wrongArchitecture`, `inaccessible`.
+ */
+health: string, healthDetail: string | null, shim: boolean, 
+/**
+ * The one the core would choose for this tool.
+ */
+preferred: boolean, };
+
+export type WireToolDiagnostic = { tool: string, ecosystem: string, message: string, };
+
+export type WireShellImport = { "state": "off" } | { "state": "running" } | { "state": "done", shell: string, pathEntries: number, variables: number, millis: bigint, } | { "state": "failed", reason: string, };
+
+export type WireToolchains = { discovering: boolean, 
+/**
+ * Ecosystems discovery covers now.
+ */
+ecosystems: Array<string>, installations: Array<WireInstallation>, diagnostics: Array<WireToolDiagnostic>, 
+/**
+ * `terminal`, `desktop` or `unknown`.
+ */
+launch: string, shellImport: WireShellImport, millis: bigint, spawned: number, cancelled: boolean, 
+/**
+ * Bounds were hit (here or in discovery): not everything is listed.
+ */
+truncated: boolean, };
 
 export type WireVcsBadge = { 
 /**
@@ -1922,6 +1962,8 @@ export interface Commands {
   history_state: { args: HistoryPathArgs; reply: WireHistory };
   vcs_state: { args: GenerationArgs; reply: WireVcsState };
   vcs_refresh: { args: GenerationArgs; reply: null };
+  toolchain_list: { args: GenerationArgs; reply: WireToolchains };
+  toolchain_rediscover: { args: GenerationArgs; reply: null };
   vcs_changes: { args: VcsRepoArgs; reply: Array<WireVcsChange> };
   vcs_explain_ignore: { args: PathArgs; reply: WireIgnoreExplanation | null };
   vcs_ignore: { args: PathArgs; reply: null };
@@ -1978,4 +2020,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "3ae392e70c6ea937";
+export const CONTRACT_DIGEST = "9dd85faaa2acef01";

@@ -120,6 +120,8 @@
     "allow-open-symbol",
     "allow-history-state",
     "allow-vcs-state",
+    "allow-toolchain-list",
+    "allow-toolchain-rediscover",
     "allow-vcs-refresh",
     "allow-vcs-changes",
     "allow-vcs-explain-ignore",
