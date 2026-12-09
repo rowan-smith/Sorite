@@ -26,6 +26,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 012 | Advanced semantic intelligence, refactoring and inspections | Done |
 | 013 | Supporting files, shared schemas and EditorConfig | Done (limits listed) |
 | 013A | Shared toolchain model, discovery and launch environment | Done (limits listed) |
+| 013B | Project requirement detection and version resolution | Done (limits listed) |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -938,6 +939,65 @@ The synthetic machines keep the VM's own system folders out (`Host::system_root`
 - The login-shell import is Unix only. On Windows, desktop and terminal launches share the user's `PATH`.
 - The snapshot is not persisted between sessions (optional in the task).
 - The page has no toolchain view yet; 013D adds it.
+
+## 013B — Project requirement detection and version resolution
+
+**Result:** done. Each project's version files are read statically into generic constraints and resolved against the installed snapshot by a pure function, which always gives an explanation. IDE-side services are resolved separately, and their installation reaches only their own process. Design: [ADR 0060](../adr/0060-requirement-roles-and-resolution.md) (proposed); [Resolution as built](../architecture/toolchains.md#resolution-as-built).
+
+**Commits:**
+- `f977347`: constraints, resolution, service environment
+- `7fffdab`: readers
+- `2578e63`: core
+- `b03b824`: bridge
+- `cbff28d`: target architecture
+- this commit: docs, ADR
+
+**Decisions:**
+- Readers live in `ide-languages` `provider/requirements.rs` until 013D splits them per ecosystem.
+- `ide-toolchains` stays format-free.
+- Per-tool choices extend the existing user-local `toolchains.toml` (format 1, new `tool` table, backward compatible).
+- The page chooses by candidate index and the executable it saw, never by sending a path.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Two roles, resolved independently | `Role::{Project, Service}`; `Ide::resolve_service` ignores project choices | core `a_service_runtime_is_resolved_apart_from_the_projects_sdk` |
+| Version files read statically (Rust, .NET incl. `rollForward`, `allowPrerelease`, `paths`; target frameworks; Python incl. `.venv` and conda; Node incl. `engines`, `packageManager`; Java incl. `.sdkmanrc`, Maven and Gradle; `.tool-versions`, `mise.toml`; CMake presets) | `provider/requirements.rs` | `every_recognised_file_gives_its_constraint_and_explanation` (27 rows: constraint text, source file, line) |
+| Constraint model: exact, range, channel, roll-forward; per-ecosystem rules as data and small functions | `Constraint`, `Comparator`, `RollForward` with `band`; `semver_range`, `pep440`, `maven_range` | `roll_forward_follows_the_documented_policies`; `prefixes_ranges_and_exact_versions_pick_the_newest_that_fits`; `ranges_parse_like_their_ecosystems` |
+| Property tests for matching and roll-forward | Seeded generator (no new dependency) | `matching_properties_hold_for_random_versions` (500 cases) |
+| Result: choice or none with reason and nearest; always explained | `Resolution { outcome, explanation, nearest, problems }` | `prefixes_ranges…` (nearest), `unresolved_and_broken_installations_are_explained` |
+| Per-project choice saved in user state; a file can never name a path to run | `Ide::select_project_tool` (only discovered installations); `paths` and `path` refused; CMake paths reduced to names | core `choices_are_saved_per_project_and_only_discovered_tools_can_be_chosen`; `malformed_and_refused_files_are_problems_not_guesses`; bridge `requirements_and_choices_through_the_host` (stale index refused) |
+| Compatibility checks reported as diagnostics | Override or choice that does not fit; architecture against `PlatformTarget` or `RuntimeIdentifier`; secondary requirements checked against the deciding one | `overrides_and_selections_win_but_mismatches_are_reported`; `a_tool_for_another_architecture_than_the_target_is_reported`; `a_declared_target_architecture_is_kept`; bridge test (choice outside `global.json` reported) |
+| Shared installations | Resolution picks from the one snapshot; compatible projects get the same installation | `nested_nvmrc_files_resolve_per_project` (one nvm tree, two projects) |
+| Pure resolution, no tool run | `resolve` takes data only | all resolution tests run without processes; `toolchain_probes` asserts `spawned == 0` |
+| Service runtime only in the service's environment | `service_environment` from probe `environment` data | `services_get_their_own_environment`; core test (`DOTNET_ROOT` for the .NET 10 runtime, project SDK unchanged) |
+| Re-read on watcher events, invalidated by generation | `requirements_paths_changed`; generation check in `requirements_tick` | core `editing_a_version_file_is_picked_up_and_conflicts_are_reported` |
+| One query for providers | `Ide::project_toolchains`, `Ide::resolve_service` | core tests; providers switch in 013D |
+| Bounded, untrusted input | 256 KiB per file, 16 ancestor levels inside the workspace folder, 64 requirements and 256 projects per run, 20 candidates on the wire; parsers' nesting limits | oversized and 10,000-deep inputs in `malformed_…`; `version_files_are_found_upwards_within_the_workspace_folder_only` |
+| Lazy | Nothing is read until `project_toolchains` is first asked | core tests (reading starts on the first request) |
+| .NET 8 project beside a .NET 10 service | Fixture with SDKs 8.0.404 and 10.0.100, runtimes 8.0.11 and 10.0.1 | core test above (Linux); CI runs it on macOS and Windows in the extended tier, except that this core test is Unix-only because its fixture uses shell scripts |
+| Monorepo with nested `.nvmrc` | | `version_files_are_found_upwards…`, `nested_nvmrc_files_resolve_per_project` |
+| Existing Rust, .NET and Python fixtures unchanged | Providers untouched | `cargo test -p ide-languages` passes |
+
+### Commands run (Linux x86_64 VM, rustc 1.97.0)
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-toolchains` | 20 unit, 13 + 2 integration pass |
+| `cargo test -p ide-languages --lib requirements`; `--test toolchain_probes` | 7 and 3 pass |
+| `cargo test -p ide-core --test project_requirements --test tool_discovery --test toolchains` | pass, twice |
+| `src-tauri` `cargo test --test toolchains --test capabilities --test ipc_fuzz`, contract | pass |
+| clippy `-D warnings` on the changed crates, session-host, `src-tauri` | clean |
+| `npx tsc --noEmit`; `npx vitest run` | pass; 1,413 tests |
+| `docs` `npm run build` | success (existing CSS minimizer warning only) |
+
+### Limitations and unverified behaviour
+
+- Providers, tasks and language servers do not consume the resolution yet (013D). Today they keep their own reading of `global.json` and interpreters.
+- The following stay unresolved, by design: Node `lts` aliases (they need the 013C release catalogue), conditional or computed target frameworks, Gradle versions computed by the build, CMake toolchain files, and pyenv names that are not versions.
+- The service-versus-project core fixture runs on Unix only, because its synthetic `dotnet` is a shell script. The pure resolution tests run on every OS in CI. No physical macOS or Windows machine was used.
+- Resolution cost was not measured separately. It is a pure computation over at most 64 requirements and the bounded snapshot, done on request on the owner thread.
 
 ## Final acceptance
 
