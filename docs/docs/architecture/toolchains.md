@@ -6,7 +6,7 @@ title: Toolchain management
 
 :::info[Status: discovery implemented; the rest proposed]
 
-Discovery (013A, [ADR 0059](../adr/0059-shared-toolchain-discovery.md)) is implemented and described under [Discovery as built](#discovery-as-built). Requirements and resolution (013B), managed installs (013C), and the Development Environment view with the provider migration (013D) are still the proposed design. Until 013D, language providers still search `PATH` on their own.
+Discovery (013A, [ADR 0059](../adr/0059-shared-toolchain-discovery.md)) and requirements with resolution (013B, [ADR 0060](../adr/0060-requirement-roles-and-resolution.md)) are implemented; see [Discovery as built](#discovery-as-built) and [Resolution as built](#resolution-as-built). Managed installs (013C), and the Development Environment view with the provider migration (013D), are still the proposed design. Until 013D, language providers still search `PATH` on their own.
 
 :::
 
@@ -52,6 +52,34 @@ flowchart LR
 A **project** requirement is what builds, runs, tests and debugs the user's code. A **service** requirement is what a tool on the IDE's side needs in order to run. They are resolved separately.
 
 For example, a C# language server that needs .NET 10 gets .NET 10 in its own process environment. A project that targets .NET 8 keeps building with the SDK its `global.json` selects. The same rule covers a Node-hosted language server beside the project's Node, and the JDK that runs a Java language server beside the project's JDK.
+
+## Resolution as built
+
+```mermaid
+flowchart LR
+  F[Version files<br/>read statically] --> Q[Requirements<br/>per project]
+  S[Snapshot<br/>from discovery] --> R[resolve: pure]
+  C[Saved choice<br/>user config] --> R
+  Q --> R
+  R --> E[Choice + explanation<br/>+ problems]
+```
+
+- **Readers.** These files are read on a worker, at most 256 KiB each:
+  - Rust: `rust-toolchain(.toml)`.
+  - .NET: `global.json`, and `TargetFramework(s)`, `PlatformTarget` and `RuntimeIdentifier` as declared.
+  - Python: `.python-version`, `requires-python`, `.venv/pyvenv.cfg`, conda `environment.yml`.
+  - Node: `.nvmrc`, `.node-version`, `package.json` `engines` and `packageManager`.
+  - Java: `.java-version`, `.sdkmanrc`, Maven `maven.compiler.release` and the toolchains `<jdk><version>` range, Gradle `JavaLanguageVersion.of(…)` as written.
+  - Shared and C/C++: `.tool-versions`, `mise.toml`, and the `CMakePresets.json` compiler names.
+
+  Version files are looked for from the project folder up to its workspace folder, never above it. Conditional or computed values are *unresolved* and explained.
+- **Constraints.** Exact, prefix, ranges (npm, PEP 440 and Maven syntaxes become the same comparisons), channel (`stable`, `nightly`), and .NET roll-forward (`disable`, `patch`, `feature`, `minor`, `major` and their `latest` forms, with the 100-wide feature band).
+- **Order.** An override, then the user's choice for that project and tool, then the best fit: the newest version that fits, or what roll-forward picks. Launchers come last. Two equally good candidates are shown as ambiguous, never picked silently.
+- **Deciding file.** Per tool, a dedicated version file decides before `.tool-versions` or `mise.toml`, which decide before manifest ranges. The rest are checked against the choice, and disagreements are listed as problems.
+- **Compatibility.** A choice built for another architecture than the project's declared target is reported.
+- **When.** Files are read the first time the requirements are asked for, and again when one of them changes. Resolution is computed on request from the latest snapshot.
+- **Services.** `Ide::resolve_service` resolves an IDE-side tool's need without looking at any project's choice. `Ide::service_environment` gives only that process the installation's folder on `PATH` and the probe's variables (`DOTNET_ROOT`, `JAVA_HOME`).
+- **Bridge.** `toolchain_requirements` lists each project's requirements with the constraint in words, the choice, the explanation, problems and the candidates. `toolchain_select` chooses a listed candidate by index, and refuses a stale list.
 
 ## Safety rules
 
