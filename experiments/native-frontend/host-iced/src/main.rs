@@ -15,13 +15,14 @@ use std::time::{Duration, Instant};
 
 use core_bridge::session::Session;
 use core_bridge::slice::{Panel, Tokens, Tree, DARK};
+use core_bridge::workbench::{self, Command, Focus, Side, Workbench, MENUS};
 use editor_view::raster::{Order, Retained};
 use editor_view::{Action, Motion};
 use iced::advanced::image::Renderer as ImageRenderer;
 use iced::advanced::widget::{tree, Tree as WidgetTree, Widget};
 use iced::advanced::{layout, mouse, renderer, Clipboard, Layout, Shell};
 use iced::futures::channel::mpsc;
-use iced::widget::{button, column, container, image, row, scrollable, space, text};
+use iced::widget::{button, column, container, image, mouse_area, pin, row, scrollable, space, stack, text};
 use iced::{keyboard, window, Background, Color, Element, Event, Length, Rectangle, Size, Subscription, Task};
 
 #[derive(Debug, Clone)]
@@ -36,9 +37,25 @@ enum Message {
     TreeRow(usize),
     PanelScrolled(f32, f32),
     Tab(usize),
-    ToggleTree,
-    TogglePanel,
+    Key(keyboard::Key, keyboard::Modifiers, Option<String>),
+    Menu(usize),
+    Run(Command),
+    Pick(usize),
+    Grab(Grip),
+    Pointer(f32, f32),
+    Release,
+    Resized(f32, f32),
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Grip {
+    Tree,
+    Panel,
+}
+
+const MENU_HEIGHT: f32 = 26.0;
+const MENU_TITLE: f32 = 56.0;
+const GRIP: f32 = 4.0;
 
 struct State {
     session: RefCell<Session>,
@@ -48,11 +65,11 @@ struct State {
     tree: RefCell<Tree>,
     panel: Panel,
     tokens: Tokens,
-    show_tree: bool,
-    show_panel: bool,
+    wb: Workbench,
+    grip: Option<Grip>,
+    window: (f32, f32),
     tree_scroll: (f32, f32),
     panel_scroll: (f32, f32),
-    editor_focus: bool,
     window_focus: bool,
     caret_on: bool,
 }
@@ -72,12 +89,14 @@ impl State {
             (tx, Mutex::new(Some(rx)))
         });
         let tx = wake.0.clone();
+        let config_dir = config.clone().unwrap_or_else(|| std::env::temp_dir().join("sorite-slice-config"));
         let mut session = Session::new(config, 14.0, Box::new(move || drop(tx.unbounded_send(()))));
         for f in &files {
             let _ = session.open(f);
         }
         session.activate(0);
         let root = files.first().and_then(|f| f.parent()).map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let wb = Workbench::load(&config_dir, &root);
         let band = session.shared.style.row_h as u32;
         let state = Self {
             session: RefCell::new(session),
@@ -87,11 +106,11 @@ impl State {
             tree: RefCell::new(Tree::new(&root)),
             panel: Panel::new(10_000),
             tokens: DARK,
-            show_tree: true,
-            show_panel: true,
+            wb,
+            grip: None,
+            window: (1280.0, 800.0),
             tree_scroll: (0.0, 600.0),
             panel_scroll: (0.0, 200.0),
-            editor_focus: true,
             window_focus: true,
             caret_on: true,
         };
@@ -107,7 +126,7 @@ impl State {
             self.frame = None;
             return;
         }
-        let on = self.editor_focus && self.window_focus && self.caret_on;
+        let on = self.editor_focused() && self.window_focus && self.caret_on;
         let damage = self.retained.update(&session.scene, &session.shared.atlas, w, h, on);
         if !damage.is_empty() || self.frame.is_none() {
             self.frame = Some(image::Handle::from_rgba(w, h, self.retained.front().to_vec()));
@@ -115,13 +134,20 @@ impl State {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let mut task = Task::none();
         match message {
             Message::Editor(action) => {
                 self.caret_on = true;
                 self.session.borrow_mut().act(action);
             }
             Message::EditorSize(w, h) => self.size = (w, h),
-            Message::EditorFocus(f) => self.editor_focus = f,
+            Message::EditorFocus(f) => {
+                if f {
+                    self.wb.focus = Focus::Editor;
+                    self.wb.popup = None;
+                    self.wb.menu = None;
+                }
+            }
             Message::WindowFocus(f) => {
                 self.window_focus = f;
                 self.session.borrow_mut().last_input = Instant::now();
@@ -137,15 +163,131 @@ impl State {
             Message::PanelScrolled(y, h) => self.panel_scroll = (y, h),
             Message::TreeRow(i) => {
                 let file = self.tree.borrow_mut().activate(i);
+                self.wb.focus = Focus::Tree;
+                self.wb.tree_cursor = i;
                 if let Some(file) = file {
                     let _ = self.session.borrow_mut().open(&file);
                 }
             }
             Message::Tab(i) => self.session.borrow_mut().activate(i),
-            Message::ToggleTree => self.show_tree = !self.show_tree,
-            Message::TogglePanel => self.show_panel = !self.show_panel,
+            Message::Key(key, modifiers, text) => task = self.key(&key, modifiers, text),
+            Message::Menu(m) => self.wb.click_menu(m),
+            Message::Run(c) => {
+                if workbench::run(&mut self.wb, &mut self.session.borrow_mut(), c) {
+                    return iced::exit();
+                }
+            }
+            Message::Pick(i) => {
+                if let Some(popup) = self.wb.popup.take() {
+                    self.session.borrow_mut().act(Action::Text(popup.items[i][popup.typed..].to_owned()));
+                }
+            }
+            Message::Grab(g) => self.grip = Some(g),
+            Message::Pointer(x, y) => match self.grip {
+                Some(Grip::Tree) => self.wb.set_tree_width(match self.wb.tree_side() {
+                    Side::Left => x,
+                    Side::Right => self.window.0 - x,
+                }),
+                Some(Grip::Panel) => self.wb.set_panel_height(self.window.1 - y),
+                None => {}
+            },
+            // Stored once, when the drag ends.
+            Message::Release => {
+                if self.grip.take().is_some() {
+                    self.wb.save();
+                }
+            }
+            Message::Resized(w, h) => self.window = (w, h),
         }
         self.refresh();
+        task
+    }
+
+    fn editor_focused(&self) -> bool {
+        self.wb.focus == Focus::Editor && self.wb.menu.is_none()
+    }
+
+    /// Every key press: the workbench first, then the focused region.
+    fn key(&mut self, key: &keyboard::Key, modifiers: keyboard::Modifiers, text: Option<String>) -> Task<Message> {
+        use keyboard::key::Named;
+        use keyboard::Key;
+        let (cmd, shift) = (modifiers.command(), modifiers.shift());
+        let k = match key {
+            Key::Named(Named::ArrowLeft) => Some(workbench::Key::Left),
+            Key::Named(Named::ArrowRight) => Some(workbench::Key::Right),
+            Key::Named(Named::ArrowUp) => Some(workbench::Key::Up),
+            Key::Named(Named::ArrowDown) => Some(workbench::Key::Down),
+            Key::Named(Named::Enter) => Some(workbench::Key::Enter),
+            Key::Named(Named::Escape) => Some(workbench::Key::Escape),
+            Key::Named(Named::F6) => Some(workbench::Key::F6),
+            Key::Named(Named::F10) => Some(workbench::Key::F10),
+            Key::Named(Named::Tab) => Some(workbench::Key::Tab),
+            Key::Named(Named::Space) => Some(workbench::Key::Space),
+            Key::Character(c) => c.chars().next().map(|c| workbench::Key::Char(c.to_ascii_lowercase())),
+            _ => None,
+        };
+        let was_menu = self.wb.menu.is_some();
+        if let Some(k) = k {
+            match workbench::press(&mut self.wb, &mut self.session.borrow_mut(), k, cmd, shift) {
+                Some(true) => return iced::exit(),
+                Some(false) => return Task::none(),
+                None => {}
+            }
+        }
+        if was_menu {
+            return Task::none();
+        }
+        match self.wb.focus {
+            Focus::Editor => {
+                let action = match key {
+                    Key::Named(Named::ArrowLeft) => Some(Action::Move(if cmd { Motion::WordLeft } else { Motion::Left }, shift)),
+                    Key::Named(Named::ArrowRight) => Some(Action::Move(if cmd { Motion::WordRight } else { Motion::Right }, shift)),
+                    Key::Named(Named::ArrowUp) => Some(Action::Move(Motion::Up, shift)),
+                    Key::Named(Named::ArrowDown) => Some(Action::Move(Motion::Down, shift)),
+                    Key::Named(Named::Home) => Some(Action::Move(if cmd { Motion::DocStart } else { Motion::LineStart }, shift)),
+                    Key::Named(Named::End) => Some(Action::Move(if cmd { Motion::DocEnd } else { Motion::LineEnd }, shift)),
+                    Key::Named(Named::PageUp) => Some(Action::Move(Motion::PageUp, shift)),
+                    Key::Named(Named::PageDown) => Some(Action::Move(Motion::PageDown, shift)),
+                    Key::Named(Named::Enter) => Some(Action::Newline),
+                    Key::Named(Named::Backspace) => Some(Action::Backspace),
+                    Key::Named(Named::Delete) => Some(Action::Delete),
+                    Key::Named(Named::Tab) => Some(Action::Tab),
+                    Key::Character(c) if cmd && shift && c.as_str().eq_ignore_ascii_case("z") => Some(Action::Redo),
+                    Key::Character(c) if cmd && c.as_str() == "z" => Some(Action::Undo),
+                    Key::Character(c) if cmd && c.as_str() == "a" => Some(Action::SelectAll),
+                    _ if !cmd && !modifiers.alt() => text.filter(|t| !t.chars().any(char::is_control)).map(Action::Text),
+                    _ => None,
+                };
+                if let Some(a) = action {
+                    self.caret_on = true;
+                    self.session.borrow_mut().act(a);
+                }
+            }
+            Focus::Tree => {
+                let rows = self.tree.borrow_mut().rows().len();
+                match k {
+                    Some(workbench::Key::Up) => self.wb.tree_cursor = self.wb.tree_cursor.saturating_sub(1),
+                    Some(workbench::Key::Down) => self.wb.tree_cursor = (self.wb.tree_cursor + 1).min(rows.saturating_sub(1)),
+                    Some(workbench::Key::Enter | workbench::Key::Space) => {
+                        let file = self.tree.borrow_mut().activate(self.wb.tree_cursor);
+                        if let Some(file) = file {
+                            let _ = self.session.borrow_mut().open(&file);
+                            self.wb.focus = Focus::Editor;
+                        }
+                    }
+                    _ => return Task::none(),
+                }
+                // Keep the highlighted row in view.
+                let h = self.tokens.row_height;
+                let y = self.wb.tree_cursor as f32 * h;
+                let (top, height) = self.tree_scroll;
+                if y < top || y + h > top + height {
+                    let to = if y < top { y } else { y + h - height };
+                    return iced::widget::operation::scroll_to("tree", scrollable::AbsoluteOffset { x: 0.0, y: to.max(0.0) });
+                }
+            }
+            Focus::Panel => {}
+        }
         Task::none()
     }
 
@@ -156,6 +298,7 @@ impl State {
         count: usize,
         scroll: (f32, f32),
         on_scroll: fn(f32, f32) -> Message,
+        id: &'static str,
         row_at: impl Fn(usize) -> Element<'a, Message>,
     ) -> Element<'a, Message> {
         let h = self.tokens.row_height;
@@ -167,6 +310,7 @@ impl State {
         }
         rows = rows.push(space().height((count - last) as f32 * h));
         scrollable(rows.width(Length::Fill))
+            .id(id)
             .on_scroll(move |v| on_scroll(v.absolute_offset().y, v.bounds().height))
             .height(Length::Fill)
             .width(Length::Fill)
@@ -197,38 +341,104 @@ impl State {
         }
         drop(session);
 
-        let editor: Element<'_, Message> = Element::new(Editor { frame: self.frame.clone(), focused: self.editor_focus, caret: self.session.borrow_mut().caret_rect() });
+        let caret = self.session.borrow_mut().caret_rect();
+        let editor: Element<'_, Message> = Element::new(Editor { frame: self.frame.clone(), focused: self.editor_focused(), caret });
         let mut main = column![container(tabs).width(Length::Fill).style(fill(t.panel)), editor];
-        if self.show_panel {
+        if self.wb.panel_visible() {
             let lines = &self.panel;
-            let list = self.virtual_rows(lines.lines.len(), self.panel_scroll, Message::PanelScrolled, |i| {
+            main = main.push(mouse_area(container(space()).width(Length::Fill).height(GRIP).style(fill(t.border))).on_press(Message::Grab(Grip::Panel)).interaction(mouse::Interaction::ResizingVertically));
+            let list = self.virtual_rows(lines.lines.len(), self.panel_scroll, Message::PanelScrolled, "panel", |i| {
                 container(text(lines.line(i).to_owned()).size(t.font_size).color(col(t.muted))).height(t.row_height).padding([0, 8]).into()
             });
             main = main.push(
                 container(column![container(text("Problems").size(t.font_size).color(col(t.text))).padding([2, 8]), list])
-                    .height(t.panel_height)
+                    .height(self.wb.panel_height())
                     .width(Length::Fill)
                     .style(fill(t.panel)),
             );
         }
         let mut root = row![];
-        if self.show_tree {
+        let mut left = 0.0;
+        if self.wb.tree_visible() {
             let rows: Vec<_> = self.tree.borrow_mut().rows().to_vec();
             let count = rows.len();
-            let list = self.virtual_rows(count, self.tree_scroll, Message::TreeScrolled, move |i| {
+            let cursor = (self.wb.focus == Focus::Tree).then_some(self.wb.tree_cursor);
+            let list = self.virtual_rows(count, self.tree_scroll, Message::TreeScrolled, "tree", move |i| {
                 let r = &rows[i];
                 let mark = if r.dir { if r.expanded { "v " } else { "> " } } else { "  " };
+                let chosen = cursor == Some(i);
                 button(text(format!("{mark}{}", r.name)).size(t.font_size))
-                    .style(flat(false))
+                    .style(move |_: &iced::Theme, status: button::Status| button::Style {
+                        background: Some(Background::Color(col(if chosen {
+                            t.selected
+                        } else if matches!(status, button::Status::Hovered) {
+                            t.hover
+                        } else {
+                            t.panel
+                        }))),
+                        text_color: col(if chosen { t.text } else { t.muted }),
+                        ..Default::default()
+                    })
                     .padding([0.0, 8.0 + r.depth as f32 * t.indent])
                     .height(t.row_height)
                     .width(Length::Fill)
                     .on_press(Message::TreeRow(i))
                     .into()
             });
-            root = root.push(container(list).width(t.tree_width).height(Length::Fill).style(fill(t.panel)));
+            let tree = container(list).width(self.wb.tree_width()).height(Length::Fill).style(fill(t.panel));
+            let grip = mouse_area(container(space()).width(GRIP).height(Length::Fill).style(fill(t.border))).on_press(Message::Grab(Grip::Tree)).interaction(mouse::Interaction::ResizingHorizontally);
+            root = match self.wb.tree_side() {
+                Side::Left => {
+                    left = self.wb.tree_width() + GRIP;
+                    root.push(tree).push(grip).push(main)
+                }
+                Side::Right => root.push(main).push(grip).push(tree),
+            };
+        } else {
+            root = root.push(main);
         }
-        container(root.push(main)).style(fill(t.window)).width(Length::Fill).height(Length::Fill).into()
+
+        let mut menus = row![].height(MENU_HEIGHT);
+        for (m, menu) in MENUS.iter().enumerate() {
+            let open = self.wb.menu.is_some_and(|o| o.0 == m);
+            menus = menus.push(button(text(menu.title).size(t.font_size)).width(MENU_TITLE).style(flat(open)).on_press(Message::Menu(m)));
+        }
+        let base = column![container(menus).width(Length::Fill).style(fill(t.window)), root];
+        let boxed = move |_: &iced::Theme| container::Style {
+            background: Some(Background::Color(col(t.panel))),
+            border: iced::Border { color: col(t.border), width: 1.0, radius: 4.0.into() },
+            ..Default::default()
+        };
+        let chosen = move |on: bool| {
+            move |_: &iced::Theme, status: button::Status| button::Style {
+                background: Some(Background::Color(col(if on || matches!(status, button::Status::Hovered) { t.selected } else { t.panel }))),
+                text_color: col(t.text),
+                ..Default::default()
+            }
+        };
+        let mut layers = stack![container(base).style(fill(t.window)).width(Length::Fill).height(Length::Fill)];
+        if let Some((m, at)) = self.wb.menu {
+            let mut items = column![];
+            for (n, item) in MENUS[m].items.iter().enumerate() {
+                let line = row![text(item.label).size(t.font_size), space().width(Length::Fill), text(item.shortcut).size(t.font_size).color(col(t.muted))];
+                items = items.push(button(line).width(Length::Fill).height(t.row_height).padding([0, 10]).style(chosen(n == at)).on_press(Message::Run(item.command)));
+            }
+            layers = layers.push(pin(container(items).width(300).padding(2).style(boxed)).x(m as f32 * MENU_TITLE).y(MENU_HEIGHT));
+        }
+        if let Some(caret) = caret
+            && let Some((x, y, w, _)) = self.wb.popup_rect(caret, self.size, t.row_height)
+            && let Some(popup) = &self.wb.popup
+        {
+            let first = popup.selected.saturating_sub(7);
+            let mut items = column![];
+            for (n, item) in popup.items.iter().enumerate().skip(first).take(8) {
+                items = items.push(
+                    button(text(item.clone()).size(t.font_size).font(iced::Font::MONOSPACE)).width(Length::Fill).height(t.row_height).padding([0, 8]).style(chosen(n == popup.selected)).on_press(Message::Pick(n)),
+                );
+            }
+            layers = layers.push(pin(container(items).width(w).padding(2).style(boxed)).x(left + x).y(MENU_HEIGHT + t.tab_height + y));
+        }
+        layers.into()
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -240,18 +450,21 @@ impl State {
             iced::event::listen_with(|event, _, _| match event {
                 Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),
                 Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(false)),
-                Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Character(c), modifiers, .. }) if modifiers.command() && c.as_str() == "b" => {
-                    Some(Message::ToggleTree)
-                }
-                Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Character(c), modifiers, .. }) if modifiers.command() && c.as_str() == "j" => {
-                    Some(Message::TogglePanel)
-                }
+                Event::Window(window::Event::Resized(size)) => Some(Message::Resized(size.width, size.height)),
+                Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => Some(Message::Key(key, modifiers, text.map(|t| t.to_string()))),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::Release),
                 _ => None,
             }),
         ];
         // One timer, only while the caret blinks.
         let (_, blinking) = self.session.borrow().caret_phase(Instant::now());
-        if self.editor_focus && self.window_focus && (blinking || !self.caret_on) {
+        if self.grip.is_some() {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::Pointer(position.x, position.y)),
+                _ => None,
+            }));
+        }
+        if self.editor_focused() && self.window_focus && (blinking || !self.caret_on) {
             subs.push(iced::time::every(Duration::from_millis(265)).map(|_| Message::Blink));
         }
         Subscription::batch(subs)
@@ -351,8 +564,6 @@ where
                     state.pressed = true;
                     shell.publish(Message::Editor(Action::Press { x: p.x, y: p.y, extend: false, add: false, clicks }));
                     shell.capture_event();
-                } else if self.focused {
-                    shell.publish(Message::EditorFocus(false));
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => state.pressed = false,
@@ -372,34 +583,6 @@ where
             }
             Event::InputMethod(iced::advanced::input_method::Event::Commit(text)) if self.focused => {
                 shell.publish(Message::Editor(Action::Commit(text.clone())));
-            }
-            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, text, .. }) if self.focused => {
-                use keyboard::key::Named;
-                use keyboard::Key;
-                let (cmd, shift) = (modifiers.command(), modifiers.shift());
-                let action = match key {
-                    Key::Named(Named::ArrowLeft) => Some(Action::Move(if cmd { Motion::WordLeft } else { Motion::Left }, shift)),
-                    Key::Named(Named::ArrowRight) => Some(Action::Move(if cmd { Motion::WordRight } else { Motion::Right }, shift)),
-                    Key::Named(Named::ArrowUp) => Some(Action::Move(Motion::Up, shift)),
-                    Key::Named(Named::ArrowDown) => Some(Action::Move(Motion::Down, shift)),
-                    Key::Named(Named::Home) => Some(Action::Move(if cmd { Motion::DocStart } else { Motion::LineStart }, shift)),
-                    Key::Named(Named::End) => Some(Action::Move(if cmd { Motion::DocEnd } else { Motion::LineEnd }, shift)),
-                    Key::Named(Named::PageUp) => Some(Action::Move(Motion::PageUp, shift)),
-                    Key::Named(Named::PageDown) => Some(Action::Move(Motion::PageDown, shift)),
-                    Key::Named(Named::Enter) => Some(Action::Newline),
-                    Key::Named(Named::Backspace) => Some(Action::Backspace),
-                    Key::Named(Named::Delete) => Some(Action::Delete),
-                    Key::Named(Named::Tab) => Some(Action::Tab),
-                    Key::Character(c) if cmd && shift && c.as_str().eq_ignore_ascii_case("z") => Some(Action::Redo),
-                    Key::Character(c) if cmd && c.as_str() == "z" => Some(Action::Undo),
-                    Key::Character(c) if cmd && c.as_str() == "a" => Some(Action::SelectAll),
-                    _ if !cmd && !modifiers.alt() => text.as_ref().filter(|t| !t.chars().any(char::is_control)).map(|t| Action::Text(t.to_string())),
-                    _ => None,
-                };
-                if let Some(a) = action {
-                    shell.publish(Message::Editor(a));
-                    shell.capture_event();
-                }
             }
             _ => {}
         }
