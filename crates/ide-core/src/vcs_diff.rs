@@ -255,7 +255,7 @@ impl VcsState {
         provider.offer().has(capability).then_some((repo, provider))
     }
 
-    fn context(&self, workspace: PathBuf, cancel: Cancel) -> StatusContext {
+    pub(super) fn context(&self, workspace: PathBuf, cancel: Cancel) -> StatusContext {
         StatusContext {
             supervisor: self.supervisor.clone(),
             workspace,
@@ -266,7 +266,7 @@ impl VcsState {
 }
 
 impl Ide {
-    fn vcs_workspace_of(&self, path: &Path) -> PathBuf {
+    pub(super) fn vcs_workspace_of(&self, path: &Path) -> PathBuf {
         self.owner_root(path)
             .map(|w| w.root().to_path_buf())
             .or_else(|| {
@@ -499,6 +499,15 @@ impl Ide {
                 e.to_string()
             })?;
         Ok(())
+    }
+
+    /// Read every open comparison again (an operation changed the
+    /// repository).
+    pub(super) fn vcs_reread_all_comparisons(&mut self) {
+        let ids: Vec<u64> = self.vcs.diffs.comparisons.keys().copied().collect();
+        for id in ids {
+            self.vcs_reread_comparison(id);
+        }
     }
 
     /// Changes run in the background (tests).

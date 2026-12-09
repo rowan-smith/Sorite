@@ -19,7 +19,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 005 | Versioned capability, schema and command contracts | Done (limits listed; awaiting review) |
 | 006 | Version control foundation; Git discovery, status and ignore integration | Done (limits listed) |
 | 007 | Shared diffs and change decorations; Git staging | Done (limits listed) |
-| 008 | VCS operation framework; Git repository and branch operations | Pending |
+| 008 | VCS operation framework; Git repository and branch operations | Done (limits listed) |
 | 009 | Shared history and annotations; Git commit graph | Pending |
 | 010 | Shared three-way merge; Git submodules and worktrees | Pending |
 | 011 | Desktop shell, shared commands, editor groups and docking | Pending |
@@ -457,6 +457,62 @@ Extended CI run 48226172649 failed on Windows and macOS; Linux was green.
   now arm the batch. The test's failure message now names every pending
   wakeup source (`Ide::wakeup_reasons`, test/diagnostic only) so a remaining
   cause on macOS is identified rather than guessed.
+
+## 008 — VCS operation framework; Git repository and branch operations
+
+Commit `phase3(008): shared VCS operation framework and Git operations`. Design: [Version control § Operations](../architecture/version-control.md#operations), proposed [ADR 0037](../adr/0037-shared-vcs-operation-framework.md). Dependencies 006 and 007 are done.
+
+**Changed:** `crates/ide-vcs/src/{operation.rs (new), git/operations.rs (new), git/command, git/mod, model, provider, lib}.rs`, `Cargo.toml`, `tests/operations.rs (new)`; `crates/ide-process/src/output.rs` (URL credentials redacted, `\r` ends a line); `crates/ide-core/src/{vcs_ops.rs (new), vcs, vcs_diff, watch}.rs`, `tests/{vcs_ops.rs (new), vcs.rs, files.rs}`; `crates/ide-extensions/src/contracts.rs` (`sorite.vcs.operations` Implemented); `session-host/src/{vcs_ops.rs (new), contract, owner, protocol, lib}.rs`; `src-tauri/{src/app.rs, src/contract.rs, src/lib.rs, build.rs, capabilities, permissions, tests/vcs.rs}`; `hosts/tauri3-wry/capabilities`; generated `contract.ts`; `src/bridge/{host, protocol}.ts`, `src/workbench/{VcsOperations.tsx (new), vcsOpsModel.ts (new), App.tsx}`, `workbench.css`, `tests/vcsOps.test.ts (new)`; `tools/ci/test-tiers.toml`; docs.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Shared descriptors: target repository, arguments, affected objects, network/destructive impact | `ide_vcs::operation`: `OperationSpec` (params with kinds, choices, dependencies), `Impact` (network, destructive, rewrites history, changes working tree, runs repository code), `OperationPlan` (argv summary, affected objects, impact); capability `operations` | unit tests in `operation.rs`; core `a_synthetic_provider_runs_a_confirmed_operation` |
+| Preview and explicit confirmation of risky operations | The page asks for a plan and shows it; the core keeps the plan and runs exactly that once. Network, destructive or history-rewriting plans need `confirmed`, which only the native host sets after its own dialog (`src-tauri` `vcs_run_operation` → native confirm) | core `unsaved_buffers_and_stale_plans_are_protected` (unconfirmed refused), host `operations_are_planned_confirmed_and_run_through_the_host`, real app (Fetch shows the native dialog) |
+| Ownership/trust recheck at start; refresh afterwards | At run: repository generation, registry owner, the provider's plan again, `WorkspaceExecution` permission for operations that run repository code, one operation per repository. After: rediscovery, diff epochs, open documents and loaded folders under the root rechecked | core `git_operations_target_the_owning_repository_and_need_permission` (mixed workspace: nested repository chosen; refused without permission), `…stale_plans…` (repository changed after review → stale) |
+| Dirty-buffer and external-change protection | Operations that change the working tree are refused while a document under the root has unsaved changes; afterwards documents are checked against disk (external-change flow) | core `unsaved_buffers_and_stale_plans_are_protected` |
+| Supervised argv processes, cancellation, progress, bounded output, secret redaction | `git::command::run_operation` (argv only, `GIT_TERMINAL_PROMPT=0`, no editor or askpass, cancel kills the process tree), last 200 output lines kept, credentials in URLs redacted, progress split on `\r` | `a_hanging_remote_can_be_cancelled`, `remote_authentication_failure_is_reported_without_prompting` (local HTTP 401: fails at once, password not in output), `ide-process` `redacts_credentials`, `carriage_returns_end_lines_once` |
+| Providers contribute operations with capability gating | Operations come only from `VcsProvider::operations`; the dialog and command `vcs.operations` list what the owning provider offers | synthetic provider offers one operation through the same path; Vitest `vcsOps` |
+| Git: init/clone, commit/amend, fetch/pull/push, remotes and tracking | `git.init`, `git.clone`, `git.commit` (amend), `git.fetch`, `git.pull` (merge/rebase/ff-only), `git.push` (never forced; upstream option), `git.remote-*`, `git.set-upstream` | `commits_branches_remotes_and_tags`, `pull_push_rejection_and_clone` (bare remote; non-fast-forward push rejected and reported) |
+| Branches, merge/rebase (incl. interactive), cherry-pick/revert | `git.branch-*`, `git.switch`, `git.merge`, `git.rebase`, `git.rebase-interactive` (reviewed todo: pick, reword, squash, fixup, drop, reorder), `git.cherry-pick`, `git.revert` | `rebase_cherry_pick_and_revert`, `interactive_rebase_follows_the_reviewed_plan` (a todo that no longer matches `base..HEAD` is stale) |
+| Stash, tags, reflog, bisect, continue/abort | `git.stash-*`, `git.tag-*`, `git.reflog`, `git.bisect-*`, `git.continue`, `git.abort` | `stash_create_inspect_apply_and_delete`, `merge_conflicts_continue_and_abort`, `bisect_finds_the_first_bad_commit` |
+| Hooks/helpers/filters/signing under execution consent | Ref-only operations run with the hardened read policy; others run in consented mode with the repository's configuration and only with the folder's execution permission | `destructive_and_unconsented_requests_are_refused` |
+| No automatic force push, destructive reset, clean or discard | Not offered; `git.reset`, `git.clean`, path checkout refused; `+refspec` refused; deleting the current branch refused | same test; unit tests in `git/operations.rs` |
+| Git concepts stay in the Git provider | Branch, stash, rebase, reflog, bisect exist only as Git operation specs; the core, host and page handle generic specs | code review; synthetic provider test |
+
+Real app (Xvfb, debug build): *Version Control…* from the Explorer, create and switch to a branch, *Fetch* shows the native confirmation; accepting it fetches (`FETCH_HEAD` written).
+
+### Corrective changes found while testing
+
+| Problem | Cause | Fix |
+|---|---|---|
+| `stash push -u` stashed nothing | `GIT_LITERAL_PATHSPECS` (set for reads) changes pathspec handling | Not set for operations; reads keep it |
+| A ref named `+main` passed validation | `+` is valid inside Git ref names | A leading `+` is refused (forced refspec) |
+| macOS `files::the_last_edit_is_backed_up_without_another_event` (still failing after the earlier fix; reported `recovery: in 85 ms`) | The test slept until the *first* wakeup and assumed it was the snapshot's. On macOS late file-system events (and the repository refresh they cause since 006) come first, so the test polled before the snapshot was due | The test now does what the host does: sleep to the next wakeup and poll until none is left (bounded at 10 s). The behaviour under test is unchanged |
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Git 2.43.0, Node 22, WebKitGTK, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace` | 670 passed, 0 failed (ide-vcs operations 10; core `vcs_ops` 3) |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `RUSTFLAGS="-D warnings" cargo check --all-targets --target x86_64-pc-windows-gnu` (ide-vcs, ide-core, ide-process, session-host) | no warnings |
+| `src-tauri`: fmt, clippy `-D warnings`, `cargo test` | clean; 82 passed |
+| `session-host`: clippy | clean |
+| `npm run check`, `npm test`, `npm run build` | pass; 1064 tests |
+| `selftest.py`, `compat.py`, `input_check.py` (debug build) | pass; 42/42 |
+| `python3 -m unittest` in `tools/ci` | pass |
+| `npm run build` in `docs` | success |
+
+Not run here: macOS and Windows (extended CI after push).
+
+### Limitations
+
+- No credential prompts: HTTPS remotes need a credential helper, SSH remotes an agent or key.
+- Interactive rebase has no `edit` or `exec` steps.
+- Conflicts are listed; resolving them uses the editor or a terminal until the merge editor (010).
+- The egui fallback has no operations UI (ADR 0029).
 
 ## Final acceptance
 

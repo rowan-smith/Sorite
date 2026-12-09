@@ -122,7 +122,7 @@ pub(crate) fn filtered_env(
 
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(authorization\s*[:=]\s*).*$|(bearer\s+)\S+|((?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*)[^\s,;]+",
+        r"(?i)(authorization\s*[:=]\s*).*$|(bearer\s+)\S+|((?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*)[^\s,;]+|([a-z][a-z0-9+.-]*://)([^/\s@]+)@",
     )
     .expect("valid regex")
 });
@@ -131,6 +131,15 @@ static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 pub fn redact(line: &str) -> String {
     SECRET_VALUE
         .replace_all(line, |caps: &regex::Captures<'_>| {
+            if let Some(scheme) = caps.get(4) {
+                // User information in a URL (`https://user:token@host`);
+                // the conventional SSH user `git` is not a secret.
+                let user = caps.get(5).map_or("", |m| m.as_str());
+                if user == "git" {
+                    return caps[0].to_owned();
+                }
+                return format!("{}[redacted]@", scheme.as_str());
+            }
             let prefix = (1..=3).find_map(|i| caps.get(i)).map_or("", |m| m.as_str());
             format!("{prefix}[redacted]")
         })
@@ -148,6 +157,7 @@ pub(crate) fn drain_lines(
     let mut reader = BufReader::with_capacity(8192, source);
     let mut line: Vec<u8> = Vec::new();
     let mut truncated = false;
+    let mut after_cr = false;
     let push = |line: &mut Vec<u8>, truncated: &mut bool| {
         let mut text = String::from_utf8_lossy(line)
             .trim_end_matches('\r')
@@ -173,18 +183,30 @@ pub(crate) fn drain_lines(
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
-        let (chunk, consumed, newline) = match buf.iter().position(|b| *b == b'\n') {
-            Some(i) => (&buf[..i], i + 1, true),
-            None => (buf, buf.len(), false),
+        // A carriage return also ends a line: progress meters (`git
+        // --progress`) redraw one line with `\r`, and each state is kept.
+        let (chunk, consumed, end) = match buf.iter().position(|b| *b == b'\n' || *b == b'\r') {
+            Some(i) => (&buf[..i], i + 1, Some(buf[i])),
+            None => (buf, buf.len(), None),
         };
         let room = max_bytes.saturating_sub(line.len());
         if chunk.len() > room {
             truncated = true;
         }
         line.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        let had_text = !chunk.is_empty();
         reader.consume(consumed);
-        if newline {
-            push(&mut line, &mut truncated);
+        match end {
+            // `\r\n` is one line end.
+            Some(b'\n') if after_cr && line.is_empty() && !truncated => {}
+            Some(b'\r') if line.is_empty() && !truncated => {}
+            Some(_) => push(&mut line, &mut truncated),
+            None => {}
+        }
+        if end.is_some() {
+            after_cr = end == Some(b'\r');
+        } else if had_text {
+            after_cr = false;
         }
     }
     if !line.is_empty() || truncated {
@@ -260,6 +282,20 @@ mod tests {
         assert_eq!(redact("sent bearer abc.def"), "sent bearer [redacted]");
         assert_eq!(redact("API_KEY: sk-1"), "API_KEY: [redacted]");
         assert_eq!(redact("plain text"), "plain text");
+        assert_eq!(
+            redact("fatal: unable to access 'https://bob:s3cret@host/r.git/'"),
+            "fatal: unable to access 'https://[redacted]@host/r.git/'"
+        );
+        assert_eq!(redact("ssh://git@host/r"), "ssh://git@host/r");
+        assert_eq!(redact("ssh://alice@host/r"), "ssh://[redacted]@host/r");
+    }
+
+    #[test]
+    fn carriage_returns_end_lines_once() {
+        let tail = Mutex::new(VecDeque::new());
+        drain_lines(&b"a\r\nb\n\nc 1%\rc 50%\rc 100%\r\nd"[..], &tail, 10, 100);
+        let lines: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
+        assert_eq!(lines, ["a", "b", "", "c 1%", "c 50%", "c 100%", "d"]);
     }
 
     #[test]

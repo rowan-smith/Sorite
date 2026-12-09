@@ -53,6 +53,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0034](./0034-provider-neutral-version-control.md) | Provider-neutral version control with Git as the first provider | Proposed |
 | [0035](./0035-git-provider-cli-and-read-policy.md) | Git provider: the user's Git for status, in-process reads, no repository code on read | Proposed |
 | [0036](./0036-shared-diff-and-git-staging.md) | Diffs computed once in the shared layer; Git staging as a provider action on previewed content | Proposed |
+| [0037](./0037-shared-vcs-operation-framework.md) | Version control operations declared by providers, planned and enforced by the core; Git operations as argument vectors | Proposed |
 
 ## Template
 

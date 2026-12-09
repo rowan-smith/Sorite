@@ -383,3 +383,27 @@ body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .cm-change-preview-head { display: flex; gap: 8px; align-items: center; padding: 2px 8px; }
 .cm-change-preview-head span { margin-right: auto; color: var(--muted); }
 .cm-change-preview-base { margin: 0; padding: 2px 8px; font-family: var(--font-code); background: color-mix(in srgb, var(--error) 15%, var(--panel)); white-space: pre; overflow-x: auto; }
+
+/* Version control operations (Phase 3 task 008). */
+.vcs-operations .vcs-op-body { overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; }
+.vcs-operations ul { list-style: none; margin: 0; padding: 0; }
+.vcs-operations .vcs-op-list section ul { columns: 2; }
+.vcs-operations .vcs-op-filter { width: 100%; margin-bottom: 4px; }
+.vcs-operations .link-button { background: none; border: none; color: var(--accent, inherit); padding: 1px 0; cursor: pointer; text-align: left; }
+.vcs-operations .link-button:hover, .vcs-operations .link-button:focus-visible { text-decoration: underline; }
+.vcs-param { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
+.vcs-param-flag { flex-direction: row; align-items: center; gap: 6px; }
+.vcs-param textarea, .vcs-param input, .vcs-param select { font: inherit; }
+.vcs-plan ol { margin: 0; padding-left: 20px; }
+.vcs-plan li { display: flex; gap: 6px; align-items: center; margin: 2px 0; }
+.vcs-plan-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vcs-plan-review { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; }
+.vcs-plan-notes li.danger { color: var(--error); }
+.vcs-plan-notes li.warn { color: var(--warning); }
+.vcs-plan-commands { font: 12px var(--font-mono, monospace); background: var(--bg, transparent); padding: 4px 6px; white-space: pre-wrap; margin: 4px 0; }
+.vcs-op-runs { border-top: 1px solid var(--border); margin-top: 8px; max-height: 30vh; overflow-y: auto; }
+.vcs-run { margin: 3px 0; }
+.vcs-run-failed { color: var(--error); }
+.vcs-run button { margin-left: 8px; }
+.vcs-run pre { font: 12px var(--font-mono, monospace); white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+.vcs-run-conflicts li::before { content: "! "; color: var(--warning); }

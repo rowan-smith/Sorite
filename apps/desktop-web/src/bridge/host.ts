@@ -10,6 +10,11 @@ import type {
   WireDocumentChanges,
   WireFileOffer,
   WireSelection,
+  WireOperationTarget,
+  WireOperationsOffer,
+  WireChoices,
+  WirePlan,
+  WireOperationRun,
   WireHistoryText,
   WireDeletedFiles,
   WireFileOperation,
@@ -335,6 +340,39 @@ export class Host implements DocumentTransport {
   /** A document's change marks (asking keeps them up to date). */
   vcsDocumentChanges(doc: string): Promise<WireDocumentChanges | null> {
     return this.transport.call("vcs_document_changes", { generation: this.generation, doc });
+  }
+
+  /** Version control operations offered for a path: its repository's,
+   * and for a folder that is no repository root, initialise and clone. */
+  vcsOperations(path: string): Promise<WireOperationsOffer[]> {
+    return this.transport.call("vcs_operations", { generation: this.generation, path });
+  }
+
+  /** Start reading an argument's values; `vcsOperationsChanged` follows. */
+  vcsOperationChoices(target: WireOperationTarget, source: string, args: Record<string, string>): Promise<string> {
+    return this.transport.call("vcs_operation_choices", { generation: this.generation, target, source, args });
+  }
+
+  vcsChoices(id: string): Promise<WireChoices> {
+    return this.transport.call("vcs_choices", { generation: this.generation, id });
+  }
+
+  /** The core's plan for a request, to review before running it. */
+  vcsPlanOperation(target: WireOperationTarget, operation: string, args: Record<string, string>): Promise<WirePlan> {
+    return this.transport.call("vcs_plan_operation", { generation: this.generation, target, operation, args });
+  }
+
+  /** Run a reviewed plan; the host confirms risky plans natively. */
+  vcsRunOperation(plan: string): Promise<string> {
+    return this.transport.call("vcs_run_operation", { generation: this.generation, plan });
+  }
+
+  vcsCancelOperation(run: string): Promise<boolean> {
+    return this.transport.call("vcs_cancel_operation", { generation: this.generation, run });
+  }
+
+  vcsOperationRuns(): Promise<WireOperationRun[]> {
+    return this.transport.call("vcs_operation_runs", { generation: this.generation });
   }
 
   /** A file's local history (newest first); `historyChanged` follows a

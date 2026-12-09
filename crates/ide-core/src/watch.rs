@@ -575,7 +575,7 @@ impl Ide {
     }
 
     /// Re-read one loaded folder in the background.
-    fn refresh_folder(&mut self, root: RootId, node: crate::workspace::NodeId) {
+    pub(crate) fn refresh_folder(&mut self, root: RootId, node: crate::workspace::NodeId) {
         let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) else {
             return;
         };

@@ -530,13 +530,20 @@ fn the_last_edit_is_backed_up_without_another_event() {
     ide.poll(Instant::now());
     let due = ide.next_wakeup().expect("a snapshot is due later");
     assert!(due <= Instant::now() + Duration::from_millis(200));
-    std::thread::sleep(due.saturating_duration_since(Instant::now()));
-    settle(&mut ide);
-    assert!(
-        ide.next_wakeup().is_none(),
-        "nothing left to write: {:?}",
-        ide.wakeup_reasons()
-    );
+    // Behave like the host: sleep until the next wakeup and poll, until no
+    // source wants one. Other sources (late file-system events, the
+    // repository refresh that follows them) may wake it first, so this
+    // is a loop, bounded well above the debounce.
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while let Some(due) = ide.next_wakeup() {
+        assert!(
+            Instant::now() < give_up,
+            "nothing left to write: {:?}",
+            ide.wakeup_reasons()
+        );
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        settle(&mut ide);
+    }
     ide.abandon_for_tests();
     let ide = ide_with(&f, limits());
     let key = ide.recoverable()[0].key.clone();

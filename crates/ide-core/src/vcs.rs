@@ -28,6 +28,8 @@ use super::Ide;
 
 #[path = "vcs_diff.rs"]
 pub mod diff;
+#[path = "vcs_ops.rs"]
+pub mod ops;
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
 
 /// Bounds of the version control subsystem.
@@ -145,6 +147,7 @@ pub(crate) struct VcsState {
     /// Bumped whenever a view changed.
     version: u64,
     diffs: diff::DiffState,
+    ops: ops::OpsState,
 }
 
 impl std::fmt::Debug for VcsState {
@@ -182,6 +185,7 @@ impl VcsState {
             waker,
             version: 0,
             diffs: diff::DiffState::default(),
+            ops: ops::OpsState::default(),
         }
     }
 
@@ -661,6 +665,7 @@ impl Ide {
             self.vcs.rebuild_index();
             if roots.is_empty() {
                 self.vcs.cancel_all();
+                self.vcs.ops.cancel_all();
                 self.vcs.generation += 1;
                 self.vcs.version += 1;
                 events.push(super::IdeEvent::Changed);
@@ -773,6 +778,7 @@ impl Ide {
             self.vcs.refresh_at = Some(now);
         }
         changed |= self.vcs_diff_tick(now);
+        changed |= self.vcs_ops_tick();
         if changed {
             self.vcs.version += 1;
             events.push(super::IdeEvent::Changed);

@@ -14,8 +14,7 @@ ignore.workspace = true
 dirs.workspace = true
 thiserror.workspace = true
 log.workspace = true
-
-[dev-dependencies]
+# Interactive rebase plans are written to a private temporary folder.
 tempfile.workspace = true
 
 [lints]

@@ -20,6 +20,7 @@
 pub mod diff;
 pub mod git;
 pub mod model;
+pub mod operation;
 pub mod provider;
 pub mod registry;
 
@@ -27,6 +28,10 @@ pub use model::{
     CONTRACT_VERSION, Capability, Change, ChangeAction, ChangeRequest, Comparison, FileStatus,
     IgnoreExplanation, IgnoreProposal, IgnoreStatus, Label, Offer, PartialChange, Repository, Side,
     StatusReport, VcsError,
+};
+pub use operation::{
+    Choice, Consent, Impact, OperationContext, OperationOutcome, OperationPlan, OperationRequest,
+    OperationSpec, Param, ParamKind, Target,
 };
 pub use provider::{Cancel, IgnoreRules, StatusContext, VcsProvider};
 pub use registry::{Discovery, Limits, Refusal, Registry};

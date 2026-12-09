@@ -11,6 +11,10 @@ use crate::model::{
     ChangeAction, ChangeRequest, Comparison, IgnoreExplanation, IgnoreProposal, IgnoreStatus,
     Offer, Repository, StatusReport, VcsError,
 };
+use crate::operation::{
+    Choice, OperationContext, OperationOutcome, OperationPlan, OperationRequest, OperationSpec,
+    Target,
+};
 
 /// A cancellation flag shared with a running request.
 #[derive(Debug, Clone, Default)]
@@ -109,6 +113,43 @@ pub trait VcsProvider: Send + Sync + Debug {
         _ctx: &StatusContext,
     ) -> Result<(), VcsError> {
         Err(VcsError::Unsupported("change actions"))
+    }
+    /// Operations offered for a target (capability `operations`). Reads
+    /// files only, so it may reflect state (an interrupted merge offers
+    /// continue and abort).
+    fn operations(&self, _target: Target<'_>) -> Vec<OperationSpec> {
+        Vec::new()
+    }
+    /// Values an argument may take (`ParamKind::Choice`/`Plan` sources).
+    /// Read-only: runs nothing the repository controls.
+    fn choices(
+        &self,
+        _repo: &Repository,
+        _source: &str,
+        _request: &OperationRequest,
+        _ctx: &StatusContext,
+    ) -> Result<Vec<Choice>, VcsError> {
+        Err(VcsError::Unsupported("operations"))
+    }
+    /// Check a request and describe what it will do. Reads files only;
+    /// refuses invalid arguments and anything the provider never does
+    /// automatically (Git: force push, hard reset, clean).
+    fn plan_operation(
+        &self,
+        _target: Target<'_>,
+        _request: &OperationRequest,
+    ) -> Result<OperationPlan, VcsError> {
+        Err(VcsError::Unsupported("operations"))
+    }
+    /// Run a planned request. Called by the core only after it confirmed
+    /// the plan's impact and rechecked ownership, permission and buffers.
+    fn run_operation(
+        &self,
+        _target: Target<'_>,
+        _request: &OperationRequest,
+        _ctx: &OperationContext,
+    ) -> Result<OperationOutcome, VcsError> {
+        Err(VcsError::Unsupported("operations"))
     }
     /// Whether a changed file means `repo`'s status may have changed
     /// (beyond ordinary working tree edits, which always do).
