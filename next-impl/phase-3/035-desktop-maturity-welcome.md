@@ -15,3 +15,7 @@ Visual searchable settings global/workspace/project/language, keymaps/shortcut e
 Restart and recent missing/moved/pinned/dedup/clear workflows, no services on welcome, create/clone authorization, saved multi-root, settings migration and two-window write conflict, context action equivalence with palette/toolbar/keys and dirty tabs, rail layout restore/active session hidden, ANSI/selection/link, native DPI/IME/screen reader evidence; no duplicate egui UI.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.
+
+## Amendment 2026-12-09
+
+The settings and toolchains entry points open the Development Environment view delivered by 013D; do not build a second toolchain surface. The comprehensive Architect redesign of these screens (toolbar, rails, explorer modes, settings hub) is Phase 5; deliver function here with the existing presentation and avoid visual work that Phase 5 will replace.

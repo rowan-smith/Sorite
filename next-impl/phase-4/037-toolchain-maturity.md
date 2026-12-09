@@ -1,0 +1,81 @@
+# P4-037 — Toolchain and environment maturity
+
+**Task identifier:** P4-037. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P1.
+
+## Objective
+
+Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems.
+
+## Relevant architectural context
+
+Phase 4 spec 16. Phase 3 013A–013E deliver discovery, resolution, managed installs, settings and migration; 014–016 add Java, JS/TS and C/C++ on it. This package closes what remains after P4-001's reconciliation.
+
+## Dependencies and prerequisites
+
+Phase 3 013A–013E; P4-008, P4-009.
+
+## Existing implementation to inspect or reuse
+
+The proposed `ide-toolchains` crate as delivered; the Development Environment view; catalogue contents.
+
+## Functional requirements
+
+- Health checks per tool: executable runs, version matches, required components present (for example Rust components and targets, .NET workloads, JDK tools, MSVC components, Python packages for adapters), with repair guidance.
+- Environment-variable configuration per project and per configuration with preview and secret handling.
+- Build-system discovery (Cargo, MSBuild, Maven, Gradle, npm, pnpm, Yarn, CMake, Meson, Make, Ninja) through the same service.
+- "Open unfamiliar repository" flow: detect ecosystems, show requirements, resolve or offer approved installs, start services, all from one summary.
+- Catalogue coverage reviewed for every supported ecosystem with current licence checks.
+
+## Architectural and integration requirements
+
+- No ecosystem-specific UI; one summary model.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No container or remote toolchains (P4-038, P4-039).
+
+## Required automated and manual tests
+
+- Clean-machine and existing-environment scenarios per OS in the extended tier or manually, recorded as VM or physical.
+- Missing, incompatible and broken tool matrices.
+- Offline.
+
+## Measurable acceptance criteria
+
+- For each corpus repository the summary lists correct requirements, compared with a hand-written expectation file.
+- No download occurs without approval in any scenario.
+
+## Required documentation and ADR updates
+
+- guides/setup-and-capabilities.md.
+- Compatibility matrices: toolchain rows complete for all languages.
+
+## Known risks and limitations
+
+- Component-level checks vary by vendor and version.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: language-intelligence, cross-platform-testing, security.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-037 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(037): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

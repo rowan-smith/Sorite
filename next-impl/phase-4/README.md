@@ -1,0 +1,79 @@
+# Phase 4 — Deep language intelligence, indexing and differentiation: execution queue
+
+Requested by the owner on 2026-12-09. Starts only after the owner accepts Phase 3 (package 039). Packages 028 and 029 (database tooling) need separate owner approval; without it they move to the backlog and the queue continues at 030.
+
+Canonical requirements: /docs/docs/roadmap/phase-4.md. Evidence ledger: /docs/docs/roadmap/phase-4-validation.md. Programme order and checkpoint protocol: /next-impl/README.md. This directory is a temporary operational queue; permanent documentation lives under /docs/docs/.
+
+## Worker protocol
+
+1. Read AGENTS.md, /.skills/README.md, this README and **only the lowest remaining numbered file** in this directory, then the matching part of the canonical requirements and the skills the file names.
+2. Check the file's dependencies against the ledgers and the code. The repository is the source of truth: reuse what exists, do not repeat delivered work, and do not assume planned work was delivered.
+3. Implement the smallest cohesive slice that meets every requirement in the file, with error paths, tests and canonical documentation. Record significant decisions as proposed ADRs using the next free ADR number at the time of writing.
+4. Run the checks below and record exact commands and real outcomes in the ledger. Never invent a result. Never weaken a test or a security control to pass.
+5. Commit as `phase4(NNN): …` and delete the completed file and its line below in the same commit. A blocked package keeps its file with a blocker note; stop work that depends on it and tell the owner.
+6. Stop at every checkpoint marked below and wait for the owner. No merge to main, force push, tag, release, signing or publication.
+
+## Checks
+
+- Rust: `cargo fmt --all -- --check`; `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` for affected crates (flags as CI uses them).
+- WebView workbench, when touched: in `apps/desktop-web` run `npm ci`, `npm run check`, `npm test`, `npm run build`, then the locked cargo clippy and tests in `src-tauri` and `session-host`.
+- Classify new test targets in `tools/ci/test-tiers.toml`; follow /docs/docs/testing/ci-strategy.md for which tier runs when. Real tools and other operating systems run in the extended tier at checkpoints.
+- Docs: `cd docs && npm ci && npm run build`. Never commit generated output.
+- Performance numbers are advisory and are never a CI, merge or release gate. Deterministic resource-safety checks may gate.
+
+## Invariants
+
+The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritative Rust core, one owner thread per session, typed bounded bridge, native confirmations outside the WebView, sandbox and CSP intact, lazy activation, bounded queues and caches, workspace trust enforced in the host, WebView frontend per ADR 0029 with the egui fallback kept buildable and given shared-core fixes only. Language servers and compiler-backed providers stay authoritative for semantics; every result that is not authoritative is labelled.
+
+## Order
+
+- 001: Phase 3 reconciliation, architecture review and dogfooding corpus (`001-phase3-reconciliation-dogfood-corpus.md`; depends: Phase 3 package 039 accepted by the owner)
+- 002: Semantic fact model: authoritative and approximate knowledge (`002-semantic-fact-model.md`; depends: P4-001)
+- 003: Persistent index store, schema versioning and corruption recovery (`003-persistent-index-store.md`; depends: P4-002)
+- 004: Indexing coordinator: scheduling, invalidation, recovery and status (`004-indexing-coordinator.md`; depends: P4-003)
+- 005: File, path and text search indexes (`005-file-path-text-indexes.md`; depends: P4-004)
+- 006: Symbol, declaration and reference indexes (`006-symbol-reference-indexes.md`; depends: P4-002, P4-004)
+  - **Checkpoint: stop for owner review.** Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus.
+- 007: Logical project model and workspace graph (`007-logical-project-model.md`; depends: P4-002, P4-004. Uses Phase 3 028 dependency graph)
+- 008: Project model providers: Cargo and .NET (`008-project-models-rust-dotnet.md`; depends: P4-007; Phase 3 013A–013E, 017)
+- 009: Project model providers: Java, JavaScript and TypeScript, Python, C and C++ (`009-project-models-jvm-js-python-cpp.md`; depends: P4-007; Phase 3 014, 015, 016, 017)
+- 010: Workspace lifecycle: session restore, metadata reload and service unloading (`010-workspace-lifecycle.md`; depends: P4-007, P4-008, P4-009)
+  - **Checkpoint: stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices.
+- 011: Solution-wide semantic navigation (`011-solution-wide-navigation.md`; depends: P4-006, P4-007, P4-010)
+- 012: Hierarchies and related-symbol navigation (`012-hierarchies-related-navigation.md`; depends: P4-011; Phase 3 021–026)
+- 013: Refactoring transaction engine and safety (`013-refactoring-transaction-engine.md`; depends: P4-011)
+- 014: Refactoring operations by provider capability (`014-refactoring-operations.md`; depends: P4-013; P4-002 analysis-host contract)
+- 015: Cross-language relationships (`015-cross-language-relationships.md`; depends: P4-006, P4-007, P4-011)
+  - **Checkpoint: stop for owner review.** Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting.
+- 016: Inspection framework, profiles and workspace-wide analysis (`016-inspection-framework.md`; depends: P4-004, P4-007, P4-013)
+- 017: Dead code, unused declarations and unused dependency analysis (`017-dead-code-unused-dependencies.md`; depends: P4-016; Phase 3 028)
+- 018: Advanced search and coordinated replace (`018-advanced-search-replace.md`; depends: P4-005, P4-007, P4-013)
+- 019: Structural and semantic search and replace (`019-structural-semantic-search.md`; depends: P4-018, P4-006)
+- 020: Framework intelligence contract and .NET frameworks (`020-framework-intelligence-dotnet.md`; depends: P4-008, P4-011, P4-016)
+- 021: Framework intelligence: Java and JavaScript or TypeScript (`021-framework-intelligence-java-js.md`; depends: P4-020, P4-009)
+- 022: Framework and build intelligence: Python, Rust, C and C++ (`022-framework-intelligence-python-rust-cpp.md`; depends: P4-020, P4-008, P4-009)
+  - **Checkpoint: stop for owner review.** Inspections, search and framework intelligence (016–022): compatibility matrices fully refreshed and capability claims audited against evidence.
+- 023: Advanced editor capabilities (`023-advanced-editor-capabilities.md`; depends: P4-001, P4-013; Phase 3 012)
+- 024: Testing maturity: persistent discovery, history and impacted tests (`024-testing-maturity.md`; depends: P4-004, P4-007, P4-011; Phase 3 026, 027)
+- 025: Profiling maturity (`025-profiling-maturity.md`; depends: Phase 3 031–033; P4-001)
+- 026: Debugging maturity (`026-debugging-maturity.md`; depends: Phase 3 019, 021–025; P4-001)
+- 027: Predictive debugging extensions (`027-predictive-debugging-extensions.md`; depends: Phase 3 020; P4-016, P4-026)
+  - **Checkpoint: stop for owner review.** Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements.
+- 028: Database foundation: connections, credentials and safeguards (`028-database-connections.md`; depends: Owner approval; Phase 3 013C (secure storage and consent patterns); P4-001)
+- 029: Database schema intelligence and SQL tooling (`029-database-schema-sql-tooling.md`; depends: P4-028)
+- 030: Change-impact, API and dependency-upgrade analysis (`030-change-impact-analysis.md`; depends: P4-011, P4-024; Phase 3 007, 028, 029)
+- 031: Architecture and dependency visualisation with boundary rules (`031-architecture-visualisation-boundaries.md`; depends: P4-007, P4-016; Phase 3 028)
+- 032: Code evolution and historical context (`032-code-evolution-context.md`; depends: Phase 3 009; P4-006)
+- 033: Repository-aware AI: semantic context and native tools (`033-repository-aware-ai-context.md`; depends: P4-006, P4-007, P4-011, P4-016, P4-024; Phase 3 036)
+- 034: AI workflows grounded in deterministic evidence (`034-ai-workflows-evidence.md`; depends: P4-033, P4-030)
+  - **Checkpoint: stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
+- 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001)
+- 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)
+- 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)
+- 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037)
+- 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
+- 040: Reliability, recovery and failure isolation (`040-reliability-recovery.md`; depends: P4-001 to P4-037 as delivered)
+- 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`; depends: P4-040)
+- 042: Cross-platform validation and compatibility matrix verification (`042-cross-platform-validation.md`; depends: P4-041)
+- 043: Independent Phase 4 acceptance (`043-final-acceptance.md`; depends: All Phase 4 packages complete or explicitly deferred by the owner)
+  - **Checkpoint: stop for owner review.** End of Phase 4. Phase 4H does not start without the owner's approval.

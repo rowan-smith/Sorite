@@ -1,0 +1,78 @@
+# P4H-010 — Language-service, debugger and process-tree resource governance
+
+**Task identifier:** P4H-010. **Phase:** Phase 4H — Performance, reliability and hardening. **Priority:** P1.
+
+## Objective
+
+Account for and govern the whole process tree: language servers, hosts, debug adapters, terminals and WebView processes, in multi-root and polyglot workspaces.
+
+## Relevant architectural context
+
+Owner brief section 7. rust-analyzer alone adds hundreds of MiB; several services multiply it. The resource monitor (Phase 3 030) and unloading policy (P4-010) exist.
+
+## Dependencies and prerequisites
+
+P4H-001.
+
+## Existing implementation to inspect or reuse
+
+Resource monitor; lifecycle owners; ide-process session trees.
+
+## Functional requirements
+
+- Process-tree measurements per workload separating IDE and toolchain cost.
+- Review of idle-unload defaults, per-service memory budgets with user-visible warnings, and restart limits.
+- Multi-root and polyglot overhead: shared versus duplicated service instances.
+- Process lifecycle audit: no orphaned processes after close, crash or trust revocation on each OS.
+
+## Architectural and integration requirements
+
+- Budgets are advisory to the user and enforced only through lifecycle owners, never by killing arbitrary processes.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No modification of third-party servers.
+
+## Required automated and manual tests
+
+- Orphan checks on all OSes.
+- Unload and restart under load.
+
+## Measurable acceptance criteria
+
+- After closing each workload, no owned process remains and memory returns to the idle baseline within the recorded bound.
+
+## Required documentation and ADR updates
+
+- performance.md.
+- architecture/process-supervision.md.
+
+## Known risks and limitations
+
+- Server memory is largely outside Sorite's control; transparency is the deliverable.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4h.md. Load only the skills named here: performance, cross-platform-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4H-010 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(010): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

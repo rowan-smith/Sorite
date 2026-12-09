@@ -13,3 +13,7 @@ JS/JSX/TS/TSX, package.json, tsconfig/jsconfig references, monorepo workspaces; 
 Real TS monorepo plus representative JS/JSX/TSX; completion and cross-project navigation, build/run/test, npm/pnpm/Yarn invocation fixtures, missing runtime and trust, source-map launch plan; framework workflow acceptance and real debugging 019.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
+
+## Amendment 2026-12-09
+
+Node runtime selection and package-manager discovery come from the shared toolchain service: probes for nvm, fnm, Volta, asdf and mise, system and package-manager installs; requirement readers for `.nvmrc`, `.node-version`, `package.json` `engines` and `packageManager`. The Node that hosts the TypeScript service is a `service` requirement separate from the project's Node; the project's own `typescript` version is preferred for semantics where present and the choice is shown. No private `PATH` search. Update the JS and TS compatibility data in the same commit.

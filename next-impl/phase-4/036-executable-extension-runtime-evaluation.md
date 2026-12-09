@@ -1,0 +1,78 @@
+# P4-036 — Executable extension runtime: evaluation and isolated prototype
+
+**Task identifier:** P4-036. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P2.
+
+## Objective
+
+Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision.
+
+## Relevant architectural context
+
+Phase 4 spec 15.1 and 15.2; backlog P2-1. No runtime is committed without evaluation.
+
+## Dependencies and prerequisites
+
+P4-035.
+
+## Existing implementation to inspect or reuse
+
+ADR 0005; ide-process supervision; bounded transports (ADR 0013).
+
+## Functional requirements
+
+- A written comparison of WebAssembly components, supervised external processes with a versioned protocol, and restricted scripting, covering security, performance, memory, licences, language reach, debugging and maintenance.
+- A prototype of the preferred model providing one command and one decoration provider, with explicit permission grants, restricted filesystem and network access through host calls only, resource limits, bounded IPC, crash isolation, cancellation and lifecycle management.
+- API compatibility validation at load.
+
+## Architectural and integration requirements
+
+- Extensions never link into the core or receive core handles; all access is through capability-checked host calls.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Trust is not a sandbox: the document states exactly what each model isolates and what it does not.
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No general availability; the prototype stays off by default until the owner decides.
+
+## Required automated and manual tests
+
+- Hostile extension suite: infinite loop, memory growth, forbidden file and network access, malformed messages, crash.
+
+## Measurable acceptance criteria
+
+- Each hostile case is contained with the IDE responsive.
+- The recommendation and its costs are recorded for the owner.
+
+## Required documentation and ADR updates
+
+- Proposed ADR: executable extension runtime.
+- architecture/extensions.md.
+
+## Known risks and limitations
+
+- A runtime dependency is large; measured in the evaluation.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: security, architecture, fuzz-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-036 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(036): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

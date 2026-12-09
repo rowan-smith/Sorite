@@ -1,0 +1,81 @@
+# P4-040 — Reliability, recovery and failure isolation
+
+**Task identifier:** P4-040. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P0.
+
+## Objective
+
+Make Sorite dependable over long sessions: recover from crashes and failed services, migrate state safely, and stay consistent across windows.
+
+## Relevant architectural context
+
+Phase 4 spec 18. Recovery records, safe saves, process supervision and bounded transports exist (ADR 0010, 0012, 0013); Phase 4 adds stores, hosts and long-lived services that need the same guarantees.
+
+## Dependencies and prerequisites
+
+P4-001 to P4-037 as delivered.
+
+## Existing implementation to inspect or reuse
+
+Recovery and session locks; index store recovery; LSP and DAP restart logic; settings migration; multi-window handling.
+
+## Functional requirements
+
+- Crash recovery and unsaved-document recovery verified with every Phase 4 store present.
+- Automatic, rate-limited recovery from language-server, analysis-host, debugger and extension failures, with a visible state and manual restart.
+- Versioned migration for configuration and stores with backup and rollback.
+- Graceful shutdown that completes or journals in-flight transactions.
+- Multi-window consistency for settings, trust, index writers and toolchain installs.
+- Actionable error reports with a copyable, redacted diagnostic bundle created only on request.
+
+## Architectural and integration requirements
+
+- Fault-injection hooks are test-only and compiled out of release builds.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No crash upload service.
+
+## Required automated and manual tests
+
+- Fault injection: kill at random points, low memory, slow and failing filesystem, full disk, network loss, malformed configuration, concurrent external edits, hostile workspace content.
+- A multi-hour soak with scripted activity recording memory and handle counts.
+
+## Measurable acceptance criteria
+
+- No injected fault loses saved or recoverable unsaved text.
+- The soak shows no unbounded growth in memory, handles or processes, with data in the ledger.
+
+## Required documentation and ADR updates
+
+- architecture/lifecycle.md.
+- limitations.md.
+
+## Known risks and limitations
+
+- Some faults cannot be simulated on hosted runners; recorded as unverified.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: concurrency-testing, fuzz-testing, end-to-end-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-040 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(040): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

@@ -1,0 +1,79 @@
+# P4-020 — Framework intelligence contract and .NET frameworks
+
+**Task identifier:** P4-020. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P1.
+
+## Objective
+
+Define how framework-aware intelligence plugs in, and deliver it for representative .NET frameworks.
+
+## Relevant architectural context
+
+Phase 4 spec 8; owner requirement on ASP.NET Core, Razor and Blazor. Framework knowledge must be modular and capability-driven, never a second IDE inside the IDE.
+
+## Dependencies and prerequisites
+
+P4-008, P4-011, P4-016.
+
+## Existing implementation to inspect or reuse
+
+.NET provider; project model; cross-language relations (P4-015); Razor language tooling options and their licences.
+
+## Functional requirements
+
+- A framework module contract: detection from project facts, contributed relations (route to handler, service registration to implementation, configuration key to binding, entity to table), inspections, navigation and completion sources, each with supported versions.
+- ASP.NET Core: routes, controllers and minimal API endpoints, dependency-injection registrations, configuration binding, launch profiles.
+- Razor and Blazor: evaluate available language tooling for redistribution and capability; integrate if permitted, otherwise document the gap.
+- Entity Framework Core: entity and context relationships and migrations listing, read-only.
+
+## Architectural and integration requirements
+
+- Framework modules are loaded lazily when their framework is detected.
+- Facts come from the compiler-backed provider or analysis host where possible; convention-based facts are labelled.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No designer tooling.
+- No claims from syntax highlighting alone.
+
+## Required automated and manual tests
+
+- Real ASP.NET Core, Blazor and EF Core fixtures on the supported SDK range.
+
+## Measurable acceptance criteria
+
+- Route-to-handler and registration-to-implementation navigation works on the fixtures with evidence in the matrices, including supported framework versions.
+
+## Required documentation and ADR updates
+
+- Proposed ADR: framework module contract.
+- Compatibility matrices: framework rows for .NET.
+
+## Known risks and limitations
+
+- Razor tooling licensing and embedding complexity may force a partial result.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: language-intelligence, integration-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-020 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(020): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.

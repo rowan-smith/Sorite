@@ -1,0 +1,78 @@
+# P4H-012 — Binary and archive size
+
+**Task identifier:** P4H-012. **Phase:** Phase 4H — Performance, reliability and hardening. **Priority:** P2.
+
+## Objective
+
+Reduce executable, archive and distribution size on all platforms without harming runtime performance or the ability to symbolicate crashes.
+
+## Relevant architectural context
+
+Phase 4H spec 5, approved. The Linux binary is 123 MB because the release profile keeps line tables and symbols are not stripped.
+
+## Dependencies and prerequisites
+
+P4H-001.
+
+## Existing implementation to inspect or reuse
+
+Cargo profiles; src-tauri bundling; frontend build output; dev-build workflow.
+
+## Functional requirements
+
+- Evaluate symbol stripping with separate debug-symbol artefacts, link-time optimisation, dead-code elimination, Cargo feature pruning, duplicate dependencies, frontend assets and compression methods.
+- Measure build time, executable and archive size, startup and runtime performance for each.
+- Apply to development archives and define the distribution profile.
+- Keep symbol files per build so stack traces can be symbolicated.
+
+## Architectural and integration requirements
+
+- Profiles are documented; no hand-maintained per-platform divergence beyond what is needed.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No installer work.
+
+## Required automated and manual tests
+
+- Symbolication round trip from a stripped build.
+- Full suites on the chosen profile.
+
+## Measurable acceptance criteria
+
+- Size before and after per platform recorded; runtime benchmarks unchanged within noise.
+
+## Required documentation and ADR updates
+
+- development/web-dev-builds.md.
+- performance.md.
+
+## Known risks and limitations
+
+- Link-time optimisation lengthens builds; may be distribution-only.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4h.md. Load only the skills named here: release-engineering, performance.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4H-012 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(012): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
