@@ -144,7 +144,10 @@ pub fn is_absolute(os: Os, path: &Path) -> bool {
             || s.starts_with("\\\\")
             || path.is_absolute()
     } else {
-        path.is_absolute()
+        // `/usr/bin` is absolute on a described Unix machine even when
+        // this process runs on Windows (tests), as is this process's own
+        // absolute path.
+        path.to_string_lossy().starts_with('/') || path.is_absolute()
     }
 }
 

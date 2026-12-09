@@ -2,6 +2,9 @@
 //! registry. Nothing on the real machine is looked at except the
 //! temporary folders these tests create.
 
+// Some tests describe a Unix PATH and run on Unix only.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,6 +29,17 @@ fn write_exe(path: &Path, body: &[u8]) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
+
+/// A described Unix `PATH`. Tests that put this process's temporary
+/// folders into one run on Unix only: a Windows `C:\…` folder cannot be
+/// written in a `:`-separated list. Windows layouts have their own
+/// Windows-described tests.
+fn join_path(dirs: &[&Path]) -> String {
+    dirs.iter()
+        .map(|d| d.display().to_string())
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 fn host(home: &Path, env: &[(&str, &str)]) -> Host {
@@ -192,6 +206,7 @@ impl Runner for Recorder {
     }
 }
 
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
 #[test]
 fn version_managers_are_found_with_path_reduced_to_system_folders() {
     let dir = tempfile::tempdir().unwrap();
@@ -285,6 +300,7 @@ fn environment_variables_move_version_managers() {
     assert_eq!(snap.of("python")[0].version.as_deref(), Some("3.13.0"));
 }
 
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
 #[test]
 fn several_versions_are_listed_and_equal_ones_are_not_picked_silently() {
     let dir = tempfile::tempdir().unwrap();
@@ -302,7 +318,7 @@ fn several_versions_are_listed_and_equal_ones_are_not_picked_silently() {
     let b = dir.path().join("b");
     tool(&a.join("node"));
     tool(&b.join("node"));
-    let path = format!("{}:{}", a.display(), b.display());
+    let path = join_path(&[&a, &b]);
     let snap = run(&host(&home, &[("PATH", &path)]), &Options::default());
     assert!(matches!(snap.choice("node"), Choice::Ambiguous(all) if all.len() == 2));
 }
@@ -364,6 +380,7 @@ fn overrides_win_are_validated_and_shown_with_their_source() {
     );
 }
 
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
 #[test]
 fn versions_are_read_from_metadata_first_and_workspace_binaries_are_not_run() {
     let dir = tempfile::tempdir().unwrap();
@@ -372,11 +389,7 @@ fn versions_are_read_from_metadata_first_and_workspace_binaries_are_not_run() {
     let outside = dir.path().join("tools");
     tool(&workspace.join("venv/bin/python3"));
     tool(&outside.join("python3"));
-    let path = format!(
-        "{}:{}",
-        workspace.join("venv/bin").display(),
-        outside.display()
-    );
+    let path = join_path(&[&workspace.join("venv/bin"), &outside]);
     let runner = Recorder::default();
     let may_run = |p: &Path| !p.starts_with(&workspace);
     let snap = run(
@@ -415,6 +428,7 @@ fn versions_are_read_from_metadata_first_and_workspace_binaries_are_not_run() {
     assert_eq!(snap.stats.spawned, 1);
 }
 
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
 #[test]
 fn launchers_are_never_run_and_commands_are_bounded() {
     let dir = tempfile::tempdir().unwrap();
@@ -441,6 +455,7 @@ fn launchers_are_never_run_and_commands_are_bounded() {
     assert_eq!(snap.of("python").len(), 5);
 }
 
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
 #[test]
 fn broken_wrong_architecture_and_dangling_tools_are_diagnosed() {
     let dir = tempfile::tempdir().unwrap();
@@ -487,6 +502,7 @@ fn broken_wrong_architecture_and_dangling_tools_are_diagnosed() {
     }
 }
 
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
 #[test]
 fn versioned_names_take_the_newest_major() {
     let dir = tempfile::tempdir().unwrap();

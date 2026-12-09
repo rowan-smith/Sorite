@@ -57,7 +57,7 @@ impl LaunchEnvironment {
             shell: host
                 .var("SHELL")
                 .map(PathBuf::from)
-                .filter(|p| p.is_absolute()),
+                .filter(|p| crate::host::is_absolute(host.os, p)),
             path: host.path.clone(),
         }
     }
