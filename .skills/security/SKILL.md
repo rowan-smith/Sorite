@@ -10,3 +10,7 @@ description: Review trust boundaries, execution, permissions, dependencies and v
 - Check dependency provenance, maintenance, vulnerabilities and licence compatibility with AGPL plus commercial relicensing. A CLA does not grant rights to third-party code.
 - Verify mitigations with focused negative tests; document residual risks and escalation paths. Avoid publishing exploitable details or secrets in public docs.
 - Record non-sensitive security architecture under /docs/docs/ and proposed decisions as ADRs. Never execute untrusted code without authorization.
+- Read /docs/docs/architecture/platform/security-model.md for platform, extension, AI or remote work. Say for each mechanism whether it is process fault isolation or an enforceable OS sandbox, and on which platforms it was verified; never describe the first as the second.
+- Every entry into the core has a caller identity and an access class (event, query, command, proposal, privileged) checked in one place in the core. Callers are never taken from deserialised input. Privileged actions need user confirmation outside any web content.
+- Network requests go through the single outbound module and secret masking through the single redaction module once PF-012 lands; do not add a client or a pattern list elsewhere. State what redaction cannot guarantee.
+- Licensing of an SDK, a runtime, grammars or anything redistributed is an owner or counsel decision: list the question and its consequences, and make no commitment.
