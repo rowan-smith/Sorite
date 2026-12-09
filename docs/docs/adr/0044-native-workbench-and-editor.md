@@ -1,8 +1,8 @@
 # 0044: Native workbench and host-independent editor, with WebViews on demand
 
-- Status: **Proposed** (2026-12-10). Prepared at the owner's request after Gate 2 of the [frontend feasibility investigation](../roadmap/frontend-feasibility.md). Not accepted, and no migration has started.
+- Status: **Accepted in direction by the owner on 2026-12-10, with amendments** (all included below; listed under [Owner decisions](#owner-decisions-2026-12-10)). Implementation has not started and starts only on the owner's instruction. The WebView workbench remains the production default, buildable and available, until the owner explicitly approves the switch.
 - Date: 2026-12-10
-- Would supersede, on acceptance: the frontend roles in [0029](./0029-frontend-roles-after-phase-2-5h.md) (WebView as primary and default; "no other rendering framework migration"), and the page-side parts of [0040](./0040-docked-views-and-workspace-layout.md). Until accepted, 0029 stands unchanged.
+- Supersedes in part: [0029](./0029-frontend-roles-after-phase-2-5h.md), namely "no other rendering framework migration" and the WebView as the frontend for new user-interface work after the Phase 3 freeze. The WebView's role as production default in 0029 stays in force until the default switch. Will amend the page-side parts of [0040](./0040-docked-views-and-workspace-layout.md) when the native shell exists.
 - Builds on [0002](./0002-ui-framework.md) (egui), [0027](./0027-webview-frontend-candidate.md), [0028](./0028-rendering-runtime-independence.md), [0033](./0033-capability-and-command-contracts.md)
 - Evidence: [Stage F and B ledger](../roadmap/frontend-feasibility-ledger.md), [Stage C ledger](../roadmap/frontend-feasibility-stage-c.md). Plan: [native frontend migration specification](../roadmap/native-frontend-migration.md)
 
@@ -39,9 +39,9 @@ flowchart LR
 
 One process holds the core, a toolkit-free workbench model, the editor view and a thin toolkit layer. Rich content runs in separate preview host processes that exist only while it is shown.
 
-### 2. Toolkit: egui, kept thin and replaceable
+### 2. Toolkit: egui first, kept thin and replaceable
 
-**egui (through eframe and winit, with AccessKit) is the workbench toolkit.**
+**egui (through eframe and winit, with AccessKit) is the initial workbench toolkit.** Slint is retained as a conditional alternative. The workbench model and the editor view stay independent of any toolkit, and the project does not build a general-purpose GUI framework.
 
 | Reason | Evidence |
 |---|---|
@@ -61,14 +61,15 @@ Its measured weaknesses are accepted with mitigations, and each has a stop condi
 
 **The toolkit is kept replaceable without building one.** All workbench state and behaviour lives in a toolkit-free model crate (shown in Stage C: one model, three hosts, 470 to 740 lines each). egui code draws the model and forwards input. No view keeps state in egui memory that the model does not own.
 
-**Named alternative: Slint**, should egui meet a stop condition. It cannot be chosen now: no way was found for a custom item to publish accessible text or receive pre-edit text, and its licence (GPL-3.0-only, or a royalty-free licence with an attribution duty and a ban on exposing Slint's interfaces, or a commercial licence) needs an owner and legal decision against the project's AGPL and relicensing plans. Iced is not a candidate until it has accessibility. GPUI stays a reference only.
+**Conditional alternative: Slint**, should egui meet a stop condition. It cannot be chosen now: no way was found for a custom item to publish accessible text or receive pre-edit text, and its licence (GPL-3.0-only, or a royalty-free licence with an attribution duty and a ban on exposing Slint's interfaces, or a commercial licence) needs an owner and legal decision against the project's AGPL and relicensing plans. Iced is not a candidate until it has accessibility. GPUI stays a reference only.
 
 ### 3. Rendering
 
 - **The editor view is the unit of rendering reuse.** It produces a scene (rectangles, glyphs from its own atlas, carets) and has two presenters, both built: a textured mesh given to the toolkit's GPU renderer, and a retained software surface with damage tracking in bands and the caret composed separately.
-- **Default:** GPU rendering through eframe (wgpu, with glow as the fallback), the editor as a mesh.
-- **Software path:** where no usable GPU exists (remote desktops, virtual machines, broken drivers) the operating system's software OpenGL or WARP is used first, because it needs no new code. A CPU backend for egui exists as a third-party crate at version 0.0.2; it is evaluated in the rendering package and adopted only if it is correct and maintained. The renderer is chosen before the first window, automatically with an override, as the WebView build does today.
-- **Retained rendering and damage tracking** apply where the project owns the surface: the editor's retained surface, the terminal (same view), and cached layouts. The workbench chrome is immediate-mode and cheap. A retained scene graph for the whole workbench is not built.
+- **The retained software renderer and its damage tracking are a permanent part of the architecture**, not a fallback to be dropped: they are the reference presenter in tests, the path for machines without a usable GPU, and the means to present the editor independently of the toolkit's repaint if measurement calls for it.
+- **The initial renderer is not fixed by this ADR.** Package NF-004 chooses it on evidence among the candidates: eframe with wgpu, eframe with glow, the editor's retained surface inside a GPU-rendered workbench, and a software path for the whole window (the operating system's software OpenGL or WARP, or a CPU backend for egui, of which a third-party crate exists at version 0.0.2). The choice is recorded with its measurements, stays behind one presenter interface, and can be revisited at any checkpoint without redesign.
+- The renderer is selected before the first window, automatically with an override, as the WebView build does today.
+- A retained scene graph for the whole workbench is not built. The workbench chrome is immediate-mode; retained rendering applies where the project owns the surface: the editor, the terminal (same view) and cached layouts.
 - No GPU compute, shaders of our own or custom text rasteriser beyond the view's atlas.
 
 ### 4. Editor and core
@@ -76,23 +77,39 @@ Its measured weaknesses are accepted with mitigations, and each has a stop condi
 - The core stays authoritative for text, revisions, undo, selections of record, persistence, trust and processes. The view owns layout, scrolling, carets in flight and nothing durable.
 - The view's `Source` interface is synchronous and bounded (a line count, a line length, a byte range of one line). Documents therefore live in the same process as the view. See remote development below.
 - Every edit is one core transaction applied by the core's own typing rules. The page-side replica, revision reconciliation and the document bridge of the WebView frontend have no successor.
-- Long lines are laid out in pieces with shaping-checked borders (Stage C8). Accessibility exposes a window of lines that follows the caret (Stage C9), with the whole document for files under a size limit.
+- The experiment's limits are **not** accepted production gaps. Unicode shaping across piece borders, soft wrap, document-relative accessibility and typing rules with several carets are production correctness requirements, tracked item by item in the [specification](../roadmap/native-frontend-migration.md#correctness-requirements-carried-from-the-experiment).
 
 ### 5. WebViews on demand
 
-- A WebView exists only for content that needs a browser engine: Markdown and HTML preview, rendered documentation, and extension panels that bring their own page. No workbench chrome and no editor runs in a WebView.
-- **Lifecycle:** created when the view is first shown, ended when it is closed or has been hidden for a set time, never kept warm in the background. A crashed or hung host is ended and the view offers a reload.
-- **Isolation:** the existing pinned Wry with the web process sandbox on, a per-view content policy, no core access except a typed, versioned, bounded channel (content in; scroll position, link activation and size out). Resources are served by a scheme handler that asks the core, read-only, inside the document's folder and subject to workspace trust.
-- **Per platform:**
+A WebView exists only for content that needs a browser engine: Markdown and HTML preview, rendered documentation, and extension panels that bring their own page. No workbench chrome and no editor runs in a WebView.
 
-| Platform | Arrangement | Why | Open |
+**Four different things, kept apart:**
+
+| Term | What it is | What it does and does not give |
+|---|---|---|
+| In-process WebView control | The embedding object (WebKitGTK widget, WebView2 control, WKWebView) lives in the Sorite process | Simple embedding. The engine's embedding-side code runs with Sorite's privileges and memory. Not a security boundary |
+| Browser subprocesses | The engine's own content, network and GPU processes | The engine's architecture on every platform. Crash containment for page content. A boundary only if a sandbox is enforced on them |
+| Independently isolated preview host | A separate Sorite process that owns the WebView control and can be ended | Full memory reclamation, and a process boundary between the engine's embedding side and the core. Not a sandbox by itself: the host runs as the user |
+| Enforceable security sandbox | Restrictions the operating system enforces on the process that runs page content (bubblewrap and seccomp for WebKitGTK through the pinned Wry patch; the Chromium sandbox of WebView2; the WebContent sandbox of WKWebView) | The only one of the four that limits what compromised page content can do to the machine. Verified at start; content is not loaded if it is missing |
+
+**Rules:**
+
+1. Page content always runs in a browser subprocess under an enforceable sandbox, verified before content loads. If the sandbox cannot be established, the view is refused with an explanation, as the WebView build does today.
+2. No WebView has core access beyond a typed, versioned, bounded channel (content in; scroll position, link activation and size out), with a strict content policy and a navigation handler that refuses everything but the served content. Resources come from a scheme handler that asks the core, read-only, inside the document's folder and subject to workspace trust.
+3. **Untrusted extension content keeps an appropriate security boundary on every platform**: rule 1 and rule 2, plus an isolated preview host wherever the platform can embed one, plus its own data store and no shared page with the workbench, with first-party previews, or with another extension.
+4. First-party content rendered from workspace files (Markdown with scripts disabled) may use an in-process control on a platform where measurement shows the memory is returned; otherwise it uses an isolated host.
+5. **Lifecycle:** created when first shown, ended when closed or hidden for a set time, never kept warm. A crashed or hung host is ended and the view offers a reload.
+
+**Per platform:**
+
+| Platform | First-party preview | Extension panel | Open |
 |---|---|---|---|
-| Linux, X11 | Separate preview host process, its window embedded by reparenting | In-process WebKitGTK kept 93 MiB after closing | Focus and input hand-over |
-| Linux, Wayland | Separate preview host process. Embedded if a supported route exists, otherwise a preview window placed beside the workbench | No general cross-process embedding | Which route; whether a separate window is acceptable |
-| Windows | In-process WebView2 control, to be confirmed by measurement | WebView2 already runs its engine in separate processes | Memory kept after closing was not measured |
-| macOS | In-process WKWebView, to be confirmed by measurement | Web content already runs out of process; there is no supported way to embed another process's view | Memory kept after closing was not measured |
+| Linux, X11 | Isolated host, window embedded by reparenting | Isolated host, sandboxed content process | Focus and input hand-over |
+| Linux, Wayland | Isolated host. Integrated where a supported embedding route exists; **a separate preview window beside the workbench is the accepted fallback** | The same | Which embedding route is practical |
+| Windows | In-process WebView2 control if measurement confirms reclamation, else isolated host with a child window | Isolated host with a child window; Chromium sandbox on the content process | Reclamation not measured |
+| macOS | In-process WKWebView (content already out of process and sandboxed) | No supported way exists to embed another process's view. In-process control with a separate configuration and data store per extension, the WebContent sandbox as the enforced boundary and rule 2 as the only channel; or an isolated host in its own window. **Decided in NF-021 and NF-022 with a security review** | Whether the in-process arrangement is an adequate boundary |
 
-One `PreviewHost` interface hides the arrangement. A platform changes arrangement by measurement, not by redesign.
+One `PreviewHost` interface hides the arrangement. A platform changes arrangement by measurement and review, not by redesign.
 
 ### 6. Extension user interface
 
@@ -104,12 +121,22 @@ One `PreviewHost` interface hides the arrangement. A platform changes arrangemen
 
 ### 7. Remote development (WSL, SSH, development containers)
 
-Not designed here; constrained here so that it stays possible:
+Remote development is not built by this migration. The native frontend is built so that it can be added without reworking the frontend. These are requirements on every migration package, checked by tests against a synthetic slow and disconnecting workspace (the approach the version-control architecture uses for its synthetic provider):
 
-- The **split is below documents**. The window, the workbench model, the editor view and the documents being edited stay on the user's machine. What can move to a remote agent later are the workspace services: file system, search, processes and terminals, version control, language servers, debuggers, toolchains.
-- The workbench model and views reach those services through the core's interfaces and typed change events, never through local paths, local process handles or direct file reads of their own. This is a review rule for every migration package.
-- The typed command and event contract of `sorite-session-host` is kept as an asset when the WebView bridge is retired: it is the most complete description of the workspace-facing surface and the natural starting point for a remote protocol.
-- Preview content and extension panels are served through the core's scheme handler, so they follow the workspace wherever it is.
+| Concern | Requirement |
+|---|---|
+| Where the split is | Below documents. The window, workbench model, editor view and the documents being edited are on the user's machine. File system, search, processes and terminals, version control, language servers, debuggers and toolchains are workspace services that may run elsewhere |
+| Paths | The frontend never handles a bare local path for workspace content. A resource is an environment plus a path in that environment's own form (separator, case rules, drive or mount); display, comparison and joining go through the core. Local-only assumptions (`std::fs`, `canonicalize`, path separators) are not allowed in the workbench model or views |
+| Document identity | A document is identified by its resource identity and a session-stable id, never by a local file path, so two environments can hold the same path |
+| Revisions | Every exchange with a workspace service about a document names the revision it was computed for; results for an older revision are dropped or rebased by the core, as language results are today |
+| Unsaved changes | The local document is the truth for unsaved text. Saving is an asynchronous request that can fail or be delayed; the buffer stays dirty until the service confirms the revision written. Recovery data for unsaved changes is kept locally |
+| Asynchronous services | Every workspace service call from the frontend is asynchronous with cancellation, a visible pending state and a timeout. **The editor never waits synchronously on a workspace operation**: typing, scrolling, selection and undo use only local state |
+| Reconnection | A service can become unavailable and return. Views show a disconnected state, keep their last data marked stale, and resynchronise by revision on return. Unsaved documents survive a lost connection |
+| Events | Views learn of workspace changes through typed events from the core, not by polling or by watching files themselves |
+| Contract | The command and event types of `sorite-session-host` are kept when the WebView bridge is retired; they are the most complete description of the workspace-facing surface and the starting point for a remote protocol |
+| Previews and extension panels | Served through the core's scheme handler, so they follow the workspace wherever it is |
+
+Where the service boundary sits exactly, and which transport carries it, is decided by Phase 4 package P4-039 and the foundational architecture review, within these constraints.
 
 ### 8. What is reused
 
@@ -120,16 +147,17 @@ Not designed here; constrained here so that it stays possible:
 | Experiment crates `editor-view`, `core-bridge` (model and session) | Promoted into the product workspace with their tests |
 | Pinned Wry, sandbox options, content policy | Reused in the preview host |
 | WebView frontend's pure models (docking, tabs, commands, keys, problems, VCS, merge, diff) | Ported to the Rust workbench model with their test cases |
-| WebView workbench and session host | Stay the default until the parity checkpoint; then an owner decision |
+| WebView workbench and session host | Stay the production default, buildable, tested and available until the owner explicitly approves the native default switch; their fate after that is a separate owner decision |
 | Typing vectors, acceptance scenarios, benchmark and window-check scripts | Reused against the native application |
 
 ## Consequences
 
-- New user-interface work moves to the native frontend once its shell exists; until then the rule of 0029 holds. Nothing is built twice by plan; see the sequencing in the specification.
+- The WebView feature set is frozen for parity at the Phase 3 checkpoint after 013E. User-interface work after that point is built once, natively. Nothing is built twice by plan; see the sequencing in the specification.
+- Phase 2.5 package 014 (integration hand-over, egui retirement) is closed as superseded. Phase 5 targets the native frontend, after parity.
 - The project takes on text layout, input methods, accessibility and rendering as its own maintenance, with Parley (pre-1.0), egui (frequent breaking releases), AccessKit, winit and wgpu to track.
 - The bridge, the generated wire contract in the page, the document replica and its consistency machinery are removed from the main path.
 - Untrusted text is shaped in the unsandboxed main process. The view is fuzzed with hostile text and fonts are never loaded from a workspace.
-- The WebView remains the product default until the owner switches it at the parity checkpoint, on evidence from physical hardware and real assistive technology.
+- The WebView remains the product default until the owner switches it. Verification on physical hardware, with real screen readers and with real input methods is mandatory before that switch. It does not block intermediate checkpoints: where hardware or testers are not available, the verification is recorded as pending and development continues.
 
 ## Alternatives considered
 
@@ -142,9 +170,29 @@ Not designed here; constrained here so that it stays possible:
 | Native shell with the existing CodeMirror editor in a WebView | Keeps the engine's fixed memory and the document replica, which are the costs this decision removes |
 | In-process WebViews everywhere | Fails memory reclamation on Linux |
 
+## Owner decisions, 2026-12-10
+
+| Decision | Where it is applied |
+|---|---|
+| Direction approved: native workbench, host-independent editor, WebViews on demand | This ADR |
+| egui is the initial toolkit; Slint a conditional alternative; toolkit-independent model and view kept; no general-purpose GUI framework | Section 2 |
+| The initial renderer is chosen by NF-004 on evidence; wgpu is not an irreversible choice; the retained software renderer and damage tracking are preserved | Section 3 |
+| In-process controls, browser subprocesses, isolated hosts and sandboxes are distinguished; untrusted extension content keeps a security boundary on every platform | Section 5 |
+| A separate preview window on Wayland is an acceptable fallback; integrated previews preferred | Section 5 |
+| Remote readiness covers environment-aware paths, document identities, revision synchronisation, unsaved changes, asynchronous services and reconnection; the editor never waits on remote operations | Section 7 |
+| Unicode shaping, soft wrap, document-relative accessibility and multi-caret correctness are tracked production requirements | Section 4, specification |
+| Phase 3 freezes for parity after 013E; foundation packages may run alongside Phase 3; shared crate changes are coordinated with the foundational architecture review | Specification |
+| Hardware unavailability does not block intermediate checkpoints; hardware, accessibility and input-method verification are mandatory before the production default switch | Consequences, specification |
+| Performance budgets distinguish frontend overhead, core document costs, language services and the whole workspace, with display conditions recorded | Specification |
+| Feature parity, existing test coverage, workspace trust and security requirements are preserved | Specification |
+| Phase 2.5 package 014 is closed as superseded | Queue record |
+| Phase 5 targets the native frontend after parity | Specification |
+| The WebView application stays buildable and available until the owner approves the native default switch | Status, section 8 |
+| No further stand-alone feasibility investigation unless a concrete blocker emerges | Specification |
+
 ## Uncertainties carried by this decision
 
-Each is a mandatory item in the specification's register, with the package that resolves it: behaviour on physical hardware and real GPUs; real input methods on three platforms; real screen readers on three platforms; whether a moving accessibility window is acceptable; software-rendering cost at high resolutions; preview embedding on Wayland and focus hand-over everywhere; in-process WebView memory on Windows and macOS; egui's long-term direction and release churn; Slint's licence and capabilities, should the alternative be needed.
+Each is a mandatory item in the specification's register, with the package that resolves it: behaviour on physical hardware and real GPUs; real input methods on three platforms; real screen readers on three platforms; whether a moving accessibility window is acceptable; software-rendering cost at high resolutions; preview embedding on Wayland and focus hand-over everywhere; in-process WebView memory on Windows and macOS; whether an in-process control is an adequate boundary for extension content on macOS; egui's long-term direction and release churn; Slint's licence and capabilities, should the alternative be needed.
 
 ## Validation
 
