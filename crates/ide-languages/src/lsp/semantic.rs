@@ -1194,12 +1194,37 @@ impl TriggerCharacters {
 /// text with the caret at the final stop. Malformed input returns `None`,
 /// and the caller falls back to the item's label.
 pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
+    expand_snippet_fields(snippet, &|_| None).map(|e| (e.text, e.caret))
+}
+
+/// A snippet expanded with its tab stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetExpansion {
+    pub text: String,
+    /// Where the caret goes when there are no fields to visit (char offset).
+    pub caret: usize,
+    /// Tab stops in visiting order (1, 2, … then 0): each is every place
+    /// that stop appears (linked), as char ranges in `text`.
+    pub fields: Vec<Vec<std::ops::Range<usize>>>,
+}
+
+/// Bounded number of tab stops kept per snippet.
+pub const MAX_SNIPPET_FIELDS: usize = 64;
+
+/// Expand a snippet keeping its tab stops; `variable` gives values for
+/// `$NAME` (for example `TM_SELECTED_TEXT`), `None` uses the default.
+pub fn expand_snippet_fields(
+    snippet: &str,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Option<SnippetExpansion> {
     struct Parser<'a> {
         chars: std::iter::Peekable<std::str::Chars<'a>>,
         out: String,
         len: usize,
         final_stop: Option<usize>,
         first_stop: Option<(u32, usize)>,
+        stops: Vec<(u32, usize, usize)>,
+        variable: &'a dyn Fn(&str) -> Option<String>,
     }
     impl Parser<'_> {
         fn push(&mut self, c: char) {
@@ -1256,12 +1281,14 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
                 Some(c) if c.is_ascii_digit() => {
                     let n = self.number()?;
                     self.stop(n);
+                    self.stops.push((n, self.len, self.len));
                 }
                 Some('{') => {
                     self.chars.next();
                     if self.chars.peek().is_some_and(char::is_ascii_digit) {
                         let n = self.number()?;
                         self.stop(n);
+                        let start = self.len;
                         match self.chars.next()? {
                             '}' => {}
                             ':' => self.body(depth)?,
@@ -1287,20 +1314,35 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
                             }
                             _ => return None,
                         }
+                        self.stops.push((n, start, self.len));
                     } else {
                         let name = self.name();
                         if name.is_empty() {
                             return None;
                         }
+                        let value = (self.variable)(&name);
                         match self.chars.next()? {
                             '}' => {}
+                            ':' if value.is_some() => {
+                                // Skip the default: the variable has a value.
+                                let before = (self.out.clone(), self.len, self.stops.len());
+                                self.body(depth)?;
+                                (self.out, self.len) = (before.0, before.1);
+                                self.stops.truncate(before.2);
+                            }
                             ':' => self.body(depth)?,
                             _ => return None, // transforms are not supported
+                        }
+                        for c in value.unwrap_or_default().chars() {
+                            self.push(c);
                         }
                     }
                 }
                 Some(c) if c.is_ascii_alphabetic() || c == '_' => {
-                    self.name();
+                    let name = self.name();
+                    for c in (self.variable)(&name).unwrap_or_default().chars() {
+                        self.push(c);
+                    }
                 }
                 _ => self.push('$'),
             }
@@ -1313,6 +1355,8 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
         len: 0,
         final_stop: None,
         first_stop: None,
+        stops: Vec::new(),
+        variable,
     };
     while let Some(c) = parser.chars.next() {
         match c {
@@ -1328,7 +1372,27 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
         .final_stop
         .or(parser.first_stop.map(|(_, at)| at))
         .unwrap_or(parser.len);
-    Some((parser.out, caret))
+    // Group by stop number: 1, 2, … then 0 (the final stop).
+    let mut numbers: Vec<u32> = parser.stops.iter().map(|s| s.0).collect();
+    numbers.sort_by_key(|n| (*n == 0, *n));
+    numbers.dedup();
+    numbers.truncate(MAX_SNIPPET_FIELDS);
+    let fields = numbers
+        .into_iter()
+        .map(|n| {
+            parser
+                .stops
+                .iter()
+                .filter(|s| s.0 == n)
+                .map(|s| s.1..s.2)
+                .collect()
+        })
+        .collect();
+    Some(SnippetExpansion {
+        text: parser.out,
+        caret,
+        fields,
+    })
 }
 
 #[cfg(test)]
@@ -1537,5 +1601,23 @@ mod tests {
         ];
         assert!(apply_token_edits(&mut data, overlapping).is_err());
         assert_eq!(data, before, "a refused delta leaves the set alone");
+    }
+
+    #[test]
+    fn snippet_fields_are_linked_and_ordered_with_the_final_stop_last() {
+        let e = expand_snippet_fields("for ${1:i} in ${2:0..n} { ${1}$0 }", &|_| None).unwrap();
+        assert_eq!(e.text, "for i in 0..n {  }");
+        assert_eq!(
+            e.fields,
+            vec![vec![4..5, 16..16], vec![9..13], vec![16..16]]
+        );
+        let sel = |name: &str| (name == "TM_SELECTED_TEXT").then(|| "x + 1".to_owned());
+        let e = expand_snippet_fields("(${TM_SELECTED_TEXT:default})$0", &sel).unwrap();
+        assert_eq!(
+            (e.text.as_str(), e.fields.clone()),
+            ("(x + 1)", vec![vec![7..7]])
+        );
+        let e = expand_snippet_fields("${1|a,bb|}é$2", &|_| None).unwrap();
+        assert_eq!(e.fields, vec![vec![0..1], vec![2..2]]);
     }
 }
