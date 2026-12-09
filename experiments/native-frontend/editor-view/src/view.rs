@@ -858,7 +858,8 @@ impl View {
     pub fn caret_rect(&mut self, sh: &mut Shared, src: &dyn Source) -> Option<(f32, f32, f32, f32)> {
         let head = self.sels[0].head;
         let slot = *self.slots.iter().find(|s| s.line == head.line)?;
-        let (x, y, h) = self.caret_xy(sh, src, head, self.sels[0].upstream);
+        // During composition the caret is after the pre-edit text.
+        let (x, y, h) = self.caret_xy(sh, src, head, self.sels[0].upstream && self.preedit.is_none());
         Some((self.gutter + Self::pad(sh) - self.scroll_x + x, slot.y + y, 1.0, h))
     }
 
@@ -947,7 +948,7 @@ impl View {
                         }
                     }
                     if s.head.line == line && Self::piece_of(src, line, s.head.byte) == i {
-                        let (cx, cy, ch) = laid.caret(s.head.byte.saturating_sub(a), s.upstream);
+                        let (cx, cy, ch) = laid.caret(s.head.byte.saturating_sub(a), s.upstream && self.preedit.is_none());
                         if ox + cx >= clip_l {
                             scene.carets.push(Rect { x: ox + cx, y: oy + cy, w: caret_w, h: ch, color: colors.caret });
                         }
