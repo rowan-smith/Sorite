@@ -60,6 +60,15 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0041](./0041-advanced-semantic-intelligence.md) | Advanced language features stay server-backed, revision-bound and reviewed | Proposed |
 | [0042](./0042-ecosystem-language-crates.md) | Language ecosystems move into their own crates, statically linked | Proposed |
 | [0043](./0043-supporting-files-in-the-core.md) | Supporting files are understood in the core, without servers | Proposed |
+| [0050](./0050-platform-contracts-crate.md) | One leaf crate (`ide-contracts`) for shared platform contract types | Proposed |
+| [0051](./0051-contribution-registries.md) | Typed contribution registries with first-party registration | Proposed |
+| [0052](./0052-core-invalidation-events.md) | The core emits typed, content-free invalidation events | Proposed |
+| [0053](./0053-caller-identity-and-access-classes.md) | Caller identity and one access classification | Proposed |
+| [0054](./0054-subsystem-ownership.md) | Subsystems own their state inside `ide-core`; no crate split | Proposed |
+| [0055](./0055-extension-platform.md) | Extension platform: tiers, manifest format 4, activation, permissions; runtime undecided | Proposed |
+| [0056](./0056-ai-platform-and-interoperability.md) | AI as a platform capability; interoperability as a requirement, protocol undecided | Proposed |
+| [0057](./0057-execution-targets-and-remote-boundaries.md) | Execution targets and boundaries that keep remote development possible | Proposed |
+| [0058](./0058-unified-proposals.md) | One plain-data proposal model for text and file changes | Proposed |
 
 ## Template
 

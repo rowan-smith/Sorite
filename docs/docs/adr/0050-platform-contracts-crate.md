@@ -1,0 +1,39 @@
+# 0050: One leaf crate for shared platform contract types
+
+- Status: Proposed
+- Date: 2026-12-10
+- Builds on [0001](./0001-rust-workspace-boundaries.md), [0033](./0033-capability-and-command-contracts.md) and [0042](./0042-ecosystem-language-crates.md); audit findings A-5, D-3, D-8; specification: [crate architecture](../architecture/platform/crates.md)
+
+## Context
+
+The leaf crates are independent of each other, and each solved the same small problems alone. Cancellation exists four times (`ide_languages::provider::CancelToken`, `ide_ai::CancelToken`, `ide_vcs::Cancel`, bare flags in `ide-core`). Qualified ids are validated in three places. Contract versions are kept in step between two crates by a test. The core's edit proposals are expressed in LSP types.
+
+ADR 0042 is about to move several of these types into `ide-language-api`. Version control, AI, debugging and extensions need the same types, and an isolated extension or a remote host needs them on the wire.
+
+## Decision
+
+Create **`ide-contracts`**: a leaf crate with no Sorite dependencies, holding types and validation only.
+
+- Contents: qualified, extension and contract ids; contract version and range; the provider header and origin; `CancelToken` and `Deadline`; `Caller`, `AccessClass`, `Sensitivity`, `Scope`; the `Invalidation` enum; the plain-data `Proposal`; `ContractError`; `ExecutionTarget`; `Budget`.
+- External dependencies: `serde` and `thiserror` only.
+- No registries with behaviour, no I/O, no threads.
+- `ide-language-api` (ADR 0042) depends on it and does not redefine these types.
+- Leaves adopt it as they are touched; the four cancellation types become one.
+- A test over `cargo metadata` enforces that it depends on no Sorite crate.
+
+## Alternatives considered
+
+- **Grow `ide-extensions::contracts`.** Every leaf would depend on manifest parsing and its dependencies to get a cancellation token, and extension loading would own types it only consumes.
+- **Broaden `ide-language-api`.** Non-language crates would depend on a language crate.
+- **Name it `ide-api`.** "API" suggests the surface extension authors program against, which will be a generated description for the chosen runtime. This crate is the vocabulary that description is generated from.
+- **Leave the duplicates.** Works in process; fails as soon as a contract crosses a process, sandbox or network boundary.
+
+## Consequences
+
+- One more crate at the bottom of the graph; every crate above it rebuilds when it changes, so it must stay small and stable.
+- Providers written against one contract can be cancelled and identified the same way as any other.
+- The types have one serialised form, which is what the contract descriptions for extension authors are generated from.
+
+## Validation
+
+Package PF-002: the crate, the metadata test, adoption by at least `ide-vcs`, `ide-ai` and the language provider contract with unchanged test results, and build-time figures before and after.
