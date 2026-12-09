@@ -60,6 +60,7 @@ fn ide_with(f: &Fixture, args: &[&str], background: BackgroundLimits) -> Ide {
             command: fake_server(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
+            inherit_env: Vec::new(),
         }),
     )];
     options.background = background;

@@ -23,7 +23,7 @@ pub const PROBES: &str = include_str!("probes.toml");
 /// csharp-ls (MIT), a Roslyn-based C# server the user installs with
 /// `dotnet tool install --global csharp-ls`.
 pub fn csharp_ls() -> ServerConfig {
-    ServerConfig::new("csharp-ls", "csharp-ls", &[])
+    ServerConfig::new("csharp-ls", "csharp-ls", &[]).inheriting(&["DOTNET_", "NUGET_"])
 }
 
 /// The .NET providers.
@@ -36,4 +36,12 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(predict::CSharpPrediction::new()),
         Arc::new(ServerProvider::new("axiom.csharp/csharp-ls", csharp_ls())),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn csharp_ls_inherits_the_dotnet_and_nuget_variables_only() {
+        assert_eq!(super::csharp_ls().inherit_env, ["DOTNET_", "NUGET_"]);
+    }
 }

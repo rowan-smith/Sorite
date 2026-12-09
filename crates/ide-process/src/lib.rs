@@ -90,6 +90,10 @@ pub struct ProcessSpec {
     /// Variables set explicitly, after the policy is applied.
     pub env: Vec<(OsString, OsString)>,
     pub env_policy: EnvPolicy,
+    /// Under [`EnvPolicy::Minimal`], also pass on inherited variables whose
+    /// names start with one of these prefixes (a toolchain's, such as
+    /// `CARGO_`), still never one that looks like a secret.
+    pub inherit_prefixes: Vec<String>,
     pub stdin: Input,
     pub stdout: OutputMode,
     pub stderr: ErrorMode,
@@ -110,6 +114,7 @@ impl ProcessSpec {
             cwd: cwd.into(),
             env: Vec::new(),
             env_policy: EnvPolicy::Minimal,
+            inherit_prefixes: Vec::new(),
             stdin: Input::Null,
             stdout: OutputMode::Null,
             stderr: ErrorMode::Tail,
@@ -286,7 +291,9 @@ impl Supervisor {
         let mut command = Command::new(resolved.as_deref().unwrap_or(&spec.program));
         command.args(&spec.args).current_dir(&spec.cwd);
         command.env_clear();
-        for (name, value) in output::filtered_env(spec.env_policy, std::env::vars_os()) {
+        for (name, value) in
+            output::filtered_env(spec.env_policy, &spec.inherit_prefixes, std::env::vars_os())
+        {
             command.env(name, value);
         }
         command.envs(spec.env.iter().map(|(k, v)| (k, v)));

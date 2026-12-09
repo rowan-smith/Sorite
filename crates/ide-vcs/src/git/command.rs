@@ -67,6 +67,9 @@ pub fn hardening_args(filters: &[String]) -> Vec<OsString> {
 }
 
 /// A location that holds no hooks.
+/// Toolchain variables passed to consented operations (their hooks).
+const HOOK_TOOLCHAIN_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_", "RUST", "DOTNET_", "NUGET_"];
+
 fn empty_hooks_path() -> String {
     if cfg!(windows) {
         // Not a folder: no hook can be found under it.
@@ -366,6 +369,14 @@ pub fn run_operation(
     }
     spec = spec.args(args);
     spec.env_policy = EnvPolicy::Minimal;
+    if !matches!(mode, Mode::Hardened(_)) {
+        // Consented operations run the repository's hooks, which often run
+        // a toolchain; they keep the toolchain variables they always had.
+        spec.inherit_prefixes = HOOK_TOOLCHAIN_PREFIXES
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect();
+    }
     // Operations pass no paths; literal pathspecs would break Git's own
     // internal ones (`stash --include-untracked` stashes nothing).
     spec.env = env()

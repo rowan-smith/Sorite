@@ -22,6 +22,7 @@ pub const PROBES: &str = include_str!("probes.toml");
 /// rust-analyzer, found by the host on the toolchain's `PATH`.
 pub fn rust_analyzer() -> ServerConfig {
     ServerConfig::new("rust-analyzer", "rust-analyzer", &[])
+        .inheriting(&["CARGO_", "RUSTUP_", "RUST"])
 }
 
 /// The Rust providers.
@@ -48,4 +49,17 @@ fn read_small_toml(path: &std::path::Path) -> Option<toml::Table> {
     ide_language_api::support::read_small_file(path, MAX_MANIFEST_READ)?
         .parse()
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rust_analyzer_inherits_the_cargo_and_rustup_variables_only() {
+        let server = super::rust_analyzer();
+        assert_eq!(server.inherit_env, ["CARGO_", "RUSTUP_", "RUST"]);
+        assert!(super::providers().iter().any(|p| {
+            p.client_lens_commands()
+                .contains(&"rust-analyzer.showReferences")
+        }));
+    }
 }
