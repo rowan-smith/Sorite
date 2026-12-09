@@ -2889,6 +2889,28 @@ impl Ide {
         .min()
     }
 
+    /// Which sources want a wakeup, and why (tests and diagnostics).
+    #[doc(hidden)]
+    pub fn wakeup_reasons(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
+        for (name, due) in [
+            ("services", self.services.next_deadline()),
+            ("semantics", self.semantics_deadline()),
+            ("debug", self.debug.next_deadline()),
+            ("recovery", self.recovery_deadline()),
+            ("vcs", self.vcs.next_deadline()),
+        ] {
+            if let Some(due) = due {
+                reasons.push(format!(
+                    "{name}: in {:?}",
+                    due.saturating_duration_since(Instant::now())
+                ));
+            }
+        }
+        reasons.extend(self.watch.wakeup_reason());
+        reasons
+    }
+
     // ---- commands, themes, extensions -----------------------------------------
 
     /// Execute a command by id against the active document.

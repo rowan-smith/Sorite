@@ -313,11 +313,12 @@ fn revisions_are_validated_and_converted_paths_refused() {
         text(&provider.content(&repo, &f, "HEAD~1", &ctx).unwrap()),
         "a\n"
     );
-    // Pathspec magic in a file name is just a name.
-    write(&ws.join("*.txt"), "star\n");
+    // Pathspec magic in a file name is just a name: `[f].txt` would match
+    // the tracked `f.txt` as a glob. (Brackets are valid on every platform.)
+    write(&ws.join("[f].txt"), "glob\n");
     assert_eq!(
         provider
-            .content(&repo, &ws.join("*.txt"), INDEX, &ctx)
+            .content(&repo, &ws.join("[f].txt"), INDEX, &ctx)
             .unwrap(),
         Snapshot::missing()
     );

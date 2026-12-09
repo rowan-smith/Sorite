@@ -185,27 +185,28 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 both.rs\0\
         let report = parse(root, out, 100);
         assert_eq!(report.revision.as_deref(), Some("main"));
         assert!(report.details.contains(&Label::new("git.ahead", "2 ahead")));
-        let changes: Vec<(&str, &str)> = report
+        // Paths are joined per component, so they use the platform's
+        // separator.
+        let changes: Vec<(std::path::PathBuf, &str)> = report
             .files
             .iter()
-            .map(|f| (f.path.to_str().unwrap(), f.change.id()))
+            .map(|f| (f.path.clone(), f.change.id()))
             .collect();
+        let at = |rel: &str| rel.split('/').fold(root.to_path_buf(), |p, c| p.join(c));
         assert_eq!(
             changes,
             [
-                ("/r/src/a b.rs", "modified"),
-                ("/r/new.rs", "added"),
-                ("/r/moved.rs", "renamed"),
-                ("/r/both.rs", "conflicted"),
-                ("/r/untracked", "untracked"),
-                ("/r/loose.txt", "untracked"),
+                (at("src/a b.rs"), "modified"),
+                (at("new.rs"), "added"),
+                (at("moved.rs"), "renamed"),
+                (at("both.rs"), "conflicted"),
+                (at("untracked"), "untracked"),
+                (at("loose.txt"), "untracked"),
             ]
         );
         assert_eq!(
             report.files[2].change,
-            Change::Renamed {
-                from: PathBuf::from("/r/old.rs")
-            }
+            Change::Renamed { from: at("old.rs") }
         );
         assert_eq!(report.files[0].states[0].id, UNSTAGED);
         assert_eq!(report.files[1].states[0].id, STAGED);
