@@ -1,0 +1,152 @@
+---
+title: Shared platform contracts (proposed)
+sidebar_label: Shared contracts
+---
+
+# Shared platform contracts
+
+:::info[Status]
+
+Proposed in ADRs [0050](../../adr/0050-platform-contracts-crate.md) to [0054](../../adr/0054-subsystem-ownership.md) and [0058](../../adr/0058-unified-proposals.md). Existing mechanisms are marked.
+
+:::
+
+First-party features, extensions and AI integrations share ten pieces of infrastructure. Most exist already in a local form; the work is to make one version of each and have everything use it. Rust shapes are in [interface definitions](./interfaces.md).
+
+## The rule behind all of them
+
+> Every contribution point has a typed registry in the core. First-party features register native handlers at start-up. Extensions later register proxies through the same registry. Consumers cannot tell them apart, except by the recorded origin.
+
+A native handler is a function pointer called directly: no serialisation, no process, no sandbox. A proxy forwards to whatever runtime is chosen later. This is how built-in features use the same contracts as third parties without paying for isolation.
+
+## 1. Typed contribution registries
+
+Four registries cover every surface. They are four concrete types, not one generic one.
+
+| Registry | Holds | Consumers | Starting point (Existing) |
+|---|---|---|---|
+| **Commands** | Descriptor (title, category, icon, key, contexts, menus, permission) and a handler | Palette, menus, keys, toolbar, context menus, AI, extensions | `CommandRegistry` in `ide-core/src/commands.rs` |
+| **Providers** | Implementations of a domain contract, keyed by contract id | The subsystem that owns the contract | `ProviderRegistry` (languages), the VCS registry |
+| **Capabilities** | Queries, tools and context sources with a schema, class and limits | AI agents and workflows, extensions calling the host | `ToolRegistry` and `ContextRequest` in `ide-ai` |
+| **Presentation** | Views, status items, themes, icon sets, decoration sets, settings sections | Frontends | `ActiveContributions`, the `VIEWS` constant in the page |
+
+Each entry records its **origin**: built in, a named extension, or an external adapter. Disabling an extension removes its entries and cancels their in-flight calls (Existing behaviour for language bindings, generalised).
+
+### Provider contracts stay specific
+
+There is no universal provider trait ([ADR 0033](../../adr/0033-capability-and-command-contracts.md)). Each domain keeps its own trait (`LanguageProvider`, `VcsProvider`, and later test, package, profiler, database, debug-visualiser and integration providers). What they share is a small header: id, contract id and version, capabilities offered, origin, execution target.
+
+A provider contract must follow the **shape rules** so it can be served from outside the process later:
+
+1. Inputs and outputs are owned, serialisable data.
+2. Calls take a request context (caller, cancellation, deadline, scope) and may fail or time out without corrupting core state.
+3. Calls are coarse: per operation or per visible range, never per keystroke or per line.
+4. Results name the revision or generation they were computed for.
+5. Changes are returned as proposals.
+6. Each method declares an access class.
+
+## 2. Command registration and dispatch
+
+| Handler kind | Runs | Used by |
+|---|---|---|
+| Native | A function in the owning subsystem, called directly | First-party commands |
+| Declarative | A built-in action from a manifest (`insert_text`, `set_editor_theme`, and later a small fixed set) | Declarative extensions (Existing) |
+| Frontend | Nothing in the core; the frontend handles it (open a dialog, focus a view) | UI-only commands, declared as such |
+| Endpoint | A proxy to an extension or external endpoint | Later |
+
+Dispatch is one path (Existing): the core computes workspace, trust and editor context itself, checks availability and the access class for the caller, then runs the handler. The `match` in `Ide::execute_command` and the second `match` in each frontend go away as subsystems register their handlers. A command is added in one place.
+
+Commands may take typed arguments described by a schema, so AI and extensions can invoke them with validated input.
+
+## 3. Typed invalidation events
+
+The core emits a closed enum of **coarse invalidations**. An event says what changed and for which identity. It never carries content.
+
+- Examples: document revision moved; diagnostics changed for a document; tasks changed; debugger state changed; VCS status changed; extension set changed; a registry changed.
+- A subsystem marks an invalidation at the point where it mutates state. `Ide::poll` returns the coalesced set.
+- Consumers pull what they show through queries, which are permission-checked.
+- Delivery is bounded and coalesced per turn (Existing in the session host: 64 events per turn); save results are never dropped.
+- Subscriptions are filtered by caller: a subscriber receives an event only if it could run the matching query.
+
+This vocabulary exists today in `session-host/src/protocol.rs`, derived by fingerprinting. It moves into `ide-contracts` and the core; the session host forwards.
+
+**Not built:** arbitrary topics, payload events, synchronous listeners, vetoes, or any event on the typing path. Document changes are observed through the bounded change feed (Existing, `replica.rs`), by revision, after the edit has been applied.
+
+## 4. Capability discovery
+
+- The contract table (Existing, `ide-extensions/src/contracts.rs`) lists every contract, its version and whether this build implements it.
+- Each registry can be listed with filters (by contract, origin, class, language, target). The frontend receives the table in `hello` (Existing); AI agents and extensions receive only the entries their caller may use.
+- Providers negotiate what they offer (`CapabilitySet`, `Offer`: Existing). A missing capability is an explicit `Unsupported`, never a silent no-op.
+
+## 5. Caller identity and access classification
+
+Every registry call carries a **caller**:
+
+| Caller | Examples |
+|---|---|
+| User | An action through a frontend |
+| First party | A built-in subsystem acting on its own (format on save, a background refresh) |
+| Extension | A named extension, with its granted permissions |
+| Agent | An AI run, with its provider, model and grants |
+
+Every registry entry declares a **class**:
+
+| Class | Meaning | Decided by |
+|---|---|---|
+| Event | Coarse invalidation, identity only | Allowed if the matching query would be |
+| Query | Reads state, returns bounded data, with a sensitivity label | Scope, sensitivity, and external sharing when the result leaves the machine |
+| Command | Runs a registered command as the user could | The command's contexts and permission; consent when the caller is not the user |
+| Proposal | Returns a change for review | Always allowed to propose; applying is the user's act |
+| Privileged | Starts a process, uses the network, writes without review, reads secrets, controls the debugger | Workspace trust plus an explicit approval bound to a fingerprint and epoch |
+
+The decision uses the mechanisms that exist: per-root trust and epochs, the `Authorization` proof re-checked before results apply, and scoped grants (the AI `Grant` shape, generalised to extensions). The effective permission is the more restrictive of the caller's and the entry's, so an extension cannot escalate through a first-party command.
+
+`ToolAccess`, `Operation` and `CommandPermission` map onto this table and are retired as separate vocabularies.
+
+## 6. Cancellation, deadlines and resource limits
+
+- One `CancelToken` with optional hooks to abort blocked I/O, and one `Deadline`. They replace four cancellation types.
+- A **request context** travels with every provider and capability call: caller, cancel, deadline, scope, budget.
+- Budgets are declared per entry (largest input, largest output, most items, time) and per caller (concurrent calls, calls per interval). Exceeding one is a typed `Limit` error, not a truncation the consumer cannot see.
+- On the wire, cancellation is a request id plus a cancel message, as LSP and DAP already do.
+
+## 7. Versioned contracts
+
+- A contract has a `major.minor` version. Minor versions add optional fields or methods; a major version may remove or change them.
+- A provider or manifest binding states the range it supports. The host picks the highest version both sides support, or reports **Incompatible** with the reason.
+- A removed major version is supported for a stated deprecation window, announced in the contract table.
+- Manifest format, host API version and contract versions are three separate numbers (today `engine` covers the first two).
+- The bridge contract keeps its digest (Existing).
+
+## 8. Transactional workspace modifications
+
+The transaction engine (Existing: [ADR 0016](../../adr/0016-shared-edit-transactions.md), [ADR 0032](../../adr/0032-local-history-and-resource-transactions.md)) is the only write path for anything that is not typing. Three changes make it the shared contract:
+
+1. **Plain data.** `Proposal` moves to `ide-contracts` as Sorite's own serialisable type. LSP workspace edits are converted at the LSP edge.
+2. **One proposal, both kinds of change.** Text edits and file operations (create, move, copy, delete) in one reviewed unit, so a refactoring that renames a file is a single proposal. The two existing engines keep their checks and run under one preflight.
+3. **Source is a caller.** `ProposalSource` becomes the caller identity, so the review shows which extension or agent proposed the change.
+
+Unchanged: preflight against expected revisions and file versions, review before apply, one undo step per document, the cross-document journal, no automatic save, and no promise of atomicity across files on disk.
+
+## 9. Subsystem lifecycle management
+
+- **Subsystems** inside the core share a four-method lifecycle (`poll`, `permission_changed`, `roots_changed`, `shutdown`); see [crates](./crates.md#a-small-lifecycle-trait).
+- **Supervised services** (language servers today; debug adapters, test runners, protocol adapters, an extension host later) share one policy extracted from the LSP manager: start on first use, share by key, lease while a request is in flight, idle grace, a hard cap with eviction of the longest-idle eligible service, crash backoff, a restart limit, whole-tree kill.
+- **Extensions** activate on declared events and deactivate when idle, disabled, revoked, crashed or over budget; see [extension platform](./extension-platform.md#lifecycle).
+
+## 10. Error handling and observability
+
+- One error enum for contract calls: cancelled, timed out, denied (with the reason and what would allow it), stale, unsupported, over limit, unavailable, failed. Providers map their own errors into it; details stay in the message.
+- Errors are values (Existing rule). A contribution that fails affects only its own result. Repeated failures trip the supervision policy.
+- **Observability** is bounded and local: per origin, counts of calls, failures, time-outs, cancellations, time spent and peak memory where measurable; current activation state and why. It feeds the extension diagnostics view (P4-035), the resource monitor (Phase 3 030) and the AI audit log (Existing). No content is recorded and nothing is uploaded.
+
+## What is deliberately absent
+
+| Not built | Because |
+|---|---|
+| Service locator or dependency-injection container | Subsystems are fields; contribution points are registries. That is all the discovery a statically linked program needs. |
+| Generic event bus | One closed invalidation enum is enough and can be reasoned about. |
+| Hooks on the edit path | Typing must stay a direct call measured in fractions of a millisecond. |
+| Universal provider trait or generic "contribution" type | Specific contracts are why the language and VCS ones are good. |
+| Async runtime in the core | The thread, channel and waker model meets the measured budgets; protocols can be asynchronous on the wire and still be driven by the poll loop. |
+| An abstraction with one user | Each extraction in the plan names its second consumer. |

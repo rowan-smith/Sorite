@@ -1,0 +1,106 @@
+---
+title: Platform foundations (specification)
+sidebar_label: Overview
+---
+
+# Platform foundations: master specification
+
+:::info[Status: proposed, for owner review]
+
+This is a plan. Nothing in it is implemented or accepted unless a line says **Existing** or **Accepted**. No product code was changed to write it. The decisions it needs are listed in [Phase 3A](../../roadmap/phase-3a.md#decisions-requested-from-the-owner).
+
+:::
+
+Sorite's core is sound, but its platform is closed: almost every feature is wired by direct calls into one session object, so nothing outside Sorite's own source can extend it. This specification describes the foundations that turn it into a modular platform, where first-party features, extensions and AI integrations use the same narrow contracts, without giving up speed, memory, security or frontend independence.
+
+It follows the [Platform Architecture and Extensibility Audit](https://github.com/rowan-smith/Sorite/tree/claude/project-thread-1mmru4/docs/audits/platform) and answers each of its 34 recommendations in the [traceability matrix](../../roadmap/phase-3a.md#audit-recommendation-traceability).
+
+## How to read the status words
+
+| Word | Meaning |
+|---|---|
+| **Existing** | In the source at the commits below |
+| **Accepted** | Decided by the owner (an accepted ADR or a recorded owner decision) |
+| **Proposed** | Designed here or in a proposed ADR; needs approval |
+| **Open** | Deliberately undecided; the page says what would decide it |
+
+## Sources
+
+| Source | Commit | Used for |
+|---|---|---|
+| Phase 3 working branch `claude/project-thread-yyz7ay` | `10455203ac7c22d5a5aa18fde37a1f5245fd585f` (2026-12-09, Phase 3 013A) | Current implementation, queues and ADRs 0001 to 0043 |
+| Audit pin | `31db36cf45f9bdaf9911dc76a7c47f4102c9c910` | Findings and evidence |
+| Frontend feasibility branch `claude/project-thread-hkfn62` | `927158111a618a3b2505aaccef7ef66b7e70a6b7` | Proposed ADR 0044 (native workbench), read only |
+| `main` | `77b2f9398066446c4978b8052d33bad625fdb9dc` | Baseline |
+
+### What changed since the audit
+
+| Change | Effect on this plan |
+|---|---|
+| Phase 3 013 closed: `editorconfig.rs` and `linefiles.rs` joined `ide-core` (about 1,100 lines); [ADR 0043](../../adr/0043-supporting-files-in-the-core.md) proposed; the `sorite.files.*` contracts are implemented | Confirms audit finding A-2: features keep landing in the session. No recommendation changes. |
+| Phase 3 013A added `crates/ide-toolchains` (about 2,300 lines). It depends only on `ide-process`, takes ecosystem probes **as data**, and runs discovery against a replaceable `Host` | A good model for a leaf crate. Its `Host` is the first execution-target abstraction in the code and is reused in [remote development](./remote.md). |
+| Proposed ADR 0044 on the feasibility branch: a native egui workbench, a toolkit-free workbench model, and WebViews only in separate preview host processes. Not accepted; [ADR 0029](../../adr/0029-frontend-roles-after-phase-2-5h.md) still stands | Everything here is frontend-neutral. The presentation registry is designed to feed either the WebView page or a workbench model. Custom extension views use an isolated surface, which matches the preview host idea without depending on it. |
+
+## The design in one page
+
+```mermaid
+flowchart TB
+  subgraph callers[Callers, each with an identity]
+    user[User through a frontend]
+    first[First-party subsystems]
+    ext[Extensions]
+    agent[AI agents and workflows]
+  end
+  subgraph core[ide-core on the owner thread]
+    access[Access check: caller, class, scope, epoch]
+    reg[Typed registries: commands, providers, capabilities, presentation]
+    subs[Subsystems that own their state]
+    tx[Proposals and transactions]
+    ev[Typed invalidation events]
+  end
+  callers --> access --> reg --> subs
+  reg -- changes as proposals --> tx --> subs
+  subs -- mark --> ev -- filtered, pulled --> callers
+  edit[Typing and rendering: direct calls] --> subs
+```
+
+Six ideas carry the whole design.
+
+1. **One small contracts crate.** `ide-contracts` holds the types every layer shares: ids, versions, cancellation and deadlines, caller identity, access classes, the invalidation enum, the plain-data proposal model and error kinds. It has no behaviour. See [crate architecture](./crates.md).
+2. **Subsystems own their state.** `Ide` becomes a composition root. Each subsystem is a struct with its own fields that receives a narrow context, not `&mut Ide`. No break-up into many crates.
+3. **Four typed registries.** Commands, providers, capabilities and presentation. First-party code registers native handlers at start-up with no isolation cost; extensions later register through the same registries as proxies. See [shared contracts](./shared-contracts.md).
+4. **The core says what changed.** Coarse invalidation events carry identity, never content. Consumers pull data through permission-checked queries.
+5. **Every call has a caller and a class.** Event, query, command, proposal or privileged, decided once in the core against trust, epochs and grants. AI and extensions cannot bypass it because there is no other way in. See [security](./security-model.md).
+6. **Nothing new on the typing or rendering path.** Edits stay direct method calls. Contributions observe after the fact and answer asynchronously. See [performance budgets](./performance-budgets.md).
+
+## Pages
+
+| Page | Covers |
+|---|---|
+| [Crate architecture](./crates.md) | Current and proposed crates, every change, dependency rules, ownership, concurrency |
+| [Shared contracts](./shared-contracts.md) | Registries, events, access, cancellation, versions, transactions, lifecycle, errors |
+| [Interface definitions](./interfaces.md) | Proposed Rust shapes for the contracts |
+| [Extension platform](./extension-platform.md) | Tiers, manifest, activation, permissions, limits, recovery, distribution, SDK, runtime candidates |
+| [AI platform](./ai-platform.md) | Providers, agents, tools, context, events, workflows, interoperability |
+| [Remote development](./remote.md) | Local frontend, local platform host, remote workspace host |
+| [Security model](./security-model.md) | Trust boundaries, identity, isolation, integrity, injection, exfiltration, licensing questions |
+| [Performance budgets](./performance-budgets.md) | Invariants, budgets, how regressions are judged |
+| [Phase 3A roadmap](../../roadmap/phase-3a.md) | Packages, order, traceability, reconciliation with Phases 3 to 5, decisions |
+
+Proposed decisions are recorded as ADRs [0050](../../adr/0050-platform-contracts-crate.md) to [0058](../../adr/0058-unified-proposals.md). Numbers 0045 to 0049 are left free for the Phase 3 and frontend threads.
+
+## What stays as it is
+
+- The shared Rust core, authoritative documents, one owner thread, explicit threads and channels, no async runtime in the core (Existing).
+- Workspace trust, per-root epochs, authorise then re-check ([ADR 0011](../../adr/0011-trust-decisions-and-permission-epochs.md), Existing).
+- Review before apply for every non-typing change ([ADR 0016](../../adr/0016-shared-edit-transactions.md), Existing).
+- Declarative manifests with strict validation; native dynamic libraries rejected ([ADR 0005](../../adr/0005-extension-execution-model.md), [ADR 0042](../../adr/0042-ecosystem-language-crates.md)).
+- Frontend roles ([ADR 0029](../../adr/0029-frontend-roles-after-phase-2-5h.md), Accepted) until the owner decides on ADR 0044.
+
+## What is deliberately not designed
+
+- No executable extension runtime is selected. Requirements and candidates are in the [extension platform](./extension-platform.md#execution-model-candidates).
+- No external AI agent or tool protocol is selected. Interoperability is a requirement on the registries, not a protocol choice.
+- No service locator, generic event bus, dependency-injection framework or universal provider trait.
+- No remote implementation. Only the boundaries that keep it possible.
+- No licensing commitment. Questions for the owner or counsel are listed in the [security model](./security-model.md#licensing-questions-for-the-owner-or-counsel).
