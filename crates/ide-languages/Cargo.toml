@@ -15,6 +15,7 @@ path = "src/bin/fake_lsp.rs"
 test = false
 
 [dependencies]
+ide-contracts.workspace = true
 ide-text.workspace = true
 ide-process.workspace = true
 ide-toolchains.workspace = true

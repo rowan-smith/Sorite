@@ -127,6 +127,12 @@ class Impact(unittest.TestCase):
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-debug", "ide-languages",
                           "ide-process", "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs"])
         self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
+        # The shared contract crate is a leaf under most of the workspace.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
+                         ["axiom-desktop", "axiom-perf", "ide-ai", "ide-contracts", "ide-core",
+                          "ide-extensions", "ide-languages", "ide-schemas", "ide-vcs"])
+        self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
+                        "ide-core depends on ide-contracts")
 
     def test_dev_dependencies_count(self):
         with tempfile.TemporaryDirectory() as d:

@@ -1830,11 +1830,20 @@ name = "ide-ai"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "ide-contracts",
  "log",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "ide-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1885,6 +1894,7 @@ dependencies = [
 name = "ide-extensions"
 version = "0.1.0"
 dependencies = [
+ "ide-contracts",
  "log",
  "regex",
  "semver",
@@ -1899,6 +1909,7 @@ name = "ide-languages"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "ide-contracts",
  "ide-process",
  "ide-text",
  "ide-toolchains",
@@ -1994,6 +2005,7 @@ name = "ide-vcs"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "ide-contracts",
  "ide-process",
  "ignore",
  "log",

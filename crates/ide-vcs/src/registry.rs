@@ -11,8 +11,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::model::{CONTRACT_VERSION, Repository};
+use ide_contracts::{ContractId, ExecutionTarget, Origin, ProviderHeader, QualifiedId};
+
+use crate::model::{BUILT_IN_EXTENSION, CONTRACT_ID, CONTRACT_VERSION, Repository};
 use crate::provider::{Cancel, VcsProvider};
+
+/// The header of a built-in provider: `sorite.vcs/<id>`, compiled in, run
+/// on this machine.
+fn built_in_header(
+    id: &str,
+    version: ide_contracts::ContractVersion,
+) -> Result<ProviderHeader, ide_contracts::ContractError> {
+    Ok(ProviderHeader {
+        id: QualifiedId::parse(&format!("{BUILT_IN_EXTENSION}/{id}"))?,
+        contract: ContractId::parse(CONTRACT_ID)?,
+        version,
+        origin: Origin::BuiltIn,
+        target: ExecutionTarget::Local,
+    })
+}
 
 /// Bounds of one discovery.
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +77,8 @@ pub struct Discovery {
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
     providers: Vec<Arc<dyn VcsProvider>>,
+    /// The shared provider header of each enabled provider, in order.
+    headers: Vec<ProviderHeader>,
     refused: Vec<Refusal>,
     /// Deepest root first, so the first match owns a path.
     repositories: Vec<Repository>,
@@ -71,30 +90,39 @@ impl Registry {
     /// Order decides between two providers claiming the same root.
     pub fn new(providers: Vec<Arc<dyn VcsProvider>>) -> Self {
         let mut enabled: Vec<Arc<dyn VcsProvider>> = Vec::new();
+        let mut headers = Vec::new();
         let mut refused = Vec::new();
         for provider in providers {
             let offer = provider.offer();
-            if offer.contract_version > CONTRACT_VERSION {
+            let header = built_in_header(provider.id(), offer.contract);
+            if offer.contract > CONTRACT_VERSION {
                 refused.push(Refusal {
                     provider: provider.id().to_owned(),
                     reason: format!(
                         "{} needs version control contract version {}; this build implements version {}",
                         provider.label(),
-                        offer.contract_version,
+                        offer.contract,
                         CONTRACT_VERSION
                     ),
+                });
+            } else if let Err(err) = &header {
+                refused.push(Refusal {
+                    provider: provider.id().to_owned(),
+                    reason: format!("{} has an invalid id: {err}", provider.label()),
                 });
             } else if enabled.iter().any(|p| p.id() == provider.id()) {
                 refused.push(Refusal {
                     provider: provider.id().to_owned(),
                     reason: format!("another provider already has the id `{}`", provider.id()),
                 });
-            } else {
+            } else if let Ok(header) = header {
+                headers.push(header);
                 enabled.push(provider);
             }
         }
         Self {
             providers: enabled,
+            headers,
             refused,
             repositories: Vec::new(),
             truncated: false,
@@ -103,6 +131,12 @@ impl Registry {
 
     pub fn providers(&self) -> &[Arc<dyn VcsProvider>] {
         &self.providers
+    }
+
+    /// The provider header of each enabled provider, in the order of
+    /// [`Registry::providers`].
+    pub fn headers(&self) -> &[ProviderHeader] {
+        &self.headers
     }
 
     pub fn provider(&self, id: &str) -> Option<&Arc<dyn VcsProvider>> {

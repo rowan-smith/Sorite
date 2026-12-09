@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+ide-contracts.workspace = true
 ide-process.workspace = true
 ignore.workspace = true
 dirs.workspace = true

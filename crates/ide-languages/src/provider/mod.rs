@@ -28,7 +28,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::capability::CapabilitySet;
 use crate::language::LanguageId;
@@ -160,8 +159,10 @@ impl ProviderError {
 }
 
 /// Cooperative cancellation shared between the host and a provider call.
+/// The platform's shared token ([`ide_contracts::CancelToken`]); converting
+/// either way shares the same flag.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken(ide_contracts::CancelToken);
 
 impl CancelToken {
     pub fn new() -> Self {
@@ -169,11 +170,11 @@ impl CancelToken {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.cancel();
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.is_cancelled()
     }
 
     /// `Err(Cancelled)` once cancelled, for use with `?`.
@@ -183,6 +184,18 @@ impl CancelToken {
         } else {
             Ok(())
         }
+    }
+}
+
+impl From<ide_contracts::CancelToken> for CancelToken {
+    fn from(token: ide_contracts::CancelToken) -> Self {
+        Self(token)
+    }
+}
+
+impl From<CancelToken> for ide_contracts::CancelToken {
+    fn from(token: CancelToken) -> Self {
+        token.0
     }
 }
 

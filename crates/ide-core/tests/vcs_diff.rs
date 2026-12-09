@@ -56,7 +56,7 @@ impl VcsProvider for Synthetic {
     }
     fn offer(&self) -> Offer {
         Offer {
-            contract_version: ide_vcs::CONTRACT_VERSION,
+            contract: ide_vcs::CONTRACT_VERSION,
             capabilities: capabilities(&[Capability::Status, Capability::Content]),
             provider_capabilities: Vec::new(),
         }
