@@ -1,5 +1,5 @@
 //! Feasibility experiment: egui as the first host of the native editor view.
-//! `doc` is free of egui: it adapts the shared core to the view.
+//! The core adapter lives in `core-bridge`, which no toolkit touches.
 
 pub mod app;
-pub mod doc;
+pub use core_bridge::doc;
