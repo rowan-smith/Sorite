@@ -1,8 +1,8 @@
 # PF-003: Executable runtime evaluation, SDK requirements and licensing questions (written)
 
-**Task identifier:** PF-003. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage A (before Phase 3 013D). **Size:** M (estimate). **Audit recommendations:** R-03 (part one), R-15, R-28. **Decisions:** ADR 0055 (proposed); informs P4-036.
+**Task identifier:** PF-003. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage A (before Phase 3 013D). **Size:** M (estimate). **Audit recommendations:** R-03 (part one), R-15, R-28. **Decisions:** ADR 0055 (direction approved); informs P4-036.
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -33,7 +33,8 @@ None in code. The output is a set of constraints that every contract must satisf
 - Write the measurement plan P4-036 will execute: workloads, hostile cases, per-extension memory and start-up, and the pass criteria the owner will be asked to set.
 - Evaluate how third-party grammars could be supported safely (R-28) and what form untrusted grammar code would need.
 - Evaluate the OS sandbox mechanisms available per platform for a preview host or an extension process, since the candidates share them.
-- State the licensing questions for the owner or counsel precisely and what each answer changes. Make no licensing commitment.
+- Record all seven licensing questions for the owner or counsel precisely, with what each answer changes. Make no licensing commitment.
+- Design objective (owner, 2026-12-10): the ecosystem should accommodate both open-source and proprietary third-party extensions and a separately usable SDK where legally appropriate. Evaluate each candidate against that objective (what an extension must link or embed, what an SDK would have to ship, and under which candidate a proprietary extension is technically possible without linking core code). State findings as technical facts and open legal questions, never as a commitment.
 
 ## Migration and compatibility
 
@@ -60,7 +61,7 @@ None in code. The output is a set of constraints that every contract must satisf
 ## Explicit non-goals
 
 - No prototype, no dependency, no runtime selection, no SDK, no protocol selection.
-- No licensing commitment.
+- No licensing commitment and no SDK licence.
 
 ## Completion and validation
 

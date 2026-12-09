@@ -1,6 +1,6 @@
 # 0054: Subsystems own their state inside ide-core
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10, subject to the clarifications recorded at the end of this record
 - Date: 2026-12-09
 - Builds on [0001](./0001-rust-workspace-boundaries.md) and [0033](./0033-capability-and-command-contracts.md); audit findings A-2, A-8; specification: [crate architecture](../architecture/platform/crates.md#core-subsystem-ownership)
 
@@ -33,3 +33,10 @@
 ## Validation
 
 Package PF-006: the context and trait exist, three subsystems are migrated with unchanged tests, a test asserts no thread is started before first use, and the version control threads run on a bounded pool.
+
+## Owner clarifications (2026-12-10)
+
+The owner accepted this record with the following requirements. They are part of the decision.
+
+- The Phase 3 queue owner executes the Phase 3A packages and owns every change to `ide-core` and the shared crates below it.
+- This work is separate from the investigation into language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency. Subsystem ownership does not supersede, pre-empt or stand in for that investigation, and makes no claim about its outcomes.

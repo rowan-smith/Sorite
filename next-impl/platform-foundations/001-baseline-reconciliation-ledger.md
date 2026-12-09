@@ -2,7 +2,7 @@
 
 **Task identifier:** PF-001. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage A (before Phase 3 013D). **Size:** S (estimate). **Audit recommendations:** R-24, R-26. **Decisions:** none (prepares evidence for all).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -10,8 +10,8 @@ Give Phase 3A a measured starting point and a place to record evidence, and corr
 
 ## Prerequisites
 
-- The owner has approved the Phase 3A plan (decision 1 in /docs/docs/roadmap/phase-3a.md).
-- Phase 3 013B and 013C are complete or at a clean commit, so the baseline commit is stable. Record the exact commit used.
+- The current Phase 3 package has reached a safe integration point: committed, pushed, tests passing, nothing half-migrated. Record the exact commit used as the baseline.
+- Phase 3A is approved (2026-12-10).
 
 ## Scope and affected components
 
@@ -41,6 +41,7 @@ None. This package records the current architecture as the baseline: crate list,
 ## Security and performance requirements
 
 - Measurements are taken on a quiet machine, labelled CI runner, virtual machine or physical hardware, and never compared across classes.
+- Physical hardware being unavailable does not block this package (owner decision): add a pending-verification row for each number that needs it, stating what was measured instead and where. Never report a number that was not taken.
 - No measurement becomes a CI gate.
 - No secrets or user paths in recorded output.
 
@@ -60,7 +61,8 @@ None. This package records the current architecture as the baseline: crate list,
 ## Explicit non-goals
 
 - No product code, no renames, no new crate.
-- No budget is confirmed or changed here: the owner decides B-2 to B-4 after reading the baseline (decision 8).
+- No budget is confirmed or changed here: B-2 to B-4 stay provisional until the owner has read the baseline.
+- This baseline serves the platform foundations only. It does not replace or pre-empt the separate investigation into language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency; record language-service figures per process without drawing conclusions for that investigation.
 - No physical-hardware claims unless physical hardware was used.
 
 ## Completion and validation

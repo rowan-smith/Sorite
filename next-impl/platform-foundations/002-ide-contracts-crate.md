@@ -1,8 +1,8 @@
 # PF-002: The `ide-contracts` crate
 
-**Task identifier:** PF-002. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage A (before Phase 3 013D). **Size:** M (estimate). **Audit recommendations:** R-05. **Decisions:** ADR 0050 (proposed).
+**Task identifier:** PF-002. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage A (before Phase 3 013D). **Size:** M (estimate). **Audit recommendations:** R-05. **Decisions:** ADR 0050 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Create one small leaf crate that owns the vocabulary every contract shares, so t
 ## Prerequisites
 
 - PF-001 complete.
-- ADR 0050 accepted by the owner.
 - Must land before Phase 3 013D starts extraction.
 
 ## Scope and affected components
@@ -23,7 +22,9 @@ Create one small leaf crate that owns the vocabulary every contract shares, so t
 ## Architectural changes
 
 - `ide-contracts` depends on the standard library and `serde` only. It sits beside `ide-text` at the bottom of the graph and depends on nothing in the workspace. Every other crate may depend on it; it may depend on none of them.
-- It contains types and pure functions only: no threads, no I/O, no registries, no global state.
+- It contains types and pure functions only: no threads, no I/O, no registries, no global state. It stays minimal: a type is added only when two crates need it.
+- Two modules keep two kinds of type apart (ADR 0050 clarification). `wire`: serialisable contract data. `runtime`: process-local objects that are never serialised (`CancelToken`, a monotonic `Deadline`, `CallContext`). Nothing in `wire` may contain a `runtime` type. The wire forms of cancellation and time are `CancelRequest` (names a ticket) and `TimeBudget` (a duration); a host converts at each process boundary.
+- Being in this crate does not make a type a public extension contract. Public contracts are only those listed in the contract table and covered by the digest, and only once an SDK is approved.
 - Contents (shapes in interfaces.md): `ExtensionId`, `QualifiedId`, `ContractId`, `ContractVersion`, `VersionRange`, `Origin`, `ProviderHeader`; `CancelToken`, `Deadline`, `Budget`; `Caller`, `AccessClass`, `Sensitivity`, `Scope`; `RootId`, `ResourceId`, `DocumentId`, `ExecutionTarget`, `TargetId`; `Invalidation`, `RegistryKind`; the plain-data `Proposal` with text edits and resource operations; `ContractError`.
 - `CONTRACT_DIGEST` and the contract table stay in `ide-extensions`; they now use `ContractId` and `ContractVersion` from this crate.
 
@@ -32,7 +33,8 @@ Create one small leaf crate that owns the vocabulary every contract shares, so t
 - Define the types with documentation comments stating invariants (for example: `QualifiedId` grammar, `VersionRange` semantics, `Invalidation` carries identity and never content).
 - Validation constructors return `ContractError` or a small local error; no panics on untrusted strings. Identifier length and character set are bounded.
 - `CancelToken` is clonable, cheap to check, and supports a child token; it wraps no runtime. Provide conversions from the three existing cancellation types as `From` implementations in the crates that own them, not here.
-- All public types derive `Debug`, `Clone` and serde where they cross a process boundary; `#[non_exhaustive]` on enums that will grow by contract version.
+- `wire` types derive `Debug`, `Clone` and serde; `runtime` types do not implement `Serialize` or `Deserialize`, and `Caller`, `CallContext` and `Authorisation` have no constructor reachable from deserialised data. `#[non_exhaustive]` on enums that will grow by contract version.
+- `ResourceId` is a target and a `Place` (workspace root with relative path, loose file token, or application file), as in interfaces.md.
 - A semantic-version policy for the crate is written in its module documentation: additions are minor, removals and meaning changes are major, and `CONTRACT_DIGEST` covers the serialised shapes.
 - Do not move users yet except where trivial: this package introduces the crate and converts at most one consumer end to end (recommended: `ide-vcs` provider header and cancellation) to prove the shapes.
 
@@ -52,6 +54,7 @@ Create one small leaf crate that owns the vocabulary every contract shares, so t
 
 - Unit and property tests: identifier grammar round trips, version range matching, cancellation propagation to children, serde round trips of every wire type, `Proposal` validation of overlapping edits.
 - Dependency test: `ide-contracts` has no workspace dependencies; no crate below `ide-core` depends on `ide-core` (existing test extended).
+- Compile-time tests (for example `static_assertions` style or trybuild, without a new dependency if avoidable) that `runtime` types are not serialisable and that no `wire` type contains one.
 - Build timing recorded in the ledger.
 
 ## Acceptance criteria

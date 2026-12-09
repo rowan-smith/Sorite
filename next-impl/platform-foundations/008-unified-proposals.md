@@ -1,8 +1,8 @@
 # PF-008: Unified plain-data proposals
 
-**Task identifier:** PF-008. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** M (estimate). **Audit recommendations:** R-12. **Decisions:** ADR 0058 (proposed).
+**Task identifier:** PF-008. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** M (estimate). **Audit recommendations:** R-12. **Decisions:** ADR 0058 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Give every writer the same reviewed path. The codebase has four proposal shapes:
 ## Prerequisites
 
 - PF-002 (the plain-data `Proposal`) and PF-005 complete.
-- ADR 0058 accepted.
 
 ## Scope and affected components
 
@@ -31,7 +30,12 @@ Give every writer the same reviewed path. The codebase has four proposal shapes:
 - Implement conversion from each existing shape and route their apply paths through the one commit function. Keep their public functions.
 - Validation: bounded size and count, edits non-overlapping and inside the base revision, paths are root-relative and inside a root with write permission, no path escapes through symlinks (existing anchored checks reused), generated and read-only files flagged.
 - Preview produces the same diff model for every source, so one review surface serves all.
-- A stale proposal returns `ContractError::Stale` with the current revisions and is never partially applied; partial failure of resource operations follows the existing transaction rules and reports per-operation outcomes.
+- A stale proposal returns `ContractError::Stale` with the current revisions and nothing is applied.
+- Mixed text and filesystem proposals follow ADR 0058 as clarified and are **not described as atomic** anywhere in code, messages or documentation. Fixed order: validate all; write the journal entry; create directories and files; moves and copies; text edits to open documents as one undo group; replacements of closed files, each by temporary file and atomic rename; deletions last, into the recovery area where local history is enabled.
+- Partial failure: stop at the first failure; roll back completed steps in reverse from the journal where safe; never overwrite content that changed after the step ran; report every operation as applied, not applied, rolled back, or could not be rolled back with the reason. The proposal is never reported as succeeded unless every operation applied.
+- Journal: a bounded entry in the session recovery store written and flushed before the first filesystem step, with ordered operations, the prior content or its location for each replaced or deleted file, and a progress marker after each step. Removed on completion or completed rollback.
+- Recovery: at the next start an unfinished entry is presented to the user as an interrupted change with per-operation state and the choices finish rolling back, keep the result, or inspect. Nothing is replayed or rolled back without the user.
+- Inspect and reuse the existing resource transaction (`resources.rs`: simulated preview, stamps re-checked on the worker, partial failure and undo) and the recovery store (`recovery.rs`) before adding anything; record what already satisfies these rules.
 - Proposals awaiting review are bounded in number and size per caller; expiry is explicit.
 - Record the caller and outcome in the audit log from PF-005.
 
@@ -50,7 +54,9 @@ Give every writer the same reviewed path. The codebase has four proposal shapes:
 
 ## Required tests and benchmarks
 
-- Property tests: validated proposals commit atomically or not at all; undo restores the exact prior state; stale bases never commit.
+- Property tests: text-only proposals commit as one undo group or not at all; undo restores the exact prior state; stale bases never commit.
+- Fault injection for mixed proposals: fail at every step index (permission denied, disk full, file changed underneath, target exists); verify the reported per-operation outcome matches the filesystem, rollback never clobbers changed content, and no step is silently lost.
+- Crash recovery: kill the process after each journal marker; the next start presents the interrupted change with correct state; each user choice leaves a consistent result.
 - Regression: every existing proposal test passes unchanged.
 - Negative: escaping paths, overlapping edits, oversized proposals, wrong epoch, self-approval.
 - Writer enumeration test.
@@ -58,7 +64,8 @@ Give every writer the same reviewed path. The codebase has four proposal shapes:
 ## Acceptance criteria
 
 - One commit function is used by all four sources.
-- The security tests above pass; the extended tier passes on three operating systems (path rules differ).
+- The security, fault-injection and crash-recovery tests pass; the extended tier passes on three operating systems (path and rename semantics differ; record any platform where a guarantee is weaker).
+- No text in the product or documentation claims atomicity for mixed proposals.
 - Documentation updated; duplicated validation code removed or listed.
 
 ## Explicit non-goals

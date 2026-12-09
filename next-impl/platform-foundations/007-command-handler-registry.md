@@ -1,8 +1,8 @@
 # PF-007: Command handler registry
 
-**Task identifier:** PF-007. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** M (estimate). **Audit recommendations:** R-01, R-07. **Decisions:** ADR 0051 (proposed).
+**Task identifier:** PF-007. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** M (estimate). **Audit recommendations:** R-01, R-07. **Decisions:** ADR 0051, ADR 0053 (accepted with clarifications).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Make commands open. The core already has command metadata and one execution path
 ## Prerequisites
 
 - PF-005 and PF-006 complete.
-- ADR 0051 accepted.
 
 ## Scope and affected components
 
@@ -47,7 +46,7 @@ Make commands open. The core already has command metadata and one execution path
 
 - Dispatch of a native command is within noise of the previous direct call (budget B-6). Lookup is by interned id.
 - No handler runs on the typing or rendering path: typing is not a command dispatch and stays a direct call (invariant I-1).
-- Access is checked on every dispatch; a `Frontend` command cannot carry a privileged class.
+- Access is checked on every dispatch with the caller's `CallContext`; a command run by another command or by a declarative sequence keeps the originator's restrictions (confused-deputy tests from PF-005 extended to every handler kind). A `Frontend` command cannot carry a privileged class.
 - An extension's command cannot shadow, wrap or observe a built-in command.
 
 ## Required tests and benchmarks
@@ -70,7 +69,7 @@ Make commands open. The core already has command metadata and one execution path
 
 ## Completion and validation
 
-- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file, and the pages of /docs/docs/architecture/platform/ and the ADRs this file names. Load only these skills: architecture, rust-engineering, extensions-and-theming.
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file, and the pages of /docs/docs/architecture/platform/ and the ADRs this file names. Load only these skills: architecture, rust-engineering, extensions-and-theming, platform-contracts.
 - Inspect the code named above before writing. Names in this file are proposals unless marked existing; the repository is the source of truth. Reuse working functionality and do not repeat delivered work.
 - Run the checks the queue README lists for every affected crate, for the WebView workbench and session host when touched, and the docs build. Report exact commands, tool versions, operating systems and real outcomes. Disclose anything not run. Never invent a measurement.
 - Append a section for PF-007 to the ledger /docs/docs/roadmap/phase-3a-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment and layer, limitations and unverified behaviour.

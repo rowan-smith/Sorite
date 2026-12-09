@@ -1,6 +1,6 @@
 # 0050: One leaf crate for shared platform contract types
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10, subject to the clarifications recorded at the end of this record
 - Date: 2026-12-09
 - Builds on [0001](./0001-rust-workspace-boundaries.md), [0033](./0033-capability-and-command-contracts.md) and [0042](./0042-ecosystem-language-crates.md); audit findings A-5, D-3, D-8; specification: [crate architecture](../architecture/platform/crates.md)
 
@@ -37,3 +37,11 @@ Create **`ide-contracts`**: a leaf crate with no Sorite dependencies, holding ty
 ## Validation
 
 Package PF-002: the crate, the metadata test, adoption by at least `ide-vcs`, `ide-ai` and the language provider contract with unchanged test results, and build-time figures before and after.
+
+## Owner clarifications (2026-12-10)
+
+The owner accepted this record with the following requirements. They are part of the decision.
+
+- `ide-contracts` stays a **minimal leaf crate**: types and pure functions, no workspace dependencies, no behaviour. A type is added only when two crates need it.
+- **Process-local runtime objects are distinct from serialisable contract types.** A `CancelToken` and a monotonic `Deadline` are runtime objects: they hold shared state or a clock reading, are valid only inside one process, and are never serialised. Their wire forms are a cancel request that names a ticket and a `TimeBudget` (a duration). A host converts between the two at each process boundary. The crate keeps the two kinds in separate modules (`runtime` and `wire`), and nothing in `wire` may contain a `runtime` type.
+- **Internal is not public.** Types in this crate are internal to Sorite. They do not become a stable extension contract by being here. A type is part of a public extension contract only when it is listed in the contract table (`ide-extensions`), versioned, and covered by `CONTRACT_DIGEST`, and only when an SDK has been approved. No stability promise is made to third parties by this record.

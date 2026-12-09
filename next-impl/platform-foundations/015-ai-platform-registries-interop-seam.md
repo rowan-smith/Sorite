@@ -1,8 +1,8 @@
 # PF-015: AI platform registries and the interoperability seam
 
-**Task identifier:** PF-015. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** L (estimate). **Audit recommendations:** R-20, R-21, R-30, R-31. **Decisions:** ADR 0056 (proposed).
+**Task identifier:** PF-015. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage C (before Phase 3 018). **Size:** L (estimate). **Audit recommendations:** R-20, R-21, R-30, R-31. **Decisions:** ADR 0056 (direction approved; formal acceptance at 013E).
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,7 @@ Turn the AI integration into a platform with registered model providers, agents,
 ## Prerequisites
 
 - PF-004, PF-009 and PF-012 complete (PF-008 through PF-009).
-- ADR 0056 accepted; owner decisions 5 and 6 confirmed.
+- ADR 0056 formally accepted at the 013E checkpoint (its direction is approved; interoperability confirmed as a requirement, debugger control excluded).
 
 ## Scope and affected components
 
@@ -33,6 +33,7 @@ Turn the AI integration into a platform with registered model providers, agents,
 - Move run ownership into a core subsystem; the frontends render state and send intents.
 - Express the existing workflows as data entries with identical prompts and behaviour.
 - Define the adapter traits and a synthetic adapter for each role used only in tests: a fake external tool source that offers tools, a fake external agent that requests tool calls and proposes edits.
+- Identity is established by the AI host, never by the adapter or the model: no protocol message or model output can set a caller, origin, class or grant, and every nested call an agent causes carries its `CallContext` (confused-deputy tests from PF-005 extended to each adapter role).
 - Enforcement: an external agent's every tool call is a capability call with `Caller::Agent`; every change is a proposal reviewed under PF-008; approvals are requested from the user by the host and cannot be answered by any adapter; sharing permission and outbound policy are checked before any content leaves.
 - Prompt-injection posture: tool output and file content are carried as data with provenance, never concatenated into instructions; a tool result cannot widen grants; actions with the command, proposal or privileged class triggered after reading untrusted content still need the same approvals.
 - Per-run and per-adapter limits: turns, tool calls, bytes, time, concurrent runs.
@@ -67,7 +68,7 @@ Turn the AI integration into a platform with registered model providers, agents,
 
 ## Explicit non-goals
 
-- No protocol is selected and no real external adapter is shipped.
+- No protocol is selected and no real external adapter is shipped; selecting one needs separate approval.
 - No new AI features, tools or workflows.
 - No AI control of the debugger.
 - No autonomous background agents.

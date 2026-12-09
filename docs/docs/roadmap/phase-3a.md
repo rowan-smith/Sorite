@@ -1,13 +1,13 @@
 ---
-title: Phase 3A, platform foundations (proposed)
+title: Phase 3A, platform foundations
 sidebar_label: Phase 3A (platform foundations)
 ---
 
 # Phase 3A: platform foundations
 
-:::info[Status: proposed, not started]
+:::info[Status: approved on 2026-12-10, not started]
 
-A plan for owner review. No package has begun and none may begin before the owner approves it. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.
+The owner approved Phase 3A with the recommended sequencing, accepted ADRs 0050 to 0054 and 0058 with clarifications, approved the direction of ADRs 0055 to 0057 (formal acceptance at the 013E checkpoint), and approved the amendments to the roadmap and queued packages, which are now applied. PF-001 begins when the current Phase 3 package reaches a safe integration point. No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected without separate approval. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.
 
 :::
 
@@ -20,7 +20,7 @@ Phase 3A makes Sorite's core extensible from the inside: shared contract types, 
 | Phase 3 working branch `claude/project-thread-yyz7ay` | `60f625a` (Phase 3 013A, second commit) |
 | Audit pin | `31db36c` |
 | Native frontend plan | `ada8ea8`, merged into the working branch at `e37d5bc` (ADR 0044 as amended, queue NF-001 to NF-029) |
-| Planning branch | `claude/project-thread-1mmru4` (the Phase 3 head merged in) |
+| Planning branch | `claude/project-thread-1mmru4`, merged into the working branch after approval and then retired |
 
 ## Packages and order
 
@@ -36,6 +36,7 @@ flowchart TD
     P4[PF-004 core invalidations]
     P5[PF-005 access and caller]
     P6[PF-006 subsystem ownership]
+    P6A[PF-006A execution-target foundation]
     P7[PF-007 command handlers]
     P8[PF-008 unified proposals]
     P9[PF-009 capability registry]
@@ -56,7 +57,9 @@ flowchart TD
   P4 & P5 --> P6 --> P7 --> P10
   P5 --> P8 --> P9 --> P10
   P6 --> P9
+  P4 & P6 --> P6A --> P11
   P4 & P7 & P10 -.-> NF
+  P6A -.-> NF
   P10 --> L
   P6 --> P11 --> P13
   P5 --> P12 --> P15
@@ -73,25 +76,26 @@ flowchart TD
 | PF-004 | Typed invalidation events from the core | PF-002 | M | R-02 |
 | PF-005 | Caller identity and access classification | PF-002 | M | R-06 |
 | PF-006 | Subsystem ownership and lifecycle | PF-004, PF-005 | L | R-13, R-16, R-23 |
+| PF-006A | Execution-target foundation and the remote-readiness test target | PF-002, PF-004, PF-006 | S | R-19 (part); owner requirement 1 |
 | PF-007 | Command handler registry | PF-005, PF-006 | M | R-01, R-07 |
 | PF-008 | Unified plain-data proposals | PF-002, PF-005 | M | R-12 |
 | PF-009 | Capability registry: queries, tools, context sources | PF-005, PF-006, PF-008 | L | R-01, R-08, R-22 |
 | PF-010 | Presentation registry and declarative views | PF-004, PF-007, PF-009 | L | R-01, R-09 |
-| PF-011 | Provider header, supervised services and execution targets | PF-002, PF-006, 013D | M | R-01, R-17, R-19 |
+| PF-011 | Provider header, supervised services and targets in launch specifications | PF-002, PF-006, PF-006A, 013D | M | R-01, R-17, R-19 |
 | PF-012 | One outbound client and one redaction module | PF-005, 013C | M | R-18 |
 | PF-013 | Manifest format 4: permissions, activation, ranges, ids, settings schema | PF-005, PF-007, PF-010, PF-011 | L | R-10, R-23, R-26, R-27 |
-| PF-014 | Declared protocol adapters (gated on the owner's decision) | PF-011, PF-013, 013E | M | R-11 |
+| PF-014 | Declared protocol adapters (approved by the owner) | PF-011, PF-013, 013E | M | R-11 |
 | PF-015 | AI platform registries and the interoperability seam | PF-004, PF-009, PF-012 | L | R-20, R-21, R-30, R-31 |
 | PF-016 | Phase 3A checkpoint | all | S | all |
 
-Stage A is PF-001 to PF-003, Stage B is PF-004 to PF-010 and Stage C is PF-011 to PF-016. Sizes are rough: S is days, M one to two weeks, L longer. They are estimates.
+Stage A is PF-001 to PF-003, Stage B is PF-004 to PF-010 including PF-006A, and Stage C is PF-011 to PF-016. Sizes are rough: S is days, M one to two weeks, L longer. They are estimates.
 
 ### Why three stages
 
 - **Stage A is small and has a deadline.** 013D extracts `ide-language-api` and is about to give cancellation and id types a home in a language-named crate. `ide-contracts` must exist first, or those types move twice. PF-003 is a document and can run at any time.
 - **Stage B sits directly after the 013E checkpoint.** The owner's approval of ADR 0044 freezes WebView parity work after 013E and lets native frontend foundation work run alongside Phase 3. That queue's workbench model (NF-007) and workspace service boundary (NF-008) consume core events, registered commands, view contributions and the contract types. If Stage B is later, they are built on adapters and rebuilt. Stage B is the part of Phase 3A that the native frontend needs.
 - **Stage C sits before 018.** Packages 014 to 017 add ecosystems in their own crates against the language contract. From 018 on, almost every package introduces a new contract, view, command family or AI tool, and by then providers, manifests and the AI registries must exist.
-- **Alternative for the owner:** run 014 to 017 before Stage B. The three new languages arrive sooner; the native frontend foundation uses adapters for longer, and the commands and settings of 014 to 017 are converted afterwards.
+- The owner approved this sequencing on 2026-12-10. The alternative considered (014 to 017 before Stage B) was not chosen.
 
 Each package leaves the repository building and passing its tests, with behaviour unchanged unless its acceptance criteria say otherwise.
 
@@ -106,7 +110,8 @@ The owner approved the direction of ADR 0044 with changes on 2026-12-09 and aske
 | **What exists**: commands, views, status items, settings, their enablement and data | Core registries (ADR 0051) | Phase 3A (PF-007, PF-009, PF-010) |
 | **Where it is**: docks, tabs, focus, layout, per-window state, presentation of events | `ide-workbench` (ADR 0044) | Native frontend queue (NF-007, NF-011) |
 | The editor view, rendering, accessibility, input | ADR 0044 | Native frontend queue |
-| The workspace service boundary as seen by a frontend, and its remote readiness | Shapes here ([remote development](../architecture/platform/remote.md), ADR 0057); frontend side in ADR 0044 | NF-008 for the frontend side; PF-011 for the core side and the latency and disconnection test target |
+| The workspace service boundary as seen by a frontend, and its remote readiness | Shapes here ([remote development](../architecture/platform/remote.md), ADR 0057); frontend side in ADR 0044 | NF-008 for the frontend side; PF-006A for the core side and the latency and disconnection test target |
+| Execution-target types, typed disconnection errors, resynchronisation and the latency and disconnection test target | This plan (ADR 0057) | PF-006A, brought forward into Stage B so NF-008 builds on it. NF-008 defines no target, identity or error type of its own; before PF-006A exists it uses a local stand-in that implements the PF-002 types |
 | Preview hosts and web panels | Boundary rules in the [security model](../architecture/platform/security-model.md#custom-content-and-preview-surfaces) | NF-021, NF-022; hardening P4H-013 |
 | Layered performance budgets | [Budgets by layer](../architecture/platform/performance-budgets.md#budgets-by-layer) | PF-001 (ledger format, core and platform layers); NF-009 (frontend layer) |
 
@@ -123,7 +128,7 @@ Disposition is one of: **Immediate** (a decision or document, no product code), 
 
 | Rec. | Summary | Disposition | Where | Note |
 |---|---|---|---|---|
-| R-01 | Registration rule for every contribution point | Immediate, then Phase 3A | ADR 0051; PF-007, PF-009, PF-010, PF-011 | Rule also added as one acceptance line to later packages ([below](#proposed-amendments-to-queued-packages)) |
+| R-01 | Registration rule for every contribution point | Immediate, then Phase 3A | ADR 0051; PF-007, PF-009, PF-010, PF-011 | Rule also added as one acceptance line to later packages ([below](#amendments-to-queued-packages-approved-and-applied)) |
 | R-02 | Core emits typed invalidations | Immediate, then Phase 3A | ADR 0052; PF-004 | |
 | R-03 | Bring the written runtime evaluation forward | Phase 3A and Existing package | PF-003; P4-036 keeps the prototypes and the decision | P4-036's written comparison is superseded by PF-003 |
 | R-04 | ADR 0042 with amendments | Existing package | 013D, 013E | Amended to use `ide-contracts` and remove the language leaks |
@@ -133,7 +138,7 @@ Disposition is one of: **Immediate** (a decision or document, no product code), 
 | R-08 | Open AI tool and context registries | Phase 3A and Existing package | PF-009 (mechanism and migration); 036 and P4-033 (new tools and context) | |
 | R-09 | Views and status contributions in the core | Phase 3A | PF-010 | P5-005 and P5-013 consume it; the workbench model of ADR 0044 (NF-007) reads it |
 | R-10 | Reserve manifest fields | Phase 3A | PF-013; ADR 0055 | P4-035 narrows to install, packaging, diagnostics and the authoring guide |
-| R-11 | Declared protocol adapters | Phase 3A, gated | PF-014 | Needs the owner's approval; skipped without it |
+| R-11 | Declared protocol adapters | Phase 3A | PF-014 | Approved by the owner on 2026-12-10 with the rules in ADR 0055 |
 | R-12 | Plain-data proposals with file operations | Phase 3A | PF-008; ADR 0058 | P4-013 (refactoring transactions) builds on it |
 | R-13 | Subsystem ownership inside the core | Phase 3A | PF-006; ADR 0054 | Remaining subsystems migrate when next changed; P4-040 finishes |
 | R-14 | Resolve the 39 proposed ADRs | Immediate (owner) | 013E checkpoint | Now 40 with ADR 0043, plus 0044 on the feasibility branch and 0050 to 0058 here |
@@ -188,39 +193,73 @@ Phase 3A adds no feature that another package already plans. Where scopes touch,
 | P5-002 tokens and themes; P5-005 rails and tool windows; P5-009 settings hub; P5-013 tool views and status bar; P5-014 menus and keymaps | Consume the presentation and command registries; Phase 5 becomes design work on registered contributions, not new wiring. |
 | NF-001 promote crates and ledger | Owns application crate and binary naming (the rest of R-26). |
 | NF-007 workbench model and core events | Consumes PF-004 (events), PF-007 (commands) and PF-010 (views and status items). Does not define them. |
-| NF-008 workspace service boundary | Uses `ResourceId`, `DocumentId`, `ExecutionTarget` and the typed errors from PF-002, and the test target from PF-011. |
+| NF-008 workspace service boundary | Uses `ResourceId`, `DocumentId`, `ExecutionTarget` and the typed errors from PF-002, and the test target from PF-006A. Amended to say so. |
 | NF-009 measurement harness | Frontend layer of the layered budgets; shares the ledger fields defined in PF-001. |
 | NF-020 AI views | Presents runs, approvals and proposals from PF-008 and PF-015. Approvals stay native. |
 | NF-021 preview host; NF-022 extension contributions and web panels | Render registered contributions (PF-010, PF-013) and apply the boundary rules of the security model. |
 | NF-025 security review | Reviews the access model at the frontend boundary together with P4-041. |
 | NF-028 WebView workbench disposition | Decides the fate of the bridge; R-25 follows it. |
 
-### Proposed amendments to queued packages
+### Amendments to queued packages (approved and applied)
 
-These are proposed wording. **None has been applied**: the queue files belong to work in progress and change only with the owner's approval.
+The owner approved these on 2026-12-10. Each affected file now carries a section headed "Amendment 2026-12-10: platform foundations".
 
-1. **013D:** "`ide-language-api` depends on `ide-contracts` for cancellation, ids and the provider header. Named `ServerConfig` constructors move to their ecosystem crates. The provider contract gains: manifest file names to watch, client-side lens command names, and whether a single file can be debugged; the matching hard-coded lists in `ide-core/src/watch.rs`, `ide-core/src/semantics.rs` and both frontends are removed. Launch environments come from `ide-toolchains`; ecosystem prefixes leave `ide-process`. Record clean and incremental build times for both workspaces before and after."
-2. **013E:** "Review Phase 3A Stage A (PF-001 to PF-003). Owner pass over ADR statuses."
-3. **Every later package that introduces a capability contract (018, 021, 026, 027, 028, 029, 031, 034, 035, 037 and Phase 4 equivalents):** "The contract has a provider trait and a registry following ADR 0051; the first-party implementation registers through it; a synthetic second registrant is used in tests. Views and status items are registered in the presentation registry. State changes are reported as invalidations (ADR 0052). Commands are registered with handlers. Every provider method declares an access class (ADR 0053)."
-4. **036:** "Tools, context sources and workflows are added as registry entries (PF-009, PF-015). The registry mechanism is not part of this package."
-5. **P4-035, P4-036, P4-039:** as described in the table above.
+| Files | Amendment |
+|---|---|
+| `/next-impl/README.md` | Phase 3A is in the master order, interleaved with Phase 3 in three stages, with its checkpoints. |
+| `/next-impl/phase-3/README.md` | Interleaving positions and the rule for packages that introduce a contract. |
+| Phase 3 013D | `ide-language-api` builds on `ide-contracts`; the language leaks the audit found are removed; build times recorded. Requires PF-001 and PF-002. |
+| Phase 3 013E | Also reviews Stage A and decides the formal acceptance of ADRs 0055 to 0057; owner pass over ADR statuses. |
+| Phase 3 014 to 017 | Commands and settings are registered, not matched. |
+| Phase 3 018, 019, 021, 026 to 029, 031, 034, 035, 037 | The contract rule: provider trait and registry, first-party registration, synthetic second registrant, registered views, invalidations, declared access class. |
+| Phase 3 030 | Reads the per-origin counters of the registries. |
+| Phase 3 036 | Adds tools, context and workflows as registry entries; the mechanism is PF-009 and PF-015. |
+| P4-013, P4-026, P4-028, P4-029, P4-033, P4-034, P4-038, P4-040, P4-041 | Build on the unified proposal, the registries, execution targets, subsystem ownership and the access model respectively. |
+| P4-035 | Narrowed to installation, packaging, integrity, diagnostics and the authoring guide; installation identity and provenance per ADR 0055. |
+| P4-036 | Measured prototypes and the owner's decision, using PF-003. No selection without separate approval. |
+| P4-039 | Uses ADR 0057; pending local edits are already settled; decides persistence, synchronisation, conflict resolution and authority. |
+| P4H-010, P4H-013, P4H-015 | Supervised-service policy and accounting; OS sandboxing of the preview host and any runtime; identity, signing and revocation if approved. |
+| P5-002, P5-005, P5-009, P5-013, P5-014 | Consume the presentation and command registries. |
+| NF-007, NF-008, NF-020, NF-021, NF-022, NF-025 | Consume the named PF packages and define no shared contract of their own. |
 
-## Decisions requested from the owner
+## Owner approval and requirements
 
-| # | Decision | Needed for | Recommendation |
-|---|---|---|---|
-| 1 | Approve Phase 3A as a queue, and its position: Stage A before 013D, Stage B directly after 013E, Stage C before 018 (alternative: 014 to 017 before Stage B) | Everything | Approve as drawn, because the native frontend foundation consumes Stage B |
-| 2 | Accept, amend or reject proposed ADRs 0050 to 0058 | Each package cites one | Accept 0050 to 0054 and 0058 now; 0055 to 0057 at the 013E checkpoint after reading PF-003 |
-| 3 | Approve the amendments to queued packages listed above | 013D onward | Approve |
-| 4 | Tier 1 declared adapters: may a manifest declare how to start a user-installed language server or debug adapter? | PF-014 | Approve in principle; it opens third-party languages and debuggers without a runtime |
-| 5 | Confirm that interoperability with external AI agents and tool protocols is a requirement with the protocol left open | PF-015 | Confirm (already stated by the owner) |
-| 6 | Whether debugger control by AI stays excluded | AI platform | Keep excluded |
-| 7 | Licensing questions 1 to 7 | PF-003, any SDK | Owner or counsel |
-| 8 | Confirm or change the starting budgets B-2 to B-4 once PF-001 reports the baseline | Performance acceptance | Decide after PF-001 |
-| 9 | Confirm the division of ownership with the native frontend queue described above, including that Phase 3A packages are executed by the Phase 3 queue owner | Both queues | Confirm |
-| 10 | Extension identity, signing, updates, revocation source and any registry | Distribution beyond local packages | Defer; keep the signature field in the package format |
-| 11 | Where audit and specification documents live: the audit is in `docs/audits/platform/`, outside the documentation site | Housekeeping | Move the audit under `docs/docs/` or leave it as a dated record |
-| 12 | Physical hardware for measurements | PF-001, P4-036 | Already an open item in the remaining roadmap |
+Recorded from the owner's message of 2026-12-10.
+
+### Decisions
+
+| # | Decision | Outcome |
+|---|---|---|
+| 1 | Phase 3A as a queue and its position | **Approved**, with the recommended sequencing |
+| 2 | ADRs 0050 to 0058 | **0050 to 0054 and 0058 accepted** with clarifications. **0055 to 0057: direction approved**, formal acceptance at the 013E checkpoint |
+| 3 | Amendments to the roadmap and queued packages, and the master order | **Approved** and applied |
+| 4 | Tier 1 manifest-declared adapters for user-installed language servers and debug adapters | **Approved**, with requirement 7 |
+| 5 | External AI agent and tool protocol interoperability | **Confirmed as an architectural requirement**; no protocol selected |
+| 6 | AI control of the debugger | **Stays excluded** for now |
+| 7 | Licensing questions 1 to 7 | **Recorded for later review**; no commitment |
+| 8 | Budgets B-2 to B-4 | **Provisional** until PF-001 establishes the baseline |
+| 9 | Execution and ownership | **Confirmed**: the Phase 3 queue owner executes Phase 3A and owns changes to shared core crates |
+| 10 | Extension marketplace, distribution, signing and revocation | **Deferred** |
+| 11 | The audit's location | **Retained** as a dated historical record in `docs/audits/platform/` |
+| 12 | Physical hardware | Unavailability **does not block** implementation; pending verification is recorded honestly |
+
+Still requiring separate approval: an executable extension runtime, a remote transport, an external AI protocol, an SDK licence.
+
+### Architectural requirements and where each is met
+
+| # | Requirement | Where |
+|---|---|---|
+| 1 | Reconcile NF-008 with PF-011 without duplicate abstractions | The execution-target foundation is brought forward as **PF-006A** in Stage B. NF-008 is amended to build on it and to define no target, identity or error type. ADR 0057. |
+| 2 | Caller identity, origin and access class are established by the trusted host and survive nested calls, delegated commands and first-party handlers; confused-deputy and privilege-escalation tests | ADR 0053 clarifications; [shared contracts](../architecture/platform/shared-contracts.md#who-establishes-identity-and-how-it-survives-nesting); `CallContext` in interface definitions; PF-005, and PF-007, PF-009 and PF-015 for their paths |
+| 3 | Proposals define ordering, partial failure, rollback where possible, journalling and recovery, and claim no atomicity the filesystem cannot give | ADR 0058 clarifications; shared contracts; PF-008 |
+| 4 | `ide-contracts` stays a minimal leaf; runtime objects are distinct from serialisable types; internal types are not public contracts | ADR 0050 clarifications; [crates](../architecture/platform/crates.md); PF-002 |
+| 5 | Reconcile ADR 0044 with ADR 0057: pending local edits are immediately responsive and authoritative; the rest stays with P4-039 | ADR 0057; [remote development](../architecture/platform/remote.md#what-is-settled-pending-local-edits); PF-006A; P4-039 amendment |
+| 6 | One security model for custom extension WebViews; an enforceable boundary; containment never weakened for an embedding limitation | [Security model](../architecture/platform/security-model.md#custom-content-and-preview-surfaces); ADR 0055; NF-021, NF-022 and NF-025 amendments |
+| 7 | Tier 1 adapters: trusted toolchain resolution, structured arguments, explicit consent and trust, disclosure of real privileges, reauthorisation on material change | ADR 0055; [extension platform](../architecture/platform/extension-platform.md#tier-1-declared-adapters-approved); PF-014 |
+| 8 | Permissions attach to verified installation identity and provenance; no inheritance of grants by an unrelated package | ADR 0055; [extension platform](../architecture/platform/extension-platform.md#installation-identity-and-provenance); `InstallId` in interface definitions; PF-013; P4-035 amendment |
+| 9 | Bounded event delivery, reliable resynchronisation after overflow, revision-aware results; nothing contributed blocks typing or rendering | ADR 0051 and 0052 clarifications; shared contracts; PF-004, PF-007, PF-009, PF-015 |
+| 10 | The ecosystem should accommodate open-source and proprietary extensions and a separately usable SDK where legally appropriate, as an objective and not a commitment; record the seven licensing questions | ADR 0055; [extension platform](../architecture/platform/extension-platform.md#ecosystem-objective); security model; PF-003 |
+| 11 | Phase 3A does not supersede the separate investigation into language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency | [Overview](../architecture/platform/overview.md#what-this-plan-does-not-cover); performance budgets; ADR 0054; PF-001, PF-006 and PF-016 non-goals |
 
 ## Unresolved questions
 

@@ -72,6 +72,8 @@ This vocabulary exists today in `session-host/src/protocol.rs`, derived by finge
 
 **Not built:** arbitrary topics, payload events, synchronous listeners, vetoes, or any event on the typing path. Document changes are observed through the bounded change feed (Existing, `replica.rs`), by revision, after the edit has been applied.
 
+Delivery is bounded per consumer. On overflow a consumer's pending entries collapse into one `Resync` for the area, and its next pull returns the current state with its revision, so a missed event cannot leave it stale. Results are revision-aware and older ones are discarded. Delivery to extensions, AI and contributed observers is off the typing and rendering paths (accepted with ADR 0052).
+
 ## 4. Capability discovery
 
 - The contract table (Existing, `ide-extensions/src/contracts.rs`) lists every contract, its version and whether this build implements it.
@@ -103,12 +105,24 @@ The decision uses the mechanisms that exist: per-root trust and epochs, the `Aut
 
 `ToolAccess`, `Operation` and `CommandPermission` map onto this table and are retired as separate vocabularies.
 
+### Who establishes identity, and how it survives nesting
+
+Accepted with ADR 0053.
+
+- The **trusted host** attaches caller, origin and access class where a request enters. Request data never does: there is no caller field on any bridge command, manifest entry, tool call or protocol message, and the types have no deserialisation path from untrusted input.
+- Every call carries a **call context**: the originating caller and the chain of delegates. Effective authority is the **intersection** over the chain. A command that runs a command, a tool that issues a query and a first-party handler serving an extension or agent pass the context on unchanged.
+- A first-party handler never lends its authority to the request it serves. Where it must exceed the originator (a fixed, named purpose such as producing a redacted summary), that is an explicit, audited elevation from a table checked by a test.
+- A user confirmation is bound to the exact operation, caller chain and scope it was shown for, and is used once.
+- Tests cover confused-deputy and privilege-escalation cases (PF-005).
+
 ## 6. Cancellation, deadlines and resource limits
 
 - One `CancelToken` with optional hooks to abort blocked I/O, and one `Deadline`. They replace four cancellation types.
 - A **request context** travels with every provider and capability call: caller, cancel, deadline, scope, budget.
 - Budgets are declared per entry (largest input, largest output, most items, time) and per caller (concurrent calls, calls per interval). Exceeding one is a typed `Limit` error, not a truncation the consumer cannot see.
 - On the wire, cancellation is a request id plus a cancel message, as LSP and DAP already do.
+
+Cancellation and deadlines exist in two forms that must not be confused. Inside a process they are runtime objects (`CancelToken`, a monotonic `Deadline`). Across a process boundary they are data: a cancel request naming a ticket, and a `TimeBudget` duration from which the receiving host derives its own deadline. Runtime objects are never serialised.
 
 ## 7. Versioned contracts
 
@@ -127,6 +141,10 @@ The transaction engine (Existing: [ADR 0016](../../adr/0016-shared-edit-transact
 3. **Source is a caller.** `ProposalSource` becomes the caller identity, so the review shows which extension or agent proposed the change.
 
 Unchanged: preflight against expected revisions and file versions, review before apply, one undo step per document, the cross-document journal, no automatic save, and no promise of atomicity across files on disk.
+
+### Mixed text and filesystem proposals
+
+Accepted with ADR 0058, which has the full rules. In short: such a proposal is **not atomic** and is never described as atomic. Operations run in a fixed order (validate, journal, create, move and copy, text edits as one undo group, file replacements each by temporary file and rename, deletions last). Each file replacement is atomic; the whole is not. On failure the commit stops, completed steps are rolled back in reverse where that is safe, and every operation is reported as applied, not applied, rolled back or could not be rolled back. A bounded journal written before the first filesystem step lets the next start show an interrupted change to the user, who decides; nothing is replayed automatically.
 
 ## 9. Subsystem lifecycle management
 

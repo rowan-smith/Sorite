@@ -106,6 +106,41 @@ pub enum Place {
 pub struct DocumentId(u64);
 ```
 
+## Runtime objects and wire types
+
+`ide-contracts` keeps these apart (ADR 0050). The definitions below marked *runtime* are process-local and never serialised; everything else is wire data.
+
+```rust
+// runtime: valid inside one process only
+pub struct CallContext {
+    /// Who the request is ultimately for. Set by the host at the entry boundary.
+    origin: Caller,
+    /// Each party that passed the request on. Effective authority is the
+    /// intersection over `origin` and every delegate.
+    delegates: SmallVec<[Caller; 2]>,
+    cancel: CancelToken,
+    deadline: Deadline,
+}
+impl CallContext {
+    /// Pass the request on. Authority can only narrow.
+    pub fn delegate(&self, via: Caller) -> CallContext;
+    // No public constructor from data, and no `Deserialize`.
+}
+
+// wire: what crosses a process boundary instead
+pub struct TimeBudget { pub millis: u32 }
+pub struct CancelRequest { pub ticket: u64 }
+
+/// Assigned by the host at installation; grants are stored against it.
+/// Never taken from the manifest.
+pub struct InstallId(/* opaque */);
+pub struct Provenance {
+    pub source: InstallSource,          // local folder, local package, later: a registry
+    pub digest: [u8; 32],               // of the installed content
+    pub signer: Option<SignerId>,       // when signing exists; verified by the host
+}
+```
+
 ## Cancellation, deadlines and budgets
 
 ```rust

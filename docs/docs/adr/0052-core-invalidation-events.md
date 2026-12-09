@@ -1,6 +1,6 @@
 # 0052: The core emits typed invalidation events
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10, subject to the clarifications recorded at the end of this record
 - Date: 2026-12-09
 - Builds on [0014](./0014-revision-safe-async-core.md), [0028](./0028-rendering-runtime-independence.md) and [0029](./0029-frontend-roles-after-phase-2-5h.md); audit findings A-7, D-2, P-2; specification: [shared contracts](../architecture/platform/shared-contracts.md#3-typed-invalidation-events)
 
@@ -36,3 +36,12 @@ The session host's event vocabulary is itself well designed: coarse invalidation
 ## Validation
 
 Package PF-004: tasks, terminals and AI migrated first; bridge tests unchanged; a workload with many open documents shows owner-thread work per job independent of their number.
+
+## Owner clarifications (2026-12-10)
+
+The owner accepted this record with the following requirements. They are part of the decision.
+
+- **Delivery is bounded** per consumer and per owner turn. When a consumer's pending set overflows, its entries collapse into a single `Resync` for the affected area, which obliges the consumer to pull that area again. Overflow never drops a change silently and never grows memory.
+- **Resynchronisation is reliable**: after a `Resync` the consumer's next pull returns the current state with its revision, so a missed intermediate event cannot leave a consumer stale.
+- **Results are revision-aware**: every pull names or returns the revision, epoch or generation it reflects, and a consumer discards results older than what it already holds.
+- Event delivery to extensions, AI and contributed observers happens off the typing and rendering paths and can never delay them.

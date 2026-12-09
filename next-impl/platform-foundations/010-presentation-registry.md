@@ -1,8 +1,8 @@
 # PF-010: Presentation registry and declarative views
 
-**Task identifier:** PF-010. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** L (estimate). **Audit recommendations:** R-01, R-09. **Decisions:** ADR 0051 (proposed); coordinates with ADR 0044.
+**Task identifier:** PF-010. **Initiative:** Platform Foundations (provisionally Phase 3A). **Stage:** Stage B (directly after the 013E checkpoint). **Size:** L (estimate). **Audit recommendations:** R-01, R-09. **Decisions:** ADR 0051 (accepted); coordinates with ADR 0044.
 
-**Status:** proposed. Not started. Requires the owner's approval of the Phase 3A plan and of the ADRs named above before any work begins.
+**Status:** approved by the owner on 2026-12-10 as part of Phase 3A. Not started. Follows the sequential worker and checkpoint protocols in the queue README.
 
 ## Objective and rationale
 
@@ -11,7 +11,6 @@ Move the list of what can be shown into the core. Views, activities and status i
 ## Prerequisites
 
 - PF-004, PF-007 and PF-009 complete.
-- ADR 0051 accepted.
 - Coordination with NF-007: agree the descriptor shapes before coding (rule 2 in the roadmap's coordination section).
 
 ## Scope and affected components
@@ -65,7 +64,7 @@ Move the list of what can be shown into the core. Views, activities and status i
 
 ## Explicit non-goals
 
-- No custom extension interface, no isolated views (Tier 3).
+- No custom extension interface, no isolated views (Tier 3). Untrusted extension content needs an enforceable boundary (security model); nothing here weakens containment to fit an embedding limitation.
 - No layout engine or docking changes.
 - No design-system work (Phase 5).
 - No new product views.

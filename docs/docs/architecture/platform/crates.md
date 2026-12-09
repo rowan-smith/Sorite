@@ -11,7 +11,7 @@ The current structure is **Existing** at `60f625a`. The proposed structure combi
 
 :::
 
-The proposal adds one small crate (`ide-contracts`), applies the ecosystem split already planned in ADR 0042, and fixes ownership inside `ide-core` without splitting it. Nothing is removed. The frontend crates of ADR 0044 (accepted in direction on 2026-12-09) are shown where they attach; they belong to the native frontend queue, not to this plan.
+The proposal adds one small crate (`ide-contracts`), applies the ecosystem split already planned in ADR 0042, and fixes ownership inside `ide-core` without splitting it. Nothing is removed. The frontend crates of ADR 0044 (accepted in direction on 2026-12-10) are shown where they attach; they belong to the native frontend queue, not to this plan.
 
 ## Current structure
 
@@ -133,6 +133,12 @@ The name `ide-contracts` is preferred to `ide-api`. "API" suggests the surface a
 **Contents (types and validation only):** qualified ids and contract ids; contract version and range; capability header; `CancelToken` and `Deadline`; `Caller`; `AccessClass` and `Sensitivity`; `Scope` (root and epoch); `Invalidation`; the plain-data `Proposal`; `ContractError`; `ExecutionTarget`; `Budget`. Shapes are in [interface definitions](./interfaces.md).
 
 **Size guard:** no registries with behaviour, no I/O, no threads, no dependency on another Sorite crate. A test over `cargo metadata` enforces it. If logic appears here, it belongs somewhere else.
+
+### Rules for `ide-contracts` (owner clarification, accepted with ADR 0050)
+
+- It stays a minimal leaf: types and pure functions, no workspace dependency, no behaviour, and a type is added only when two crates need it.
+- Two modules keep two kinds of type apart. `wire` holds serialisable contract data (ids, versions, `ResourceId`, `Invalidation`, `Proposal`, `ContractError`, `TimeBudget`). `runtime` holds process-local objects that are never serialised (`CancelToken`, a monotonic `Deadline`, the call context). Nothing in `wire` contains a `runtime` type; a host converts at each process boundary.
+- Being in this crate does not make a type a public extension contract. Public contracts are those listed in the contract table, versioned and covered by the digest, and only once an SDK is approved.
 
 ## Permitted dependencies
 
