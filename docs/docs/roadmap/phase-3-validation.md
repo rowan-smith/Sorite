@@ -25,6 +25,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 011 | Desktop shell, shared commands, editor groups and docking | Done (limits listed) |
 | 012 | Advanced semantic intelligence, refactoring and inspections | Done |
 | 013 | Supporting files, shared schemas and EditorConfig | Done (limits listed) |
+| 013A | Shared toolchain model, discovery and launch environment | Done (limits listed) |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -864,6 +865,79 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 - Errors in the project association file are reported when it is read from disk, not while it is being edited.
 - Dependency navigation from lockfiles and manifests is completed in task 028. Schema cache accounting is task 030.
 - Performance was not measured for 013 (advisory). All analysis is bounded and runs on a worker after edits.
+
+## 013A — Shared toolchain model, discovery and launch environment
+
+**Result:** done. One language-independent service finds SDKs, compilers, runtimes, language servers, debug adapters and supporting tools. It works for a desktop launch, starts nothing for ecosystems the workspace does not use, and never runs a workspace binary without execution permission. Design: [ADR 0059](../adr/0059-shared-toolchain-discovery.md) (proposed); [Toolchain management](../architecture/toolchains.md#discovery-as-built).
+
+**Commits:**
+- `1045520`: `ide-toolchains` crate
+- `60f625a`: ecosystem probe data, core service, settings
+- `2ff9939`: bridge
+- `fdb006e`: package-manager command folders, workspace and project override files
+- this commit: measurement example, docs, ADR
+
+**Decisions:**
+- `ide-toolchains` depends on `ide-process`, `serde`, `toml`, `regex` and `log`, and on no language crate (amendment (b)).
+- Probe files live with their ecosystems in `ide-languages` and `ide-vcs` until 013D moves them.
+- The login-shell import is off by default.
+- Folder override files need execution permission.
+- Project overrides rank first for the whole snapshot. Per-project choice is 013B.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Typed model: kinds, installation, origin | `model.rs` (`ToolKind`, `Installation`, `Origin`, `Health`, `Diagnostic`, `Snapshot`) | `ide-toolchains` unit tests; `precedence_ordering_is_total_and_stable` |
+| Declarative probes per ecosystem: OS, package-manager, version-manager and vendor locations | `probe.rs` format 1; 8 probe files; shared package-manager folders in `discover.rs` | `probe_sets_are_data_and_are_checked`; `version_managers_are_found_with_path_reduced_to_system_folders`; `vendor_locators_use_the_registry_and_fixed_programs` (fake registry, `java_home`-style locator); `package_manager_folders_are_searched_when_path_misses_them` (Linuxbrew, `/usr/bin`, Scoop shims, WinGet links); `ide-languages` `desktop_launch_still_finds_rustup_pyenv_nvm_and_user_dotnet` |
+| Overrides per user, workspace and project, validated, shown with source | Settings `[[toolchains.override]]`; `.sorite/toolchains.toml` (`overrides.rs`); `Origin::Override(scope)` | `overrides_win_are_validated_and_shown_with_their_source`; `overrides::tests`; core `user_overrides_and_the_login_shell_path_are_used`, `folder_override_files_apply_only_where_programs_may_run` |
+| Several versions and architectures listed; no silent pick | `Snapshot::choice` returns `Ambiguous`; architectures from headers | `several_versions_are_listed_and_equal_ones_are_not_picked_silently`; `arch::tests`; `broken_wrong_architecture_and_dangling_tools_are_diagnosed` |
+| Launch environment; opt-in, cached, time-limited shell import shown in diagnostics | `launch.rs`; core `ShellImport` state; `toolchain_list.shellImport` | `launch_kind_from_the_environment`; `slow_large_failing_and_interactive_shells_are_bounded`; `the_system_shell_gives_its_environment`; core `the_login_shell_is_not_run_unless_turned_on` |
+| Versions from metadata first; `--version` only outside the workspace, supervised and bounded | Version rules file → path → command; `may_run`; `SupervisedRunner` | `versions_are_read_from_metadata_first_and_workspace_binaries_are_not_run`; `launchers_are_never_run_and_commands_are_bounded`; core `discovery_is_lazy_and_starts_with_the_projects_ecosystem` (workspace Python not run until trusted) |
+| Rediscovery on request and on version-file or override-file changes, never on a timer | `toolchains_rediscover`; `toolchains_paths_changed` from the watcher; `.sorite` folders watched while discovery is on | core `a_version_file_change_rediscovers`; `folder_override_files_apply_only_where_programs_may_run` |
+| One diagnostic shape with searched locations | `Diagnostic::message` (tool, reason, at most 12 places) | `diagnostics_name_the_tool_reason_and_places` |
+| Worker, generations, cancellation, immutable snapshots | Core worker thread; generation check; `cancel` flag | `cancellation_stops_between_tools`; core tests |
+| `find_on_path` kept as lowest-precedence probe | `Origin::Path` last | precedence test |
+| Bridge: read-only listing, one change event, contract digest | `toolchain_list`, `toolchain_rediscover`, `toolchainsChanged`, capability `toolchains`; contract regenerated | `src-tauri` `the_listing_activates_discovery_and_follows_snapshots`; contract test |
+| Lazy per ecosystem; nothing for unused ecosystems | Activation by projects, VCS or listing | core laziness test (only `python` active); bridge test (no event before the listing) |
+| Bounds with overload behaviour | `Limits`; `truncated` flag; wire caps of 2,000 installations and 500 diagnostics | `discover.rs` limits; bridge truncation flag |
+| Secrets: environment values never logged or sent to the page | `Host` `Debug` prints only a count; the wire carries the shell path, entry and variable counts only | `hosts_hide_values_and_split_their_path` |
+| No edits to `PATH`, profiles or registry; no network | Read-only discovery; registry reads through `reg query` | code inspection; no network code in the crate |
+| Snap and Flatpak tools reported as possibly confined | `Health::Confined` | `broken_wrong_architecture_and_dangling_tools_are_diagnosed` |
+| No provider behaviour change | Providers untouched | `cargo test --workspace` passes |
+
+### Measurements (advisory)
+
+`cargo run --release -p ide-languages --example toolchain_discovery`: all 7 language probe sets on Linux x86_64, a 4-vCPU VM. "Empty" is a synthetic home with no system folders. "Provisioned" adds 3 rustup toolchains, 5 pyenv Pythons, 3 nvm Nodes, 3 .NET SDKs and 2 SDKMAN JDKs. "This machine" is the real VM, with commands allowed. The fifth run of five is shown.
+
+| Machine | Wall time | Processes started | Folders read | Files read | Installations | Missing |
+|---|---|---|---|---|---|---|
+| Empty | 1.1 ms | 0 | 7 | 4 | 8 | 24 |
+| Provisioned | 1.2 ms | 0 | 16 | 8 | 39 | 17 |
+| This machine | 318 ms | 16 | 109 | 14 | 28 | 9 |
+
+The empty and provisioned machines still see this VM's real system folders that probe files name directly (`/usr`, `/usr/lib/jvm/*`, `/usr/lib/llvm-*`). That is where their 8 baseline installations come from. They are found from file metadata and paths alone, without starting a process. On a real machine, the time goes to the 16 version commands for system tools whose version no file states (system `python3`, `node`, `java`, `clang`…). They run on the worker only. An unused ecosystem starts no process (core laziness test).
+
+### Commands run (Linux x86_64 VM, rustc 1.97.0)
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-toolchains` | 13 + 2 integration tests and 12 unit tests pass |
+| `cargo test -p ide-languages --test toolchain_probes`; `cargo test -p ide-core --test tool_discovery` | 2 and 5 pass |
+| `cargo test -p ide-core --test watch --test files --test vcs --test supporting_files` | pass |
+| `src-tauri` `cargo test --test toolchains --test capabilities --test owner --test ipc_fuzz`; `--lib` (contract) | pass |
+| clippy `-D warnings` (workspace crates touched, session-host, `src-tauri`); `cargo check --target x86_64-pc-windows-gnu` with `-D warnings` | clean |
+| `npx tsc --noEmit`; `npx vitest run` | pass; 1,413 tests |
+| `docs` `npm run build` | success (existing CSS minimizer warning only) |
+
+### Limitations and unverified behaviour
+
+- Providers, tasks and Git still use their own `PATH` lookups. Migration is 013D. Requirement files and per-project resolution are 013B.
+- Discovery ran on Linux only. The macOS and Windows probes (Homebrew prefixes, `xcode-select`, `java_home`, registry, `vswhere`, Scoop, Chocolatey, WinGet) are covered by synthetic trees, a fake registry and a fake locator. The extended CI runs the same tests on macOS and Windows runners. No physical macOS or Windows machine was used.
+- The manual check (a desktop launch on each OS lists the same tools as a terminal) is pending physical hardware. The Linux equivalent is automated with `PATH` reduced to a system folder.
+- The login-shell import is Unix only. On Windows, desktop and terminal launches share the user's `PATH`.
+- The snapshot is not persisted between sessions (optional in the task).
+- The page has no toolchain view yet; 013D adds it.
 
 ## Final acceptance
 
