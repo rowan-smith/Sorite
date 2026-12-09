@@ -73,6 +73,18 @@ pub struct WireLanguageStatus {
     pub schema: Option<WireSchemaStatus>,
 }
 
+/// A Markdown preview: inert HTML the core wrote (no script, no remote
+/// content; links carry `data-href`, blocks `data-src` char offsets).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireMarkdownPreview {
+    pub revision: String,
+    pub html: String,
+    /// Only the start of a very large file is shown.
+    pub truncated: bool,
+}
+
 /// A structured file's schema and why it applies.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -154,6 +166,35 @@ impl Owner {
             .map_err(BridgeError::Refused)?;
         self.report_language_changes();
         Ok(url)
+    }
+
+    /// The preview of a Markdown document (`None` for other documents).
+    pub fn markdown_preview(&self, doc: &str) -> Result<Option<WireMarkdownPreview>, BridgeError> {
+        let id = self.document_id(doc)?;
+        Ok(self
+            .ide
+            .markdown_preview(id)
+            .map(|(revision, p)| WireMarkdownPreview {
+                revision: revision.to_string(),
+                html: p.html,
+                truncated: p.truncated,
+            }))
+    }
+
+    /// Follow a link of a Markdown document (from its preview): a heading
+    /// of the document, or a file inside the workspace folder. Web links
+    /// are refused.
+    pub fn markdown_follow_link(&mut self, doc: &str, dest: &str) -> Result<(), BridgeError> {
+        if dest.len() > 4096 {
+            return Err(BridgeError::invalid("link destination"));
+        }
+        let id = self.document_id(doc)?;
+        let events = self
+            .ide
+            .follow_markdown_link(id, dest)
+            .map_err(BridgeError::Refused)?;
+        self.handle_ide_events(events);
+        Ok(())
     }
 
     /// After a poll: `languageChanged` for open documents whose status moved.

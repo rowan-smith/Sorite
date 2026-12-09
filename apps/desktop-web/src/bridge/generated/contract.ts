@@ -639,6 +639,12 @@ problem: string | null,
  */
 downloadable: string | null, downloading: boolean, };
 
+export type WireMarkdownPreview = { revision: string, html: string, 
+/**
+ * Only the start of a very large file is shown.
+ */
+truncated: boolean, };
+
 export type WireService = { "state": "noServer" } | { "state": "disabled", server: string, } | { "state": "restricted", server: string, } | { "state": "outside" } | { "state": "starting", server: string, } | { "state": "running", server: string, } | { "state": "stopping", server: string, } | { "state": "stopped", server: string, } | { "state": "crashed", server: string, message: string, } | { "state": "failed", server: string, message: string, };
 
 export type WireDiskState = "inSync" | "modifiedOnDisk" | "deletedOnDisk" | "replacedOnDisk" | "inaccessible";
@@ -1476,6 +1482,12 @@ export type LinesArgs = { generation: string, doc: string, fromLine: number, toL
 
 export type InspectionArgs = { generation: string, action: WireInspectionAction, };
 
+export type MarkdownLinkArgs = { generation: string, doc: string, 
+/**
+ * The link destination as written (`file.md#anchor`, `#anchor`).
+ */
+dest: string, };
+
 export type WireInspectionAction = { "kind": "level", rule: string, level: WireInspectionLevel | null, } | { "kind": "suppress", rule: string, path: string, } | { "kind": "profile", name: string, };
 
 export type WireInspectionLevel = "error" | "warning" | "info" | "hint" | "off";
@@ -1866,6 +1878,8 @@ export interface Commands {
   select_toolchain: { args: SelectToolchainArgs; reply: null };
   language_status: { args: DocArgs; reply: WireLanguageStatus };
   schema_download: { args: DocArgs; reply: string };
+  markdown_preview: { args: DocArgs; reply: WireMarkdownPreview | null };
+  markdown_follow_link: { args: MarkdownLinkArgs; reply: null };
   check_external_changes: { args: GenerationArgs; reply: null };
   disk_state: { args: DocArgs; reply: WireDiskState };
   keep_buffer: { args: DocArgs; reply: null };
@@ -1936,4 +1950,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "76b6753eae37b67c";
+export const CONTRACT_DIGEST = "0b07f34b6b7029f7";

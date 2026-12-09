@@ -169,16 +169,17 @@ use sorite_session_host::contract::{
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
     FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
     HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
-    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs,
-    ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs,
-    ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
-    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs,
-    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
-    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs,
-    VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs,
-    VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs,
-    VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs,
-    VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, MarkdownLinkArgs, OpenArgs, OpenSymbolArgs,
+    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
+    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs,
+    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
+    VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
+    VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
+    VcsRunArgs,
 };
 
 commands! {
@@ -292,6 +293,8 @@ commands! {
     select_toolchain: SelectToolchainArgs => ();
     language_status: DocArgs => sorite_session_host::languages::WireLanguageStatus;
     schema_download: DocArgs => String;
+    markdown_preview: DocArgs => Option<sorite_session_host::languages::WireMarkdownPreview>;
+    markdown_follow_link: MarkdownLinkArgs => ();
     check_external_changes: GenerationArgs => ();
     disk_state: DocArgs => sorite_session_host::disk::WireDiskState;
     keep_buffer: DocArgs => ();
@@ -488,6 +491,7 @@ mod tests {
             sorite_session_host::tasks::WireResultKind,
             sorite_session_host::languages::WireLanguageStatus,
             sorite_session_host::languages::WireSchemaStatus,
+            sorite_session_host::languages::WireMarkdownPreview,
             sorite_session_host::languages::WireService,
             sorite_session_host::disk::WireDiskState,
             sorite_session_host::search::QuickOpenReply,
@@ -625,6 +629,7 @@ mod tests {
             ThemeArgs,
             LinesArgs,
             InspectionArgs,
+            MarkdownLinkArgs,
             sorite_session_host::diagnostics::WireInspectionAction,
             sorite_session_host::diagnostics::WireInspectionLevel,
             BreakpointArgs,

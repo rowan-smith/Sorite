@@ -22,7 +22,7 @@ const apply = (l: WireLayout, p: Partial<WireLayout>): WireLayout => ({ ...l, ..
 describe("dock layout", () => {
   it("places views by default and lists them in order", () => {
     expect(viewsIn(base, "left", all).map((v) => v.id)).toEqual(["explorer", "search", "debug", "history", "outline"]);
-    expect(viewsIn(base, "right", all).map((v) => v.id)).toEqual(["ai"]);
+    expect(viewsIn(base, "right", all).map((v) => v.id)).toEqual(["ai", "preview"]);
     expect(viewsIn(base, "bottom", (id) => id !== "terminal").map((v) => v.id)).toEqual(["problems", "locations", "tasks", "output"]);
   });
 

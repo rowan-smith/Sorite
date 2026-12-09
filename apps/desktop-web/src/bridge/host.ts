@@ -1,6 +1,7 @@
 // Typed client for the session host. Components receive a Host and never see
 // the transport underneath (see transport.ts).
 import type {
+  WireMarkdownPreview,
   WireHistory,
   WireVcsState,
   WireVcsChange,
@@ -794,6 +795,17 @@ export class Host implements DocumentTransport {
    * natively first; the page cannot skip that). Resolves to the URL. */
   schemaDownload(doc: string): Promise<string> {
     return this.transport.call("schema_download", { generation: this.generation, doc });
+  }
+
+  /** The Markdown preview of a document (`null`: not Markdown). */
+  markdownPreview(doc: string): Promise<WireMarkdownPreview | null> {
+    return this.transport.call("markdown_preview", { generation: this.generation, doc });
+  }
+
+  /** Follow a local link of a Markdown document (inside the workspace
+   * folder; web links are refused by the core). */
+  markdownFollowLink(doc: string, dest: string): Promise<void> {
+    return this.transport.call("markdown_follow_link", { generation: this.generation, doc, dest }).then(() => undefined);
   }
 
   /** Keep the buffer over the version on disk the core reported. */

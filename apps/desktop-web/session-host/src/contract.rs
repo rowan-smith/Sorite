@@ -53,6 +53,16 @@ pub struct DocArgs {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkdownLinkArgs {
+    pub generation: String,
+    pub doc: String,
+    /// The link destination as written (`file.md#anchor`, `#anchor`).
+    pub dest: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloseArgs {
     pub generation: String,
     pub doc: String,
