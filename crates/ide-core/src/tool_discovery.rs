@@ -19,7 +19,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 
 use ide_toolchains::launch::{self, ImportError, Imported, LaunchEnvironment};
-use ide_toolchains::{Host, Options, Override, OverrideScope, Probes, Snapshot, SupervisedRunner};
+use ide_toolchains::{
+    Diagnostic, Host, Options, Override, OverrideScope, Probes, Problem, Snapshot,
+    SupervisedRunner, overrides,
+};
 
 use super::Ide;
 use crate::trust::Permission;
@@ -38,6 +41,38 @@ pub fn all_probes() -> &'static [Probes] {
         }
         all
     })
+}
+
+/// Folders whose override file is read in one run.
+const MAX_OVERRIDE_FOLDERS: usize = 256;
+
+/// User overrides plus those of the folders' override files. A file in a
+/// folder that may not run programs is reported, not applied: it is
+/// workspace content choosing what Sorite runs.
+fn with_folder_overrides(
+    mut overrides: Vec<Override>,
+    folders: &[(PathBuf, OverrideScope, bool)],
+) -> (Vec<Override>, Vec<Diagnostic>) {
+    let mut problems = Vec::new();
+    let problem = |folder: &Path, detail: String| Diagnostic {
+        tool: "overrides".into(),
+        ecosystem: String::new(),
+        problem: Problem::InvalidOverride,
+        detail,
+        searched: vec![folder.join(overrides::OVERRIDE_FILE)],
+    };
+    for (folder, scope, granted) in folders {
+        match overrides::read(folder, *scope) {
+            Ok(None) => {}
+            Ok(Some(_)) if !granted => problems.push(problem(
+                folder,
+                "ignored: this folder may not run programs (grant execution to use it)".into(),
+            )),
+            Ok(Some(list)) => overrides.extend(list),
+            Err(e) => problems.push(problem(folder, e)),
+        }
+    }
+    (overrides, problems)
 }
 
 /// The login-shell import, as diagnostics show it.
@@ -207,6 +242,24 @@ impl Ide {
                 (r.root().to_path_buf(), granted)
             })
             .collect();
+        // Override files of workspace folders and of projects below them:
+        // read on the worker, applied only where programs may run.
+        let mut scoped: Vec<(PathBuf, OverrideScope, bool)> = folders
+            .iter()
+            .map(|(f, granted)| (f.clone(), OverrideScope::Workspace, *granted))
+            .collect();
+        if let super::ProjectsState::Ready(report) = &self.projects {
+            for p in &report.projects {
+                if scoped.len() >= MAX_OVERRIDE_FOLDERS {
+                    break;
+                }
+                if scoped.iter().any(|(f, _, _)| *f == p.root) {
+                    continue;
+                }
+                let granted = may_run_in(&folders, &p.root);
+                scoped.push((p.root.clone(), OverrideScope::Project, granted));
+            }
+        }
         let want_import =
             self.settings.toolchains.import_login_shell && self.tools.imported.is_none();
         if want_import {
@@ -228,6 +281,7 @@ impl Ide {
                     _ => Vec::new(),
                 };
                 host.login_path = login;
+                let (overrides, override_problems) = with_folder_overrides(overrides, &scoped);
                 let may_run = |path: &Path| may_run_in(&folders, path);
                 let options = Options {
                     overrides: &overrides,
@@ -247,7 +301,8 @@ impl Ide {
                     registry: Some(&reg),
                     ..options
                 };
-                let snapshot = ide_toolchains::discover(&probes, &host, &options);
+                let mut snapshot = ide_toolchains::discover(&probes, &host, &options);
+                snapshot.diagnostics.extend(override_problems);
                 let _ = tx.send(Message::Done {
                     generation,
                     snapshot,
@@ -318,9 +373,27 @@ impl Ide {
                 .filter(|s| self.tools.active.contains(s.ecosystem()))
                 .any(|s| s.set.watch.iter().any(|w| w == name))
         };
-        if paths.iter().any(watched) {
+        let override_file = |p: &PathBuf| p.ends_with(overrides::OVERRIDE_FILE);
+        if paths.iter().any(|p| watched(p) || override_file(p)) {
             self.toolchains_rediscover();
         }
+    }
+
+    /// Folders whose override file counts: workspace folders, then
+    /// project folders (bounded).
+    pub(crate) fn toolchain_override_folders(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
+        if let super::ProjectsState::Ready(report) = &self.projects {
+            for p in &report.projects {
+                if out.len() >= MAX_OVERRIDE_FOLDERS {
+                    break;
+                }
+                if !out.contains(&p.root) {
+                    out.push(p.root.clone());
+                }
+            }
+        }
+        out
     }
 
     /// The latest snapshot (`None` before the first run finishes).

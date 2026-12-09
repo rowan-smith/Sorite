@@ -364,6 +364,7 @@ impl Ide {
         }
         self.exclusions.version().hash(&mut h);
         self.vcs_watch_folders().hash(&mut h);
+        self.toolchains_active().len().hash(&mut h);
         let inputs = h.finish();
         if inputs == self.watch.inputs {
             return;
@@ -413,6 +414,16 @@ impl Ide {
         for dir in metadata {
             wanted.push((dir.join("info"), true));
             wanted.push((dir, true));
+        }
+        // Toolchain override files, once discovery is on (bounded by the
+        // number of folders and projects; at most one stat each).
+        if !self.toolchains_active().is_empty() {
+            for dir in self.toolchain_override_folders() {
+                let dir = dir.join(".sorite");
+                if dir.is_dir() {
+                    wanted.push((dir, true));
+                }
+            }
         }
         for doc in self.documents.values() {
             if let Some(dir) = doc.path.parent() {
