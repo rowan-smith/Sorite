@@ -643,6 +643,7 @@ fn precedence_ordering_is_total_and_stable() {
                 origin: origins[next(origins.len() as u64) as usize].clone(),
                 health: Health::Ok,
                 shim: false,
+                path_order: (next(3) > 0).then(|| next(5) as u32),
             })
             .collect();
         let mut sorted = items.clone();
@@ -652,8 +653,8 @@ fn precedence_ordering_is_total_and_stable() {
         assert_eq!(items, sorted, "independent of discovery order");
         for w in sorted.windows(2) {
             let (a, b) = (&w[0], &w[1]);
-            assert!(a.origin.rank() <= b.origin.rank());
-            if a.origin.rank() == b.origin.rank() {
+            assert!(a.tier() <= b.tier());
+            if a.tier() == b.tier() {
                 assert_ne!(
                     compare_versions(a.version.as_deref(), b.version.as_deref()),
                     std::cmp::Ordering::Less,
@@ -683,6 +684,33 @@ fn executable_folders_may_contain_wildcards() {
         .map(|i| i.version.clone().unwrap())
         .collect();
     assert_eq!(versions, ["14.40.33807", "14.38.33130"]);
+}
+
+#[test]
+fn system_folders_and_path_follow_the_launch_path_order() {
+    // A folder the user put before /usr/bin wins over the system copy, as
+    // in a terminal (013E: CI's setup-python interpreter lost to
+    // /usr/bin/python3); after it, the system copy wins; a system folder
+    // missing from PATH comes after everything on PATH.
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let root = host(&home, &[]).system_root.clone().unwrap();
+    let opt = dir.path().join("opt/rust/bin");
+    tool(&opt.join("rustc"));
+    tool(&root.join("usr/bin/rustc"));
+    let usr_bin = root.join("usr/bin");
+    let order = |path: String| {
+        let snap = run(&host(&home, &[("PATH", &path)]), &Options::default());
+        snap.of("rustc")
+            .iter()
+            .map(|i| i.executable.parent().unwrap().to_path_buf())
+            .collect::<Vec<_>>()
+    };
+    let before = format!("{}:{}", opt.display(), usr_bin.display());
+    assert_eq!(order(before), vec![opt.clone(), usr_bin.clone()]);
+    let after = format!("{}:{}", usr_bin.display(), opt.display());
+    assert_eq!(order(after), vec![usr_bin.clone(), opt.clone()]);
+    assert_eq!(order(opt.display().to_string()), vec![opt.clone(), usr_bin]);
 }
 
 #[test]

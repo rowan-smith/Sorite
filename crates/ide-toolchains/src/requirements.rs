@@ -478,7 +478,7 @@ fn resolve_version(
         .copied()
         .filter(|i| {
             compare_versions(i.version.as_deref(), best.version.as_deref()) == Ordering::Equal
-                && i.origin.rank() == best.origin.rank()
+                && i.tier() == best.tier()
                 && i.executable != best.executable
         })
         .collect();
