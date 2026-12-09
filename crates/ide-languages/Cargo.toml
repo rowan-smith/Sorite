@@ -16,6 +16,7 @@ test = false
 
 [dependencies]
 ide-contracts.workspace = true
+ide-language-api = { workspace = true, features = ["tree-sitter"] }
 ide-text.workspace = true
 ide-process.workspace = true
 ide-toolchains.workspace = true
@@ -44,6 +45,7 @@ thiserror.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+ide-language-api = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
 [lints]

@@ -12,6 +12,7 @@ Twelve library crates in the root workspace, three applications and one benchmar
 | `ide-text` | Document text (rope), revisions, undo/redo history, dirty state, coordinate conversion, caret movement. | Know about files, languages, widgets. |
 | `ide-process` | Supervised external processes: typed launch, minimal environment, owned process trees, bounded output, deadlines, reaping. | Decide whether something may run (callers check trust), know about protocols or the UI. |
 | `ide-toolchains` | Toolchain discovery (probes, versions, requirement resolution) and managed tool installations ([toolchains](./toolchains.md)). | Decide trust or consent (the core does), depend on the UI. |
+| `ide-language-api` | The language provider contract: language ids, capabilities, the `LanguageProvider` trait with its descriptors and errors, bounded workspace snapshots, task plans and output parsers, prediction inputs and results, and the language-server launch description ([ADR 0042](../adr/0042-ecosystem-language-crates.md)). Optional features: `tree-sitter` (syntax helpers for prediction interpreters, never a grammar) and `testing`. | Depend on any workspace crate except `ide-contracts`; implement a language, hold a registry, run processes or speak a protocol. |
 | `ide-languages` | Language registry, Tree-sitter grammars and syntax trees, structured formats, the capability contract, LSP servers (run through `ide-process`) and their lifecycle. | Decide trust, own document text, depend on the UI. |
 | `ide-schemas` | Bundled JSON schemas, schema associations and the schema download cache ([supporting files](./supporting-files.md)). | Fetch without the core's consent, depend on the UI. |
 | `ide-debug` | Debug Adapter Protocol client: bounded framing and validation, one session's state machine, suspend generations, observed values ([debugging](./debugging.md)). | Know about languages, decide trust, depend on the UI. |
@@ -56,7 +57,8 @@ flowchart LR
   vcs --> process
   vcs --> contracts[ide-contracts]
   ai --> contracts
-  languages --> contracts
+  languages --> langapi[ide-language-api]
+  langapi --> contracts
   extensions --> contracts
 ```
 

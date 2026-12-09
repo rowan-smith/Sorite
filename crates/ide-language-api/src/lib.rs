@@ -1,0 +1,26 @@
+//! The language provider contract (ADR 0042).
+//!
+//! Everything a language ecosystem crate (`ide-lang-*`) implements and
+//! everything the host passes to it: language identity, capabilities, the
+//! [`provider::LanguageProvider`] trait with its descriptors and errors,
+//! bounded workspace snapshots, task plans and output parsing, prediction
+//! inputs and results, and the language server launch description.
+//!
+//! This crate holds no implementation of any language, no registry and no
+//! process or protocol code. It depends on `ide-contracts` for the shared
+//! cancellation token; it never depends on `ide-languages`, `ide-core` or
+//! any ecosystem crate (checked by `tests/dependencies.rs`).
+
+mod capability;
+mod language;
+pub mod predict;
+#[cfg(feature = "tree-sitter")]
+mod predict_syntax;
+pub mod provider;
+mod server;
+pub mod snapshot;
+pub mod task;
+
+pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
+pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
+pub use server::ServerConfig;

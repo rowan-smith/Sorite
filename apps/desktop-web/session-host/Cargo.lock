@@ -643,11 +643,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-language-api"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tree-sitter",
+]
+
+[[package]]
 name = "ide-languages"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "ide-contracts",
+ "ide-language-api",
  "ide-process",
  "ide-text",
  "ide-toolchains",

@@ -10,7 +10,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use super::Invocation;
+use crate::provider::Invocation;
 
 /// What a task does. Hosts use it for grouping and for the default
 /// "build"/"test" shortcuts; it does not change how the task runs.

@@ -5,17 +5,18 @@
 //! whether a workspace is trusted; callers (the core) make that decision
 //! before asking for a language server.
 
-mod capability;
 pub mod formats;
 mod language;
 pub mod lsp;
-pub mod predict;
 pub mod provider;
 pub mod structured;
 pub mod syntax;
 pub mod syntax_service;
 
-pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
+/// The provider contract and its models live in `ide-language-api`
+/// (ADR 0042) and are re-exported here.
+pub use ide_language_api::predict;
+pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{
     DefinitionSource, LanguageDefinition, LanguageId, LanguageRegistry, PLAIN_TEXT,
     RegistrationError,

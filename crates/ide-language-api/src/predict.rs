@@ -6,7 +6,7 @@
 //! which way a condition goes, which branch cannot run, what the function
 //! returns or where it fails. It never runs anything: no debugger request,
 //! no evaluation, no call, no network. Each language interprets its own
-//! syntax ([`crate::provider`]); this module holds only what they share.
+//! syntax (in the language ecosystem crates); this module holds only what they share.
 //!
 //! A prediction is conservative. Where the outcome depends on something
 //! not modelled (a call, a loop, a field, an unknown type or build
@@ -420,62 +420,6 @@ impl Recorder {
     }
 }
 
-/// Parse `source` with `language`, within the byte limit.
-pub fn parse(
-    source: &str,
-    language: &tree_sitter::Language,
-    limits: &PredictLimits,
-) -> Result<tree_sitter::Tree, String> {
-    if source.len() > limits.max_source_bytes {
-        return Err("the file is too large to analyse".into());
-    }
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(language)
-        .map_err(|e| format!("grammar: {e}"))?;
-    parser
-        .parse(source, None)
-        .ok_or_else(|| "the file could not be parsed".into())
-}
-
-/// The innermost node starting at the first non-blank character of
-/// `line` (1-based), or `None` for a blank line or one that is inside a
-/// string or comment spanning lines.
-pub fn node_at_line<'t>(
-    tree: &'t tree_sitter::Tree,
-    source: &str,
-    line: u32,
-) -> Option<tree_sitter::Node<'t>> {
-    let row = usize::try_from(line.checked_sub(1)?).ok()?;
-    let text = source.lines().nth(row)?;
-    let column = text.len() - text.trim_start().len();
-    if column == text.len() {
-        return None;
-    }
-    let point = tree_sitter::Point { row, column };
-    tree.root_node().descendant_for_point_range(point, point)
-}
-
-/// 1-based line of a node's start.
-pub fn line_of(node: tree_sitter::Node<'_>) -> u32 {
-    u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
-}
-
-/// 1-based line of a node's end.
-pub fn last_line_of(node: tree_sitter::Node<'_>) -> u32 {
-    u32::try_from(node.end_position().row + 1).unwrap_or(u32::MAX)
-}
-
-/// The operator of a binary, unary or assignment node: its `operator`
-/// field, else its first unnamed child.
-pub fn operator<'s>(node: tree_sitter::Node<'_>, source: &'s str) -> Option<&'s str> {
-    let op = node.child_by_field_name("operator").or_else(|| {
-        let mut cursor = node.walk();
-        node.children(&mut cursor).find(|c| !c.is_named())
-    })?;
-    source.get(op.byte_range())
-}
-
 /// Parse a decimal integer (optional leading `-`) exactly; anything else,
 /// including spaces, `+` and leading zeros, is refused.
 pub fn parse_decimal(text: &str) -> Option<i128> {
@@ -546,12 +490,13 @@ mod tests {
     }
 }
 
-/// Builds inputs for interpreter tests.
-#[cfg(test)]
-pub(crate) mod testing {
+/// Builds inputs for interpreter tests (feature `testing`, for the tests of
+/// the ecosystem crates).
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
 
-    pub(crate) fn input(source: &str, line: u32, locals: &[(&str, Value)]) -> PredictInput {
+    pub fn input(source: &str, line: u32, locals: &[(&str, Value)]) -> PredictInput {
         PredictInput {
             session: 1,
             suspend: 1,
@@ -576,7 +521,7 @@ pub(crate) mod testing {
         }
     }
 
-    pub(crate) fn assigned(result: &PredictResult) -> Vec<(String, String)> {
+    pub fn assigned(result: &PredictResult) -> Vec<(String, String)> {
         result
             .items
             .iter()
@@ -587,7 +532,7 @@ pub(crate) mod testing {
             .collect()
     }
 
-    pub(crate) fn conditions(result: &PredictResult) -> Vec<(u32, bool)> {
+    pub fn conditions(result: &PredictResult) -> Vec<(u32, bool)> {
         result
             .items
             .iter()
@@ -598,7 +543,7 @@ pub(crate) mod testing {
             .collect()
     }
 
-    pub(crate) fn unreachable(result: &PredictResult) -> Vec<(u32, u32)> {
+    pub fn unreachable(result: &PredictResult) -> Vec<(u32, u32)> {
         result
             .items
             .iter()
@@ -609,7 +554,10 @@ pub(crate) mod testing {
             .collect()
     }
 
-    pub(crate) fn int(value: i128, ty: IntType) -> Value {
+    pub fn int(value: i128, ty: IntType) -> Value {
         Value::Int { value, ty }
     }
 }
+
+#[cfg(feature = "tree-sitter")]
+pub use crate::predict_syntax::{last_line_of, line_of, node_at_line, operator, parse};

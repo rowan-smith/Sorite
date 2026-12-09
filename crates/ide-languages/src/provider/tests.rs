@@ -1,8 +1,9 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::*;
-use crate::capability::Capability;
+use ide_language_api::Capability;
 
 fn registry() -> ProviderRegistry {
     ProviderRegistry::bundled()
