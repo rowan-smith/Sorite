@@ -36,8 +36,9 @@ pub use session::{
     SemanticStatus,
 };
 pub use session::{
-    debug, fileops, history, prediction, recovery, replica, resources, roots, search, semantics,
-    symbols, tasks, templates, terminals, tool_discovery, transaction, vcs, watch,
+    debug, fileops, history, prediction, project_requirements, recovery, replica, resources, roots,
+    search, semantics, symbols, tasks, templates, terminals, tool_discovery, transaction, vcs,
+    watch,
 };
 
 pub use ide_ai as ai;
