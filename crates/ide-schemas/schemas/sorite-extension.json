@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sorite.dev/schemas/extension.json",
+  "title": "Sorite extension manifest",
+  "description": "An extension's `extension.toml`: data only, never code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifest_version", "id", "name", "version", "engine"],
+  "properties": {
+    "manifest_version": {"type": "integer", "enum": [1, 2, 3], "description": "Manifest format version."},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+$", "description": "Publisher-qualified id such as `axiom.rust`."},
+    "name": {"type": "string"},
+    "version": {"type": "string", "description": "Semantic version of the extension."},
+    "engine": {"type": "string", "description": "Semantic version range of Sorite the extension works with."},
+    "description": {"type": "string"},
+    "publisher": {"type": "string"},
+    "requires": {"type": "array", "items": {"type": "string"}, "description": "Ids of extensions this one needs."},
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "themes": {"type": "array", "items": {"type": "object", "required": ["id", "label", "kind"], "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "kind": {"enum": ["dark", "light"]}, "editor": {"type": "object"}, "syntax": {"type": "object"}}}},
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name"],
+            "properties": {
+              "id": {"type": "string"},
+              "name": {"type": "string"},
+              "extensions": {"type": "array", "items": {"type": "string"}},
+              "file_names": {"type": "array", "items": {"type": "string"}},
+              "grammar": {"type": "string", "description": "Built-in grammar id."},
+              "provider_contract": {"type": "integer"},
+              "providers": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {"type": "string"},
+                  "toolchain": {"type": "string"},
+                  "semantic": {"type": "string"},
+                  "tasks": {"type": "string"},
+                  "debug": {"type": "string"},
+                  "prediction": {"type": "string"},
+                  "ai_context": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "decorations": {"type": "array", "items": {"type": "object"}},
+        "commands": {"type": "array", "items": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}},
+        "settings": {"type": "array", "items": {"type": "object"}},
+        "capabilities": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["contract", "version", "provider"], "properties": {"contract": {"type": "string"}, "version": {"type": "integer"}, "provider": {"type": "string"}, "languages": {"type": "array", "items": {"type": "string"}}}}}
+      }
+    }
+  }
+}

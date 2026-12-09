@@ -201,6 +201,10 @@ revision: string, items: Array<WireDiagnostic>, truncated: boolean, };
 
 export type WireProblem = { severity: WireSeverity, message: string, source: string | null, 
 /**
+ * The rule's code; with `source` it names the rule for `inspection`.
+ */
+code: string | null, 
+/**
  * Zero-based line and UTF-16 column.
  */
 line: number, character: number, };
@@ -1053,13 +1057,15 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "formatRange", from: number, to: number, } | { "kind": "codeLenses" } | { "kind": "semanticTokens" };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "actions", scope: WireActionScope, } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "formatRange", from: number, to: number, } | { "kind": "codeLenses" } | { "kind": "semanticTokens" };
 
 export type WireHierarchy = "incomingCalls" | "outgoingCalls" | "supertypes" | "subtypes";
 
+export type WireActionScope = "refactor" | "extract" | "move" | "organizeImports" | "removeUnusedImports" | "fixAll";
+
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
-export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" } | { "kind": "runLens", index: number, };
+export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" } | { "kind": "runLens", index: number, } | { "kind": "expandTemplate", index: number, revision: string, from: number, to: number, };
 
 export type WireCompletionEntry = { label: string, kind: string | null, detail: string | null, documentation: string | null, deprecated: boolean, };
 
@@ -1159,6 +1165,16 @@ at: number, title: string,
  * Clicking does something (an allowlisted client command).
  */
 runnable: boolean, };
+
+export type WireTemplate = { 
+/**
+ * Index for `expandTemplate`.
+ */
+index: number, prefix: string, description: string, 
+/**
+ * Wraps the selection (uses the selected text).
+ */
+surround: boolean, };
 
 export type WireInlayHint = { 
 /**
@@ -1435,6 +1451,12 @@ export type ReviewAnswerArgs = { generation: string, apply: boolean, rejected: [
 export type ThemeArgs = { generation: string, id: string, };
 
 export type LinesArgs = { generation: string, doc: string, fromLine: number, toLine: number, };
+
+export type InspectionArgs = { generation: string, action: WireInspectionAction, };
+
+export type WireInspectionAction = { "kind": "level", rule: string, level: WireInspectionLevel | null, } | { "kind": "suppress", rule: string, path: string, } | { "kind": "profile", name: string, };
+
+export type WireInspectionLevel = "error" | "warning" | "info" | "hint" | "off";
 
 export type BreakpointArgs = { generation: string, doc: string, line: number, };
 
@@ -1755,6 +1777,8 @@ export interface Commands {
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };
   semantic_outline: { args: DocArgs; reply: WireOutline | null };
+  semantic_templates: { args: DocArgs; reply: Array<WireTemplate> };
+  inspection: { args: InspectionArgs; reply: null };
   semantic_tokens: { args: LinesArgs; reply: WireTokens | null };
   locations: { args: GenerationArgs; reply: LocationsReply | null };
   location_action: { args: LocationActionArgs; reply: null };
@@ -1889,4 +1913,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "52ee1275180bce4d";
+export const CONTRACT_DIGEST = "f7b66b6f745cece6";

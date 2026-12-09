@@ -96,7 +96,7 @@ These are functional safety bounds, not performance targets.
 
 ## Semantic features
 
-Each feature is sent only if the server advertises it (an explicit `false` counts as no). Otherwise the command stays in the menu and reports that the server does not offer it. Design: [ADR 0017](../adr/0017-semantic-editor-features.md).
+Each feature is sent only if the server advertises it (an explicit `false` counts as no). Otherwise the command stays in the menu and reports that the server does not offer it. Design: [ADR 0017](../adr/0017-semantic-editor-features.md) and, for the features added in Phase 3 task 012, [ADR 0041](../adr/0041-advanced-semantic-intelligence.md).
 
 | Feature | Request | Shown as | Edits applied |
 |---|---|---|---|
@@ -108,7 +108,17 @@ Each feature is sent only if the server advertises it (an explicit `false` count
 | Formatting | `formatting` | Notice when already formatted | Directly, one undo step |
 | Rename | `prepareRename`, `rename` | Name dialog, then review | After review |
 | Quick fix | `codeAction`, `codeAction/resolve` | Picker, preferred first | After review |
-| Diagnostics | `publishDiagnostics` | Squiggles, problems panel grouped by file | None |
+| Refactor, Extract, Move | `codeAction` with `only` (`refactor`, `refactor.extract`, `refactor.move`) | Picker of the server's refactorings | After review |
+| Organize Imports, Remove Unused Imports, Fix All | `codeAction` for the whole file (`source.organizeImports`, unused-import quick fixes, `source.fixAll`) | One action goes straight to review; several become a picker | After review |
+| Format Selection, format on save | `rangeFormatting`, `formatting` | Indentation from `[editor]` or `[language.<id>]` | Directly, one undo step |
+| Outline, breadcrumbs, sticky scroll | `documentSymbol` | Outline view, path above the editor, pinned scope headers | None |
+| Occurrences | `documentHighlight` | Read and write marks after the caret rests | None |
+| Folding | `foldingRange` | Fold markers (indentation when the server has none) | None |
+| Inlay hints | `inlayHint` (visible lines) | Inline labels | None |
+| Semantic tokens | `semanticTokens/full`, `/full/delta` | Theme colours | None |
+| Implementations, call and type hierarchy | `implementation`, `prepareCallHierarchy`, `incomingCalls`, `outgoingCalls`, `prepareTypeHierarchy`, `supertypes`, `subtypes` | Navigation or a location list | None |
+| Code lenses | `codeLens`, `codeLens/resolve` | A line of text above the code | None (only location commands run) |
+| Diagnostics | `publishDiagnostics` | Squiggles, problems panel grouped by file; severity per `[inspections]` | None |
 
 Where Sorite differs from what servers may offer:
 
@@ -116,7 +126,8 @@ Where Sorite differs from what servers may offer:
 |---|---|
 | Commands (`command` on code actions, `workspace/executeCommand`) | Never runs them; command-only actions are listed as unavailable. |
 | Resource operations in a `WorkspaceEdit` (create, rename, delete files) | Refuses the whole edit. |
-| Snippets | Advertises plain text. If a snippet arrives anyway, a subset is expanded: tabstops, placeholders, choices (first value), variables (their default) and escapes. The caret goes to the first tabstop; there is no tabstop navigation. Anything else falls back to the label. |
+| Snippets | Expands tabstops, placeholders (mirrored to empty copies of the same stop), choices (first value), variables (their default) and escapes. The first stop is selected; linked copies become extra selections that edit together; Tab and Shift+Tab move between stops and Escape leaves. Transforms fall back to the label. |
+| Commands on code lenses | Runs only the client-side location commands in `CLIENT_LENS_COMMANDS`; the rest are shown and refused. |
 | Insert/replace completion edits | Uses the insert range only (insert mode). |
 | Position encodings other than UTF-16 | Refuses the server. |
 | Trigger characters | Uses single-character triggers, at most 32. |
@@ -140,6 +151,27 @@ sequenceDiagram
   C->>E: one undo step, or a notice if stale
 ```
 
+## Templates and inspections
+
+Templates and inspection settings are Sorite's, not the server's:
+
+- **Live and surround templates.** `[[template]]` entries in `settings.toml` (`prefix`, `body` in snippet syntax, `description`, `languages`). Typing a prefix and pressing Tab expands it, indented like its line. *Surround With Template…* wraps the selection in a template that uses `$TM_SELECTED_TEXT`; brackets and quotes are built in.
+- **Inspections.** `[inspections]` sets the level of a rule (`error`, `warning`, `info`, `hint`, `off`) in the base rules or a named profile, and `[[inspections.suppress]]` turns a rule off for a glob of files. A rule is the diagnostic's `source/code`, `code` or `source`. The Problems panel's menu writes these settings, and open editors follow at once.
+
+```toml
+[inspections]
+profile = "strict"
+[inspections.profiles.strict]
+"clippy/needless_return" = "error"
+[[inspections.suppress]]
+rule = "ruff/E501"
+path = "generated/**"
+```
+
+:::note
+Suppressions live in settings, not as comments in your code. To get an inline suppression comment, use the server's own quick fix when it offers one.
+:::
+
 ## Testing without a real server
 
-`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. With `--semantic` it answers completion (with resolve-only imports, snippets, insert/replace edits and deliberately malformed or overlapping edits), hover, signature help, references, formatting, rename and code actions, and `--delay <method>=<ms>` delays one method. For protocol tests it can misbehave after initialisation (`--after-init oversized|bad-json|bad-header|truncated|unknown|stop-reading|flood:N`), never answer definitions, and record what it receives (`--record`). A real rust-analyzer test exists but is opt-in.
+`ide-fake-lsp` is a deterministic server used by CI. It reports an error for every `ERROR` in a document (in UTF-16 columns, so multibyte text is exercised), resolves definitions of `fn name`/`function name`, exits on `CRASH_NOW`, can advertise full sync (`--full-sync`), start a child process (`--spawn-child`) and ignore shutdown (`--ignore-shutdown`) for process-tree tests. With `--semantic` it answers completion (with resolve-only imports, snippets, insert/replace edits and deliberately malformed or overlapping edits), hover, signature help, references, formatting (`TAB_SIZE` echoes the indentation asked for), rename and code actions (with `context.only`, refactorings, organize imports and unused-import fixes, including kinds that were not asked for), document symbols, highlights, folding ranges, inlay hints, semantic tokens with deltas (`BAD_DELTA` sends a broken one), implementations, call and type hierarchies, and code lenses. `LINT` produces a linter warning with a numeric code. `--delay <method>=<ms>` delays one method. For protocol tests it can misbehave after initialisation (`--after-init oversized|bad-json|bad-header|truncated|unknown|stop-reading|flood:N`), never answer definitions, and record what it receives (`--record`). A real rust-analyzer test exists but is opt-in.

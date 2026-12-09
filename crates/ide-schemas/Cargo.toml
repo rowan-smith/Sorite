@@ -1,0 +1,23 @@
+[package]
+name = "ide-schemas"
+description = "Shared schema registry: bundled verified JSON Schemas, associations with provenance, and explicit, bounded downloads. UI-free."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-languages.workspace = true
+serde_json.workspace = true
+globset.workspace = true
+regex.workspace = true
+ureq.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

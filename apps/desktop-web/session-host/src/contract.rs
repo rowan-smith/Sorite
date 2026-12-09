@@ -245,6 +245,15 @@ pub struct ThemeArgs {
     pub id: String,
 }
 
+/// Change how an inspection rule is shown (saved to settings.toml).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectionArgs {
+    pub generation: String,
+    pub action: crate::diagnostics::WireInspectionAction,
+}
+
 /// Decorations for zero-based lines `[fromLine, toLine)` (at most 1000).
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]

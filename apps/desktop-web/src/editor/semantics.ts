@@ -30,11 +30,12 @@ import type {
   WireSemanticRequest,
   WireOutline,
   WireSignature,
+  WireTemplate,
   WireTokens,
 } from "../bridge/generated/contract";
 import { confirmedMapper } from "./find";
 import { serverFolds, setServerFolds } from "./folding";
-import { setSnippet, snippets } from "./snippets";
+import { selectStop, setSnippet, snippets } from "./snippets";
 
 /** What the editor needs from the session host. */
 export interface SemanticSource {
@@ -45,6 +46,24 @@ export interface SemanticSource {
   semanticOutline?(doc: string): Promise<WireOutline | null>;
   /** Semantic tokens of 0-based lines `[fromLine, toLine)`. */
   semanticTokens?(doc: string, fromLine: number, toLine: number): Promise<WireTokens | null>;
+  /** Live and surround templates for the document's language. */
+  semanticTemplates?(doc: string): Promise<WireTemplate[]>;
+}
+
+const TEMPLATE_WORD = /[\p{L}\p{N}_]/u;
+
+/** The live template whose prefix ends `before` (the line up to the
+ * caret): the longest that starts with a word character and is not the
+ * tail of a longer word. */
+export function liveTemplateAt(before: string, templates: readonly WireTemplate[]): WireTemplate | null {
+  let best: WireTemplate | null = null;
+  for (const t of templates) {
+    if (!t.prefix || !TEMPLATE_WORD.test(t.prefix[0] ?? "") || !before.endsWith(t.prefix)) continue;
+    const prior = before.slice(0, before.length - t.prefix.length).slice(-1);
+    if (prior && TEMPLATE_WORD.test(prior)) continue;
+    if (!best || t.prefix.length > best.prefix.length) best = t;
+  }
+  return best;
 }
 
 /** `semanticChanged` events, by document, for every view of it. */
@@ -557,6 +576,10 @@ export interface SemanticBinding {
   request(request: WireSemanticRequest): void;
   /** The replica confirmed a revision: retry an answer kept back. */
   confirmed(): void;
+  /** The templates last loaded for this document (reloaded in the background). */
+  templates(): readonly WireTemplate[];
+  /** Wrap the main selection with template `index`. */
+  surround(index: number): void;
   /** Called after the outline changed (a fresh one arrived). */
   onOutline(listener: () => void): () => void;
   dispose(): void;
@@ -645,11 +668,14 @@ export function semantics(
     }
     if (state.tokensRevision && state.tokensRevision === state.revision) fetchTokens(state.tokensRevision);
     // Snippet stops belong to the revision the completion produced: start
-    // a session once for it (the caret the core set is already the first stop).
+    // a session once for it and select the first stop (a pull keeps the
+    // editor's own caret, so the core's selection is not applied by itself).
     if (state.snippet && snippetShown !== state.revision) {
       snippetShown = state.revision;
       const stops = state.snippet.map((stop) => stop.map(([a, b]) => [map(a, -1), map(b, 1)] as const));
       view.dispatch({ effects: setSnippet.of(stops) });
+      const first = selectStop(view.state, 0);
+      if (first) view.dispatch({ ...first, scrollIntoView: true, userEvent: "select" });
     }
     if (state.lenses) {
       const lenses = state.lenses.map((l) => ({ ...l, at: map(l.at, -1) }));
@@ -1012,16 +1038,70 @@ export function semantics(
 
   scheduleOutline();
 
+  // Loaded once the core confirms the document (asking earlier can race
+  // the open), and again after a Tab that found none (settings change).
+  let templates: readonly WireTemplate[] = [];
+  let templatesLoaded = false;
+  const loadTemplates = () => {
+    void source.semanticTemplates?.(doc).then(
+      (list) => {
+        templates = list;
+        templatesLoaded = true;
+      },
+      () => undefined,
+    );
+  };
+
+  // Replace `from..to` (checked to still hold `expect`) once the core has
+  // the editor's text.
+  const expand = (index: number, from: number, to: number, expect: string) => {
+    void sync.settled().then(() => {
+      const view = getView();
+      if (!view || disposed || view.state.doc.length !== sync.confirmedLen) return;
+      if (view.state.sliceDoc(from, to) !== expect) return;
+      source
+        .semanticAction(doc, { kind: "expandTemplate", index, revision: sync.confirmedRevision, from, to })
+        .catch((err: unknown) => onUnavailable?.(err instanceof Error ? err.message : String(err)));
+    });
+  };
+
+  // Tab after a template prefix expands it (after completion and snippet
+  // stops have had their turn).
+  const liveTab = (view: EditorView) => {
+    const { ranges, main } = view.state.selection;
+    if (ranges.length !== 1 || !main.empty) return false;
+    const line = view.state.doc.lineAt(main.head);
+    const before = line.text.slice(0, main.head - line.from);
+    const t = liveTemplateAt(before, templates);
+    if (!t) {
+      loadTemplates();
+      return false;
+    }
+    expand(t.index, main.head - t.prefix.length, main.head, t.prefix);
+    return true;
+  };
+
   return {
-    extensions: [keys, snippets(), semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, lensesField, restWatch],
+    extensions: [keys, snippets(), Prec.high(keymap.of([{ key: "Tab", run: liveTab }])), semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, lensesField, restWatch],
     refresh,
     request: (req) => void request(req).then((reply) => {
       if (reply?.status === "unavailable") onUnavailable?.(reply.message);
     }),
     confirmed: () => {
+      if (!templatesLoaded) loadTemplates();
       if (stale) refresh();
       scheduleOutline();
       scheduleHints();
+    },
+    templates: () => {
+      loadTemplates();
+      return templates;
+    },
+    surround: (index) => {
+      const view = getView();
+      const main = view?.state.selection.main;
+      if (!view || !main || main.empty) return;
+      expand(index, main.from, main.to, view.state.sliceDoc(main.from, main.to));
     },
     onOutline: (listener) => {
       outlineListeners.add(listener);

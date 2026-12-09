@@ -385,6 +385,9 @@ pub enum SemanticRequest {
     CodeActions {
         range: Range,
         diagnostics: Vec<Diagnostic>,
+        /// Kinds asked for (`None`: every kind). Servers may ignore it,
+        /// so callers filter the answer too.
+        only: Option<Vec<String>>,
     },
     CodeActionResolve(Box<CodeAction>),
     /// Symbols matching `query` anywhere the server knows (its project and,
@@ -557,19 +560,26 @@ impl SemanticRequest {
                 new_name: new_name.clone(),
                 work_done_progress_params: Default::default(),
             }),
-            SemanticRequest::CodeActions { range, diagnostics } => {
-                serde_json::to_value(CodeActionParams {
-                    text_document: document(),
-                    range: *range,
-                    context: CodeActionContext {
-                        diagnostics: diagnostics.clone(),
-                        only: None,
-                        trigger_kind: Some(CodeActionTriggerKind::INVOKED),
-                    },
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                })
-            }
+            SemanticRequest::CodeActions {
+                range,
+                diagnostics,
+                only,
+            } => serde_json::to_value(CodeActionParams {
+                text_document: document(),
+                range: *range,
+                context: CodeActionContext {
+                    diagnostics: diagnostics.clone(),
+                    only: only.as_ref().map(|kinds| {
+                        kinds
+                            .iter()
+                            .map(|k| lsp_types::CodeActionKind::from(k.clone()))
+                            .collect()
+                    }),
+                    trigger_kind: Some(CodeActionTriggerKind::INVOKED),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
             SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
             SemanticRequest::DocumentSymbols => serde_json::to_value(DocumentSymbolParams {
                 text_document: document(),
@@ -1368,6 +1378,17 @@ pub fn expand_snippet_fields(
             c => parser.push(c),
         }
     }
+    mirror_placeholders(&mut parser.out, &mut parser.stops);
+    if !parser.stops.is_empty() {
+        // Positions after mirroring (the first `$0`, the first lowest stop).
+        parser.final_stop = parser.stops.iter().find(|s| s.0 == 0).map(|s| s.1);
+        parser.first_stop = parser
+            .stops
+            .iter()
+            .filter(|s| s.0 != 0)
+            .min_by_key(|s| s.0)
+            .map(|s| (s.0, s.1));
+    }
     let caret = parser
         .final_stop
         .or(parser.first_stop.map(|(_, at)| at))
@@ -1393,6 +1414,72 @@ pub fn expand_snippet_fields(
         caret,
         fields,
     })
+}
+
+/// An empty `$n` repeats the placeholder text of `${n:…}` (so linked
+/// stops start equal). `stops` are (number, start, end) in parse order,
+/// as char offsets in `out`; they are moved past the inserted text.
+fn mirror_placeholders(out: &mut String, stops: &mut [(u32, usize, usize)]) {
+    let chars: Vec<char> = out.chars().collect();
+    let placeholder = |n: u32| {
+        stops
+            .iter()
+            .find(|s| s.0 == n && s.2 > s.1)
+            .map(|s| chars[s.1..s.2.min(chars.len())].iter().collect::<String>())
+    };
+    // (position, stop index, text)
+    let mut inserts: Vec<(usize, usize, String)> = stops
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.0 != 0 && s.1 == s.2)
+        .filter_map(|(i, s)| placeholder(s.0).map(|text| (s.1, i, text)))
+        .collect();
+    if inserts.is_empty() {
+        return;
+    }
+    inserts.sort_by_key(|(at, i, _)| (*at, *i));
+    // Text inserted before position `at` for stop `k` (ties: by parse order).
+    let shift = |at: usize, k: usize| -> usize {
+        inserts
+            .iter()
+            .filter(|(p, i, _)| *p < at || (*p == at && *i < k))
+            .map(|(_, _, t)| t.chars().count())
+            .sum()
+    };
+    let moved: Vec<(usize, usize)> = stops
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let start = s.1 + shift(s.1, k);
+            let filled = inserts
+                .iter()
+                .find(|(_, i, _)| *i == k)
+                .map_or(0, |(_, _, t)| t.chars().count());
+            // An enclosing placeholder grows with what is inserted inside it.
+            let end = if s.2 > s.1 {
+                s.2 + shift(s.2, 0)
+            } else {
+                start + filled
+            };
+            (start, end)
+        })
+        .collect();
+    let mut text = String::with_capacity(out.len());
+    let mut next = inserts.iter().peekable();
+    for (pos, c) in chars.iter().enumerate() {
+        while let Some((_, _, t)) = next.next_if(|(p, _, _)| *p == pos) {
+            text.push_str(t);
+        }
+        text.push(*c);
+    }
+    for (_, _, t) in next {
+        text.push_str(t);
+    }
+    *out = text;
+    for (s, (start, end)) in stops.iter_mut().zip(moved) {
+        s.1 = start;
+        s.2 = end;
+    }
 }
 
 #[cfg(test)]
@@ -1606,11 +1693,17 @@ mod tests {
     #[test]
     fn snippet_fields_are_linked_and_ordered_with_the_final_stop_last() {
         let e = expand_snippet_fields("for ${1:i} in ${2:0..n} { ${1}$0 }", &|_| None).unwrap();
-        assert_eq!(e.text, "for i in 0..n {  }");
+        // `${1}` repeats the placeholder; `$0` stays after it.
+        assert_eq!(e.text, "for i in 0..n { i }");
         assert_eq!(
             e.fields,
-            vec![vec![4..5, 16..16], vec![9..13], vec![16..16]]
+            vec![vec![4..5, 16..17], vec![9..13], vec![17..17]]
         );
+        assert_eq!(e.caret, 17);
+        // A mirror before its placeholder is filled too.
+        let e = expand_snippet_fields("$1 = ${1:x}; ${2:y}", &|_| None).unwrap();
+        assert_eq!(e.text, "x = x; y");
+        assert_eq!(e.fields, vec![vec![0..1, 4..5], vec![7..8]]);
         let sel = |name: &str| (name == "TM_SELECTED_TEXT").then(|| "x + 1".to_owned());
         let e = expand_snippet_fields("(${TM_SELECTED_TEXT:default})$0", &sel).unwrap();
         assert_eq!(

@@ -757,6 +757,9 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             let Some(Open { doc, .. }) = open else {
                 return Some(json!([]));
             };
+            if let Some(only) = params["context"]["only"].as_array() {
+                return Some(scoped_actions(doc, uri, &params["range"], only));
+            }
             let diagnostics = params["context"]["diagnostics"]
                 .as_array()
                 .cloned()
@@ -786,6 +789,60 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
         }
         _ => return None,
     })
+}
+
+/// Code actions asked with `context.only`. The answer deliberately
+/// includes kinds that were not asked for, as some servers do, so the
+/// client's own filtering is tested.
+fn scoped_actions(doc: &Document, uri: &str, range: &Value, only: &[Value]) -> Value {
+    let asked = |k: &str| only.iter().any(|o| o == k);
+    let text = doc.text();
+    let edit = |r: Value, new_text: String| json!({ "changes": { uri: [ { "range": r, "newText": new_text } ] } });
+    let mut out = Vec::new();
+    if asked("refactor") || asked("refactor.extract") || asked("refactor.move") {
+        out.push(
+            json!({ "title": "Extract into variable", "kind": "refactor.extract.variable",
+            "edit": edit(range.clone(), "extracted".into()) }),
+        );
+        out.push(
+            json!({ "title": "Inline variable", "kind": "refactor.inline",
+            "edit": edit(range.clone(), "inlined".into()) }),
+        );
+        out.push(json!({ "title": "Move to module", "kind": "refactor.move",
+            "edit": edit(range.clone(), "moved".into()) }));
+        out.push(json!({ "title": "A quick fix", "kind": "quickfix",
+            "edit": edit(range.clone(), "fixed".into()) }));
+    }
+    // Imports: the leading `use` lines.
+    let lines: Vec<&str> = text.lines().collect();
+    let uses = lines.iter().take_while(|l| l.starts_with("use ")).count();
+    let block =
+        json!({ "start": { "line": 0, "character": 0 }, "end": { "line": uses, "character": 0 } });
+    if asked("source.organizeImports") && uses > 0 {
+        let mut sorted: Vec<&str> = lines[..uses].to_vec();
+        sorted.sort();
+        let new_text: String = sorted.iter().map(|l| format!("{l}\n")).collect();
+        out.push(
+            json!({ "title": "Organize imports", "kind": "source.organizeImports",
+            "edit": edit(block.clone(), new_text) }),
+        );
+    }
+    if asked("quickfix") && uses > 0 {
+        let kept: String = lines[..uses]
+            .iter()
+            .filter(|l| !l.contains("unused"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        out.push(
+            json!({ "title": "Remove all unused imports", "kind": "quickfix",
+            "edit": edit(block, kept) }),
+        );
+        out.push(
+            json!({ "title": "Add a missing semicolon", "kind": "quickfix",
+            "edit": edit(range.clone(), ";".into()) }),
+        );
+    }
+    Value::Array(out)
 }
 
 /// Whole-word occurrences of `word`, as char ranges.

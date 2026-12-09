@@ -2,6 +2,8 @@
 
 use std::fmt;
 use std::path::Path;
+
+use crate::formats;
 use std::sync::Arc;
 
 use crate::lsp::ServerConfig;
@@ -85,6 +87,30 @@ pub enum RegistrationError {
     ExtensionConflict { extension: String, existing: String },
 }
 
+/// Supporting formats that are always present (data, configuration and
+/// documentation files every project has).
+const SUPPORTING: [(&str, &str, Option<GrammarId>); 11] = [
+    (formats::ids::JSON, "JSON", Some(GrammarId::Json)),
+    (
+        formats::ids::JSONC,
+        "JSON with Comments",
+        Some(GrammarId::Json),
+    ),
+    (formats::ids::YAML, "YAML", Some(GrammarId::Yaml)),
+    (formats::ids::TOML, "TOML", Some(GrammarId::Toml)),
+    (
+        formats::ids::MARKDOWN,
+        "Markdown",
+        Some(GrammarId::Markdown),
+    ),
+    (formats::ids::GITIGNORE, "Ignore File", None),
+    (formats::ids::GITATTRIBUTES, "Git Attributes", None),
+    (formats::ids::GITCONFIG, "Git Config", None),
+    (formats::ids::EDITORCONFIG, "EditorConfig", None),
+    (formats::ids::YARN_LOCK, "Yarn Lockfile", None),
+    (formats::ids::GRADLE_LOCK, "Gradle Lockfile", None),
+];
+
 impl LanguageRegistry {
     /// Registry with no languages except plain text.
     pub fn empty() -> Self {
@@ -141,6 +167,25 @@ impl LanguageRegistry {
                 })
                 .expect("built-in languages do not conflict");
         }
+        for (id, name, grammar) in SUPPORTING {
+            let extensions = formats::EXTENSIONS
+                .iter()
+                .find(|(l, _)| *l == id)
+                .map(|(_, e)| e.iter().map(|e| (*e).to_owned()).collect())
+                .unwrap_or_default();
+            registry
+                .register(LanguageDefinition {
+                    id: LanguageId::new(id),
+                    name: name.into(),
+                    extensions,
+                    file_names: Vec::new(),
+                    grammar,
+                    server: None,
+                    providers: LanguageProviders::default(),
+                    source: DefinitionSource::BuiltIn,
+                })
+                .expect("built-in languages do not conflict");
+        }
         registry
     }
 
@@ -190,8 +235,9 @@ impl LanguageRegistry {
         })
     }
 
-    /// Identify the language of `path` from its file name and extension.
-    /// Falls back to plain text; never inspects file contents.
+    /// Identify the language of `path` from its file name, path
+    /// conventions of the supporting formats and extension. Falls back to
+    /// plain text; never inspects file contents (see [`Self::detect_with_head`]).
     pub fn detect(&self, path: &Path) -> &LanguageDefinition {
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if let Some(language) = self
@@ -201,10 +247,28 @@ impl LanguageRegistry {
         {
             return language;
         }
+        if let Some(language) =
+            formats::classify(path).and_then(|c| self.get(&LanguageId::new(c.language)))
+        {
+            return language;
+        }
         path.extension()
             .and_then(|e| e.to_str())
             .and_then(|extension| self.by_extension(extension))
             .unwrap_or_else(|| self.plain_text())
+    }
+
+    /// Like [`Self::detect`], and when that finds nothing, a bounded look
+    /// at the first bytes of the file (a shebang, `%YAML`, a JSON value).
+    /// Only languages that are registered are returned.
+    pub fn detect_with_head(&self, path: &Path, head: &str) -> &LanguageDefinition {
+        let detected = self.detect(path);
+        if !detected.id.is_plain_text() || path.extension().is_some_and(|e| e == "txt") {
+            return detected;
+        }
+        formats::sniff(head)
+            .and_then(|id| self.get(&LanguageId::new(id)))
+            .unwrap_or(detected)
     }
 
     pub fn plain_text(&self) -> &LanguageDefinition {
@@ -272,9 +336,9 @@ mod tests {
         let mut registry = LanguageRegistry::with_builtins();
         registry
             .register(LanguageDefinition {
-                id: LanguageId::new("toml"),
-                name: "TOML".into(),
-                extensions: vec!["toml".into()],
+                id: LanguageId::new("lockish"),
+                name: "Lock".into(),
+                extensions: vec!["lockish".into()],
                 file_names: vec!["Cargo.lock".into()],
                 grammar: None,
                 server: None,
@@ -282,6 +346,50 @@ mod tests {
                 source: DefinitionSource::Extension("example".into()),
             })
             .unwrap();
-        assert_eq!(registry.detect(Path::new("Cargo.lock")).id.as_str(), "toml");
+        assert_eq!(
+            registry.detect(Path::new("Cargo.lock")).id.as_str(),
+            "lockish",
+            "a contributed exact file name wins over the built-in classification"
+        );
+    }
+
+    #[test]
+    fn supporting_formats_are_built_in_and_detected() {
+        let registry = LanguageRegistry::with_builtins();
+        let id = |p: &str| registry.detect(Path::new(p)).id.as_str().to_owned();
+        assert_eq!(id("package.json"), "json");
+        assert_eq!(id("tsconfig.json"), "jsonc");
+        assert_eq!(id("x.code-workspace"), "jsonc");
+        assert_eq!(id(".github/ci.yml"), "yaml");
+        assert_eq!(id("Cargo.toml"), "toml");
+        assert_eq!(id("Cargo.lock"), "toml");
+        assert_eq!(id("README.md"), "markdown");
+        assert_eq!(id(".gitignore"), "gitignore");
+        assert_eq!(id(".editorconfig"), "editorconfig");
+        assert_eq!(id("yarn.lock"), "yarnlock");
+        assert_eq!(
+            registry.get(&LanguageId::new("jsonc")).unwrap().grammar,
+            Some(GrammarId::Json)
+        );
+        let with = |p: &str, head: &str| {
+            registry
+                .detect_with_head(Path::new(p), head)
+                .id
+                .as_str()
+                .to_owned()
+        };
+        assert_eq!(with("bin/tool", "#!/usr/bin/env node\n"), "javascript");
+        assert_eq!(
+            with("bin/tool", "#!/usr/bin/env python3\n"),
+            "plaintext",
+            "Python is not registered here"
+        );
+        assert_eq!(with("data", "{\"a\": 1}"), "json");
+        assert_eq!(
+            with("notes.txt", "{\"a\": 1}"),
+            "plaintext",
+            "an explicit .txt stays text"
+        );
+        assert_eq!(with("a.ts", "{}"), "typescript");
     }
 }

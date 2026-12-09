@@ -17,6 +17,7 @@ pub mod decorations;
 pub mod documents;
 pub mod exclusions;
 mod fsio;
+pub mod inspections;
 pub mod keybindings;
 pub mod metrics;
 pub mod profile;
@@ -35,7 +36,7 @@ pub use session::{
 };
 pub use session::{
     debug, fileops, history, prediction, recovery, replica, resources, roots, search, semantics,
-    symbols, tasks, terminals, transaction, vcs, watch,
+    symbols, tasks, templates, terminals, transaction, vcs, watch,
 };
 
 pub use ide_ai as ai;

@@ -87,6 +87,12 @@ pub mod semantics;
 #[path = "tasks.rs"]
 pub mod tasks;
 
+#[path = "templates.rs"]
+pub mod templates;
+
+#[path = "supporting.rs"]
+pub(crate) mod supporting;
+
 #[path = "terminals.rs"]
 pub mod terminals;
 
@@ -411,6 +417,8 @@ pub enum OpenRequest {
 pub struct Ide {
     paths: ConfigPaths,
     settings: Settings,
+    /// Compiled `[files] associations` (explicit language overrides).
+    associations: crate::config::Associations,
     profiles: Vec<Profile>,
     profile: Profile,
     base_languages: LanguageRegistry,
@@ -475,6 +483,10 @@ pub struct Ide {
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
+    /// Structured analysis of JSON, YAML and TOML documents.
+    structured: ide_languages::structured::StructuredService,
+    /// Outline or folds asked for before an analysis was ready.
+    wanted: supporting::Wanted,
     background: Background,
     /// What each background job was for, to apply or drop its result.
     jobs: HashMap<JobId, PendingJob>,
@@ -619,6 +631,11 @@ impl Ide {
                 manager_waker()
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
+            structured: ide_languages::structured::StructuredService::new(
+                ide_languages::structured::Limits::default(),
+                Arc::clone(&waker),
+            ),
+            wanted: supporting::Wanted::default(),
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
@@ -640,6 +657,7 @@ impl Ide {
             jobs: HashMap::new(),
             resave: HashSet::new(),
             paths,
+            associations: crate::config::Associations::new(&settings.files),
             settings,
             profiles,
             profile,
@@ -1115,6 +1133,33 @@ impl Ide {
         Ok(())
     }
 
+    /// The language of `path`: an explicit `[files] associations` entry
+    /// first, then the registry's name, convention and extension rules,
+    /// then (for unknown names) a bounded look at the start of `text`.
+    pub fn detect_language(
+        &self,
+        path: &Path,
+        text: Option<&ide_text::Document>,
+    ) -> &LanguageDefinition {
+        if let Some(language) = self
+            .associations
+            .language_for(path)
+            .and_then(|id| self.languages.get(&LanguageId::new(id)))
+        {
+            return language;
+        }
+        match text {
+            Some(text) => {
+                let end = text.len_bytes().min(ide_languages::formats::SNIFF_BYTES);
+                let rope = text.rope();
+                let chars = rope.byte_to_char(end);
+                let head = rope.slice(..chars).to_string();
+                self.languages.detect_with_head(path, &head)
+            }
+            None => self.languages.detect(path),
+        }
+    }
+
     /// Register a loaded document (the owner commit), then start syntax and
     /// language-service work for it.
     fn insert_document(
@@ -1123,7 +1168,7 @@ impl Ide {
         text: ide_text::Document,
         fingerprint: Option<Fingerprint>,
     ) -> DocumentId {
-        let language = self.languages.detect(&canonical);
+        let language = self.detect_language(&canonical, Some(&text)).clone();
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let text_revision = text.revision();
@@ -1137,6 +1182,7 @@ impl Ide {
             secondary_selections: Vec::new(),
             preferred_column: None,
             syntax: None,
+            structured: None,
             diagnostics: Vec::new(),
             diagnostics_freshness: DiagnosticsFreshness::None,
             lsp_base: 0,
@@ -1188,6 +1234,7 @@ impl Ide {
 
     /// Hand a document to the syntax worker (or stop if it has no grammar).
     fn start_syntax(&mut self, id: DocumentId, grammar: Option<GrammarId>) {
+        self.start_structured(id);
         self.syntax.close(id.0);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
@@ -1219,6 +1266,7 @@ impl Ide {
             self.services.close_document(key, uri);
         }
         self.syntax.close(id.0);
+        self.structured.close(id.0);
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
@@ -1355,6 +1403,12 @@ impl Ide {
                 doc.text.rope().clone(),
             );
             syntax.posted = revision;
+        }
+        if let Some(state) = &mut doc.structured {
+            state.skipped =
+                !self
+                    .structured
+                    .post(id.0, state.format, revision, doc.text.rope().clone());
         }
         match doc.diagnostics_freshness {
             // Unknown base text: clearing is the only safe mapping.
@@ -1655,7 +1709,9 @@ impl Ide {
         if let (Some(key), Some(uri)) = (doc.service.take(), &doc.uri) {
             self.services.close_document(&key, uri);
         }
-        let language = self.languages.detect(&path);
+        let language = self
+            .detect_language(&path, self.documents.get(&id).map(|d| &d.text))
+            .clone();
         let doc = self.documents.get_mut(&id).expect("checked above");
         let language_changed = doc.language != language.id;
         if language_changed {
@@ -2248,7 +2304,8 @@ impl Ide {
         self.semantics_tick(now);
         self.tasks_tick();
         self.debug_tick(now, &mut events);
-        if self.apply_syntax_updates() | self.search_progressed() {
+        if self.apply_syntax_updates() | self.apply_structured_results() | self.search_progressed()
+        {
             events.push(IdeEvent::Changed);
         }
         self.watch_tick(now, &mut events);
@@ -2676,6 +2733,19 @@ impl Ide {
     ) -> bool {
         // Late results from a service the document no longer uses (for
         // example after revoking trust) are dropped.
+        let Some(path) = self
+            .documents
+            .values()
+            .find(|d| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+            .map(|d| d.path.clone())
+        else {
+            return false;
+        };
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        let relative = match self.owner_root(&path) {
+            Some(w) => path.strip_prefix(w.root()).unwrap_or(&path).to_path_buf(),
+            None => path,
+        };
         let Some(doc) = self
             .documents
             .values_mut()
@@ -2696,6 +2766,14 @@ impl Ide {
         let converted: Vec<DocumentDiagnostic> = diagnostics
             .into_iter()
             .filter_map(|d| {
+                let code = d.code.as_ref().map(code_text);
+                // The user's profile may change the severity or hide it.
+                let severity = inspections.severity(
+                    Severity::from_lsp(d.severity),
+                    d.source.as_deref(),
+                    code.as_deref(),
+                    &relative,
+                )?;
                 // Strict: a range outside the text is reported, not clamped
                 // onto some other code.
                 let start = text.checked_utf16_to_char(to_utf16(d.range.start));
@@ -2703,9 +2781,10 @@ impl Ide {
                 match (start, end) {
                     (Some(start), Some(end)) if start <= end => Some(DocumentDiagnostic {
                         range: start..end,
-                        severity: Severity::from_lsp(d.severity),
+                        severity,
                         message: d.message,
                         source: d.source,
+                        code,
                     }),
                     _ => {
                         invalid += 1;
@@ -2762,8 +2841,9 @@ impl Ide {
     /// applied (tests and headless tools; the UI never calls this).
     /// Returns `false` on timeout.
     pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
-        let done = self.syntax.wait_idle(timeout);
+        let done = self.syntax.wait_idle(timeout) & self.structured.wait_idle(timeout);
         self.apply_syntax_updates();
+        self.apply_structured_results();
         done
     }
 
@@ -3020,6 +3100,23 @@ impl Ide {
             }
             ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
             ids::QUICK_FIX => self.request_code_actions(need()?)?,
+            ids::REFACTOR
+            | ids::EXTRACT
+            | ids::MOVE_SYMBOL
+            | ids::ORGANIZE_IMPORTS
+            | ids::REMOVE_UNUSED_IMPORTS
+            | ids::FIX_ALL => {
+                use semantics::ActionScope as S;
+                let scope = match id {
+                    ids::REFACTOR => S::Refactor,
+                    ids::EXTRACT => S::Extract,
+                    ids::MOVE_SYMBOL => S::Move,
+                    ids::ORGANIZE_IMPORTS => S::OrganizeImports,
+                    ids::REMOVE_UNUSED_IMPORTS => S::RemoveUnusedImports,
+                    _ => S::FixAll,
+                };
+                self.request_code_actions_in(need()?, scope)?
+            }
             ids::TRIGGER_SUGGEST => self.request_completion(
                 need()?,
                 ide_languages::lsp::semantic::CompletionTrigger::Invoked,
@@ -3327,8 +3424,9 @@ impl Ide {
         let ids: Vec<_> = self.documents.keys().copied().collect();
         let mut orphaned = BTreeSet::new();
         for id in ids {
+            let doc = self.documents.get(&id).expect("listed");
+            let language = self.detect_language(&doc.path, Some(&doc.text)).clone();
             let doc = self.documents.get_mut(&id).expect("listed");
-            let language = self.languages.detect(&doc.path);
             let (new_id, grammar) = (language.id.clone(), language.grammar);
             let server = language.server.as_ref().map(|s| s.id.clone());
             let changed = doc.language != new_id;
@@ -3434,5 +3532,13 @@ fn to_utf16(position: ide_languages::lsp::lsp_types::Position) -> Utf16Position 
     Utf16Position {
         line: position.line,
         character: position.character,
+    }
+}
+
+/// A diagnostic code as text (servers send numbers or strings).
+pub(crate) fn code_text(code: &ide_languages::lsp::lsp_types::NumberOrString) -> String {
+    match code {
+        ide_languages::lsp::lsp_types::NumberOrString::Number(n) => n.to_string(),
+        ide_languages::lsp::lsp_types::NumberOrString::String(s) => s.clone(),
     }
 }

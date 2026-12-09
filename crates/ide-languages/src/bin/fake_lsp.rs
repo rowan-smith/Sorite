@@ -384,6 +384,21 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
         })
         .collect();
     let mut diagnostics = diagnostics;
+    // A linter's warning with a numeric code (inspection settings tests).
+    for (byte, _) in text.match_indices("LINT") {
+        let start = doc.char_to_utf16(doc.byte_to_char(byte));
+        let end = doc.char_to_utf16(doc.byte_to_char(byte) + 4);
+        diagnostics.push(json!({
+            "range": {
+                "start": { "line": start.line, "character": start.character },
+                "end": { "line": end.line, "character": end.character },
+            },
+            "severity": 2,
+            "source": "fake-lint",
+            "code": 42,
+            "message": "lint warning",
+        }));
+    }
     if text.contains("BAD_RANGE") {
         diagnostics.push(json!({
             "range": {

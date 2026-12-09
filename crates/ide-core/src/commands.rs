@@ -76,6 +76,12 @@ pub mod ids {
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
     pub const FORMAT_SELECTION: &str = "language.formatSelection";
     pub const QUICK_FIX: &str = "language.quickFix";
+    pub const REFACTOR: &str = "language.refactor";
+    pub const EXTRACT: &str = "language.extract";
+    pub const MOVE_SYMBOL: &str = "language.move";
+    pub const ORGANIZE_IMPORTS: &str = "language.organizeImports";
+    pub const REMOVE_UNUSED_IMPORTS: &str = "language.removeUnusedImports";
+    pub const FIX_ALL: &str = "language.fixAll";
     pub const RUN_TASK: &str = "tasks.runTask";
     pub const BUILD_TASK: &str = "tasks.build";
     pub const TEST_TASK: &str = "tasks.test";
@@ -243,6 +249,12 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::FORMAT_DOCUMENT,
         ids::FORMAT_SELECTION,
         ids::QUICK_FIX,
+        ids::REFACTOR,
+        ids::EXTRACT,
+        ids::MOVE_SYMBOL,
+        ids::ORGANIZE_IMPORTS,
+        ids::REMOVE_UNUSED_IMPORTS,
+        ids::FIX_ALL,
         ids::TOGGLE_BREAKPOINT,
         ids::AI_INLINE_SUGGEST,
         ids::AI_EXPLAIN_SYMBOL,
@@ -343,6 +355,12 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::FORMAT_DOCUMENT
         | ids::FORMAT_SELECTION
         | ids::QUICK_FIX
+        | ids::REFACTOR
+        | ids::EXTRACT
+        | ids::MOVE_SYMBOL
+        | ids::ORGANIZE_IMPORTS
+        | ids::REMOVE_UNUSED_IMPORTS
+        | ids::FIX_ALL
         | ids::TRIGGER_SUGGEST
         | ids::SIGNATURE_HELP
         | ids::SHOW_HOVER
@@ -401,6 +419,12 @@ impl CommandRegistry {
             (ids::FORMAT_DOCUMENT, "Format Document"),
             (ids::FORMAT_SELECTION, "Format Selection"),
             (ids::QUICK_FIX, "Quick Fix…"),
+            (ids::REFACTOR, "Refactor…"),
+            (ids::EXTRACT, "Extract…"),
+            (ids::MOVE_SYMBOL, "Move…"),
+            (ids::ORGANIZE_IMPORTS, "Organize Imports"),
+            (ids::REMOVE_UNUSED_IMPORTS, "Remove Unused Imports"),
+            (ids::FIX_ALL, "Fix All"),
             (ids::RESTART_SERVERS, "Restart Language Servers"),
             (ids::RUN_TASK, "Run Task…"),
             (ids::BUILD_TASK, "Run Build Task"),
