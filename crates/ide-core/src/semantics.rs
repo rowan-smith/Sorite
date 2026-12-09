@@ -54,6 +54,17 @@ enum Purpose {
     /// Locations for an AI tool call: stored for the caller instead of
     /// navigating, and not bound to the caret.
     Tool(u64),
+    /// The first step of a hierarchy: the item at the caret, then this.
+    Hierarchy(Hierarchy),
+}
+
+/// Which hierarchy list to show for the symbol at the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hierarchy {
+    IncomingCalls,
+    OutgoingCalls,
+    Supertypes,
+    Subtypes,
 }
 
 #[derive(Debug)]
@@ -335,6 +346,9 @@ pub(crate) fn caret_bound(op: SemanticOp) -> bool {
     matches!(
         op,
         SemanticOp::Definition
+            | SemanticOp::Implementation
+            | SemanticOp::PrepareCallHierarchy
+            | SemanticOp::PrepareTypeHierarchy
             | SemanticOp::Completion
             | SemanticOp::SignatureHelp
             | SemanticOp::CodeActions
@@ -1316,16 +1330,17 @@ impl Ide {
                     .is_ok()
             });
         if let Some(previous) = previous {
-            self.semantic.token_requests.1 += 1;
             self.send_semantic(
                 id,
                 SemanticRequest::SemanticTokensDelta { previous },
                 Purpose::Plain,
-            )
+            )?;
+            self.semantic.token_requests.1 += 1;
         } else {
+            self.send_semantic(id, SemanticRequest::SemanticTokens, Purpose::Plain)?;
             self.semantic.token_requests.0 += 1;
-            self.send_semantic(id, SemanticRequest::SemanticTokens, Purpose::Plain)
         }
+        Ok(())
     }
 
     /// Semantic tokens for `id` at its current revision.
@@ -1418,6 +1433,38 @@ impl Ide {
             },
             Purpose::Plain,
         )
+    }
+
+    /// Implementations of the symbol at the caret: one navigates, several
+    /// become a location list.
+    pub fn go_to_implementations(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let p = doc.text.char_to_utf16(doc.selection.head);
+        self.send_semantic(
+            id,
+            SemanticRequest::Implementation {
+                position: lsp_types::Position::new(p.line, p.character),
+            },
+            Purpose::Plain,
+        )
+    }
+
+    /// A call or type hierarchy list for the symbol at the caret: the
+    /// server's item there, then its callers, callees, supertypes or
+    /// subtypes as a location list.
+    pub fn show_hierarchy(&mut self, id: DocumentId, kind: Hierarchy) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let p = doc.text.char_to_utf16(doc.selection.head);
+        let position = lsp_types::Position::new(p.line, p.character);
+        let request = match kind {
+            Hierarchy::IncomingCalls | Hierarchy::OutgoingCalls => {
+                SemanticRequest::PrepareCallHierarchy { position }
+            }
+            Hierarchy::Supertypes | Hierarchy::Subtypes => {
+                SemanticRequest::PrepareTypeHierarchy { position }
+            }
+        };
+        self.send_semantic(id, request, Purpose::Hierarchy(kind))
     }
 
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
@@ -2104,27 +2151,25 @@ impl Ide {
                         "{skipped} result(s) are not files and are not shown"
                     ))));
                 }
+                let (none, what) = match op {
+                    SemanticOp::Definition => ("No definition found", "definitions"),
+                    SemanticOp::Implementation => ("No implementations found", "implementations"),
+                    SemanticOp::IncomingCalls => ("No callers found", "callers"),
+                    SemanticOp::OutgoingCalls => ("No calls found", "callees"),
+                    SemanticOp::Supertypes => ("No supertypes found", "supertypes"),
+                    SemanticOp::Subtypes => ("No subtypes found", "subtypes"),
+                    _ => ("No references found", "references"),
+                };
                 match (op, items.len()) {
-                    (_, 0) => events.push(IdeEvent::Notice(Notice::Info(
-                        if op == SemanticOp::Definition {
-                            "No definition found"
-                        } else {
-                            "No references found"
-                        }
-                        .into(),
-                    ))),
-                    (SemanticOp::Definition, 1) => {
+                    (_, 0) => events.push(IdeEvent::Notice(Notice::Info(none.into()))),
+                    (SemanticOp::Definition | SemanticOp::Implementation, 1) => {
                         let item = items.into_iter().next().expect("one");
                         self.go_to_path(&item.path, item.position, events);
                     }
                     _ => {
                         self.semantic.locations = Some(LocationList {
-                            references: op == SemanticOp::References,
-                            title: if op == SemanticOp::Definition {
-                                format!("{} definitions", items.len())
-                            } else {
-                                format!("{} references", items.len())
-                            },
+                            references: op != SemanticOp::Definition,
+                            title: format!("{} {what}", items.len()),
                             items,
                         });
                     }
@@ -2287,6 +2332,46 @@ impl Ide {
                     offset: pending.ticket.caret.unwrap_or_default(),
                     ranges,
                 });
+            }
+            SemanticResponse::CallItems(items) => {
+                let Purpose::Hierarchy(kind) = pending.purpose else {
+                    return;
+                };
+                let Some(item) = items.into_iter().next() else {
+                    events.push(IdeEvent::Notice(Notice::Info(
+                        "No call hierarchy here".into(),
+                    )));
+                    events.push(IdeEvent::Changed);
+                    return;
+                };
+                let request = if kind == Hierarchy::IncomingCalls {
+                    SemanticRequest::IncomingCalls(Box::new(item))
+                } else {
+                    SemanticRequest::OutgoingCalls(Box::new(item))
+                };
+                if let Err(err) = self.send_semantic(id, request, Purpose::Plain) {
+                    events.push(IdeEvent::Notice(Notice::Error(err)));
+                }
+            }
+            SemanticResponse::TypeItems(items) => {
+                let Purpose::Hierarchy(kind) = pending.purpose else {
+                    return;
+                };
+                let Some(item) = items.into_iter().next() else {
+                    events.push(IdeEvent::Notice(Notice::Info(
+                        "No type hierarchy here".into(),
+                    )));
+                    events.push(IdeEvent::Changed);
+                    return;
+                };
+                let request = if kind == Hierarchy::Supertypes {
+                    SemanticRequest::Supertypes(Box::new(item))
+                } else {
+                    SemanticRequest::Subtypes(Box::new(item))
+                };
+                if let Err(err) = self.send_semantic(id, request, Purpose::Plain) {
+                    events.push(IdeEvent::Notice(Notice::Error(err)));
+                }
             }
             SemanticResponse::Tokens { result_id, data } => {
                 let (types, modifiers) =

@@ -3003,6 +3003,15 @@ impl Ide {
             ids::DENY_SHARING => self.set_workspace_sharing(false)?,
             ids::GOTO_DEFINITION => self.goto_definition(need()?)?,
             ids::FIND_REFERENCES => self.find_references(need()?)?,
+            ids::GOTO_IMPLEMENTATIONS => self.go_to_implementations(need()?)?,
+            ids::INCOMING_CALLS => {
+                self.show_hierarchy(need()?, semantics::Hierarchy::IncomingCalls)?
+            }
+            ids::OUTGOING_CALLS => {
+                self.show_hierarchy(need()?, semantics::Hierarchy::OutgoingCalls)?
+            }
+            ids::SUPERTYPES => self.show_hierarchy(need()?, semantics::Hierarchy::Supertypes)?,
+            ids::SUBTYPES => self.show_hierarchy(need()?, semantics::Hierarchy::Subtypes)?,
             ids::FORMAT_DOCUMENT => self.format_document(need()?)?,
             ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
             ids::QUICK_FIX => self.request_code_actions(need()?)?,

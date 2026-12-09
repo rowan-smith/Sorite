@@ -67,6 +67,11 @@ pub mod ids {
     pub const SIGNATURE_HELP: &str = "editor.signatureHelp";
     pub const SHOW_HOVER: &str = "editor.showHover";
     pub const FIND_REFERENCES: &str = "language.findReferences";
+    pub const GOTO_IMPLEMENTATIONS: &str = "language.goToImplementations";
+    pub const INCOMING_CALLS: &str = "language.showIncomingCalls";
+    pub const OUTGOING_CALLS: &str = "language.showOutgoingCalls";
+    pub const SUPERTYPES: &str = "language.showSupertypes";
+    pub const SUBTYPES: &str = "language.showSubtypes";
     pub const RENAME_SYMBOL: &str = "language.renameSymbol";
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
     pub const QUICK_FIX: &str = "language.quickFix";
@@ -228,6 +233,11 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::SHOW_HOVER,
         ids::GOTO_DEFINITION,
         ids::FIND_REFERENCES,
+        ids::GOTO_IMPLEMENTATIONS,
+        ids::INCOMING_CALLS,
+        ids::OUTGOING_CALLS,
+        ids::SUPERTYPES,
+        ids::SUBTYPES,
         ids::RENAME_SYMBOL,
         ids::FORMAT_DOCUMENT,
         ids::QUICK_FIX,
@@ -276,6 +286,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
     if [
         ids::GOTO_DEFINITION,
         ids::FIND_REFERENCES,
+        ids::GOTO_IMPLEMENTATIONS,
+        ids::INCOMING_CALLS,
         ids::RENAME_SYMBOL,
         ids::FORMAT_DOCUMENT,
         ids::QUICK_FIX,
@@ -314,6 +326,11 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::DEBUG_START => vec!["sorite.language.debug"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
+        | ids::GOTO_IMPLEMENTATIONS
+        | ids::INCOMING_CALLS
+        | ids::OUTGOING_CALLS
+        | ids::SUPERTYPES
+        | ids::SUBTYPES
         | ids::RENAME_SYMBOL
         | ids::FORMAT_DOCUMENT
         | ids::QUICK_FIX
@@ -366,6 +383,11 @@ impl CommandRegistry {
             (ids::SHOW_HOVER, "Show Hover"),
             (ids::GOTO_DEFINITION, "Go to Definition"),
             (ids::FIND_REFERENCES, "Find References"),
+            (ids::GOTO_IMPLEMENTATIONS, "Go to Implementations"),
+            (ids::INCOMING_CALLS, "Show Incoming Calls"),
+            (ids::OUTGOING_CALLS, "Show Outgoing Calls"),
+            (ids::SUPERTYPES, "Show Supertypes"),
+            (ids::SUBTYPES, "Show Subtypes"),
             (ids::RENAME_SYMBOL, "Rename Symbol…"),
             (ids::FORMAT_DOCUMENT, "Format Document"),
             (ids::QUICK_FIX, "Quick Fix…"),
