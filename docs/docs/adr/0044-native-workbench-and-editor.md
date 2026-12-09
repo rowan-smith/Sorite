@@ -96,7 +96,7 @@ A WebView exists only for content that needs a browser engine: Markdown and HTML
 
 1. Page content always runs in a browser subprocess under an enforceable sandbox, verified before content loads. If the sandbox cannot be established, the view is refused with an explanation, as the WebView build does today.
 2. No WebView has core access beyond a typed, versioned, bounded channel (content in; scroll position, link activation and size out), with a strict content policy and a navigation handler that refuses everything but the served content. Resources come from a scheme handler that asks the core, read-only, inside the document's folder and subject to workspace trust.
-3. **Untrusted extension content keeps an appropriate security boundary on every platform**: rule 1 and rule 2, plus an isolated preview host wherever the platform can embed one, plus its own data store and no shared page with the workbench, with first-party previews, or with another extension.
+3. **Untrusted extension content keeps an enforceable security boundary on every platform**: rule 1 and rule 2, plus an isolated preview host, plus its own data store and no shared page with the workbench, with first-party previews, or with another extension. Containment is never weakened to suit a platform's embedding limits: where an isolated host cannot be embedded, it is shown in a separate window, and where the boundary cannot be established at all, the feature is unavailable on that platform. This is one security model with the platform's ([platform security model](../architecture/platform/security-model.md#custom-content-and-preview-surfaces)), not a second one.
 4. First-party content rendered from workspace files (Markdown with scripts disabled) may use an in-process control on a platform where measurement shows the memory is returned; otherwise it uses an isolated host.
 5. **Lifecycle:** created when first shown, ended when closed or hidden for a set time, never kept warm. A crashed or hung host is ended and the view offers a reload.
 
@@ -107,7 +107,7 @@ A WebView exists only for content that needs a browser engine: Markdown and HTML
 | Linux, X11 | Isolated host, window embedded by reparenting | Isolated host, sandboxed content process | Focus and input hand-over |
 | Linux, Wayland | Isolated host. Integrated where a supported embedding route exists; **a separate preview window beside the workbench is the accepted fallback** | The same | Which embedding route is practical |
 | Windows | In-process WebView2 control if measurement confirms reclamation, else isolated host with a child window | Isolated host with a child window; Chromium sandbox on the content process | Reclamation not measured |
-| macOS | In-process WKWebView (content already out of process and sandboxed) | No supported way exists to embed another process's view. In-process control with a separate configuration and data store per extension, the WebContent sandbox as the enforced boundary and rule 2 as the only channel; or an isolated host in its own window. **Decided in NF-021 and NF-022 with a security review** | Whether the in-process arrangement is an adequate boundary |
+| macOS | In-process WKWebView (content already out of process and sandboxed) | No supported way exists to embed another process's view, and containment is not weakened to work around that: extension panels run in an isolated host shown in its own window beside the workbench. If that cannot be made to hold the boundary, extension panels are unavailable on macOS until it can | Window placement and focus hand-over |
 
 One `PreviewHost` interface hides the arrangement. A platform changes arrangement by measurement and review, not by redesign.
 
@@ -129,14 +129,14 @@ Remote development is not built by this migration. The native frontend is built 
 | Paths | The frontend never handles a bare local path for workspace content. A resource is an environment plus a path in that environment's own form (separator, case rules, drive or mount); display, comparison and joining go through the core. Local-only assumptions (`std::fs`, `canonicalize`, path separators) are not allowed in the workbench model or views |
 | Document identity | A document is identified by its resource identity and a session-stable id, never by a local file path, so two environments can hold the same path |
 | Revisions | Every exchange with a workspace service about a document names the revision it was computed for; results for an older revision are dropped or rebased by the core, as language results are today |
-| Unsaved changes | The local document is the truth for unsaved text. Saving is an asynchronous request that can fail or be delayed; the buffer stays dirty until the service confirms the revision written. Recovery data for unsaved changes is kept locally |
+| Unsaved changes | Local unsaved editing state is immediately responsive and authoritative for the user's pending edits. Remote persistence, semantic synchronisation, conflict resolution and wider document authority are not decided here: they belong to P4-039 and [ADR 0057](./0057-execution-targets-and-remote-boundaries.md). Saving is an asynchronous request that can fail or be delayed; the buffer stays dirty until the service confirms the revision written. Recovery data for unsaved changes is kept locally |
 | Asynchronous services | Every workspace service call from the frontend is asynchronous with cancellation, a visible pending state and a timeout. **The editor never waits synchronously on a workspace operation**: typing, scrolling, selection and undo use only local state |
 | Reconnection | A service can become unavailable and return. Views show a disconnected state, keep their last data marked stale, and resynchronise by revision on return. Unsaved documents survive a lost connection |
 | Events | Views learn of workspace changes through typed events from the core, not by polling or by watching files themselves |
 | Contract | The command and event types of `sorite-session-host` are kept when the WebView bridge is retired; they are the most complete description of the workspace-facing surface and the starting point for a remote protocol |
 | Previews and extension panels | Served through the core's scheme handler, so they follow the workspace wherever it is |
 
-Where the service boundary sits exactly, and which transport carries it, is decided by Phase 4 package P4-039 and the foundational architecture review, within these constraints.
+Where the service boundary sits exactly, and which transport carries it, is decided by Phase 4 package P4-039 and the platform foundations plan (Phase 3A), within these constraints. The shared types for this boundary (execution targets, resource and document identities, disconnection and resynchronisation) are defined once, in the platform contracts; the native frontend consumes them and defines none of its own.
 
 ### 8. What is reused
 
@@ -192,7 +192,7 @@ Where the service boundary sits exactly, and which transport carries it, is deci
 
 ## Uncertainties carried by this decision
 
-Each is a mandatory item in the specification's register, with the package that resolves it: behaviour on physical hardware and real GPUs; real input methods on three platforms; real screen readers on three platforms; whether a moving accessibility window is acceptable; software-rendering cost at high resolutions; preview embedding on Wayland and focus hand-over everywhere; in-process WebView memory on Windows and macOS; whether an in-process control is an adequate boundary for extension content on macOS; egui's long-term direction and release churn; Slint's licence and capabilities, should the alternative be needed.
+Each is a mandatory item in the specification's register, with the package that resolves it: behaviour on physical hardware and real GPUs; real input methods on three platforms; real screen readers on three platforms; whether a moving accessibility window is acceptable; software-rendering cost at high resolutions; preview embedding on Wayland and focus hand-over everywhere; in-process WebView memory on Windows and macOS; whether an isolated host in its own window is workable for extension panels on macOS; egui's long-term direction and release churn; Slint's licence and capabilities, should the alternative be needed.
 
 ## Validation
 
