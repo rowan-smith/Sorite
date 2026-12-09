@@ -1,0 +1,17 @@
+[package]
+name = "host-iced"
+description = "Feasibility experiment, Stage C1: the comparison slice in Iced."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "slice-iced"
+path = "src/main.rs"
+
+[dependencies]
+editor-view = { path = "../editor-view" }
+core-bridge = { path = "../core-bridge" }
+iced = { version = "=0.14.0", features = ["image", "advanced", "tokio"] }

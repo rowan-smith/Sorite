@@ -1,0 +1,362 @@
+//! The shared core seen from the editor view, and intents applied to it.
+//!
+//! The core's document stays the only copy of the text. The view reads
+//! bounded pieces through [`CoreSource`]; every edit goes back as a core
+//! command or a replica transaction, and the selections of record come back
+//! from the core.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use editor_view::{Change, Inlay, Intent, LineDeco, Pos, Rgba, Sel, Source, View};
+use ide_core::documents::{DocumentId, Severity};
+use ide_core::languages::HighlightClass;
+use ide_core::replica::{ReplicaChange, ReplicaLimits, ReplicaUpdate, SyncOutcome};
+use ide_core::text::{Document, EditCommand, EditGroupHint, Selection};
+use ide_core::Ide;
+
+const BLOCK: usize = 64;
+
+pub fn color_of(class: HighlightClass) -> Rgba {
+    use HighlightClass as H;
+    let rgb: u32 = match class {
+        H::Keyword => 0xcf8e6d,
+        H::String | H::Escape => 0x6aab73,
+        H::Comment => 0x7a7e85,
+        H::Number | H::Constant => 0x2aacb8,
+        H::Function | H::Constructor => 0x56a8f5,
+        H::Type | H::Module => 0xbcbec4,
+        H::Macro | H::Attribute => 0xb3ae60,
+        H::Property | H::Label => 0xc77dbb,
+        H::Tag => 0xd5b778,
+        _ => 0xbcbec4,
+    };
+    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xff]
+}
+
+/// Syntax colours of the lines the view asked about, valid for one
+/// revision and one syntax result. Bounded by what a view can show.
+#[derive(Default)]
+pub struct DecoCache {
+    rev: u64,
+    blocks: HashMap<usize, Rc<Vec<(usize, Range<usize>, Rgba)>>>,
+    /// Hints and other inserted text by line (the experiment's stand-in
+    /// for a language server).
+    pub inlays: HashMap<usize, Vec<Inlay>>,
+}
+
+impl DecoCache {
+    /// Forget colours: the syntax worker published new highlights.
+    pub fn invalidate(&mut self) {
+        self.blocks.clear();
+    }
+}
+
+pub struct CoreSource<'a> {
+    pub ide: &'a Ide,
+    pub id: DocumentId,
+    pub cache: &'a RefCell<DecoCache>,
+}
+
+fn line_break_len(text: &Document, line: usize) -> usize {
+    let Some(l) = text.line(line) else {
+        return 0;
+    };
+    let n = l.len_chars();
+    if n == 0 {
+        return 0;
+    }
+    match l.char(n - 1) {
+        '\n' if n >= 2 && l.char(n - 2) == '\r' => 2,
+        '\n' | '\r' | '\u{b}' | '\u{c}' => 1,
+        '\u{85}' => 2,
+        '\u{2028}' | '\u{2029}' => 3,
+        _ => 0,
+    }
+}
+
+pub fn line_len(text: &Document, line: usize) -> usize {
+    text.line(line).map_or(0, |l| l.len_bytes() - line_break_len(text, line))
+}
+
+pub fn pos_to_char(text: &Document, pos: Pos) -> usize {
+    let rope = text.rope();
+    let line = pos.line.min(rope.len_lines().saturating_sub(1));
+    let byte = rope.line_to_byte(line) + pos.byte.min(line_len(text, line));
+    rope.byte_to_char(byte.min(rope.len_bytes()))
+}
+
+pub fn char_to_pos(text: &Document, ch: usize) -> Pos {
+    let rope = text.rope();
+    let ch = ch.min(rope.len_chars());
+    let line = rope.char_to_line(ch);
+    let byte = rope.char_to_byte(ch) - rope.line_to_byte(line);
+    Pos::new(line, byte.min(line_len(text, line)))
+}
+
+impl CoreSource<'_> {
+    fn text(&self) -> Option<&Document> {
+        self.ide.document(self.id).map(|d| &d.text)
+    }
+
+    fn block(&self, block: usize) -> Rc<Vec<(usize, Range<usize>, Rgba)>> {
+        let mut cache = self.cache.borrow_mut();
+        let rev = self.revision();
+        if cache.rev != rev {
+            cache.rev = rev;
+            cache.blocks.clear();
+        }
+        if let Some(b) = cache.blocks.get(&block) {
+            return b.clone();
+        }
+        let mut out = Vec::new();
+        if let Some(text) = self.text() {
+            let rope = text.rope();
+            let lines = block * BLOCK..((block + 1) * BLOCK).min(rope.len_lines());
+            for (range, class) in self.ide.syntax_spans(self.id, lines.clone()) {
+                let color = color_of(class);
+                let (a, b) = (rope.char_to_byte(range.start), rope.char_to_byte(range.end));
+                let first = rope.byte_to_line(a);
+                let last = rope.byte_to_line(b.max(a + 1) - 1).max(first);
+                for line in first..=last {
+                    let lb = rope.line_to_byte(line);
+                    let len = line_len(text, line);
+                    let s = a.saturating_sub(lb).min(len);
+                    let e = (b - lb.min(b)).min(len);
+                    if s < e {
+                        out.push((line, s..e, color));
+                    }
+                }
+            }
+            // Keep a bounded number of blocks: a screen or two of each view.
+            if cache.blocks.len() > 32 {
+                cache.blocks.clear();
+            }
+        }
+        let out = Rc::new(out);
+        cache.blocks.insert(block, out.clone());
+        out
+    }
+}
+
+impl Source for CoreSource<'_> {
+    fn revision(&self) -> u64 {
+        self.text().map_or(0, |t| t.revision().0)
+    }
+
+    fn len_lines(&self) -> usize {
+        self.text().map_or(1, Document::len_lines)
+    }
+
+    fn line_len(&self, line: usize) -> usize {
+        self.text().map_or(0, |t| line_len(t, line))
+    }
+
+    fn floor_boundary(&self, line: usize, byte: usize) -> usize {
+        let Some(text) = self.text() else {
+            return 0;
+        };
+        let rope = text.rope();
+        let lb = rope.line_to_byte(line);
+        let at = lb + byte.min(line_len(text, line));
+        rope.char_to_byte(rope.byte_to_char(at)) - lb
+    }
+
+    fn read(&self, line: usize, range: Range<usize>, out: &mut String) {
+        if let Some(text) = self.text() {
+            let rope = text.rope();
+            let lb = rope.line_to_byte(line);
+            for chunk in rope.byte_slice(lb + range.start..lb + range.end).chunks() {
+                out.push_str(chunk);
+            }
+        }
+    }
+
+    fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco) {
+        for (l, r, color) in self.block(line / BLOCK).iter() {
+            if *l == line && r.start < range.end && r.end > range.start {
+                out.spans.push((r.clone(), *color));
+            }
+        }
+        let Some(doc) = self.ide.document(self.id) else {
+            return;
+        };
+        if !doc.diagnostics.is_empty() {
+            let rope = doc.text.rope();
+            let (start, len) = (rope.line_to_char(line), line_len(&doc.text, line));
+            let end = start + doc.text.line(line).map_or(0, |l| l.len_chars());
+            let lb = rope.line_to_byte(line);
+            for d in &doc.diagnostics {
+                if d.range.start < end && d.range.end.max(d.range.start + 1) > start {
+                    let color = match d.severity {
+                        Severity::Error => [0xf7, 0x54, 0x64, 0xff],
+                        Severity::Warning => [0xf2, 0xc5, 0x5c, 0xff],
+                        _ => [0x86, 0x8a, 0x91, 0xff],
+                    };
+                    let a = rope.char_to_byte(d.range.start.max(start)) - lb;
+                    let b = rope.char_to_byte(d.range.end.min(end)) - lb;
+                    out.underlines.push((a.min(len)..b.min(len).max(a.min(len)), color));
+                }
+            }
+        }
+        if let Some(inlays) = self.cache.borrow().inlays.get(&line) {
+            out.inlays.extend(inlays.iter().filter(|i| i.at >= range.start && i.at <= range.end).cloned());
+        }
+    }
+}
+
+fn core_sels(ide: &Ide, id: DocumentId) -> Vec<Sel> {
+    let Some(doc) = ide.document(id) else {
+        return vec![Sel::default()];
+    };
+    std::iter::once(&doc.selection)
+        .chain(&doc.secondary_selections)
+        .map(|s| Sel::new(char_to_pos(&doc.text, s.anchor), char_to_pos(&doc.text, s.head)))
+        .collect()
+}
+
+/// Give the view the selections of record.
+pub fn pull_selections(ide: &Ide, id: DocumentId, view: &mut View) {
+    view.set_selections(core_sels(ide, id));
+}
+
+fn to_selection(text: &Document, s: &Sel) -> Selection {
+    Selection { anchor: pos_to_char(text, s.anchor), head: pos_to_char(text, s.head) }
+}
+
+/// Selections of a view as UTF-16 offsets, to carry them across an edit
+/// made through another view of the same document.
+pub fn sel_offsets(ide: &Ide, id: DocumentId, view: &View) -> Vec<(usize, usize)> {
+    let Some(doc) = ide.document(id) else {
+        return Vec::new();
+    };
+    let t = &doc.text;
+    view.selections()
+        .iter()
+        .map(|s| (t.char_to_utf16_offset(pos_to_char(t, s.anchor)), t.char_to_utf16_offset(pos_to_char(t, s.head))))
+        .collect()
+}
+
+/// Move offsets taken at revision `base` through everything the core
+/// applied since, using the core's replica feed, and give them to `view`.
+pub fn rebase_selections(ide: &mut Ide, id: DocumentId, base: u64, mut offsets: Vec<(usize, usize)>, view: &mut View) {
+    let base = ide_core::text::Revision(base);
+    match ide.sync_replica(id, base, None, Vec::new(), ReplicaLimits::default()) {
+        Ok(SyncOutcome::Behind { changes, .. }) => {
+            for c in &changes {
+                let grow = c.insert.encode_utf16().count();
+                let map = |o: usize| {
+                    if o <= c.from_utf16 {
+                        o
+                    } else if o >= c.to_utf16 {
+                        o - (c.to_utf16 - c.from_utf16) + grow
+                    } else {
+                        c.from_utf16 + grow
+                    }
+                };
+                for o in &mut offsets {
+                    *o = (map(o.0), map(o.1));
+                }
+            }
+        }
+        Ok(SyncOutcome::Applied(_)) => {}
+        // The feed no longer reaches back: keep what is still inside the text.
+        _ => {}
+    }
+    let Some(doc) = ide.document(id) else {
+        return;
+    };
+    let t = &doc.text;
+    let at = |o: usize| {
+        let o = o.min(t.len_utf16());
+        // An offset inside a surrogate pair cannot happen for offsets the
+        // core produced; fall back to the end of the text.
+        char_to_pos(t, t.checked_utf16_offset_to_char(o).unwrap_or(t.len_chars()))
+    };
+    view.set_selections(offsets.iter().map(|o| Sel::new(at(o.0), at(o.1))).collect());
+}
+
+/// [`apply`] for a document that other views show too: their selections
+/// are carried through the edit.
+pub fn apply_shared(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent, others: &mut [&mut View]) -> bool {
+    let Some(base) = ide.document(id).map(|d| d.revision().0) else {
+        return false;
+    };
+    let offsets: Vec<_> = others.iter().map(|v| sel_offsets(ide, id, v)).collect();
+    let changed = apply(ide, id, view, intent);
+    if changed {
+        for (other, offsets) in others.iter_mut().zip(offsets) {
+            rebase_selections(ide, id, base, offsets, other);
+        }
+    }
+    changed
+}
+
+/// Apply what the user asked for to the core, as one transaction, and take
+/// the resulting selections back. Returns whether the text changed.
+pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> bool {
+    let Some(doc) = ide.document(id) else {
+        return false;
+    };
+    let before = doc.revision();
+    let text = &doc.text;
+    let moved = core_sels(ide, id).iter().map(|s| (s.anchor, s.head)).ne(view.selections().iter().map(|s| (s.anchor, s.head)));
+    match intent {
+        Intent::Changes(changes) => {
+            let update = replica_update(text, &changes, view.selections()[0], moved);
+            if let Err(err) = ide.sync_replica(id, before, None, vec![update], ReplicaLimits::default()) {
+                eprintln!("edit refused by the core: {err}");
+            }
+        }
+        other => {
+            if moved {
+                let primary = to_selection(text, &view.selections()[0]);
+                ide.set_selection(id, primary);
+            }
+            match other {
+                Intent::Type(t) => ide.edit(id, EditCommand::Type(t)),
+                Intent::Paste(t) => ide.edit(id, EditCommand::Insert(t)),
+                Intent::Newline => ide.edit(id, EditCommand::Newline),
+                Intent::Backspace => ide.edit(id, EditCommand::Backspace),
+                Intent::Delete => ide.edit(id, EditCommand::DeleteForward),
+                Intent::DeleteWordBack => ide.edit(id, EditCommand::DeleteWordBackward),
+                Intent::Indent => ide.edit(id, EditCommand::Indent),
+                Intent::Undo => ide.undo(id),
+                Intent::Redo => ide.redo(id),
+                Intent::Changes(_) => unreachable!(),
+            }
+        }
+    }
+    pull_selections(ide, id, view);
+    ide.document(id).is_some_and(|d| d.revision() != before)
+}
+
+fn replica_update(text: &Document, changes: &[Change], primary: Sel, seal_before: bool) -> ReplicaUpdate {
+    let utf16 = |p: Pos| text.char_to_utf16_offset(pos_to_char(text, p));
+    let mut out = Vec::with_capacity(changes.len());
+    let mut carets = Vec::with_capacity(changes.len());
+    let mut delta: isize = 0;
+    let mut primary_at = 0;
+    for (i, c) in changes.iter().enumerate() {
+        let (from, to) = (utf16(c.start), utf16(c.end));
+        let grow = c.text.encode_utf16().count();
+        let caret = (from as isize + delta) as usize + grow;
+        delta += grow as isize - (to - from) as isize;
+        carets.push((caret, caret));
+        if c.start <= primary.head && primary.head <= c.end {
+            primary_at = i;
+        }
+        out.push(ReplicaChange { from_utf16: from, to_utf16: to, insert: c.text.clone() });
+    }
+    let hint = if changes.iter().all(|c| c.start == c.end && c.text.chars().count() == 1) {
+        EditGroupHint::Typing
+    } else if changes.iter().all(|c| c.text.is_empty()) {
+        EditGroupHint::Deleting
+    } else {
+        EditGroupHint::Standalone
+    };
+    let selection = carets.remove(primary_at);
+    ReplicaUpdate { changes: out, hint, seal_before, selection: Some(selection), secondary: Some(carets) }
+}
