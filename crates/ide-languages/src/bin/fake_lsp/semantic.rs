@@ -39,6 +39,8 @@ pub fn capabilities() -> Value {
         "workspaceSymbolProvider": true,
         "documentSymbolProvider": true,
         "documentHighlightProvider": true,
+        "foldingRangeProvider": true,
+        "inlayHintProvider": true,
     })
 }
 
@@ -228,6 +230,53 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                 offset += chars;
             }
             Value::Array(top)
+        }
+        "textDocument/foldingRange" => {
+            // Each line ending in `{` folds to its matching `}` line.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut open_lines = Vec::new();
+            let mut out = Vec::new();
+            for (n, line) in text.lines().enumerate() {
+                if line.trim_end().ends_with('{') {
+                    open_lines.push(n);
+                }
+                if line.trim_start().starts_with('}')
+                    && let Some(start) = open_lines.pop()
+                    && n > start
+                {
+                    out.push(json!({ "startLine": start, "endLine": n }));
+                }
+            }
+            Value::Array(out)
+        }
+        "textDocument/inlayHint" => {
+            // `let name = ` gets a `: i32` type hint after the name, within
+            // the asked range.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let r = &params["range"];
+            let line_of = |p: &Value| p["line"].as_u64().unwrap_or(0) as usize;
+            let (first, last) = (line_of(&r["start"]), line_of(&r["end"]));
+            let mut out = Vec::new();
+            for (n, line) in doc.text().lines().enumerate() {
+                if n < first || n > last {
+                    continue;
+                }
+                if let Some(at) = line.find("let ") {
+                    let name: String = line[at + 4..].chars().take_while(|c| is_word(*c)).collect();
+                    let col = line[..at + 4].encode_utf16().count() + name.encode_utf16().count();
+                    out.push(json!({
+                        "position": { "line": n, "character": col },
+                        "label": [{ "value": ": " }, { "value": "i32" }],
+                        "kind": 1,
+                    }));
+                }
+            }
+            Value::Array(out)
         }
         "textDocument/documentHighlight" => {
             let Some(Open { doc, .. }) = open else {

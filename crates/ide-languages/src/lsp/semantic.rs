@@ -41,6 +41,12 @@ pub const MAX_OUTLINE_SYMBOLS: usize = 5_000;
 pub const MAX_OUTLINE_DEPTH: usize = 32;
 /// Most occurrences kept from one document highlight answer.
 pub const MAX_HIGHLIGHTS: usize = 5_000;
+/// Folding ranges kept from one answer.
+pub const MAX_FOLDING_RANGES: usize = 5_000;
+/// Inlay hints kept from one answer (they are asked for the visible lines).
+pub const MAX_INLAY_HINTS: usize = 2_000;
+/// Longest inlay hint label kept, in chars.
+pub const MAX_INLAY_LABEL: usize = 120;
 /// Most edits accepted from a formatting answer.
 pub const MAX_FORMAT_EDITS: usize = 50_000;
 
@@ -67,6 +73,10 @@ pub enum SemanticOp {
     /// `textDocument/documentHighlight`: occurrences of the symbol at a
     /// position in the same document.
     DocumentHighlight,
+    /// `textDocument/foldingRange`: the server's foldable regions.
+    FoldingRanges,
+    /// `textDocument/inlayHint`: hints (types, parameter names) for a range.
+    InlayHints,
 }
 
 impl SemanticOp {
@@ -86,6 +96,8 @@ impl SemanticOp {
             SemanticOp::WorkspaceSymbols => "workspace/symbol",
             SemanticOp::DocumentSymbols => "textDocument/documentSymbol",
             SemanticOp::DocumentHighlight => "textDocument/documentHighlight",
+            SemanticOp::FoldingRanges => "textDocument/foldingRange",
+            SemanticOp::InlayHints => "textDocument/inlayHint",
         }
     }
 
@@ -106,6 +118,8 @@ impl SemanticOp {
             SemanticOp::WorkspaceSymbols => "workspace symbols",
             SemanticOp::DocumentSymbols => "outline",
             SemanticOp::DocumentHighlight => "occurrences",
+            SemanticOp::FoldingRanges => "folding",
+            SemanticOp::InlayHints => "inlay hints",
         }
     }
 
@@ -149,6 +163,11 @@ impl SemanticOp {
             SemanticOp::WorkspaceSymbols => one_of(&caps.workspace_symbol_provider),
             SemanticOp::DocumentSymbols => one_of(&caps.document_symbol_provider),
             SemanticOp::DocumentHighlight => one_of(&caps.document_highlight_provider),
+            SemanticOp::FoldingRanges => !matches!(
+                caps.folding_range_provider,
+                None | Some(lsp_types::FoldingRangeProviderCapability::Simple(false))
+            ),
+            SemanticOp::InlayHints => one_of(&caps.inlay_hint_provider),
         }
     }
 }
@@ -212,6 +231,10 @@ pub enum SemanticRequest {
     DocumentHighlight {
         position: Position,
     },
+    FoldingRanges,
+    InlayHints {
+        range: Range,
+    },
 }
 
 impl SemanticRequest {
@@ -231,6 +254,8 @@ impl SemanticRequest {
             SemanticRequest::WorkspaceSymbols { .. } => SemanticOp::WorkspaceSymbols,
             SemanticRequest::DocumentSymbols => SemanticOp::DocumentSymbols,
             SemanticRequest::DocumentHighlight { .. } => SemanticOp::DocumentHighlight,
+            SemanticRequest::FoldingRanges => SemanticOp::FoldingRanges,
+            SemanticRequest::InlayHints { .. } => SemanticOp::InlayHints,
         }
     }
 
@@ -348,6 +373,18 @@ impl SemanticRequest {
                     partial_result_params: Default::default(),
                 })
             }
+            SemanticRequest::FoldingRanges => serde_json::to_value(lsp_types::FoldingRangeParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::InlayHints { range } => {
+                serde_json::to_value(lsp_types::InlayHintParams {
+                    text_document: document(),
+                    range: *range,
+                    work_done_progress_params: Default::default(),
+                })
+            }
             SemanticRequest::WorkspaceSymbols { query } => {
                 let mut end = query.len().min(MAX_SYMBOL_QUERY);
                 while !query.is_char_boundary(end) {
@@ -393,6 +430,91 @@ pub enum SemanticResponse {
         truncated: bool,
     },
     Highlights(Vec<Occurrence>),
+    /// Line ranges (0-based, inclusive) that fold, sorted by start.
+    Folds(Vec<Fold>),
+    Hints(Vec<Hint>),
+}
+
+/// One foldable region: `start_line` stays visible, the lines after it up
+/// to `end_line` (inclusive) fold.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fold {
+    pub start_line: u32,
+    pub end_line: u32,
+    /// `comment`, `imports`, `region` or none.
+    pub kind: Option<String>,
+}
+
+/// One inlay hint, its label flattened to plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hint {
+    pub position: Position,
+    pub label: String,
+    /// `type` or `parameter` (or none).
+    pub kind: Option<String>,
+    pub pad_left: bool,
+    pub pad_right: bool,
+}
+
+fn folds(list: Vec<lsp_types::FoldingRange>) -> Vec<Fold> {
+    let mut out: Vec<Fold> = list
+        .into_iter()
+        .filter(|f| f.end_line > f.start_line)
+        .take(MAX_FOLDING_RANGES)
+        .map(|f| Fold {
+            start_line: f.start_line,
+            end_line: f.end_line,
+            kind: f.kind.map(|k| match k {
+                lsp_types::FoldingRangeKind::Comment => "comment".to_owned(),
+                lsp_types::FoldingRangeKind::Imports => "imports".to_owned(),
+                lsp_types::FoldingRangeKind::Region => "region".to_owned(),
+            }),
+        })
+        .collect();
+    // One fold per start line (the outermost), as editors show one marker.
+    out.sort_by(|a, b| {
+        (a.start_line, std::cmp::Reverse(a.end_line))
+            .cmp(&(b.start_line, std::cmp::Reverse(b.end_line)))
+    });
+    out.dedup_by_key(|f| f.start_line);
+    out
+}
+
+fn hints(list: Vec<lsp_types::InlayHint>) -> Vec<Hint> {
+    list.into_iter()
+        .take(MAX_INLAY_HINTS)
+        .filter_map(|h| {
+            let mut label = match h.label {
+                lsp_types::InlayHintLabel::String(s) => s,
+                lsp_types::InlayHintLabel::LabelParts(parts) => {
+                    parts.into_iter().map(|p| p.value).collect()
+                }
+            };
+            label.retain(|c| !c.is_control());
+            if label.trim().is_empty() {
+                return None;
+            }
+            if label.chars().count() > MAX_INLAY_LABEL {
+                label = label.chars().take(MAX_INLAY_LABEL - 1).collect::<String>() + "…";
+            }
+            let kind = h.kind.and_then(|k| {
+                if k == lsp_types::InlayHintKind::TYPE {
+                    Some("type".to_owned())
+                } else if k == lsp_types::InlayHintKind::PARAMETER {
+                    Some("parameter".to_owned())
+                } else {
+                    None
+                }
+            });
+            Some(Hint {
+                position: h.position,
+                label,
+                kind,
+                pad_left: h.padding_left == Some(true),
+                pad_right: h.padding_right == Some(true),
+            })
+        })
+        .collect()
 }
 
 /// One outline entry, flattened in document order with its depth.
@@ -549,6 +671,12 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             let (symbols, truncated) = outline(parse(op, value)?);
             SemanticResponse::Outline { symbols, truncated }
         }
+        SemanticOp::FoldingRanges => SemanticResponse::Folds(folds(
+            parse::<Option<Vec<lsp_types::FoldingRange>>>(op, value)?.unwrap_or_default(),
+        )),
+        SemanticOp::InlayHints => SemanticResponse::Hints(hints(
+            parse::<Option<Vec<lsp_types::InlayHint>>>(op, value)?.unwrap_or_default(),
+        )),
         SemanticOp::DocumentHighlight => {
             let list: Vec<DocumentHighlight> =
                 parse::<Option<Vec<DocumentHighlight>>>(op, value)?.unwrap_or_default();
@@ -929,5 +1057,35 @@ mod tests {
         let params =
             SemanticRequest::WorkspaceSymbols { query: long }.params(&"file:///w".parse().unwrap());
         assert!(params["query"].as_str().unwrap().len() <= MAX_SYMBOL_QUERY);
+    }
+
+    #[test]
+    fn folds_keep_the_outermost_per_line_and_hints_are_bounded_plain_text() {
+        let value = serde_json::json!([
+            { "startLine": 3, "endLine": 4 },
+            { "startLine": 1, "endLine": 9, "kind": "comment" },
+            { "startLine": 1, "endLine": 5 },
+            { "startLine": 7, "endLine": 7 },
+        ]);
+        let SemanticResponse::Folds(f) = decode(SemanticOp::FoldingRanges, value).unwrap() else {
+            panic!("folds");
+        };
+        let lines: Vec<_> = f.iter().map(|f| (f.start_line, f.end_line)).collect();
+        assert_eq!(lines, [(1, 9), (3, 4)]);
+        assert_eq!(f[0].kind.as_deref(), Some("comment"));
+
+        let long = "x".repeat(MAX_INLAY_LABEL * 2);
+        let value = serde_json::json!([
+            { "position": { "line": 0, "character": 1 }, "label": "a\u{1b}[31m", "kind": 2 },
+            { "position": { "line": 0, "character": 2 }, "label": "  " },
+            { "position": { "line": 0, "character": 3 }, "label": [{ "value": long }] },
+        ]);
+        let SemanticResponse::Hints(h) = decode(SemanticOp::InlayHints, value).unwrap() else {
+            panic!("hints");
+        };
+        assert_eq!(h.len(), 2, "blank labels are dropped");
+        assert_eq!(h[0].label, "a[31m", "control characters are removed");
+        assert_eq!(h[0].kind.as_deref(), Some("parameter"));
+        assert_eq!(h[1].label.chars().count(), MAX_INLAY_LABEL);
     }
 }
