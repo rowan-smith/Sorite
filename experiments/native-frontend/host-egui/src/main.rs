@@ -13,6 +13,7 @@ Feasibility experiment: a native editor view on the Sorite core. Not a product.
   --wrap                    Start with soft wrap on
   --split                   Start with two views of the first file
   --no-blink                Keep the caret solid (to measure the cost of blinking)
+  --blink-forever           Never stop blinking after ten idle seconds (same purpose)
   --demo                    Show stand-in inlay hints, a fold and an inline completion
   --perf-startup            Print startup timing as JSON after the first frame, then exit
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
@@ -39,6 +40,7 @@ fn main() -> std::process::ExitCode {
             "--wrap" => Ok(args.wrap = true),
             "--split" => Ok(args.split = true),
             "--no-blink" => Ok(args.blink = false),
+            "--blink-forever" => Ok(args.blink_forever = true),
             "--demo" => Ok(args.demo = true),
             "--perf-startup" => Ok(args.perf_startup = true),
             "--perf-idle-memory" => number(iter.next(), &arg).map(|n| args.perf_idle_memory = Some(n)),
