@@ -21,7 +21,7 @@ use ide_languages::lsp::lsp_types::{
     PrepareRenameResponse, Uri,
 };
 use ide_languages::lsp::semantic::{
-    CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet,
+    CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet_fields,
 };
 use ide_languages::lsp::uri_to_path;
 use ide_text::{Selection, Utf16Position};
@@ -193,6 +193,18 @@ pub struct Occurrences {
     pub offset: usize,
     /// Char ranges, with whether each is a write.
     pub ranges: Vec<(Range<usize>, bool)>,
+}
+
+/// The tab stops of a snippet just inserted by a completion, as char
+/// ranges of the document at `revision` in visiting order (each stop is
+/// every place it appears; the last is where the caret leaves the
+/// snippet). The editor maps them through later edits and moves between
+/// them with Tab and Shift+Tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetFields {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub fields: Vec<Vec<Range<usize>>>,
 }
 
 /// The server's folding ranges for one document revision.
@@ -370,6 +382,7 @@ pub(crate) struct SemanticState {
     /// The char range of the inlay-hint request in flight.
     hints_asked: Option<Range<usize>>,
     lenses: Option<HeldLenses>,
+    snippet: Option<SnippetFields>,
     /// The last semantic tokens (kept after edits as the base of a delta).
     tokens: Option<SemanticTokens>,
     /// Counts full and delta requests sent (diagnostics and tests).
@@ -1067,16 +1080,21 @@ impl Ide {
                     .unwrap_or_else(|| item.label.clone()),
             ),
         };
-        let (text, caret_in_text) = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
-            expand_snippet(&new_text).unwrap_or_else(|| {
-                let label = item.label.clone();
-                let len = label.chars().count();
-                (label, len)
-            })
-        } else {
-            let len = new_text.chars().count();
-            (new_text, len)
-        };
+        let (text, caret_in_text, fields) =
+            if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
+                // Variables the core knows nothing about use their defaults.
+                match expand_snippet_fields(&new_text, &|_| None) {
+                    Some(e) => (e.text, e.caret, e.fields),
+                    None => {
+                        let label = item.label.clone();
+                        let len = label.chars().count();
+                        (label, len, Vec::new())
+                    }
+                }
+            } else {
+                let len = new_text.chars().count();
+                (new_text, len, Vec::new())
+            };
         let mut edits = vec![TextChange::chars(range.clone(), text)];
         for extra in item.additional_text_edits.iter().flatten() {
             let start = convert(extra.range.start, false);
@@ -1121,8 +1139,21 @@ impl Ide {
             }],
         };
         self.apply_local(&proposal)?;
+        let base = (range.start as isize + shift) as usize;
+        let fields = snippet_session(fields, caret_in_text, base);
         if let Some(doc) = self.documents.get_mut(&doc_id) {
-            doc.selection = Selection::caret(target.min(doc.text.len_chars()));
+            let len = doc.text.len_chars();
+            let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
+                anchor: r.start.min(len),
+                head: r.end.min(len),
+            });
+            doc.selection = ranges.next().unwrap_or(Selection::caret(target.min(len)));
+            doc.secondary_selections = ranges.collect();
+            self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
+                doc: doc_id,
+                revision: doc.revision(),
+                fields,
+            });
         }
         if item.command.is_some() {
             log::debug!("completion command for `{}` not run", item.label);
@@ -1409,6 +1440,21 @@ impl Ide {
 
     pub fn lenses_document(&self) -> Option<DocumentId> {
         self.semantic.lenses.as_ref().map(|l| l.doc)
+    }
+
+    /// The tab stops of the snippet a completion just inserted, while the
+    /// document is still at that revision (the editor maps them itself
+    /// from then on).
+    pub fn snippet_fields(&self, id: DocumentId) -> Option<&SnippetFields> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .snippet
+            .as_ref()
+            .filter(|f| f.doc == id && f.revision == revision)
+    }
+
+    pub fn snippet_document(&self) -> Option<DocumentId> {
+        self.semantic.snippet.as_ref().map(|f| f.doc)
     }
 
     /// Run lens `index`: only allowlisted client commands (a location
@@ -2765,4 +2811,34 @@ fn capitalise(text: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// Tab stops of an inserted snippet in document offsets (`base` is where
+/// the snippet text starts), with an exit stop at the final caret when the
+/// snippet has none, bounded to `MAX_SNIPPET_FIELDS` stops.
+fn snippet_session(
+    fields: Vec<Vec<Range<usize>>>,
+    caret: usize,
+    base: usize,
+) -> Vec<Vec<Range<usize>>> {
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let mut fields: Vec<Vec<Range<usize>>> = fields
+        .into_iter()
+        .take(ide_languages::lsp::semantic::MAX_SNIPPET_FIELDS)
+        .map(|f| {
+            f.into_iter()
+                .map(|r| base + r.start..base + r.end)
+                .collect()
+        })
+        .collect();
+    let exit = base + caret..base + caret;
+    if fields
+        .last()
+        .is_none_or(|last| last.as_slice() != [exit.clone()])
+    {
+        fields.push(vec![exit]);
+    }
+    fields
 }

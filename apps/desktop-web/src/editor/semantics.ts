@@ -34,6 +34,7 @@ import type {
 } from "../bridge/generated/contract";
 import { confirmedMapper } from "./find";
 import { serverFolds, setServerFolds } from "./folding";
+import { setSnippet, snippets } from "./snippets";
 
 /** What the editor needs from the session host. */
 export interface SemanticSource {
@@ -596,6 +597,7 @@ export function semantics(
   let tokensCover: { revision: string; from: number; to: number } | null = null;
   let tokensFetching = false;
   let lastLenses = "null";
+  let snippetShown: string | null = null;
 
   const apply = (state: SemanticState) => {
     const view = getView();
@@ -642,6 +644,13 @@ export function semantics(
       }
     }
     if (state.tokensRevision && state.tokensRevision === state.revision) fetchTokens(state.tokensRevision);
+    // Snippet stops belong to the revision the completion produced: start
+    // a session once for it (the caret the core set is already the first stop).
+    if (state.snippet && snippetShown !== state.revision) {
+      snippetShown = state.revision;
+      const stops = state.snippet.map((stop) => stop.map(([a, b]) => [map(a, -1), map(b, 1)] as const));
+      view.dispatch({ effects: setSnippet.of(stops) });
+    }
     if (state.lenses) {
       const lenses = state.lenses.map((l) => ({ ...l, at: map(l.at, -1) }));
       const key = JSON.stringify(lenses);
@@ -1004,7 +1013,7 @@ export function semantics(
   scheduleOutline();
 
   return {
-    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, lensesField, restWatch],
+    extensions: [keys, snippets(), semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, lensesField, restWatch],
     refresh,
     request: (req) => void request(req).then((reply) => {
       if (reply?.status === "unavailable") onUnavailable?.(reply.message);
