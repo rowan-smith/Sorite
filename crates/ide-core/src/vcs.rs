@@ -338,6 +338,7 @@ impl Ide {
         self.vcs.active = true;
         self.vcs.seen = (self.roots_generation, self.workspace_epoch);
         self.vcs_discover();
+        self.toolchains_activate([super::tool_discovery::GIT_ECOSYSTEM.to_owned()]);
     }
 
     pub fn vcs_active(&self) -> bool {

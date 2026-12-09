@@ -90,7 +90,7 @@ pub struct Location {
     #[serde(default)]
     pub locator: Option<Locator>,
     /// The executables' folder, relative to a root (`.` for the root;
-    /// `..` allowed).
+    /// `..` and `*` components allowed).
     #[serde(default = "default_bin")]
     pub bin: String,
     /// Only on these systems (empty: all).
@@ -137,7 +137,7 @@ pub struct VersionRule {
 #[serde(rename_all = "kebab-case")]
 pub enum VersionFrom {
     File,
-    /// The root's path, with `/` separators.
+    /// The root's path, then the executable's, with `/` separators.
     Path,
     Command,
 }

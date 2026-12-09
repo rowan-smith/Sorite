@@ -1,0 +1,243 @@
+//! Toolchain discovery in the core: lazy per ecosystem, started by
+//! project discovery, refreshed by version files, never running a
+//! workspace binary without execution permission, with user overrides
+//! and the opt-in login-shell import. The machine is synthetic: a fake
+//! home with a pyenv Python and a `PATH` with two folders.
+#![cfg(unix)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::tool_discovery::ShellImport;
+use ide_core::{Ide, IdeOptions};
+use ide_toolchains::{Arch, Choice, Host, Origin, Os, OverrideScope, Snapshot};
+
+fn script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+struct Machine {
+    dir: tempfile::TempDir,
+    home: PathBuf,
+    ws: PathBuf,
+    system: PathBuf,
+    marker: PathBuf,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+        let home = base.join("home");
+        let ws = base.join("ws");
+        let system = base.join("system/bin");
+        let marker = base.join("workspace-python-ran");
+        script(
+            &home.join(".pyenv/versions/3.12.1/bin/python3"),
+            "echo Python 3.12.1",
+        );
+        script(&system.join("python3"), "echo Python 3.11.7");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(
+            ws.join("pyproject.toml"),
+            "[project]\nname = \"app\"\nversion = \"1.0\"\n",
+        )
+        .unwrap();
+        script(
+            &ws.join(".venv/bin/python3"),
+            &format!("touch '{}'\necho Python 3.0.0", marker.display()),
+        );
+        Self {
+            dir,
+            home,
+            ws,
+            system,
+            marker,
+        }
+    }
+
+    fn ide(&self, settings: &str, extra_env: &[(&str, String)]) -> Ide {
+        let config = self.dir.path().join("config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("settings.toml"), settings).unwrap();
+        let mut options = IdeOptions::new(ConfigPaths::at(&config));
+        let mut env = std::collections::BTreeMap::from([(
+            "PATH".to_owned(),
+            format!(
+                "{}:{}",
+                self.ws.join(".venv/bin").display(),
+                self.system.display()
+            ),
+        )]);
+        env.extend(extra_env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        options.toolchain_host = Some(Host::new(
+            Os::current(),
+            Arch::current(),
+            Some(self.home.clone()),
+            env,
+        ));
+        let mut ide = Ide::new(options);
+        ide.open_workspace(&self.ws).unwrap();
+        ide
+    }
+}
+
+fn wait_for_snapshot(ide: &mut Ide, newer_than: Option<&Arc<Snapshot>>) -> Arc<Snapshot> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        ide.poll(Instant::now());
+        if let Some(s) = ide.toolchains()
+            && newer_than.is_none_or(|old| !Arc::ptr_eq(old, &s))
+            && !ide.toolchains_discovering()
+        {
+            return s;
+        }
+        assert!(Instant::now() < deadline, "no toolchain snapshot");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn discovery_is_lazy_and_starts_with_the_projects_ecosystem() {
+    let m = Machine::new();
+    let mut ide = m.ide("", &[]);
+    for _ in 0..20 {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        ide.toolchains().is_none(),
+        "nothing runs before an ecosystem is needed"
+    );
+    assert!(!ide.toolchains_discovering());
+
+    ide.request_projects().unwrap();
+    let snap = wait_for_snapshot(&mut ide, None);
+    assert_eq!(ide.toolchains_active(), ["python"]);
+    assert_eq!(
+        snap.ecosystems,
+        ["python"],
+        "no other ecosystem was looked at"
+    );
+
+    let python = snap.of("python");
+    let find = |p: &Path| python.iter().find(|i| i.executable.starts_with(p)).unwrap();
+    let pyenv = find(&m.home);
+    assert_eq!(pyenv.version.as_deref(), Some("3.12.1"));
+    assert_eq!(pyenv.origin, Origin::VersionManager("pyenv".into()));
+    let system = find(&m.system);
+    assert_eq!(
+        system.version.as_deref(),
+        Some("3.11.7"),
+        "read by running it"
+    );
+    let local = find(&m.ws);
+    assert_eq!(local.version, None);
+    assert!(
+        local
+            .version_note
+            .as_deref()
+            .unwrap()
+            .contains("execution permission")
+    );
+    assert!(!m.marker.exists(), "the workspace's binary was not run");
+    assert!(
+        matches!(snap.choice("python"), Choice::One(i) if i.version.as_deref() == Some("3.12.1"))
+    );
+
+    // Trusting the folder allows reading the version by running it.
+    ide.set_workspace_trust(true).unwrap();
+    ide.toolchains_rediscover();
+    let snap = wait_for_snapshot(&mut ide, Some(&snap));
+    let local = snap
+        .of("python")
+        .iter()
+        .find(|i| i.executable.starts_with(&m.ws))
+        .unwrap()
+        .clone();
+    assert_eq!(local.version.as_deref(), Some("3.0.0"));
+    assert!(m.marker.exists());
+}
+
+#[test]
+fn a_version_file_change_rediscovers() {
+    let m = Machine::new();
+    let mut ide = m.ide("", &[]);
+    ide.toolchains_activate_languages(&["python"]);
+    let first = wait_for_snapshot(&mut ide, None);
+    // Unrelated files do not.
+    fs::write(m.ws.join("notes.txt"), "x").unwrap();
+    let deadline = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < deadline {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(Arc::ptr_eq(&first, &ide.toolchains().unwrap()));
+    fs::write(m.ws.join(".python-version"), "3.12\n").unwrap();
+    let second = wait_for_snapshot(&mut ide, Some(&first));
+    assert_eq!(second.of("python").len(), first.of("python").len());
+}
+
+#[test]
+fn user_overrides_and_the_login_shell_path_are_used() {
+    let m = Machine::new();
+    let node = m.dir.path().join("custom-node");
+    script(&node.join("bin/node"), "echo v22.1.0");
+    let shell_node = m.dir.path().join("shell-only");
+    script(&shell_node.join("node"), "echo v18.0.0");
+    let shell = m.dir.path().join("fake-shell");
+    script(
+        &shell,
+        &format!("printf 'PATH={}\\0HOME=/h\\0'", shell_node.display()),
+    );
+    let settings = format!(
+        "[toolchains]\nimport_login_shell = true\n[[toolchains.override]]\ntool = \"node\"\npath = \"{}\"\n",
+        node.display()
+    );
+    let mut ide = m.ide(&settings, &[("SHELL", shell.display().to_string())]);
+    ide.toolchains_activate_languages(&["javascript"]);
+    let snap = wait_for_snapshot(&mut ide, None);
+    let nodes = snap.of("node");
+    assert_eq!(nodes[0].origin, Origin::Override(OverrideScope::User));
+    assert_eq!(nodes[0].executable, node.join("bin/node"));
+    let from_shell = nodes
+        .iter()
+        .find(|i| i.executable == shell_node.join("node"))
+        .expect("found through the login shell's PATH");
+    assert_eq!(from_shell.origin, Origin::Path);
+    match ide.shell_import() {
+        ShellImport::Done {
+            path, variables, ..
+        } => {
+            assert_eq!(path, &vec![shell_node.clone()]);
+            assert_eq!(*variables, 2);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_login_shell_is_not_run_unless_turned_on() {
+    let m = Machine::new();
+    let ran = m.dir.path().join("shell-ran");
+    let shell = m.dir.path().join("fake-shell");
+    script(&shell, &format!("touch '{}'", ran.display()));
+    let mut ide = m.ide("", &[("SHELL", shell.display().to_string())]);
+    ide.toolchains_activate_languages(&["javascript"]);
+    let snap = wait_for_snapshot(&mut ide, None);
+    assert!(!ran.exists());
+    assert_eq!(ide.shell_import(), &ShellImport::Off);
+    // (System folders such as /usr are real here, so node may be found
+    // there; never through a shell.)
+    assert!(
+        snap.of("node")
+            .iter()
+            .all(|i| i.origin != Origin::Path || !i.executable.starts_with(m.dir.path()))
+    );
+}

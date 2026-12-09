@@ -95,6 +95,8 @@ pub(crate) mod supporting;
 
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
+#[path = "tool_discovery.rs"]
+pub mod tool_discovery;
 
 #[path = "terminals.rs"]
 pub mod terminals;
@@ -282,6 +284,9 @@ pub struct IdeOptions {
     pub vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>>,
     /// Git to run; `None` looks on `PATH` (absolute entries only).
     pub git: Option<PathBuf>,
+    /// The machine toolchain discovery looks at; `None`: this process's
+    /// (tests describe a synthetic one).
+    pub toolchain_host: Option<ide_toolchains::Host>,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -311,6 +316,7 @@ impl IdeOptions {
             vcs: vcs::VcsLimits::default(),
             vcs_providers: Vec::new(),
             git: None,
+            toolchain_host: None,
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -480,6 +486,7 @@ pub struct Ide {
     watch: watch::WatchState,
     /// Version control: providers, repositories and status.
     vcs: vcs::VcsState,
+    tools: tool_discovery::ToolDiscovery,
     /// The workspace symbol query.
     symbols: symbols::SymbolState,
     /// Local history (off until turned on per root).
@@ -672,6 +679,10 @@ impl Ide {
             symbols: symbols::SymbolState::default(),
             history: history::HistoryState::default(),
             resources: resources::ResourceState::default(),
+            tools: tool_discovery::ToolDiscovery::new(
+                Arc::clone(&waker),
+                options.toolchain_host.clone(),
+            ),
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
@@ -2368,6 +2379,7 @@ impl Ide {
         }
         self.watch_tick(now, &mut events);
         self.vcs_tick(now, &mut events);
+        self.toolchains_tick(&mut events);
         for event in self.services.poll(now) {
             match event {
                 ManagerEvent::Ready { key } => {
@@ -2557,6 +2569,15 @@ impl Ide {
                         Err(ProviderError::Cancelled) => ProjectsState::NotRequested,
                         Err(err) => ProjectsState::Failed(err.to_string()),
                     };
+                    if let ProjectsState::Ready(report) = &self.projects {
+                        let languages: BTreeSet<String> = report
+                            .projects
+                            .iter()
+                            .map(|p| p.language.as_str().to_owned())
+                            .collect();
+                        let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
+                        self.toolchains_activate_languages(&languages);
+                    }
                     self.apply_toolchain_selections();
                     self.sync_provider_tasks();
                     self.attach_unattached();

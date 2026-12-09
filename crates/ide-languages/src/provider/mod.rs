@@ -21,6 +21,7 @@ mod rust;
 mod rust_predict;
 mod snapshot;
 pub mod task;
+pub mod toolchains;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -39,6 +40,7 @@ pub use task::{
     BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction, TaskDiagnostic,
     TaskPlan, TaskSeverity, TestOutcome, TestResult,
 };
+pub use toolchains::toolchain_probes;
 
 /// Version of the provider contract implemented by this build. A language
 /// contribution declares the version it was written for and is refused if
