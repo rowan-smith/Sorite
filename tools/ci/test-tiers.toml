@@ -16,6 +16,7 @@ ide-process = ["supervisor"]
 ide-schemas = ["real_files"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
+ide-toolchains = ["discovery"]
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
@@ -23,3 +24,4 @@ ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "s
 # tests; the real-toolchains job runs them.
 ide-core = ["async_core", "debug_real", "dotnet_real", "hardening_acceptance", "python_real", "rust_real"]
 ide-languages = ["lsp_lifecycle"]
+ide-toolchains = ["shell_import"]
