@@ -13,6 +13,34 @@ Prioritised, independently mergeable tickets derived from the MVP's [limitations
 | P2 | Platform capabilities |
 | P3 | Advanced intelligence and ecosystem |
 
+## Groomed status (2026-12-10)
+
+Reviewed when Phase 3A was approved. The ticket texts below are kept as written; this table says where each one stands. "Delivered" cites the record that says so. Items marked *not re-verified* were not checked against the code in this pass.
+
+| Ticket | Status | Where |
+|---|---|---|
+| P0-1 CI on three platforms | Delivered | CI runs Linux, macOS and Windows; extended tier at checkpoints ([Phase 3 ledger](./phase-3-validation.md)) |
+| P0-2 File watcher | Delivered | Phase 3 003 (`ide-core/src/watch.rs`) |
+| P0-3 Background syntax parsing | Delivered, *not re-verified* | `ide-languages/src/syntax_service.rs` |
+| P0-4 Accessible editor surface | Open, moved | egui editor text is still not exposed; the WebView editor is. Now NF-005 (accessibility foundation) |
+| P0-5 UI test harness | Delivered for egui | `apps/desktop/src/ui_tests.rs`; native frontend harness is NF-009 |
+| P1-1 Find and replace | Delivered, *not re-verified* | Phase 2 |
+| P1-2, P1-5, P2-2, P3-1, P3-2 | Delivered | [Phase 2 validation](./phase-2-validation.md) |
+| P1-3 Explorer file operations and dialogs | Delivered | Phase 3 004 (file transactions), native dialogs in the WebView host |
+| P1-4 Grapheme-aware movement | Delivered, *not re-verified* | `ide-text/src/grapheme.rs` |
+| P1-6 TypeScript language server | Queued | Phase 3 015 |
+| P1-7 Real tools on macOS and Windows | Partly delivered | Core real-tool tests in the extended tier; desktop acceptance remains Linux only |
+| P1-8 Fonts for CJK and emoji | Open, moved | Native frontend text stack (NF-002, NF-004); not needed by the WebView workbench |
+| P1-9 Open a Cargo workspace member at its root | Open | Unscheduled; fits Phase 3 017 |
+| P1-10 Asynchronous AI host reads and review preview | Open, placed | PF-015 moves run ownership into a core subsystem; PF-009 gives background callers snapshot reads |
+| P1-11 Validation on real macOS and Windows machines | Open | Hardware is unavailable; by owner decision this never blocks implementation and is recorded as pending verification. Mandatory before the default frontend switch (NF-027) |
+| P1-12 macOS terminal jobs; live revocation across windows | Open, *not re-verified* | Unscheduled; fits P4-040 |
+| P2-1 Out-of-process extension runtime | Replaced | Written evaluation PF-003, measured prototypes and owner decision P4-036. No runtime is selected without separate approval, and JSON-RPC is one candidate, not the plan |
+| P2-3 Read-only Git status | Delivered and exceeded | Phase 3 006 to 010 (provider-neutral version control) |
+| P2-4 Packaging and notices | Queued, gated | Phase 3 038; signing and publication need separate approval |
+| P2-5 Language-server context for AI | Queued | Phase 3 036 and P4-033, as registry entries (PF-009) |
+| P2-6 Migrate internal identifiers | Placed | Contract and extension ids in PF-013; application crate and binary names in NF-001 |
+
 ## P0
 
 ### P0-1 Verify CI on Linux, macOS and Windows
@@ -168,6 +196,29 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
 
+
+## From the platform foundations plan
+
+Items the [Phase 3A plan](./phase-3a.md) deferred, superseded or left for a separate decision. None is scheduled beyond the package named.
+
+| Item | Status | Where |
+|---|---|---|
+| Generic bridge calls (audit R-25) | Superseded by ADR 0044 | Revisit only if NF-028 keeps the WebView workbench |
+| Third-party grammars (R-28) | Deferred | Evaluated in PF-003; decided with P4-035 and P4-036 |
+| Chrome theming, icons, typography (R-29) | Deferred | P5-002, on the presentation registry |
+| Extension identity verification beyond local provenance, signing, updates, revocation, marketplace (R-32) | Deferred by the owner | P4H-015 may assess; building needs separate approval |
+| `ide-lsp`, `ide-syntax`, `ide-structured` crates (R-33) | Deferred | 013D decides `ide-structured` by measurement; others when a consumer needs them |
+| Debug visualisers and database drivers as provider contracts (R-34) | Deferred | P4-026; P4-028 and P4-029 (gated) |
+| Executable extension runtime | Needs separate approval | PF-003 evaluates, P4-036 measures |
+| First real external AI agent or tool protocol adapter | Needs separate approval and its own ADR | The seam is PF-015 |
+| Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057) |
+| SDK and its licence; the seven licensing questions | For the owner or counsel | [Security model](../architecture/platform/security-model.md#licensing-questions-for-the-owner-or-counsel); design objective only |
+| AI control of the debugger | Excluded for now | Owner decision 2026-12-10 |
+| Migrating the remaining core subsystems to the ownership rule | Deferred | Each when next changed; P4-040 finishes |
+| Declarative view kinds beyond the first | Deferred | NF-022, P4-035 |
+| Language-service memory, persistent semantic intelligence, indexing, background resource coordination, allocation efficiency | Separate investigation, not superseded by Phase 3A | Phase 4 indexing and project-model packages; Phase 4H measurement and efficiency packages |
+| Physical-hardware measurements for the Phase 3A baseline and budgets | Pending verification | Recorded by PF-001 and PF-016; mandatory before the default frontend switch |
+| Dependabot findings in the reference hosts' lockfiles | Open owner decision since Phase 3 001 | Any time |
 
 ## From the frontend feasibility experiment
 

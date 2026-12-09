@@ -80,3 +80,7 @@ ide-ai context engine, tools and privacy (ADR 0024–0026); ai_exclusion; tool r
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4-033 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(033): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Context sources are registry entries (PF-009) under the per-run context budget of PF-015; nothing here builds a mechanism. This package belongs to the separate semantic-intelligence and indexing work, which Phase 3A does not supersede.

@@ -13,3 +13,7 @@ Authorised bounded version control status/diff/history/annotation through the pr
 Mock/local HTTP tests for scope/revision/epoch, ignored and secret files, hostile tool output and provider-contributed schema, reviewed VCS/config edits, VCS context from Git and the synthetic provider, cost/usage, revoke/cancel, no destructive tools, model selection/credentials and disabled functionality. No paid API CI.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. STOP for independent review after this package; do not continue without approval.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Tools, context sources and workflows are added as registry entries (PF-009, PF-015). The registry mechanism, the migration of existing tools and the interoperability seam are not part of this package. External agent and tool protocol interoperability is an architectural requirement, but no protocol is selected here: a first real adapter needs its own ADR and the owner's separate approval. Every AI action carries an agent caller established by the AI host, keeps its restrictions through nested calls, writes only through reviewed proposals, and never controls the debugger. Add a bypass test for each new path.

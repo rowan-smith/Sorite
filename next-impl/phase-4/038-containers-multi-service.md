@@ -77,3 +77,7 @@ Run configuration model; ide-process; toolchain service (container CLI as a disc
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4-038 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(038): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Containers are execution targets (ADR 0057, PF-006A, PF-011): a parameter of existing services, not a parallel implementation. Container definitions from the workspace are untrusted until the root is trusted.

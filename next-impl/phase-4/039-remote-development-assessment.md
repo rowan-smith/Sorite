@@ -76,3 +76,7 @@ ide-process, workspace_fs, session-host protocol and its transport independence 
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4-039 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(039): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Uses the roles, `ExecutionTarget`, resource and document identity, typed disconnection errors and resynchronisation of ADR 0057, and the PF-006A test target. Already settled and not reopened: local unsaved editing state is immediately responsive and authoritative for the user's pending edits. This package decides remote persistence, semantic synchronisation, conflict resolution and broader document authority. No remote transport is selected without the owner's separate approval.

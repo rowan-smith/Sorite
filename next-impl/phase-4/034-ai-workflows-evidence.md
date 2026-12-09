@@ -78,3 +78,7 @@ Existing chat, edit proposal and agent workflows; impact analysis; inspection ex
 - Append a section for P4-034 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(034): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Workflows are data entries in the workflow registry (PF-015). No external protocol is selected.

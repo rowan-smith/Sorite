@@ -25,6 +25,12 @@ The owner endorsed splitting language implementations into ecosystem crates befo
 
 The owner approved ADR 0044 and the native frontend migration specification (/docs/docs/roadmap/native-frontend-migration.md). For this queue: (1) the WebView workbench's feature set is frozen for parity at the 013E checkpoint; after it, the WebView workbench receives fixes, not new views; (2) packages 014 to 017 continue, core first, their user-interface parts built natively once the native shell exists (NF-011) or waiting for it; (3) packages from 018 on build their views in the native frontend, and only after NF-018; their core, contracts and tests may proceed earlier; (4) shared crate changes requested by the NF queue are agreed here and land as Phase 3 corrective commits or as agreed; (5) the old Phase 2.5 file /next-impl/014-integration-handoff.md is closed as superseded and removed, so the references to it above are historical; (6) "no new egui UI parity work" above is replaced after 013E by the NF queue's rules. The native frontend queue is prepared and not started; nothing here changes until the owner starts it, except the freeze rule at 013E.
 
+## Amendment 2026-12-10 (b): Platform Foundations, Phase 3A
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). The worker of this queue also executes /next-impl/platform-foundations/ (PF-001 to PF-016 and PF-006A), interleaved as follows; /next-impl/README.md has the full list. (1) Take the current package to a safe integration point, then 013B and 013C. (2) PF-001 and PF-002 before 013D starts; PF-003 before 013E. (3) 013D and 013E; 013E also reviews Stage A and decides the formal acceptance of ADRs 0055 to 0057. (4) PF-004 to PF-010 with PF-006A, then stop at the PF-010 checkpoint. (5) 014 to 017. (6) PF-011 to PF-016, then stop at the PF-016 checkpoint. (7) 018 onward. Phase 3A evidence goes to /docs/docs/roadmap/phase-3a-validation.md with commits `pf(NNN): ...`.
+
+For every package from 013D on: shared vocabulary comes from `ide-contracts` once PF-002 exists; a new feature in `ide-core` is a subsystem that owns its state (ADR 0054) once PF-006 exists; and a package that introduces a capability contract follows the contract rule in its own amendment section. Load the platform-contracts skill for such packages. No executable extension runtime, remote transport, external AI protocol or SDK licence is selected by any Phase 3 package.
+
 ## Order
 
 - 001 — Phase 2 and 2.5 handoff review (depends baseline)

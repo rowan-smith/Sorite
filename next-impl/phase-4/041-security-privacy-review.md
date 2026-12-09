@@ -78,3 +78,7 @@ architecture/security.md; all Phase 4 ADRs; bridge command list and contract dig
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4-041 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(041): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Reviews the access model against the threats in /docs/docs/architecture/platform/security-model.md together with NF-025: host-established identity, delegation, confused-deputy and privilege-escalation cases, installation identity and grants, Tier 1 adapter consent and reauthorisation, and the boundary for untrusted extension content.
