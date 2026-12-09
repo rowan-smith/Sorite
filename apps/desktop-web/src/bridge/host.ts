@@ -6,6 +6,9 @@ import type {
   WireVcsState,
   WireToolchains,
   WireRequirements,
+  WireManaged,
+  WireManagedAction,
+  WireInstallPlan,
   WireVcsChange,
   WireIgnoreExplanation,
   WireComparison,
@@ -309,6 +312,34 @@ export class Host implements DocumentTransport {
   /** Discover toolchains again. */
   async toolchainRediscover(): Promise<void> {
     await this.transport.call("toolchain_rediscover", { generation: this.generation });
+  }
+
+  /** Sorite-managed installations, their jobs, remembered sources and the
+   * catalogue; `managedToolchainsChanged` follows each change. */
+  toolchainManaged(): Promise<WireManaged> {
+    return this.transport.call("toolchain_managed", { generation: this.generation });
+  }
+
+  /** What installing a catalogued tool would do. */
+  toolchainPlan(tool: string, version: string | null): Promise<WireInstallPlan> {
+    return this.transport.call("toolchain_plan", { generation: this.generation, tool, version });
+  }
+
+  /** Install or repair a tool. The native host confirms first (naming the
+   * download host) unless consent for its source was remembered; returns
+   * the job id. */
+  async toolchainInstall(tool: string, version: string | null, repair: boolean, remember: boolean): Promise<number> {
+    return Number(await this.transport.call("toolchain_install", { generation: this.generation, tool, version, repair, remember }));
+  }
+
+  /** Remove a managed installation (the native host confirms). */
+  async toolchainRemove(folder: string): Promise<number> {
+    return Number(await this.transport.call("toolchain_remove", { generation: this.generation, folder }));
+  }
+
+  /** Cancel a job, or forget remembered consent for a source. */
+  async toolchainManage(action: WireManagedAction): Promise<void> {
+    await this.transport.call("toolchain_manage", { generation: this.generation, action });
   }
 
   /** What each project needs and what it resolves to; the first call

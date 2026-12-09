@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toolchain-managed"
+description = "Enables the toolchain_managed command without any pre-configured scope."
+commands.allow = ["toolchain_managed"]
+
+[[permission]]
+identifier = "deny-toolchain-managed"
+description = "Denies the toolchain_managed command without any pre-configured scope."
+commands.deny = ["toolchain_managed"]

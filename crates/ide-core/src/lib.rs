@@ -37,8 +37,8 @@ pub use session::{
 };
 pub use session::{
     debug, fileops, history, prediction, project_requirements, recovery, replica, resources, roots,
-    search, semantics, symbols, tasks, templates, terminals, tool_discovery, transaction, vcs,
-    watch,
+    search, semantics, symbols, tasks, templates, terminals, tool_discovery, toolchain_install,
+    transaction, vcs, watch,
 };
 
 pub use ide_ai as ai;

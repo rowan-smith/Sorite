@@ -421,7 +421,9 @@ impl Owner {
                     })
                     .map(|i| i.executable.clone())
                     .map(Some)
-                    .ok_or_else(|| BridgeError::Refused("the toolchain list changed; choose again".into()))?
+                    .ok_or_else(|| {
+                        BridgeError::Refused("the toolchain list changed; choose again".into())
+                    })?
             }
             None => None,
         };

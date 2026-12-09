@@ -297,6 +297,16 @@ pub(crate) fn lock(
     }
 }
 
+/// Read a small text file (at most `max` bytes).
+pub fn read_text(path: &Path, max: u64) -> io::Result<String> {
+    read_bounded(path, max)
+}
+
+/// Write a small file durably (temporary file, flush, rename).
+pub fn write_text(path: &Path, text: &str) -> io::Result<()> {
+    write_durably(path, text.as_bytes())
+}
+
 pub(crate) fn read_bounded(path: &Path, max: u64) -> io::Result<String> {
     let file = File::open(path)?;
     let mut text = String::new();

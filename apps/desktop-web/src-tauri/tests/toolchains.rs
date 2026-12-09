@@ -224,3 +224,83 @@ fn requirements_and_choices_through_the_host() {
     // The selection does not fit global.json: reported.
     assert!(!sdk.problems.is_empty());
 }
+
+/// Managed installations through the host (013C): the page sees the
+/// catalogue, and nothing is downloaded or removed without the native
+/// host's confirmation (the `confirmed` flag only `src-tauri` sets) or
+/// consent remembered for an enabled source.
+#[test]
+fn managed_installs_need_the_native_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(dir.path().join("config")),
+        workspace: Some(ws),
+        ..Default::default()
+    });
+    let g = owner.generation().to_owned();
+    let managed = owner.call_blocking(&g, |o| o.toolchain_managed()).unwrap();
+    assert!(
+        managed
+            .catalogue
+            .iter()
+            .any(|t| t.tool == "node" && t.class == "download")
+    );
+    assert!(
+        managed
+            .catalogue
+            .iter()
+            .any(|t| t.tool == "python" && t.class == "guided")
+    );
+    assert!(managed.enabled_sources.is_empty());
+    assert!(managed.installed.is_empty());
+    // Sources are off by default: no plan, no install even if confirmed.
+    let err = owner
+        .call_blocking(&g, |o| o.toolchain_plan("node", None))
+        .unwrap_err();
+    assert!(format!("{err:?}").contains("not enabled"), "{err:?}");
+    let err = owner
+        .call_blocking(&g, |o| {
+            o.toolchain_install("node", None, false, false, true)
+        })
+        .unwrap_err();
+    assert!(format!("{err:?}").contains("not enabled"), "{err:?}");
+    // Enabled, but unconfirmed and not remembered: refused.
+    fs::write(
+        dir.path().join("config/settings.toml"),
+        "[toolchains]\nsources = [\"nodejs\"]\n",
+    )
+    .unwrap();
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(dir.path().join("config")),
+        ..Default::default()
+    });
+    let g = owner.generation().to_owned();
+    let plan = owner
+        .call_blocking(&g, |o| o.toolchain_plan("node", None))
+        .unwrap();
+    assert_eq!(plan.host, "nodejs.org");
+    assert!(!plan.remembered);
+    let text = sorite_web::managed::confirmation_text(&plan, false);
+    assert!(
+        text.contains("nodejs.org") && text.contains("MIT") && text.contains(&plan.destination)
+    );
+    let err = owner
+        .call_blocking(&g, |o| {
+            o.toolchain_install("node", None, false, true, false)
+        })
+        .unwrap_err();
+    assert!(format!("{err:?}").contains("confirmation"), "{err:?}");
+    let err = owner
+        .call_blocking(&g, |o| o.toolchain_remove("/anything", false))
+        .unwrap_err();
+    assert!(format!("{err:?}").contains("confirmation"), "{err:?}");
+    assert!(
+        owner
+            .call_blocking(&g, |o| o.toolchain_managed())
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+}

@@ -116,10 +116,16 @@ pub(crate) struct ToolDiscovery {
     waker: Arc<dyn Fn() + Send + Sync>,
     /// Tests replace the machine.
     host: Option<Host>,
+    /// Sorite-managed installations (`$SORITE_TOOLCHAINS` in probes).
+    managed_root: PathBuf,
 }
 
 impl ToolDiscovery {
-    pub(crate) fn new(waker: Arc<dyn Fn() + Send + Sync>, host: Option<Host>) -> Self {
+    pub(crate) fn new(
+        waker: Arc<dyn Fn() + Send + Sync>,
+        host: Option<Host>,
+        managed_root: PathBuf,
+    ) -> Self {
         let (tx, rx) = channel();
         let launch = LaunchEnvironment::of(host.as_ref().unwrap_or(&Host::current()));
         Self {
@@ -140,6 +146,7 @@ impl ToolDiscovery {
             rx,
             waker,
             host,
+            managed_root,
         }
     }
 
@@ -266,6 +273,7 @@ impl Ide {
             self.tools.import = ShellImport::Running;
         }
         let mut host = self.tools.host.clone();
+        let managed_root = self.tools.managed_root.clone();
         let imported = self.tools.imported.clone();
         let runner = Arc::clone(&self.tools.runner);
         let tx = self.tools.tx.clone();
@@ -274,6 +282,10 @@ impl Ide {
             .name("toolchain-discovery".into())
             .spawn(move || {
                 let mut host = host.take().unwrap_or_else(Host::current);
+                host.set_var(
+                    ide_toolchains::install::MANAGED_VAR,
+                    &managed_root.to_string_lossy(),
+                );
                 let import = want_import
                     .then(|| launch::import_login_shell(&host, runner.as_ref()).map(Arc::new));
                 let login = match (&import, &imported) {

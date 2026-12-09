@@ -477,6 +477,59 @@ pub struct ToolchainSelectArgs {
     pub executable: Option<String>,
 }
 
+/// A catalogued tool, at `version` (newest when absent).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainPlanArgs {
+    pub generation: String,
+    pub tool: String,
+    pub version: Option<String>,
+}
+
+/// Install or repair a catalogued tool; the host confirms natively
+/// (naming the download host) unless consent for its source was
+/// remembered. `remember`: do not ask again for this source.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainInstallArgs {
+    pub generation: String,
+    pub tool: String,
+    pub version: Option<String>,
+    pub repair: bool,
+    pub remember: bool,
+}
+
+/// Remove a managed installation; the host confirms natively.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainRemoveArgs {
+    pub generation: String,
+    /// The installation's folder as listed.
+    pub folder: String,
+}
+
+/// Small changes to managed installations.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum WireManagedAction {
+    /// Stop a running job (downloads resume next time).
+    Cancel { job: u64 },
+    /// Forget remembered consent for a source.
+    ForgetSource { source: String },
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainManageArgs {
+    pub generation: String,
+    pub action: WireManagedAction,
+}
+
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

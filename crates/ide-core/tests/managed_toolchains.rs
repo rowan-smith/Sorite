@@ -1,0 +1,245 @@
+//! Sorite-managed installations in the session (task 013C): a download
+//! needs a confirmation or remembered consent for its source, runs as a
+//! job with progress, and the installed tool is then found by discovery
+//! with the `managed` origin; consent can be revoked; removal is a job
+//! too. The network is a loopback fixture standing in for an https host.
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::toolchain_install::{JobAction, ManagedOptions};
+use ide_core::{Ide, IdeOptions};
+use ide_toolchains::install::Platform;
+use ide_toolchains::install::catalogue::Catalogue;
+use ide_toolchains::install::fetch::UreqFetcher;
+use ide_toolchains::{Arch, Host, Origin, Os};
+use sha2::Digest;
+
+fn node_archive() -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let gz = flate2::write::GzEncoder::new(&mut out, flate2::Compression::default());
+        let mut b = tar::Builder::new(gz);
+        for (name, body) in [
+            ("node-v26.0.0-x/bin/node", "#!/bin/sh\necho v26.0.0\n"),
+            ("node-v26.0.0-x/lib/readme", "managed"),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_path(name).unwrap();
+            h.set_mode(0o755);
+            h.set_size(body.len() as u64);
+            h.set_cksum();
+            b.append(&h, body.as_bytes()).unwrap();
+        }
+        b.into_inner().unwrap().finish().unwrap();
+    }
+    out
+}
+
+/// Serves one file at `/node.tar.gz` and counts requests.
+fn serve(body: Vec<u8>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+            }
+            let ok = line.contains("/node.tar.gz ");
+            let head = if ok {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+            } else {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            };
+            let _ = stream.write_all(head.as_bytes());
+            if ok {
+                let _ = stream.write_all(&body);
+            }
+        }
+    });
+    port
+}
+
+fn ide(config: &Path, home: &Path, port: u16, archive: &[u8]) -> Ide {
+    let platform = Platform::current().unwrap();
+    let arch = match platform.arch {
+        Arch::X86_64 => "x86-64",
+        Arch::Aarch64 => "aarch64",
+        Arch::X86 => "x86",
+        Arch::Arm => "arm",
+    };
+    let catalogue = Catalogue::parse(&format!(
+        "format = 1\nreviewed = \"2026-12-09\"\n[[source]]\nid = \"fixture\"\nname = \"Fixture\"\nhost = \"fixture.test\"\n\
+         [[tool]]\ntool = \"node\"\necosystem = \"javascript\"\nclass = \"download\"\nlicence = \"MIT\"\nlicence_review = \"test\"\nsource = \"fixture\"\n\
+         [[tool.release]]\nversion = \"26.0.0\"\n[[tool.release.artifact]]\nos = \"{}\"\narch = \"{arch}\"\n{}url = \"https://fixture.test/node.tar.gz\"\n\
+         sha256 = \"{:x}\"\nsize = {}\narchive = \"tar-gz\"\nstrip = 1\nchecksums = \"https://fixture.test/SHASUMS256.txt\"\n",
+        platform.os.label(),
+        platform.libc.as_deref().map(|l| format!("libc = \"{l}\"\n")).unwrap_or_default(),
+        sha2::Sha256::digest(archive),
+        archive.len()
+    ))
+    .unwrap();
+    std::fs::create_dir_all(config).unwrap();
+    std::fs::write(
+        config.join("settings.toml"),
+        "[toolchains]\nsources = [\"fixture\"]\n",
+    )
+    .unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(config));
+    let env = std::collections::BTreeMap::from([("PATH".to_owned(), String::new())]);
+    let mut host = Host::new(
+        Os::current(),
+        Arch::current(),
+        Some(home.to_path_buf()),
+        env,
+    );
+    host.system_root = Some(home.join("system-root"));
+    options.toolchain_host = Some(host);
+    options.managed_toolchains = ManagedOptions {
+        catalogue: Some(Arc::new(catalogue)),
+        fetcher: Some(Arc::new(
+            UreqFetcher::new().with_loopback_origin("fixture.test", port),
+        )),
+        platform: Some(platform),
+        stall: Duration::from_secs(10),
+    };
+    Ide::new(options)
+}
+
+fn wait_job(ide: &mut Ide, id: u64) -> Result<String, String> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        ide.poll(Instant::now());
+        let view = ide.managed_toolchains();
+        if let Some(r) = view
+            .jobs
+            .iter()
+            .find(|j| j.id == id)
+            .and_then(|j| j.result.clone())
+        {
+            return r;
+        }
+        assert!(Instant::now() < deadline, "job {id} did not finish");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn managed_node(ide: &mut Ide) -> Option<(String, Origin)> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        ide.poll(Instant::now());
+        if !ide.toolchains_discovering()
+            && let Some(s) = ide.toolchains()
+        {
+            return s
+                .of("node")
+                .iter()
+                .find(|i| i.origin == Origin::Managed)
+                .map(|i| (i.version.clone().unwrap_or_default(), i.origin.clone()));
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn approved_downloads_install_managed_tools_that_discovery_finds() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = node_archive();
+    let port = serve(archive.clone());
+    let config = dir.path().join("config");
+    let mut ide = ide(&config, &dir.path().join("home"), port, &archive);
+    ide.toolchains_activate(["javascript".to_owned()]);
+    assert_eq!(managed_node(&mut ide), None);
+
+    let plan = ide.toolchain_plan("node", None).unwrap();
+    assert!(!plan.remembered);
+    assert_eq!(plan.plan.source.host, "fixture.test");
+    assert!(plan.plan.destination.starts_with(config.join("toolchains")));
+    // No confirmation and no remembered consent: refused.
+    assert!(
+        ide.toolchain_install("node", None, false, false, false)
+            .is_err()
+    );
+    let id = ide
+        .toolchain_install("node", None, false, true, true)
+        .unwrap();
+    assert_eq!(wait_job(&mut ide, id).unwrap(), "installed in 2 files");
+    let view = ide.managed_toolchains();
+    assert_eq!(view.installed.len(), 1);
+    assert_eq!(view.consent, vec!["fixture".to_owned()]);
+    assert_eq!(
+        managed_node(&mut ide),
+        Some(("26.0.0".into(), Origin::Managed))
+    );
+
+    // Remembered: repair runs without a new confirmation.
+    let id = ide
+        .toolchain_install("node", None, true, false, false)
+        .unwrap();
+    assert_eq!(wait_job(&mut ide, id).unwrap(), "verified and replaced");
+    // Consent is revocable and survives restarts.
+    drop(ide);
+    let mut ide = self::ide(&config, &dir.path().join("home"), port, &archive);
+    assert!(ide.toolchain_plan("node", None).unwrap().remembered);
+    ide.toolchain_forget_source("fixture").unwrap();
+    assert!(
+        ide.toolchain_install("node", None, true, false, false)
+            .is_err()
+    );
+
+    // Removal.
+    let key = ide.managed_toolchains().installed[0].1.key();
+    let id = ide.toolchain_remove(&key).unwrap();
+    assert_eq!(wait_job(&mut ide, id).unwrap(), "removed");
+    assert!(ide.managed_toolchains().installed.is_empty());
+    assert!(
+        ide.managed_toolchains()
+            .jobs
+            .iter()
+            .any(|j| j.action == JobAction::Remove)
+    );
+    ide.toolchains_activate(["javascript".to_owned()]);
+    assert_eq!(managed_node(&mut ide), None);
+    // Nothing was written outside the configuration folder.
+    for e in std::fs::read_dir(dir.path()).unwrap().flatten() {
+        assert!(
+            ["config", "home"].contains(&e.file_name().to_str().unwrap()),
+            "{e:?}"
+        );
+    }
+}
+
+#[test]
+fn disabled_sources_and_guided_tools_are_never_downloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    options.managed_toolchains.platform = Platform::current();
+    let mut ide = Ide::new(options);
+    // The bundled catalogue: every source off until enabled in settings.
+    let err = ide.toolchain_plan("node", None).unwrap_err();
+    assert!(err.contains("not enabled"), "{err}");
+    assert!(
+        ide.toolchain_install("node", None, false, true, true)
+            .is_err()
+    );
+    let err = ide.toolchain_plan("python", None).unwrap_err();
+    assert!(err.contains("vendor's own installer"), "{err}");
+    let view = ide.managed_toolchains();
+    assert!(view.jobs.is_empty());
+    assert!(view.catalogue.iter().any(|t| t.tool == "dotnet-sdk"));
+}
