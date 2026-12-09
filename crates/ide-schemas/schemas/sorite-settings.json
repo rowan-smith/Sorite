@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sorite.dev/schemas/settings.json",
+  "title": "Sorite settings",
+  "description": "Sorite's `settings.toml`. Unknown keys are refused when the file is loaded.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "profile": {"type": "string", "description": "Active profile id, such as `generic` or `rust`.", "default": "generic"},
+    "theme": {"type": "string", "description": "Theme id; unset uses the profile's default theme."},
+    "font_size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Editor font size in points.", "default": 14},
+    "disabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of extensions that are turned off."},
+    "ai": {"type": "object", "description": "AI providers, routes and sharing (`[ai]`). AI is off unless `enabled` is true."},
+    "editor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Editing conveniences (`[editor]`).",
+      "properties": {
+        "auto_indent": {"type": "boolean", "default": true, "description": "Copy indentation on new lines."},
+        "auto_close_brackets": {"type": "boolean", "default": true, "description": "Insert the closing bracket or quote."},
+        "auto_completion": {"type": "boolean", "default": true, "description": "Ask for completions while typing."},
+        "completion_delay_ms": {"type": "integer", "minimum": 0, "maximum": 2000, "description": "Typing pause before automatic completion."},
+        "indent_guides": {"type": "boolean", "description": "Vertical guides at each indentation level."},
+        "rainbow_brackets": {"type": "boolean", "description": "Brackets coloured by nesting depth."},
+        "format_on_save": {"type": "boolean", "default": false, "description": "Format with the language server before saving."},
+        "tab_size": {"type": "integer", "minimum": 1, "maximum": 16, "default": 4, "description": "Indentation width in columns."},
+        "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."}
+      }
+    },
+    "keybindings": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Shortcut overrides: command id to key chord such as `Ctrl+Shift+F`; an empty string removes the default."},
+    "prediction": {"type": "object", "description": "Predictive debugging (`[prediction]`)."},
+    "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},
+    "language": {
+      "type": "object",
+      "description": "Per-language overrides by language id (`[language.rust]`).",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tab_size": {"type": "integer", "minimum": 1, "maximum": 16},
+          "insert_spaces": {"type": "boolean"},
+          "format_on_save": {"type": "boolean"}
+        }
+      }
+    },
+    "template": {
+      "type": "array",
+      "description": "Live and surround templates (`[[template]]`).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prefix", "body"],
+        "properties": {
+          "prefix": {"type": "string", "description": "Typed before Tab to expand."},
+          "body": {"type": "string", "description": "Snippet text with `$1`, `${2:default}` and `$0` stops; `$TM_SELECTED_TEXT` surrounds."},
+          "description": {"type": "string"},
+          "languages": {"type": "array", "items": {"type": "string"}, "description": "Language ids; empty means every language."}
+        }
+      }
+    },
+    "inspections": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Severity overrides, profiles and suppressions (`[inspections]`).",
+      "properties": {
+        "profile": {"type": "string", "description": "Active inspection profile."},
+        "rules": {"type": "object", "additionalProperties": {"$ref": "#/definitions/level"}, "description": "Rule (`source/code`, `code` or `source`) to level."},
+        "profiles": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/definitions/level"}}},
+        "suppress": {
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": false, "required": ["rule", "path"], "properties": {"rule": {"type": "string"}, "path": {"type": "string", "description": "Glob relative to the workspace folder."}}}
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "File handling (`[files]`).",
+      "properties": {
+        "associations": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Glob to language id, such as `\"*.conf\" = \"toml\"`. Wins over every other detection."}
+      }
+    },
+    "schemas": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Schema associations and downloads (`[schemas]`).",
+      "properties": {
+        "associations": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Glob to schema: a bundled schema id, an https URL, or a path relative to the workspace folder."},
+        "enabled": {"type": "boolean", "default": true, "description": "Validate, complete and describe files with their schemas."}
+      }
+    }
+  },
+  "definitions": {
+    "level": {"enum": ["error", "warning", "info", "hint", "off"]}
+  }
+}
