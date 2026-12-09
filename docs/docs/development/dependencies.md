@@ -36,6 +36,9 @@ Direct dependencies with a security or platform role:
 | `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |
 | `notify` (`ide-core`) | CC0-1.0 | The platform file watchers (inotify, FSEvents, ReadDirectoryChangesW) behind one API; used with non-recursive watches only ([ADR 0031](../adr/0031-shared-watcher-and-ignore-service.md)). Pulls in `notify-types`, `inotify` (ISC), `fsevent-sys` (MIT) on macOS. |
 | `ignore`, `globset` (`ide-core`) | MIT OR Unlicense | Git's ignore rules and glob matching from ripgrep; used for the shared exclusion service and search scopes rather than a new matcher. |
+| `sha2` (`ide-toolchains`) | MIT OR Apache-2.0 | SHA-256 and SHA-512 for verifying managed tool downloads and recording unpacked files (013C). RustCrypto project. |
+| `flate2`, `tar` (`ide-toolchains`) | MIT OR Apache-2.0 | Read `.tar.gz` tool archives. `flate2` was already in the tree through `ureq`. Sorite reads entries itself (it never uses `tar`'s own unpack) to enforce its path, link and size rules. |
+| `zip` (`ide-toolchains`) | MIT | Read `.zip` tool archives (Windows builds), Deflate only, default features off. |
 | `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
 
 ### WebView candidate (`apps/desktop-web`)

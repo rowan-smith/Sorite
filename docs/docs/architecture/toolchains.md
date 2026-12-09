@@ -84,11 +84,43 @@ flowchart LR
 ## Safety rules
 
 - Sorite never edits the global `PATH`, shell profiles, the registry or system configuration, and never installs system-wide.
-- Nothing is downloaded without consent that names the source. Downloads use HTTPS from hosts listed in the catalogue, and are checked against a pinned SHA-256 and the vendor's signature where one exists. A failed check has no override.
+- Nothing is downloaded without consent that names the source. Downloads use HTTPS from hosts listed in the catalogue, and are checked against a pinned SHA-256 (and the vendor's own published checksums where the catalogue asks). A failed check has no override.
 - Archives are unpacked, never executed. Installer scripts are not run. A workspace file can state a version; it can never supply a URL, a script or a trusted path.
 - A binary inside a workspace folder is not executed, even to read its version, without that folder's execution permission.
 - Installs are staged and renamed into place, journalled, cancellable and recoverable after a crash.
 - Everything already installed works offline.
+
+## Installation as built
+
+Package 013C ships the installer in `ide_toolchains::install` and runs it from the session. Decisions are in [ADR 0061](../adr/0061-managed-tool-installations.md).
+
+```mermaid
+flowchart LR
+  P[Plan] --> C{Native confirmation<br/>or remembered source}
+  C --> D[Download to cache<br/>resume, 2 at a time]
+  D --> V[Verify SHA-256<br/>and vendor list]
+  V --> U[Unpack to staging<br/>bounded, no links out]
+  U --> M[Write manifest]
+  M --> R[Rename into place]
+  R --> F[Rediscover]
+```
+
+- **Catalogue.** `crates/ide-toolchains/catalogue.toml` is data shipped with Sorite: tool, versions, platforms, URL, SHA-256 (and the vendor's SHA-512 for .NET), size, licence and a dated licence review. A workspace can never add entries or URLs. Updates arrive with Sorite releases; there is no network refresh yet.
+- **Sources are off by default.** `[toolchains] sources = ["nodejs", "dotnet"]` in the user's settings turns a source on. Which sources are on by default is an owner decision. Each download is still confirmed natively, naming the host, size, licence, destination and verification, unless the user ticked "Don't ask again" for that source. That choice is kept in `<config>/toolchain-consent.toml` and can be revoked in the Toolchains view.
+- **Layout.** Tools go to `<config>/toolchains/<tool>/<version>-<arch>[-libc]/`, downloads to `<config>/cache/toolchains/<sha256>`. Staging, trash, journal and lock folders sit beside the tools. Nothing else is written.
+- **Discovery.** Probes reach managed tools through `$SORITE_TOOLCHAINS` with `origin = "managed"`. A folder counts only if its manifest is there. The manifest is written before the folder is renamed into place, so an interrupted install never appears.
+- **Jobs.** Install, repair (re-verify and replace) and remove run on worker threads, with progress, cancellation and at most four jobs. Removal is refused while a language service runs from the tool. On Windows, a running program also makes the move fail, which is reported as in use.
+
+| Tool | Class | Source | Verified |
+|---|---|---|---|
+| Node.js 26.15.0 | Download | nodejs.org | MIT. SHA-256 pinned from `SHASUMS256.txt` and checked against it at install time |
+| .NET SDK 10.0.405 | Download | builds.dotnet.microsoft.com | MIT on Linux and macOS, .NET Library License on Windows. SHA-512 from the vendor's `releases.json` and a pinned SHA-256 |
+| Python | Guided | python.org | The vendor ships installers that change the system |
+| rustup | Guided | rustup.rs | Installs through a script that edits shell profiles |
+| MSVC (`cl`) | Guided | Visual Studio Build Tools | Needs licence acceptance, which Sorite never automates |
+| Java | Discover only | — | No distribution chosen yet (owner decision) |
+
+Licences were read on 2026-12-09. Every other tool stays discover-only until it is catalogued and reviewed.
 
 ## Launch environment
 
@@ -96,7 +128,7 @@ By default Sorite probes known locations, which covers most version managers wit
 
 ## Provisioning classes
 
-Each tool in the catalogue has a class. The classes below are a first assessment from general knowledge of each ecosystem. Package 013C must verify every entry against the vendor's current terms before it is enabled.
+Each tool in the catalogue has a class. The table below is the first assessment from general knowledge of each ecosystem. The verified entries are in [Installation as built](#installation-as-built); the rest must be reviewed against the vendor's current terms before they are catalogued.
 
 | Class | Meaning |
 |---|---|

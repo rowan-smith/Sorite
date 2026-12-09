@@ -72,6 +72,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0058](./0058-unified-proposals.md) | One plain-data proposal model for text and file changes | Accepted 2026-12-10 with clarifications |
 | [0059](./0059-shared-toolchain-discovery.md) | One shared toolchain discovery service, probes as data | Proposed |
 | [0060](./0060-requirement-roles-and-resolution.md) | Requirement roles and pure resolution | Proposed |
+| [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Proposed |
 
 ## Template
 
