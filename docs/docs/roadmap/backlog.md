@@ -168,3 +168,26 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
 
+
+## After Phase 5
+
+Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The final acceptance (FINAL-001) turns these into tickets. None is scheduled.
+
+| Item | Why it is deferred |
+|---|---|
+| Embedding-based natural-language code search | Needs a vector index and model choice; assessed in writing in P4-019 |
+| Remote core agent (remote file editing over SSH, containers, WSL) | Changes the process, filesystem and trust model; P4-039 produces the contract and a decision first |
+| Kubernetes and cloud resource tooling | Outside the daily-driver core |
+| More version control providers (Subversion, Mercurial, Perforce) | The provider contract exists; each provider is its own project |
+| Extension marketplace, publication and paid infrastructure | Needs separate approval |
+| General availability of executable extensions | Depends on the owner's decision after P4-036 |
+| Collaborative editing | No foundation in the current architecture |
+| Visual designers, notebooks | Large, separate products |
+| Web and mobile targets | Not a desktop daily-driver need |
+| Team analytics over repository history | Privacy and scope concerns; P4-032 stays local and per user |
+| Automatic updates and crash-report upload | Distribution decisions after P4H-015 |
+| Additional languages (for example Go, Kotlin, Swift, PHP, Ruby) | After the six ecosystems are verified |
+| More database engines, data editing grids, schema migration tools | After the gated database capability proves useful |
+| A dedicated performance-inspection feature tied to profiles | The overlay in P4-032 comes first |
+| Context-aware development workflows | Not yet concrete enough to plan |
+| Structural search by natural language, automatic architectural refactoring | Speculative |

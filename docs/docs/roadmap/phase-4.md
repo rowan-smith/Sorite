@@ -1,0 +1,104 @@
+---
+title: Phase 4 — Deep language intelligence
+---
+
+# Sorite — Phase 4: deep language intelligence and production maturity
+
+Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 4 starts after the owner accepts [Phase 3](./phase-3.md). The work queue is `/next-impl/phase-4/`; evidence will be recorded in a Phase 4 validation ledger created by the first package. The overall order is in the [remaining roadmap](./remaining-roadmap.md).
+
+## Objective
+
+Move Sorite from understanding single documents to understanding whole workspaces: persistent incremental indexing, a logical project model, solution-wide navigation and refactoring, inspections, framework intelligence, mature testing, profiling and debugging, repository-aware AI, a stable extension model and dependable long sessions.
+
+## Principles
+
+- The Rust core stays authoritative. The Tauri, Wry, React and CodeMirror frontend stays ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)).
+- Shared infrastructure is language-independent; language modules supply semantics. There is one architecture for all languages.
+- Language servers and compiler-backed providers remain authoritative for semantics. Sorite coordinates them and does not rebuild their models. LSP is one source, not a ceiling: a provider may expose more through a versioned analysis-host contract (P4-002).
+- Every result says whether it is authoritative, derived, approximate or textual.
+- Incremental work, lazy activation, bounded memory, queues and caches, cancellation, and no polling.
+- Workspace trust, permissions, sandbox and CSP are never weakened.
+
+## Requirements and where they are planned
+
+The numbers are the sections of the owner's Phase 4 specification.
+
+| Spec section | Requirement area | Packages |
+|---|---|---|
+| 3 | Persistent incremental indexing: coordinator, index types, semantic ownership, resource management | P4-002 to P4-006 |
+| 4 | Workspace and project intelligence: logical model, language project models, lifecycle | P4-007 to P4-010 |
+| 5 | Solution-wide semantic navigation | P4-011, P4-012 |
+| 6 | Solution-wide refactoring: operations, safety, cross-language | P4-013 to P4-015 |
+| 7 | Code analysis and inspections | P4-016, P4-017 |
+| 8 | Framework-specific intelligence | P4-020 to P4-022 |
+| 9 | Advanced editor capabilities | P4-023 (remainder after Phase 3 011 and 012) |
+| 10 | Search and structural discovery | P4-005, P4-018, P4-019 |
+| 11 | Testing and profiling maturity | P4-024, P4-025 |
+| 12 | Debugging and predictive intelligence | P4-026, P4-027 |
+| 13 | Database tooling (proposed; needs owner approval) | P4-028, P4-029 |
+| 14 | Repository-aware AI | P4-033, P4-034 |
+| 15 | Extension architecture maturity | P4-035, P4-036 |
+| 16 | Toolchain and environment management | Phase 3 013A to 013E (brought forward), P4-037 |
+| 17 | Advanced workflows: containers, remote | P4-038, P4-039 |
+| 18 | Reliability and production maturity | P4-040 |
+| 19 | Security and privacy | P4-041 |
+| 20 | Performance measurement | every package; assessed in P4-043, optimised in [Phase 4H](./phase-4h.md) |
+| 21 | Cross-platform validation | P4-042 |
+| 22 to 24, 26 | Planning, workflow, deliverables, completion | P4-001, P4-043 |
+| Owner brief, section 6 | Differentiation: impact analysis, architecture views, history context | P4-015, P4-024, P4-030 to P4-032; see [differentiation](./differentiation.md) |
+
+## Packages
+
+| Package | Title | Priority | Outcome |
+|---|---|---|---|
+| P4-001 | Phase 3 reconciliation, architecture review and dogfooding corpus | P0 | Establish exactly what Phase 3 delivered, reconcile every Phase 4 requirement against it, and set up the real-repository corpus that every later package and checkpoint validates against. |
+| P4-002 | Semantic fact model: authoritative and approximate knowledge | P0 | Define one contract for what Sorite knows about code, so that every consumer can tell a compiler-backed fact from a syntactic or textual approximation, and so that LSP is one source among several rather than the ceiling. |
+| P4-003 | Persistent index store, schema versioning and corruption recovery | P0 | Choose and integrate a persistent, workspace-specific store for indexes, with schema versions, migration, bounded memory and safe recovery from interruption or corruption. |
+| P4-004 | Indexing coordinator: scheduling, invalidation, recovery and status | P0 | Run all indexing through one coordinator that prioritises interactive work, updates incrementally from edits and filesystem events, survives interruption, and reports progress. |
+| P4-005 | File, path and text search indexes | P1 | Make file lookup and text search fast in large repositories by indexing file names, paths and text, while keeping the unindexed scan as the correct fallback. |
+| P4-006 | Symbol, declaration and reference indexes **(checkpoint)** | P0 | Provide workspace-wide symbol and declaration lookup without a running language server, and a reference index that combines provider facts with clearly labelled approximate matches. |
+| P4-007 | Logical project model and workspace graph | P0 | Represent projects, their groups, targets, source sets and relationships as a logical model separate from the folder tree, shared by every consumer. |
+| P4-008 | Project model providers: Cargo and .NET | P0 | Fill the logical project model for Rust and .NET with real workspace structure, including trusted evaluated models where static reading cannot be correct. |
+| P4-009 | Project model providers: Java, JavaScript and TypeScript, Python, C and C++ | P0 | Fill the logical project model for the remaining four ecosystems with the same static-first, evaluated-with-consent approach. |
+| P4-010 | Workspace lifecycle: session restore, metadata reload and service unloading **(checkpoint)** | P1 | Restore a workspace to where the user left it, refresh only what an external change affects, and release language services that are no longer needed. |
+| P4-011 | Solution-wide semantic navigation | P0 | Make declaration, definition, implementation, type definition, usages and symbol search work across projects and roots, with exact and approximate results clearly separated. |
+| P4-012 | Hierarchies and related-symbol navigation | P1 | Add type, call and inheritance hierarchies, source-to-test navigation, and navigation into dependencies, generated and decompiled sources. |
+| P4-013 | Refactoring transaction engine and safety | P0 | Provide the shared machinery every refactoring uses: preview, conflict and revision validation, approval, coordinated multi-document application, workspace-wide undo and rollback. |
+| P4-014 | Refactoring operations by provider capability | P0 | Deliver the refactoring catalogue through providers, each operation offered only where a provider can perform it semantically. |
+| P4-015 | Cross-language relationships **(checkpoint)** | P1 | Discover and navigate relationships that cross language boundaries, and automate changes only where the relationship is established reliably. |
+| P4-016 | Inspection framework, profiles and workspace-wide analysis | P1 | Give inspections one framework: profiles, severities, project overrides, suppressions, explanations, previewed and batch fixes, and incremental workspace-wide runs. |
+| P4-017 | Dead code, unused declarations and unused dependency analysis | P1 | Report unused declarations, unreachable code and unused dependencies using authoritative tooling, with an honest account of what cannot be known. |
+| P4-018 | Advanced search and coordinated replace | P1 | Complete workspace search: scopes, dependency search, previews, history and previewed multi-file replace. |
+| P4-019 | Structural and semantic search and replace | P1 | Let users search by code structure and by meaning where a provider supports it. |
+| P4-020 | Framework intelligence contract and .NET frameworks | P1 | Define how framework-aware intelligence plugs in, and deliver it for representative .NET frameworks. |
+| P4-021 | Framework intelligence: Java and JavaScript or TypeScript | P1 | Deliver framework modules for Spring and JPA, and for React, Angular, Vue and Node. |
+| P4-022 | Framework and build intelligence: Python, Rust, C and C++ **(checkpoint)** | P1 | Deliver framework modules for Django, Flask and FastAPI, and build-aware intelligence for Rust and C or C++. |
+| P4-023 | Advanced editor capabilities | P1 | Complete the functional editor: structural selection, templates and postfix completion, advanced folding and comparison, large documents and international text, on the authoritative Rust document model. |
+| P4-024 | Testing maturity: persistent discovery, history and impacted tests | P1 | Make test discovery persistent and incremental, keep evidence-based history, and identify tests likely affected by a change. |
+| P4-025 | Profiling maturity | P2 | Extend profiling with memory and allocation views where runtimes support them, comparison, and persistent sessions. |
+| P4-026 | Debugging maturity | P1 | Complete advanced debugging: tracepoints, multi-process and remote attach, visualisers, and debugging through generated and decompiled sources. |
+| P4-027 | Predictive debugging extensions **(checkpoint)** | P1 | Extend prediction with exception and nullability forecasts, state and lifecycle warnings, explanations and breakpoint suggestions, keeping observed, static and speculative results distinct. |
+| P4-028 | Database foundation: connections, credentials and safeguards | P1 (gated) | Introduce a modular database capability with secure connection profiles and safety controls for representative engines. |
+| P4-029 | Database schema intelligence and SQL tooling | P1 (gated) | Provide lazy schema discovery and dialect- and schema-aware SQL editing and execution with bounded results. |
+| P4-030 | Change-impact, API and dependency-upgrade analysis | P1 | Show what a change is likely to affect before committing or refactoring: dependent code, public API and contract changes, affected tests, and the effect of a dependency upgrade. |
+| P4-031 | Architecture and dependency visualisation with boundary rules | P2 | Visualise project, package and module dependencies and let a team declare and check architectural boundaries. |
+| P4-032 | Code evolution and historical context | P2 | Bring history to the point of use: who changed a symbol and why, how often it changes, and what tends to change with it. |
+| P4-033 | Repository-aware AI: semantic context and native tools | P1 | Let AI features draw precise, bounded, permission-checked context from Sorite's indexes and act only through Sorite's own capabilities. |
+| P4-034 | AI workflows grounded in deterministic evidence **(checkpoint)** | P1 | Deliver the repository-aware workflows, with every claim tied to evidence Sorite computed or marked as hypothesis. |
+| P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. |
+| P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. |
+| P4-037 | Toolchain and environment maturity | P1 | Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems. |
+| P4-038 | Containers, development containers and multi-service execution | P2 | Support container-based workflows through a modular provider: run and inspect containers, recognise development container definitions, and run multi-service applications. |
+| P4-039 | Remote, SSH and WSL development: contract and assessment | P2 | Decide how Sorite should support remote toolchains and define the provider contract, with a WSL or SSH vertical slice only if the owner approves the architecture. |
+| P4-040 | Reliability, recovery and failure isolation | P0 | Make Sorite dependable over long sessions: recover from crashes and failed services, migrate state safely, and stay consistent across windows. |
+| P4-041 | Security and privacy review of Phase 4 | P0 | Review every capability added in Phase 4 against the security boundaries and fix what the review confirms. |
+| P4-042 | Cross-platform validation and compatibility matrix verification | P0 | Validate Phase 4 functionality on Windows x64, macOS Apple Silicon, macOS Intel where available and Linux x64, and bring the compatibility matrices to a verified state. |
+| P4-043 | Independent Phase 4 acceptance **(checkpoint)** | P0 | Independently trace every Phase 4 requirement to evidence and report what is complete, partial or deferred, then stop for owner review before Phase 4H. |
+
+## Exclusions and approval gates
+
+Phase 4 does not authorise a frontend migration, a replacement rendering architecture, rewriting mature language servers, unrestricted executable extensions, unapproved tool installation, paid infrastructure, signing credentials, public releases, a marketplace, or major architectural change without approval. Database tooling (P4-028, P4-029), the executable extension runtime beyond a prototype (P4-036) and remote development beyond a contract (P4-039) each need an explicit owner decision.
+
+## Completion
+
+Phase 4 is complete when every approved requirement is implemented, independently reviewed and verified, or deferred with the owner's approval (P4-043). Work then stops for owner review before Phase 4H.
