@@ -64,10 +64,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 samples.push(elapsed.as_secs_f64() * 1000.0);
                 break;
             }
-            if elapsed > Duration::from_secs(2) {
+            if elapsed > Duration::from_secs(1) {
                 timeouts += 1;
                 break;
             }
+        }
+        // Nothing is changing in the rectangle: the caret is not in it.
+        if timeouts >= 5 && samples.is_empty() {
+            break;
         }
         std::thread::sleep(Duration::from_millis(interval));
     }

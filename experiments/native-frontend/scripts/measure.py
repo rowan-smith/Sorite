@@ -89,12 +89,12 @@ def main() -> int:
                 emit({"app": app, "workload": workload, **extra, **line})
 
         def window():
-            for _ in range(100):
+            for _ in range(150):
                 out = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Sorite"],
                                      capture_output=True, text=True).stdout.split()
                 if out:
                     return out[0]
-                time.sleep(0.1)
+                time.sleep(0.2)
             return None
 
         def with_window(app, file, settle, body, *flags):
@@ -157,6 +157,7 @@ def main() -> int:
                     idle(app, "focused", "idle cpu, focused")
                     if app == "native":
                         idle(app, "focused", "idle cpu, focused, caret not blinking", "--no-blink")
+                        idle(app, "focused", "idle cpu, focused, caret blinking throughout", "--blink-forever")
 
         if want("typing"):
             for f in ("r900k.rs", "long100k.txt"):
@@ -165,16 +166,23 @@ def main() -> int:
                         perf(app, f"typing {f}", "--perf-typing", str(args.typing), str(ws / f), timeout=300, run=i)
 
         if want("external") and XLATENCY.exists():
-            for f in ("r900k.rs", "long100k.txt"):
-                for i in range(2):
+            # (file, keys pressed after the click, rows of the screen watched)
+            cases = [("r900k.rs", [], ("380", "40")),
+                     # Put the caret at the end of the 100,000 character line.
+                     ("long100k.txt", ["ctrl+Home", "Down", "End"], ("20", "200"))]
+            for f, keys, (y, h) in cases:
+                for i in range(3):
                     for app in apps:
                         def body(proc, win):
                             if not win:
                                 return {"error": "no window"}
                             focus(win)
-                            out = subprocess.run([str(XLATENCY), "0", "380", "1280", "40", "100", "120"],
+                            if keys:
+                                subprocess.run(["xdotool", "key", "--delay", "150", *keys], check=False)
+                                time.sleep(1)
+                            out = subprocess.run([str(XLATENCY), "0", y, "1280", h, "100", "120"],
                                                  capture_output=True, text=True, timeout=300).stdout
-                            lines = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
+                            lines = [json.loads(l.replace("NaN", "null")) for l in out.splitlines() if l.startswith("{")]
                             return lines[0] if lines else {"error": "no result"}
                         emit({"app": app, "workload": f"external typing {f}", "run": i,
                               **with_window(app, ws / f, 6, body)})
@@ -196,10 +204,10 @@ def main() -> int:
 def pick(r):
     """The headline numbers of one record."""
     out = {}
-    for key in ("first_frame_presented_ms", "pss_kib", "cpu_seconds", "median_ms", "p95_ms"):
+    for key in ("first_frame_presented_ms", "ready_ms", "pss_kib", "cpu_seconds", "median_ms", "p95_ms", "capture_period_ms"):
         if isinstance(r.get(key), (int, float)):
             out[key] = r[key]
-    for key in ("editor", "ui_pass", "frame_cpu", "dispatch", "frame", "input_to_frame"):
+    for key in ("editor", "ui_pass", "frame_cpu", "js_transaction", "ipc_round_trip", "to_next_frame"):
         if isinstance(r.get(key), dict):
             out[f"{key}.p95_ms"] = r[key].get("p95_ms")
             out[f"{key}.median_ms"] = r[key].get("median_ms")

@@ -26,6 +26,7 @@ pub struct Args {
     pub wrap: bool,
     pub split: bool,
     pub blink: bool,
+    pub blink_forever: bool,
     pub demo: bool,
     pub perf_startup: bool,
     pub perf_idle_memory: Option<u64>,
@@ -42,6 +43,7 @@ impl Default for Args {
             wrap: false,
             split: false,
             blink: true,
+            blink_forever: false,
             demo: false,
             perf_startup: false,
             perf_idle_memory: None,
@@ -463,14 +465,19 @@ impl App {
             solid(&mut mesh, r);
         }
         if focused {
+            // Bounded blinking: one timer, only while the window has focus,
+            // and the caret goes solid after ten seconds without input (as
+            // the WebView editor does). egui repaints the whole window for
+            // each blink; it cannot repaint the caret alone.
             let since = self.last_input.elapsed();
-            let on = !self.args.blink || (since.as_millis() / 530).is_multiple_of(2);
+            let blinking = self.args.blink && (self.args.blink_forever || since < Duration::from_secs(10));
+            let on = !blinking || (since.as_millis() / 530).is_multiple_of(2);
             if on {
                 for r in &scene.carets {
                     solid(&mut mesh, r);
                 }
             }
-            if self.args.blink {
+            if blinking {
                 let next = 530 - (since.as_millis() % 530) as u64;
                 ctx.request_repaint_after(Duration::from_millis(next.max(1)));
             }
