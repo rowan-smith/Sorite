@@ -496,3 +496,7 @@ body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .cm-inlay-pad-right { margin-right: 0.3em; }
 .cm-st-deprecated { text-decoration: line-through; }
 .cm-st-library { font-style: italic; }
+.cm-lens { font: 11px var(--font-ui); color: var(--muted); line-height: 1.5; user-select: none; }
+.cm-lens-run { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.cm-lens-run:hover, .cm-lens-run:focus-visible { color: var(--fg); text-decoration: underline; }
+.cm-snippet-field { background: color-mix(in srgb, var(--accent) 14%, transparent); outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 2px; }

@@ -1053,13 +1053,13 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "semanticTokens" };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "formatRange", from: number, to: number, } | { "kind": "codeLenses" } | { "kind": "semanticTokens" };
 
 export type WireHierarchy = "incomingCalls" | "outgoingCalls" | "supertypes" | "subtypes";
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
-export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" };
+export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" } | { "kind": "runLens", index: number, };
 
 export type WireCompletionEntry = { label: string, kind: string | null, detail: string | null, documentation: string | null, deprecated: boolean, };
 
@@ -1122,7 +1122,17 @@ hintsRange: [number, number] | null, hints: Array<WireInlayHint>,
 /**
  * Set when semantic tokens for this revision are ready (`semantic_tokens`).
  */
-tokensRevision: string | null, };
+tokensRevision: string | null, 
+/**
+ * Code lenses with a title, for this revision (`None`: not ready).
+ */
+lenses: Array<WireLens> | null, 
+/**
+ * Tab stops of the snippet a completion just inserted at this
+ * revision, in visiting order (each stop lists every place it
+ * appears, as UTF-16 ranges; the last is the exit).
+ */
+snippet: Array<Array<[number, number]>> | null, };
 
 export type WireOccurrence = { 
 /**
@@ -1135,6 +1145,20 @@ export type WireFold = {
  * 0-based lines: `startLine` stays visible, the rest up to `endLine` folds.
  */
 startLine: number, endLine: number, };
+
+export type WireLens = { 
+/**
+ * Index for `runLens`.
+ */
+index: number, 
+/**
+ * UTF-16 offset of the lens's range start (drawn above its line).
+ */
+at: number, title: string, 
+/**
+ * Clicking does something (an allowlisted client command).
+ */
+runnable: boolean, };
 
 export type WireInlayHint = { 
 /**
@@ -1865,4 +1889,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "6f0a148621b5fd35";
+export const CONTRACT_DIGEST = "52ee1275180bce4d";

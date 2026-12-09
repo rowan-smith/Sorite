@@ -45,6 +45,8 @@ pub const MAX_HIGHLIGHTS: usize = 5_000;
 pub const MAX_FOLDING_RANGES: usize = 5_000;
 /// Inlay hints kept from one answer (they are asked for the visible lines).
 pub const MAX_INLAY_HINTS: usize = 2_000;
+/// Code lenses kept from one answer.
+pub const MAX_CODE_LENSES: usize = 1_000;
 /// Semantic token data kept (five numbers per token).
 pub const MAX_SEMANTIC_TOKEN_DATA: usize = 5 * 200_000;
 /// Longest inlay hint label kept, in chars.
@@ -93,6 +95,12 @@ pub enum SemanticOp {
     PrepareTypeHierarchy,
     Supertypes,
     Subtypes,
+    /// `textDocument/rangeFormatting`.
+    RangeFormatting,
+    /// `textDocument/codeLens`, then `codeLens/resolve` for lenses that
+    /// arrive without a command.
+    CodeLens,
+    CodeLensResolve,
 }
 
 /// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
@@ -109,6 +117,7 @@ impl SemanticOp {
             SemanticOp::Definition => "textDocument/definition",
             SemanticOp::References => "textDocument/references",
             SemanticOp::Formatting => "textDocument/formatting",
+            SemanticOp::RangeFormatting => "textDocument/rangeFormatting",
             SemanticOp::PrepareRename => "textDocument/prepareRename",
             SemanticOp::Rename => "textDocument/rename",
             SemanticOp::CodeActions => "textDocument/codeAction",
@@ -127,6 +136,8 @@ impl SemanticOp {
             SemanticOp::PrepareTypeHierarchy => "textDocument/prepareTypeHierarchy",
             SemanticOp::Supertypes => "typeHierarchy/supertypes",
             SemanticOp::Subtypes => "typeHierarchy/subtypes",
+            SemanticOp::CodeLens => "textDocument/codeLens",
+            SemanticOp::CodeLensResolve => "codeLens/resolve",
         }
     }
 
@@ -140,6 +151,7 @@ impl SemanticOp {
             SemanticOp::Definition => "go to definition",
             SemanticOp::References => "find references",
             SemanticOp::Formatting => "formatting",
+            SemanticOp::RangeFormatting => "selection formatting",
             SemanticOp::PrepareRename => "rename",
             SemanticOp::Rename => "rename",
             SemanticOp::CodeActions => "code actions",
@@ -157,6 +169,7 @@ impl SemanticOp {
             SemanticOp::PrepareTypeHierarchy | SemanticOp::Supertypes | SemanticOp::Subtypes => {
                 "type hierarchy"
             }
+            SemanticOp::CodeLens | SemanticOp::CodeLensResolve => "code lenses",
         }
     }
 
@@ -179,7 +192,13 @@ impl SemanticOp {
             SemanticOp::SignatureHelp => caps.signature_help_provider.is_some(),
             SemanticOp::Definition => one_of(&caps.definition_provider),
             SemanticOp::References => one_of(&caps.references_provider),
+            SemanticOp::CodeLens => caps.code_lens_provider.is_some(),
+            SemanticOp::CodeLensResolve => caps
+                .code_lens_provider
+                .as_ref()
+                .is_some_and(|c| c.resolve_provider == Some(true)),
             SemanticOp::Formatting => one_of(&caps.document_formatting_provider),
+            SemanticOp::RangeFormatting => one_of(&caps.document_range_formatting_provider),
             SemanticOp::Rename => one_of(&caps.rename_provider),
             SemanticOp::PrepareRename => matches!(
                 &caps.rename_provider,
@@ -244,6 +263,12 @@ fn token_options(caps: &ServerCapabilities) -> Option<&lsp_types::SemanticTokens
             Some(&o.semantic_tokens_options)
         }
     }
+}
+
+/// The locations argument of a lens command (`[uri, position, locations]`).
+pub fn command_locations(command: &lsp_types::Command) -> Option<Vec<Location>> {
+    let value = command.arguments.as_ref()?.get(2)?;
+    serde_json::from_value(value.clone()).ok()
 }
 
 /// The server's token type and modifier names (the legend that token
@@ -345,6 +370,11 @@ pub enum SemanticRequest {
         tab_size: u32,
         insert_spaces: bool,
     },
+    RangeFormatting {
+        range: Range,
+        tab_size: u32,
+        insert_spaces: bool,
+    },
     PrepareRename {
         position: Position,
     },
@@ -387,6 +417,8 @@ pub enum SemanticRequest {
     },
     Supertypes(Box<lsp_types::TypeHierarchyItem>),
     Subtypes(Box<lsp_types::TypeHierarchyItem>),
+    CodeLens,
+    CodeLensResolve(Box<lsp_types::CodeLens>),
 }
 
 impl SemanticRequest {
@@ -399,6 +431,7 @@ impl SemanticRequest {
             SemanticRequest::Definition { .. } => SemanticOp::Definition,
             SemanticRequest::References { .. } => SemanticOp::References,
             SemanticRequest::Formatting { .. } => SemanticOp::Formatting,
+            SemanticRequest::RangeFormatting { .. } => SemanticOp::RangeFormatting,
             SemanticRequest::PrepareRename { .. } => SemanticOp::PrepareRename,
             SemanticRequest::Rename { .. } => SemanticOp::Rename,
             SemanticRequest::CodeActions { .. } => SemanticOp::CodeActions,
@@ -417,6 +450,8 @@ impl SemanticRequest {
             SemanticRequest::PrepareTypeHierarchy { .. } => SemanticOp::PrepareTypeHierarchy,
             SemanticRequest::Supertypes(_) => SemanticOp::Supertypes,
             SemanticRequest::Subtypes(_) => SemanticOp::Subtypes,
+            SemanticRequest::CodeLens => SemanticOp::CodeLens,
+            SemanticRequest::CodeLensResolve(_) => SemanticOp::CodeLensResolve,
         }
     }
 
@@ -502,6 +537,20 @@ impl SemanticRequest {
                 },
                 work_done_progress_params: Default::default(),
             }),
+            SemanticRequest::RangeFormatting {
+                range,
+                tab_size,
+                insert_spaces,
+            } => serde_json::to_value(lsp_types::DocumentRangeFormattingParams {
+                text_document: document(),
+                range: *range,
+                options: FormattingOptions {
+                    tab_size: *tab_size,
+                    insert_spaces: *insert_spaces,
+                    ..Default::default()
+                },
+                work_done_progress_params: Default::default(),
+            }),
             SemanticRequest::PrepareRename { position } => serde_json::to_value(at(position)),
             SemanticRequest::Rename { position, new_name } => serde_json::to_value(RenameParams {
                 text_document_position: at(position),
@@ -534,6 +583,12 @@ impl SemanticRequest {
                     partial_result_params: Default::default(),
                 })
             }
+            SemanticRequest::CodeLens => serde_json::to_value(lsp_types::CodeLensParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::CodeLensResolve(lens) => serde_json::to_value(lens),
             SemanticRequest::Implementation { position } => {
                 serde_json::to_value(GotoDefinitionParams {
                     text_document_position_params: at(position),
@@ -661,6 +716,8 @@ pub enum SemanticResponse {
         result_id: Option<String>,
         data: Vec<u32>,
     },
+    Lenses(Vec<lsp_types::CodeLens>),
+    Lens(Box<lsp_types::CodeLens>),
     /// The item(s) at a position, for a hierarchy's second request.
     CallItems(Vec<lsp_types::CallHierarchyItem>),
     TypeItems(Vec<lsp_types::TypeHierarchyItem>),
@@ -905,7 +962,7 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             locations.truncate(MAX_LOCATIONS);
             SemanticResponse::Locations(locations)
         }
-        SemanticOp::Formatting => {
+        SemanticOp::Formatting | SemanticOp::RangeFormatting => {
             let edits: Vec<TextEdit> =
                 parse::<Option<Vec<TextEdit>>>(op, value)?.unwrap_or_default();
             if edits.len() > MAX_FORMAT_EDITS {
@@ -929,6 +986,13 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             let (symbols, truncated) = outline(parse(op, value)?);
             SemanticResponse::Outline { symbols, truncated }
         }
+        SemanticOp::CodeLens => {
+            let mut lenses: Vec<lsp_types::CodeLens> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            lenses.truncate(MAX_CODE_LENSES);
+            SemanticResponse::Lenses(lenses)
+        }
+        SemanticOp::CodeLensResolve => SemanticResponse::Lens(parse(op, value)?),
         SemanticOp::Implementation => {
             let mut locations = locations(parse(op, value)?);
             locations.truncate(MAX_LOCATIONS);
@@ -1130,12 +1194,37 @@ impl TriggerCharacters {
 /// text with the caret at the final stop. Malformed input returns `None`,
 /// and the caller falls back to the item's label.
 pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
+    expand_snippet_fields(snippet, &|_| None).map(|e| (e.text, e.caret))
+}
+
+/// A snippet expanded with its tab stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetExpansion {
+    pub text: String,
+    /// Where the caret goes when there are no fields to visit (char offset).
+    pub caret: usize,
+    /// Tab stops in visiting order (1, 2, … then 0): each is every place
+    /// that stop appears (linked), as char ranges in `text`.
+    pub fields: Vec<Vec<std::ops::Range<usize>>>,
+}
+
+/// Bounded number of tab stops kept per snippet.
+pub const MAX_SNIPPET_FIELDS: usize = 64;
+
+/// Expand a snippet keeping its tab stops; `variable` gives values for
+/// `$NAME` (for example `TM_SELECTED_TEXT`), `None` uses the default.
+pub fn expand_snippet_fields(
+    snippet: &str,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Option<SnippetExpansion> {
     struct Parser<'a> {
         chars: std::iter::Peekable<std::str::Chars<'a>>,
         out: String,
         len: usize,
         final_stop: Option<usize>,
         first_stop: Option<(u32, usize)>,
+        stops: Vec<(u32, usize, usize)>,
+        variable: &'a dyn Fn(&str) -> Option<String>,
     }
     impl Parser<'_> {
         fn push(&mut self, c: char) {
@@ -1192,12 +1281,14 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
                 Some(c) if c.is_ascii_digit() => {
                     let n = self.number()?;
                     self.stop(n);
+                    self.stops.push((n, self.len, self.len));
                 }
                 Some('{') => {
                     self.chars.next();
                     if self.chars.peek().is_some_and(char::is_ascii_digit) {
                         let n = self.number()?;
                         self.stop(n);
+                        let start = self.len;
                         match self.chars.next()? {
                             '}' => {}
                             ':' => self.body(depth)?,
@@ -1223,20 +1314,35 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
                             }
                             _ => return None,
                         }
+                        self.stops.push((n, start, self.len));
                     } else {
                         let name = self.name();
                         if name.is_empty() {
                             return None;
                         }
+                        let value = (self.variable)(&name);
                         match self.chars.next()? {
                             '}' => {}
+                            ':' if value.is_some() => {
+                                // Skip the default: the variable has a value.
+                                let before = (self.out.clone(), self.len, self.stops.len());
+                                self.body(depth)?;
+                                (self.out, self.len) = (before.0, before.1);
+                                self.stops.truncate(before.2);
+                            }
                             ':' => self.body(depth)?,
                             _ => return None, // transforms are not supported
+                        }
+                        for c in value.unwrap_or_default().chars() {
+                            self.push(c);
                         }
                     }
                 }
                 Some(c) if c.is_ascii_alphabetic() || c == '_' => {
-                    self.name();
+                    let name = self.name();
+                    for c in (self.variable)(&name).unwrap_or_default().chars() {
+                        self.push(c);
+                    }
                 }
                 _ => self.push('$'),
             }
@@ -1249,6 +1355,8 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
         len: 0,
         final_stop: None,
         first_stop: None,
+        stops: Vec::new(),
+        variable,
     };
     while let Some(c) = parser.chars.next() {
         match c {
@@ -1264,7 +1372,27 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
         .final_stop
         .or(parser.first_stop.map(|(_, at)| at))
         .unwrap_or(parser.len);
-    Some((parser.out, caret))
+    // Group by stop number: 1, 2, … then 0 (the final stop).
+    let mut numbers: Vec<u32> = parser.stops.iter().map(|s| s.0).collect();
+    numbers.sort_by_key(|n| (*n == 0, *n));
+    numbers.dedup();
+    numbers.truncate(MAX_SNIPPET_FIELDS);
+    let fields = numbers
+        .into_iter()
+        .map(|n| {
+            parser
+                .stops
+                .iter()
+                .filter(|s| s.0 == n)
+                .map(|s| s.1..s.2)
+                .collect()
+        })
+        .collect();
+    Some(SnippetExpansion {
+        text: parser.out,
+        caret,
+        fields,
+    })
 }
 
 #[cfg(test)]
@@ -1473,5 +1601,23 @@ mod tests {
         ];
         assert!(apply_token_edits(&mut data, overlapping).is_err());
         assert_eq!(data, before, "a refused delta leaves the set alone");
+    }
+
+    #[test]
+    fn snippet_fields_are_linked_and_ordered_with_the_final_stop_last() {
+        let e = expand_snippet_fields("for ${1:i} in ${2:0..n} { ${1}$0 }", &|_| None).unwrap();
+        assert_eq!(e.text, "for i in 0..n {  }");
+        assert_eq!(
+            e.fields,
+            vec![vec![4..5, 16..16], vec![9..13], vec![16..16]]
+        );
+        let sel = |name: &str| (name == "TM_SELECTED_TEXT").then(|| "x + 1".to_owned());
+        let e = expand_snippet_fields("(${TM_SELECTED_TEXT:default})$0", &sel).unwrap();
+        assert_eq!(
+            (e.text.as_str(), e.fields.clone()),
+            ("(x + 1)", vec![vec![7..7]])
+        );
+        let e = expand_snippet_fields("${1|a,bb|}é$2", &|_| None).unwrap();
+        assert_eq!(e.fields, vec![vec![0..1], vec![2..2]]);
     }
 }

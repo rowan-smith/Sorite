@@ -1439,7 +1439,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             completion_item: Some(CompletionItemCapability {
                 // Snippets are expanded to plain text (a documented subset),
                 // so servers are asked for plain text in the first place.
-                snippet_support: Some(false),
+                snippet_support: Some(true),
                 documentation_format: markup.clone(),
                 deprecated_support: Some(true),
                 insert_replace_support: Some(true),
@@ -1468,6 +1468,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         formatting: Some(Default::default()),
+        range_formatting: Some(Default::default()),
         document_symbol: Some(lsp_types::DocumentSymbolClientCapabilities {
             hierarchical_document_symbol_support: Some(true),
             ..Default::default()
@@ -1483,6 +1484,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         call_hierarchy: Some(Default::default()),
+        code_lens: Some(Default::default()),
         type_hierarchy: Some(Default::default()),
         semantic_tokens: Some(lsp_types::SemanticTokensClientCapabilities {
             requests: lsp_types::SemanticTokensClientCapabilitiesRequests {

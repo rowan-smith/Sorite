@@ -21,7 +21,7 @@ use ide_languages::lsp::lsp_types::{
     PrepareRenameResponse, Uri,
 };
 use ide_languages::lsp::semantic::{
-    CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet,
+    CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet_fields,
 };
 use ide_languages::lsp::uri_to_path;
 use ide_text::{Selection, Utf16Position};
@@ -56,6 +56,43 @@ enum Purpose {
     Tool(u64),
     /// The first step of a hierarchy: the item at the caret, then this.
     Hierarchy(Hierarchy),
+    /// Resolve code lens `index` of the held lenses.
+    Lens(usize),
+    /// Format on save: apply the edits, then save (also when formatting
+    /// fails or goes stale, so saving never depends on the server).
+    SaveAfter,
+}
+
+/// Lens commands the editor runs itself. Every other server command is
+/// shown but never run: servers do not get generic command execution.
+/// Each takes `[uri, position, locations, ...]` (the VS Code convention).
+pub const CLIENT_LENS_COMMANDS: &[&str] = &[
+    "editor.action.showReferences",
+    "editor.action.goToLocations",
+    "editor.action.peekLocations",
+    "rust-analyzer.showReferences",
+    "java.show.references",
+    "java.show.implementations",
+];
+/// Unresolved lenses resolved per revision (the rest show no title).
+pub const MAX_LENS_RESOLVE: usize = 200;
+
+/// One code lens: a title above a line; `runnable` when clicking it does
+/// something (an allowlisted command).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LensItem {
+    pub range: Range<usize>,
+    pub title: Option<String>,
+    pub runnable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct HeldLenses {
+    doc: DocumentId,
+    revision: ide_text::Revision,
+    items: Vec<LensItem>,
+    raw: Vec<lsp_types::CodeLens>,
+    resolved: usize,
 }
 
 /// Which hierarchy list to show for the symbol at the caret.
@@ -156,6 +193,18 @@ pub struct Occurrences {
     pub offset: usize,
     /// Char ranges, with whether each is a write.
     pub ranges: Vec<(Range<usize>, bool)>,
+}
+
+/// The tab stops of a snippet just inserted by a completion, as char
+/// ranges of the document at `revision` in visiting order (each stop is
+/// every place it appears; the last is where the caret leaves the
+/// snippet). The editor maps them through later edits and moves between
+/// them with Tab and Shift+Tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetFields {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub fields: Vec<Vec<Range<usize>>>,
 }
 
 /// The server's folding ranges for one document revision.
@@ -332,6 +381,8 @@ pub(crate) struct SemanticState {
     hints: Option<InlayHints>,
     /// The char range of the inlay-hint request in flight.
     hints_asked: Option<Range<usize>>,
+    lenses: Option<HeldLenses>,
+    snippet: Option<SnippetFields>,
     /// The last semantic tokens (kept after edits as the base of a delta).
     tokens: Option<SemanticTokens>,
     /// Counts full and delta requests sent (diagnostics and tests).
@@ -1029,16 +1080,21 @@ impl Ide {
                     .unwrap_or_else(|| item.label.clone()),
             ),
         };
-        let (text, caret_in_text) = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
-            expand_snippet(&new_text).unwrap_or_else(|| {
-                let label = item.label.clone();
-                let len = label.chars().count();
-                (label, len)
-            })
-        } else {
-            let len = new_text.chars().count();
-            (new_text, len)
-        };
+        let (text, caret_in_text, fields) =
+            if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
+                // Variables the core knows nothing about use their defaults.
+                match expand_snippet_fields(&new_text, &|_| None) {
+                    Some(e) => (e.text, e.caret, e.fields),
+                    None => {
+                        let label = item.label.clone();
+                        let len = label.chars().count();
+                        (label, len, Vec::new())
+                    }
+                }
+            } else {
+                let len = new_text.chars().count();
+                (new_text, len, Vec::new())
+            };
         let mut edits = vec![TextChange::chars(range.clone(), text)];
         for extra in item.additional_text_edits.iter().flatten() {
             let start = convert(extra.range.start, false);
@@ -1083,8 +1139,21 @@ impl Ide {
             }],
         };
         self.apply_local(&proposal)?;
+        let base = (range.start as isize + shift) as usize;
+        let fields = snippet_session(fields, caret_in_text, base);
         if let Some(doc) = self.documents.get_mut(&doc_id) {
-            doc.selection = Selection::caret(target.min(doc.text.len_chars()));
+            let len = doc.text.len_chars();
+            let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
+                anchor: r.start.min(len),
+                head: r.end.min(len),
+            });
+            doc.selection = ranges.next().unwrap_or(Selection::caret(target.min(len)));
+            doc.secondary_selections = ranges.collect();
+            self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
+                doc: doc_id,
+                revision: doc.revision(),
+                fields,
+            });
         }
         if item.command.is_some() {
             log::debug!("completion command for `{}` not run", item.label);
@@ -1341,6 +1410,151 @@ impl Ide {
             self.semantic.token_requests.0 += 1;
         }
         Ok(())
+    }
+
+    /// Ask for code lenses (kept per revision; resolved a few at a time).
+    pub fn request_code_lenses(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.code_lenses(id).is_some()
+            || self
+                .semantic
+                .pending
+                .get(&SemanticOp::CodeLens)
+                .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::CodeLens, Purpose::Plain)
+    }
+
+    /// Code lenses for `id` at its current revision.
+    pub fn code_lenses(&self, id: DocumentId) -> Option<&[LensItem]> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .lenses
+            .as_ref()
+            .filter(|l| l.doc == id && l.revision == revision)
+            .map(|l| l.items.as_slice())
+    }
+
+    pub fn lenses_document(&self) -> Option<DocumentId> {
+        self.semantic.lenses.as_ref().map(|l| l.doc)
+    }
+
+    /// The tab stops of the snippet a completion just inserted, while the
+    /// document is still at that revision (the editor maps them itself
+    /// from then on).
+    pub fn snippet_fields(&self, id: DocumentId) -> Option<&SnippetFields> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .snippet
+            .as_ref()
+            .filter(|f| f.doc == id && f.revision == revision)
+    }
+
+    pub fn snippet_document(&self) -> Option<DocumentId> {
+        self.semantic.snippet.as_ref().map(|f| f.doc)
+    }
+
+    /// Run lens `index`: only allowlisted client commands (a location
+    /// list); anything else is refused, never sent back to the server.
+    pub fn run_code_lens(&mut self, id: DocumentId, index: usize) -> Result<(), String> {
+        let revision = self.documents.get(&id).ok_or("no document")?.revision();
+        let held = self
+            .semantic
+            .lenses
+            .as_ref()
+            .filter(|l| l.doc == id && l.revision == revision)
+            .ok_or("the code lenses are out of date")?;
+        let lens = held.raw.get(index).ok_or("no such code lens")?;
+        let command = lens
+            .command
+            .as_ref()
+            .ok_or("this code lens has no action")?;
+        if !CLIENT_LENS_COMMANDS.contains(&command.command.as_str()) {
+            return Err(format!(
+                "“{}” asks the language server to run `{}`; server commands are not run",
+                command.title, command.command
+            ));
+        }
+        let locations = ide_languages::lsp::semantic::command_locations(command)
+            .ok_or("the code lens has no locations")?;
+        let title = command.title.clone();
+        let mut locations = locations;
+        locations.truncate(ide_languages::lsp::semantic::MAX_LOCATIONS);
+        let (items, _) = self.location_items(locations);
+        if items.is_empty() {
+            return Err("nothing to show".into());
+        }
+        self.semantic.locations = Some(LocationList {
+            references: true,
+            title,
+            items,
+        });
+        Ok(())
+    }
+
+    fn lens_item(text: &ide_text::Document, lens: &lsp_types::CodeLens) -> Option<LensItem> {
+        let s = text.checked_utf16_to_char(to_utf16(lens.range.start))?;
+        let e = text
+            .checked_utf16_to_char(to_utf16(lens.range.end))
+            .unwrap_or(s);
+        let title = lens.command.as_ref().map(|c| {
+            let mut t: String = c
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            // Codicon markers such as `$(play)` mean nothing here.
+            while let Some(a) = t.find("$(") {
+                let Some(b) = t[a..].find(')') else { break };
+                t.replace_range(a..a + b + 1, "");
+            }
+            t.trim().to_owned()
+        });
+        let runnable = lens
+            .command
+            .as_ref()
+            .is_some_and(|c| CLIENT_LENS_COMMANDS.contains(&c.command.as_str()));
+        Some(LensItem {
+            range: s..e.max(s),
+            title: title.filter(|t| !t.is_empty()),
+            runnable,
+        })
+    }
+
+    /// Resolve the next lens without a command, one request at a time.
+    fn resolve_next_lens(&mut self, id: DocumentId) {
+        let Some(held) = self.semantic.lenses.as_mut().filter(|l| l.doc == id) else {
+            return;
+        };
+        if held.resolved >= MAX_LENS_RESOLVE {
+            return;
+        }
+        let Some(index) = held
+            .raw
+            .iter()
+            .position(|l| l.command.is_none() && l.data.is_some())
+        else {
+            return;
+        };
+        held.resolved += 1;
+        let lens = held.raw[index].clone();
+        if self
+            .semantic_target(id, SemanticOp::CodeLensResolve)
+            .is_err()
+        {
+            return;
+        }
+        if let Err(err) = self.send_semantic(
+            id,
+            SemanticRequest::CodeLensResolve(Box::new(lens)),
+            Purpose::Lens(index),
+        ) {
+            log::debug!("code lens not resolved: {err}");
+        }
     }
 
     /// Semantic tokens for `id` at its current revision.
@@ -1610,18 +1824,89 @@ impl Ide {
     // ---- formatting, rename, code actions -------------------------------------
 
     pub fn format_document(&mut self, id: DocumentId) -> Result<(), String> {
-        let insert_spaces = self
-            .documents
-            .get(&id)
-            .is_none_or(|d| !d.text.text().starts_with('\t'));
+        let f = self.formatting_of(id)?;
         self.send_semantic(
             id,
             SemanticRequest::Formatting {
-                tab_size: 4,
-                insert_spaces,
+                tab_size: f.tab_size,
+                insert_spaces: f.insert_spaces,
             },
             Purpose::Plain,
         )
+    }
+
+    /// Indentation and format-on-save for the document's language.
+    pub fn formatting_of(
+        &self,
+        id: DocumentId,
+    ) -> Result<crate::config::LanguageFormatting, String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        Ok(self.settings.formatting_for(doc.language.as_str()))
+    }
+
+    /// Format a char range (the selection) with the server.
+    pub fn format_range(&mut self, id: DocumentId, range: Range<usize>) -> Result<(), String> {
+        let f = self.formatting_of(id)?;
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let len = doc.text.len_chars();
+        if range.start > range.end || range.end > len {
+            return Err("the range is outside the document".into());
+        }
+        let a = doc.text.char_to_utf16(range.start);
+        let b = doc.text.char_to_utf16(range.end);
+        self.send_semantic(
+            id,
+            SemanticRequest::RangeFormatting {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(a.line, a.character),
+                    lsp_types::Position::new(b.line, b.character),
+                ),
+                tab_size: f.tab_size,
+                insert_spaces: f.insert_spaces,
+            },
+            Purpose::Plain,
+        )
+    }
+
+    /// Save, formatting first when format on save is on for the document's
+    /// language and its server can format. The save happens whatever the
+    /// formatter answers (or if it fails).
+    pub fn save_formatted_async(&mut self, id: DocumentId) -> Result<(), crate::background::Busy> {
+        let wants = self.formatting_of(id).is_ok_and(|f| f.format_on_save)
+            && !self.is_saving(id)
+            && self.semantic_target(id, SemanticOp::Formatting).is_ok();
+        if wants
+            && let Ok(f) = self.formatting_of(id)
+            && self
+                .send_semantic(
+                    id,
+                    SemanticRequest::Formatting {
+                        tab_size: f.tab_size,
+                        insert_spaces: f.insert_spaces,
+                    },
+                    Purpose::SaveAfter,
+                )
+                .is_ok()
+        {
+            return Ok(());
+        }
+        self.save_async(id)
+    }
+
+    /// Whether a format-on-save is waiting for the server (then saving).
+    pub fn formatting_before_save(&self, id: DocumentId) -> bool {
+        self.semantic
+            .pending
+            .get(&SemanticOp::Formatting)
+            .is_some_and(|p| p.ticket.document == id && p.purpose == Purpose::SaveAfter)
+    }
+
+    fn save_after_format(&mut self, id: DocumentId, events: &mut Vec<IdeEvent>) {
+        if self.save_async(id).is_err() {
+            events.push(IdeEvent::Notice(Notice::Warning(
+                "The file was formatted but a save is already running".into(),
+            )));
+        }
     }
 
     /// Start renaming the symbol at the caret. With `prepareRename` the
@@ -2001,6 +2286,9 @@ impl Ide {
         }
         if let Some(reason) = stale {
             log::debug!("dropped a {} result: {reason}", op.label());
+            if pending.purpose == Purpose::SaveAfter {
+                self.save_after_format(pending.ticket.document, events);
+            }
             if op == SemanticOp::Completion {
                 self.semantic.completion = None;
             }
@@ -2008,6 +2296,13 @@ impl Ide {
         }
         let response = match result {
             Ok(response) => response,
+            Err(message) if pending.purpose == Purpose::SaveAfter => {
+                events.push(IdeEvent::Notice(Notice::Warning(format!(
+                    "Saved without formatting: {message}"
+                ))));
+                self.save_after_format(pending.ticket.document, events);
+                return;
+            }
             Err(message) if op == SemanticOp::SemanticTokensDelta && message != "cancelled" => {
                 // The server forgot the base (or refused the delta).
                 log::debug!("semantic tokens delta failed: {message}");
@@ -2033,6 +2328,8 @@ impl Ide {
                         | SemanticOp::InlayHints
                         | SemanticOp::SemanticTokens
                         | SemanticOp::SemanticTokensDelta
+                        | SemanticOp::CodeLens
+                        | SemanticOp::CodeLensResolve
                 ) || message != "cancelled"
                 {
                     if matches!(
@@ -2044,6 +2341,8 @@ impl Ide {
                             | SemanticOp::InlayHints
                             | SemanticOp::SemanticTokens
                             | SemanticOp::SemanticTokensDelta
+                            | SemanticOp::CodeLens
+                            | SemanticOp::CodeLensResolve
                             | SemanticOp::SignatureHelp
                             | SemanticOp::Completion
                             | SemanticOp::CompletionResolve
@@ -2176,11 +2475,19 @@ impl Ide {
                 }
             }
             SemanticResponse::TextEdits(edits) => {
+                let save_after = pending.purpose == Purpose::SaveAfter;
                 if edits.is_empty() {
-                    events.push(IdeEvent::Notice(Notice::Info("Already formatted".into())));
+                    if !save_after {
+                        events.push(IdeEvent::Notice(Notice::Info("Already formatted".into())));
+                    }
                 } else {
                     let proposal = EditProposal {
-                        title: "Format Document".into(),
+                        title: if op == SemanticOp::RangeFormatting {
+                            "Format Selection"
+                        } else {
+                            "Format Document"
+                        }
+                        .into(),
                         source: ProposalSource::LanguageServer(pending.key.server_id.clone()),
                         explanation: String::new(),
                         evidence: Vec::new(),
@@ -2208,6 +2515,9 @@ impl Ide {
                             "Formatting was not applied: {err}"
                         ))));
                     }
+                }
+                if save_after {
+                    self.save_after_format(id, events);
                 }
             }
             SemanticResponse::PrepareRename(answer) => {
@@ -2333,6 +2643,52 @@ impl Ide {
                     ranges,
                 });
             }
+            SemanticResponse::Lenses(raw) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let mut kept = Vec::new();
+                let mut items = Vec::new();
+                for lens in raw {
+                    if let Some(item) = Self::lens_item(&doc.text, &lens) {
+                        items.push(item);
+                        kept.push(lens);
+                    }
+                }
+                self.semantic.lenses = Some(HeldLenses {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    items,
+                    raw: kept,
+                    resolved: 0,
+                });
+                self.resolve_next_lens(id);
+            }
+            SemanticResponse::Lens(lens) => {
+                let Purpose::Lens(index) = pending.purpose else {
+                    return;
+                };
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let item = Self::lens_item(&doc.text, &lens);
+                if let Some(held) = self
+                    .semantic
+                    .lenses
+                    .as_mut()
+                    .filter(|l| l.doc == id && l.revision == pending.ticket.revision)
+                    && index < held.raw.len()
+                {
+                    let mut lens = *lens;
+                    // A lens that resolves to no command is not asked again.
+                    lens.data = lens.command.is_some().then_some(lens.data).flatten();
+                    held.raw[index] = lens;
+                    if let Some(item) = item {
+                        held.items[index] = item;
+                    }
+                }
+                self.resolve_next_lens(id);
+            }
             SemanticResponse::CallItems(items) => {
                 let Purpose::Hierarchy(kind) = pending.purpose else {
                     return;
@@ -2455,4 +2811,34 @@ fn capitalise(text: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// Tab stops of an inserted snippet in document offsets (`base` is where
+/// the snippet text starts), with an exit stop at the final caret when the
+/// snippet has none, bounded to `MAX_SNIPPET_FIELDS` stops.
+fn snippet_session(
+    fields: Vec<Vec<Range<usize>>>,
+    caret: usize,
+    base: usize,
+) -> Vec<Vec<Range<usize>>> {
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let mut fields: Vec<Vec<Range<usize>>> = fields
+        .into_iter()
+        .take(ide_languages::lsp::semantic::MAX_SNIPPET_FIELDS)
+        .map(|f| {
+            f.into_iter()
+                .map(|r| base + r.start..base + r.end)
+                .collect()
+        })
+        .collect();
+    let exit = base + caret..base + caret;
+    if fields
+        .last()
+        .is_none_or(|last| last.as_slice() != [exit.clone()])
+    {
+        fields.push(vec![exit]);
+    }
+    fields
 }
