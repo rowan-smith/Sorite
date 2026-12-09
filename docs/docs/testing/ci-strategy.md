@@ -102,7 +102,7 @@ The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `c
 
 ### WebView development builds (manual)
 
-The **WebView dev build** jobs run only in a manual run of `ci.yml` with `dev_builds` ticked. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).
+The **WebView dev build** jobs run after **CI result** passes: on every push that touched the WebView app or the crates it uses, and in a manual run of `ci.yml` with `dev_builds` ticked. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).
 
 ### Hosted AI providers
 
