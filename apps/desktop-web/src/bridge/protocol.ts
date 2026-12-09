@@ -160,6 +160,7 @@ export type {
   WireSemanticAction,
   WireSemanticRequest,
   WireHierarchy,
+  WireActionScope,
   WireCompletion,
   WireCompletionEntry,
   WireHover,
