@@ -19,9 +19,11 @@ import { blinkIdleMs, blinkTimeout } from "./blink";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
 import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
 import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
+import { annotationGutter, setAnnotations } from "./annotations";
 import { changeGutter, setChanges } from "./changes";
+import { annotationLabels } from "../workbench/vcsHistoryModel";
 import { changeMarks } from "../workbench/diffModel";
-import type { WireDocumentChanges } from "../bridge/protocol";
+import type { WireAnnotation, WireDocumentChanges } from "../bridge/protocol";
 import { bindInline, type InlineSource } from "./inline";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
@@ -90,6 +92,10 @@ interface Props {
   debug?: { marks(doc: string): DebugMarks | null; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Version control change marks; `events` says when the core read them again. */
   changes?: { get(doc: string): Promise<WireDocumentChanges | null>; events: Pick<SemanticEvents, "on"> } | undefined;
+  /** Per-line annotations (version control history), when turned on. */
+  annotations?:
+    | { get(doc: string): Promise<WireAnnotation>; events: Pick<SemanticEvents, "on">; open(repository: string, revision: string): void }
+    | undefined;
   /** Inline AI suggestions; `events` says when the core's suggestion changed. */
   inline?: { source: InlineSource; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Drawing settings, read when the editor is created. */
@@ -125,14 +131,15 @@ export function Editor({
   breakpoints,
   debug,
   changes,
+  annotations,
   inline,
   display,
   views,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes });
-  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes };
+  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes, annotations });
+  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes, annotations };
   const requestDiagnosticsRef = useRef<() => void>(() => undefined);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -277,6 +284,26 @@ export function Editor({
       }, () => undefined);
     };
     const unsubscribeChanges = vcsChanges?.events.on(opened.doc, loadChanges);
+    // Annotations: drawn only for the revision the core annotated.
+    const vcsAnnotations = readOnly ? undefined : callbacks.current.annotations;
+    const loadAnnotations = () => {
+      void vcsAnnotations?.get(opened.doc).then((reply) => {
+        if (disposed) return;
+        if (reply.state === "off" || reply.state === "failed") {
+          target.dispatch({ effects: setAnnotations.of(null) });
+          return;
+        }
+        if (reply.state !== "ready" || reply.revision !== sync.confirmedRevision || sync.unconfirmed() > 0) return;
+        const repository = reply.repository;
+        target.dispatch({
+          effects: setAnnotations.of({
+            labels: annotationLabels(reply.lines, reply.revisions),
+            open: (revision) => callbacks.current.annotations?.open(repository, revision),
+          }),
+        });
+      }, () => undefined);
+    };
+    const unsubscribeAnnotations = vcsAnnotations?.events.on(opened.doc, loadAnnotations);
     const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, viewOrNull) : null;
     const unsubscribeInline = ghost && inline ? inline.events.on(opened.doc, ghost.refresh) : null;
     const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
@@ -310,6 +337,7 @@ export function Editor({
           keymap.of([...defaultKeymap, ...foldKeymap]),
           bp && !diag.includes("no-gutter") ? breakpointGutter(toggleBreakpoint) : [],
           diag.includes("no-gutter") ? [] : lineNumbers(),
+          vcsAnnotations ? annotationGutter() : [],
           vcsChanges && !diag.includes("no-gutter") ? changeGutter() : [],
           diag.includes("no-gutter") ? [] : foldGutter(),
           indentFolding,
@@ -413,6 +441,7 @@ export function Editor({
     loadBreakpoints();
     loadDebug();
     loadChanges();
+    loadAnnotations();
     if (!diag.includes("no-focus")) view!.focus();
     // One handle for the editor's life: `view` rebuilds a parked view.
     const handle: EditorHandle = {
@@ -433,6 +462,7 @@ export function Editor({
       unsubscribeBreakpoints?.();
       unsubscribeDebug?.();
       unsubscribeChanges?.();
+      unsubscribeAnnotations?.();
       unsubscribeInline?.();
       ghost?.dispose();
       semantic?.dispose();

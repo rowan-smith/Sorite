@@ -16,6 +16,7 @@
 pub mod changes;
 pub mod command;
 mod files;
+mod history;
 pub mod ignore;
 pub mod index;
 pub mod operations;
@@ -30,6 +31,7 @@ pub use files::canonicalize;
 pub use ignore::{GitIgnore, GlobalExcludes};
 
 use crate::diff::Snapshot;
+use crate::history::{AnnotateTarget, Annotation, HistoryPage, HistoryQuery, RevisionDetail};
 use crate::model::{
     CONTRACT_VERSION, Capability, ChangeAction, ChangeRequest, Comparison, Label, Offer,
     Repository, StatusReport, VcsError, capabilities,
@@ -106,10 +108,13 @@ impl VcsProvider for GitProvider {
                 Capability::IgnoreRules,
                 Capability::Content,
                 Capability::Operations,
+                Capability::History,
+                Capability::Annotation,
             ]),
             provider_capabilities: vec![
                 Label::new("git.index", "Staging area"),
                 Label::new("git.refs", "Branches and tags"),
+                Label::new("git.graph", "Commit graph"),
                 Label::new(SUBMODULE, "Submodules"),
                 Label::new(WORKTREE, "Linked worktrees"),
             ],
@@ -256,6 +261,37 @@ impl VcsProvider for GitProvider {
         ctx: &OperationContext,
     ) -> Result<OperationOutcome, VcsError> {
         self.run_planned(target, request, ctx)
+    }
+
+    fn history(
+        &self,
+        repo: &Repository,
+        query: &HistoryQuery,
+        ctx: &StatusContext,
+    ) -> Result<HistoryPage, VcsError> {
+        history::history(&self.session(repo, ctx)?, query)
+    }
+
+    fn revision(
+        &self,
+        repo: &Repository,
+        id: &str,
+        ctx: &StatusContext,
+    ) -> Result<RevisionDetail, VcsError> {
+        history::revision(&self.session(repo, ctx)?, id)
+    }
+
+    fn annotate(
+        &self,
+        repo: &Repository,
+        path: &Path,
+        target: &AnnotateTarget,
+        ctx: &StatusContext,
+    ) -> Result<Annotation, VcsError> {
+        if !repo.working_tree && matches!(target, AnnotateTarget::Working(_)) {
+            return Err(VcsError::Unsupported("annotation without a working tree"));
+        }
+        history::annotate(&self.session(repo, ctx)?, path, target)
     }
 
     fn metadata_changed(&self, repo: &Repository, path: &Path) -> bool {

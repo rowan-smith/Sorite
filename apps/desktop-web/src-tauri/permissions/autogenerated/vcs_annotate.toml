@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-annotate"
+description = "Enables the vcs_annotate command without any pre-configured scope."
+commands.allow = ["vcs_annotate"]
+
+[[permission]]
+identifier = "deny-vcs-annotate"
+description = "Denies the vcs_annotate command without any pre-configured scope."
+commands.deny = ["vcs_annotate"]

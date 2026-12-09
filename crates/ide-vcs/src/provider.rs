@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::diff::Snapshot;
+use crate::history::{AnnotateTarget, Annotation, HistoryPage, HistoryQuery, RevisionDetail};
 use crate::model::{
     ChangeAction, ChangeRequest, Comparison, IgnoreExplanation, IgnoreProposal, IgnoreStatus,
     Offer, Repository, StatusReport, VcsError,
@@ -150,6 +151,36 @@ pub trait VcsProvider: Send + Sync + Debug {
         _ctx: &OperationContext,
     ) -> Result<OperationOutcome, VcsError> {
         Err(VcsError::Unsupported("operations"))
+    }
+    /// One page of history (capability `history`). Read-only: runs
+    /// nothing the repository controls.
+    fn history(
+        &self,
+        _repo: &Repository,
+        _query: &HistoryQuery,
+        _ctx: &StatusContext,
+    ) -> Result<HistoryPage, VcsError> {
+        Err(VcsError::Unsupported("history"))
+    }
+    /// One revision with the files it changed (capability `history`).
+    fn revision(
+        &self,
+        _repo: &Repository,
+        _id: &str,
+        _ctx: &StatusContext,
+    ) -> Result<RevisionDetail, VcsError> {
+        Err(VcsError::Unsupported("history"))
+    }
+    /// Which revision last changed each line of `path` (capability
+    /// `annotation`). Read-only.
+    fn annotate(
+        &self,
+        _repo: &Repository,
+        _path: &Path,
+        _target: &AnnotateTarget,
+        _ctx: &StatusContext,
+    ) -> Result<Annotation, VcsError> {
+        Err(VcsError::Unsupported("annotation"))
     }
     /// Whether a changed file means `repo`'s status may have changed
     /// (beyond ordinary working tree edits, which always do).

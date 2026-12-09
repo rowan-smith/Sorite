@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -849,6 +849,86 @@ interrupted: string | null, conflicts: Array<string>, } | { "state": "failed", m
 
 export type WireOperationRun = { id: string, target: WireOperationTarget, label: string, summary: string, state: WireOperationRunState, };
 
+export type WireRevisionRef = { name: string, kind: WireLabel, current: boolean, };
+
+export type WireRevision = { id: string, shortId: string, parents: Array<string>, author: string, email: string, 
+/**
+ * Seconds since the Unix epoch.
+ */
+time: number, subject: string, refs: Array<WireRevisionRef>, 
+/**
+ * In a file's history: the file's name in this revision, relative to
+ * the repository.
+ */
+path: string | null, };
+
+export type WireGraphRow = { column: number, up: Array<number>, down: Array<number>, 
+/**
+ * `[column above, column below]`.
+ */
+through: Array<[number, number]>, };
+
+export type WireVcsHistoryFilter = { text: string, author: string, 
+/**
+ * Every branch, not only the current one.
+ */
+all: boolean, };
+
+export type WireVcsHistory = { id: string, 
+/**
+ * Changes when the list starts again (a new filter).
+ */
+generation: string, repository: string, repositoryName: string, provider: string, 
+/**
+ * `repository`, `folder` or `file`.
+ */
+scope: string, 
+/**
+ * What the view is of, repository-relative ("" for the repository).
+ */
+target: string, filter: WireVcsHistoryFilter, 
+/**
+ * Revisions in the view.
+ */
+total: number, from: number, revisions: Array<WireRevision>, 
+/**
+ * Lanes for `revisions` when the provider draws a graph for the view.
+ */
+graph: Array<WireGraphRow> | null, loading: boolean, more: boolean, capped: boolean, error: string | null, };
+
+export type WireRevisionChange = { 
+/**
+ * Repository-relative.
+ */
+path: string, oldPath: string | null, change: string, 
+/**
+ * Workspace path when the file is inside an open folder (it can be
+ * opened and compared).
+ */
+openPath: string | null, };
+
+export type WireRevisionDetail = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready" } & WireReadyRevision;
+
+export type WireReadyRevision = { revision: WireRevision, committer: string, commitTime: number, message: string, messageTruncated: boolean, 
+/**
+ * The parent the changes are against (`:empty` before the first).
+ */
+comparedWith: string, changes: Array<WireRevisionChange>, changesTruncated: boolean, };
+
+export type WireAnnotatedRevision = { id: string, shortId: string, author: string, time: number, subject: string, 
+/**
+ * Repository-relative name of the file in that revision.
+ */
+path: string, };
+
+export type WireAnnotation = { "state": "off" } | { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready", 
+/**
+ * The buffer revision it is for.
+ */
+revision: string, repository: string, lines: Array<number>, revisions: Array<WireAnnotatedRevision>, };
+
+export type WireRevisionAnnotation = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready", path: string, revision: string, repository: string, text: string, lines: Array<number>, revisions: Array<WireAnnotatedRevision>, };
+
 export type WireHistoryEntry = { 
 /**
  * Pass back to `history_text` and `history_restore`.
@@ -1299,6 +1379,50 @@ plan: string, };
 
 export type VcsCancelRunArgs = { generation: string, run: string, };
 
+export type VcsAnnotateArgs = { generation: string, doc: string, on: boolean, };
+
+export type VcsAnnotateRevisionArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, revision: string, };
+
+export type VcsHistoryArgs = { generation: string, 
+/**
+ * From `vcs_open_history`.
+ */
+id: string, 
+/**
+ * The first revision wanted (the page keeps what it has).
+ */
+from: number, };
+
+export type VcsHistoryFilterArgs = { generation: string, id: string, filter: WireVcsHistoryFilter, };
+
+export type VcsHistoryIdArgs = { generation: string, id: string, };
+
+export type VcsOpenHistoryArgs = { generation: string, 
+/**
+ * A repository id from `vcs_state` (its whole history), or
+ */
+repository: string | null, 
+/**
+ * a workspace-relative file or folder.
+ */
+path: string | null, isDir: boolean, };
+
+export type VcsRevisionArgs = { generation: string, 
+/**
+ * A repository id from `vcs_state`.
+ */
+repository: string, revision: string, };
+
+export type VcsRevisionChangeArgs = { generation: string, repository: string, revision: string, 
+/**
+ * Index into the details' `changes`.
+ */
+index: number, };
+
 export type HistoryEnabledArgs = { generation: string, 
 /**
  * A workspace folder: "" for a single folder, else its label.
@@ -1544,6 +1668,18 @@ export interface Commands {
   vcs_run_operation: { args: VcsRunArgs; reply: string };
   vcs_cancel_operation: { args: VcsCancelRunArgs; reply: boolean };
   vcs_operation_runs: { args: GenerationArgs; reply: Array<WireOperationRun> };
+  vcs_open_history: { args: VcsOpenHistoryArgs; reply: string };
+  vcs_history: { args: VcsHistoryArgs; reply: WireVcsHistory };
+  vcs_history_more: { args: VcsHistoryIdArgs; reply: null };
+  vcs_history_filter: { args: VcsHistoryFilterArgs; reply: null };
+  vcs_close_history: { args: VcsHistoryIdArgs; reply: null };
+  vcs_revision: { args: VcsRevisionArgs; reply: WireRevisionDetail };
+  vcs_compare_revision_change: { args: VcsRevisionChangeArgs; reply: string };
+  vcs_annotate: { args: VcsAnnotateArgs; reply: null };
+  vcs_annotation: { args: DocArgs; reply: WireAnnotation };
+  vcs_annotate_revision: { args: VcsAnnotateRevisionArgs; reply: string };
+  vcs_revision_annotation: { args: VcsHistoryIdArgs; reply: WireRevisionAnnotation };
+  vcs_close_revision_annotation: { args: VcsHistoryIdArgs; reply: null };
   set_history_enabled: { args: HistoryEnabledArgs; reply: null };
   history_text: { args: HistoryIdArgs; reply: WireHistoryText };
   history_restore: { args: HistoryRestoreArgs; reply: null };
@@ -1565,4 +1701,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "b06b80f71604240d";
+export const CONTRACT_DIGEST = "8ea7c2f2cb8630fd";

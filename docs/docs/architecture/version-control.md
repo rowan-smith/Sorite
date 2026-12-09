@@ -141,6 +141,27 @@ sequenceDiagram
 No provider operation forces a push, resets hard, cleans or discards changes. Git's own refusals (a non-fast-forward push, deleting an unmerged branch) are explained, not bypassed.
 :::
 
+## History and annotations
+
+History and annotations are the same for every provider ([ADR 0038](../adr/0038-shared-history-and-annotations.md)); the commit graph appears only when the provider draws one.
+
+```mermaid
+flowchart LR
+  Page["History view<br/>(slices of a view)"] --> Core["Core: pages of 100,<br/>up to 5,000 per view"]
+  Core --> Provider["Provider: page + cursor<br/>(Git: lanes in the cursor)"]
+  Editor["Editor gutter"] --> Ann["Core: annotate open<br/>documents on request"]
+  Ann --> Provider
+```
+
+- **History views** list a repository's, folder's or file's revisions (author, date, message, id, refs), newest first, a page at a time as the list is scrolled. A message or author filter, or *All branches*, starts the list again. At most 4 views stay open; each keeps 5,000 revisions, then asks for a narrower filter.
+- **Details** show the whole message, committer, parents and changed files; a file opens in the diff view against the parent (renames keep their old name), or against the editor (*Compare with current*), or is annotated as it was in that revision.
+- **Annotations** (*Toggle Line Annotations*) label each line with the revision that last changed it. Lines changed in the editor say *Unsaved*; saved lines in no revision say *Not committed*. Clicking a label shows that revision. They are computed 400 ms after typing stops and when the repository changes, for at most 8 documents.
+- **The graph** (Git) draws branches and merges with lanes that continue across pages; filtered lists have no graph.
+
+:::tip Keyboard
+In the history list, arrows, Page Up/Down, Home and End move between revisions and the details follow; Escape closes the view.
+:::
+
 ## The Git provider
 
 | Part | How |
@@ -154,7 +175,9 @@ No provider operation forces a push, resets hard, cleans or discards changes. Gi
 | Staging | `git.stage`, `git.unstage`, whole file or selected lines: see [ADR 0036](../adr/0036-shared-diff-and-git-staging.md). Paths a `filter` or `working-tree-encoding` attribute converts are refused |
 | Operations | Initialise, clone; commit (with *all* and *amend*); fetch, pull (fast-forward only, merge or rebase), push (with upstream); add, rename, re-point and remove remotes, set upstream; create, switch, rename, delete branches; merge, rebase, interactive rebase (pick, reword, squash, fixup, drop, reorder), cherry-pick, revert; stash push, apply or pop, delete; tags (lightweight or annotated); continue and abort; bisect start, good, bad, skip, end; inspections: stashes, a stash, tags, a tag, the reflog |
 | Running operations | The user's Git with argument vectors validated in Rust ([ADR 0037](../adr/0037-shared-vcs-operation-framework.md)). Ref-only operations run under the read policy below; the rest use the repository's configuration (hooks, filters, signing, credential helpers) and need the folder's execution permission. Git never prompts or opens an editor; SSH agent variables are passed on. Local steps time out after 10 minutes, network steps after 30 |
-| Capabilities | Shared: `status`, `ignore`, `content`, `operations`. Git-only: `git.index`, `git.refs`, `git.submodule`, `git.worktree` |
+| History | `log --topo-order --parents` a page at a time with the lane state in the cursor (repository and folders); `log --follow --name-status -M` for a file, from the last revision shown; `--grep`/`--author` as literal, case-insensitive filters; `show -s` and `diff-tree -M --name-status` against the first parent for details |
+| Annotation | `blame --porcelain --no-textconv`, with the editor's text on standard input (`--contents -`) or at a revision; files never committed are reported as not committed without running blame |
+| Capabilities | Shared: `status`, `ignore`, `content`, `operations`, `history`, `annotation`. Git-only: `git.index`, `git.refs`, `git.graph`, `git.submodule`, `git.worktree` |
 
 Git is found on `PATH` (absolute entries only, never a workspace folder). Without Git, discovery and ignore rules still work and the status bar says Git was not found.
 
@@ -180,7 +203,7 @@ Git's index and staging, HEAD and refs, branches, rebase, stash, reflog, bisect,
 
 ## Validation
 
-A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. A provider written for a newer contract version is refused with a notice. Later tasks extend it with history, annotations and a conflict. No other real VCS is integrated in Phase 3.
+A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. Since 009 its linear history and annotations appear in the same views, without a graph. A provider written for a newer contract version is refused with a notice. Task 010 extends it with a conflict. No other real VCS is integrated in Phase 3.
 
 ## Hosted services
 

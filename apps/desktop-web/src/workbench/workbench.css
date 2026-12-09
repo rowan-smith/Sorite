@@ -407,3 +407,43 @@ body.perf-repaint .cm-content { background-color: rgba(128, 128, 128, 0.02); }
 .vcs-run button { margin-left: 8px; }
 .vcs-run pre { font: 12px var(--font-mono, monospace); white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
 .vcs-run-conflicts li::before { content: "! "; color: var(--warning); }
+
+/* Version control history and annotations (Phase 3 task 009). */
+.vcs-history { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--ed-bg); font: 12px var(--font-ui); }
+.vcs-history-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.vcs-history-bar > button:last-child { margin-left: auto; }
+.vcs-history-title { margin-right: 8px; }
+.vcs-history-body { flex: 1; display: flex; min-height: 0; }
+.vcs-history-list { flex: 3; position: relative; overflow: auto; outline: none; border-right: 1px solid var(--border); }
+.vcs-history-list:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.vcs-history-rows { position: relative; }
+.vcs-history-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; padding-right: 8px; white-space: nowrap; overflow: hidden; cursor: default; }
+.vcs-history-row.selected { background: color-mix(in srgb, var(--info) 22%, transparent); }
+.vcs-history-subject { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.vcs-history-author, .vcs-history-time, .vcs-history-id { color: var(--muted); }
+.vcs-history-id { font-family: var(--font-code, monospace); }
+.vcs-history-status { padding: 4px 8px; color: var(--muted); }
+.vcs-graph { flex: none; }
+.vcs-graph path { stroke: var(--info); stroke-width: 1.5; fill: none; }
+.vcs-graph circle { fill: var(--ed-bg); stroke: var(--info); stroke-width: 1.5; }
+.vcs-ref { flex: none; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; font-size: 11px; }
+.vcs-ref.current { font-weight: bold; border-color: var(--info); }
+.vcs-ref-git-tag { border-style: dashed; }
+.vcs-history-detail { flex: 2; overflow: auto; padding: 8px 12px; min-width: 0; }
+.vcs-history-detail h3 { margin: 0 0 6px; font-size: 14px; }
+.vcs-history-meta { color: var(--muted); }
+.vcs-history-message { white-space: pre-wrap; font: 12px var(--font-code, monospace); }
+.vcs-history-changes { list-style: none; padding: 0; margin: 0; }
+.vcs-history-changes li { display: flex; gap: 6px; align-items: center; padding: 1px 0; }
+.vcs-change-letter { display: inline-block; width: 1.2em; text-align: center; font-weight: bold; }
+.vcs-annotation-view { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--ed-bg); }
+.vcs-annotation-lines { flex: 1; overflow: auto; outline: none; font: 12px var(--font-code, monospace); }
+.vcs-annotation-line { position: absolute; left: 0; right: 0; display: flex; gap: 8px; align-items: center; white-space: pre; }
+.vcs-annotation-line.start { border-top: 1px solid var(--border); }
+.vcs-annotation-label { flex: none; width: 22em; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-family: var(--font-ui); }
+.vcs-annotation-number { flex: none; width: 4em; text-align: right; color: var(--muted); }
+.cm-annotation-gutter .cm-gutterElement { padding: 0 6px; }
+.cm-annotation { width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px var(--font-ui); cursor: pointer; }
+.cm-annotation.start { color: var(--fg, inherit); }
+.cm-annotation-uncommitted, .cm-annotation-unsaved { font-style: italic; cursor: default; }
+.cm-annotation-unsaved { color: var(--warning); }

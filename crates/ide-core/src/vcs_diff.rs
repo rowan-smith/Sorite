@@ -121,6 +121,9 @@ pub struct VcsFileOffer {
 
 struct ComparisonEntry {
     path: PathBuf,
+    /// The file's name on the left side, when the caller knows it (a
+    /// revision that renamed it); otherwise the working tree's rename.
+    old_path: Option<PathBuf>,
     left: DiffSide,
     right: DiffSide,
     state: ComparisonState,
@@ -202,6 +205,10 @@ impl Default for DiffState {
 }
 
 impl DiffState {
+    pub(super) fn epoch(&self, key: &RepoKey) -> u64 {
+        self.epochs.get(key).copied().unwrap_or(0)
+    }
+
     pub(super) fn bump_epoch(&mut self, key: &RepoKey) {
         *self.epochs.entry(key.clone()).or_default() += 1;
     }
@@ -245,7 +252,7 @@ fn cancel_gutter(g: &GutterEntry) {
 }
 
 impl VcsState {
-    fn owner_with(
+    pub(super) fn owner_with(
         &self,
         path: &Path,
         capability: Capability,
@@ -315,6 +322,18 @@ impl Ide {
         left: DiffSide,
         right: DiffSide,
     ) -> Result<u64, String> {
+        self.vcs_compare_named(path, None, left, right)
+    }
+
+    /// [`Ide::vcs_compare`] where the left side names the file
+    /// `old_path` (a revision before a rename).
+    pub fn vcs_compare_named(
+        &mut self,
+        path: &Path,
+        old_path: Option<PathBuf>,
+        left: DiffSide,
+        right: DiffSide,
+    ) -> Result<u64, String> {
         self.vcs_activate();
         if self.owner_root(path).is_none() {
             return Err(format!("{} is not in an open folder", path.display()));
@@ -337,6 +356,7 @@ impl Ide {
             id,
             ComparisonEntry {
                 path: path.to_path_buf(),
+                old_path,
                 left,
                 right,
                 state: ComparisonState::Loading,
@@ -656,7 +676,7 @@ impl Ide {
         let buffer = self
             .document_for_path(&path)
             .map(|d| (d.text.text(), d.text.revision().0, d.is_dirty()));
-        let old_path = self.old_path_of(&path);
+        let old_path = entry.old_path.clone().or_else(|| self.old_path_of(&path));
         let entry = self.vcs.diffs.comparisons.get_mut(&id).expect("exists");
         entry.started = true;
         entry.request += 1;
@@ -714,6 +734,10 @@ impl Ide {
                             (snapshot, label.to_owned())
                         }
                         DiffSide::Disk => (diff::read_working(&path)?, "On disk".to_owned()),
+                        DiffSide::Revision(rev) if rev == ide_vcs::history::EMPTY_REVISION => (
+                            Snapshot::missing(),
+                            "Nothing (before the first revision)".to_owned(),
+                        ),
                         DiffSide::Revision(rev) => {
                             let mut snapshot = provider.content(&repo, &path, rev, &ctx)?;
                             if snapshot.content == Content::Missing

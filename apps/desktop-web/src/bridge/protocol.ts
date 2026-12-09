@@ -44,6 +44,7 @@ export type {
   WirePlan,
   WireOperationRunState,
   WireOperationRun,
+  WireVcsHistory, WireVcsHistoryFilter, WireRevision, WireRevisionRef, WireGraphRow, WireRevisionChange, WireRevisionDetail, WireAnnotatedRevision, WireAnnotation, WireRevisionAnnotation,
   WireHistory,
   WireHistoryEntry,
   WireHistoryText,

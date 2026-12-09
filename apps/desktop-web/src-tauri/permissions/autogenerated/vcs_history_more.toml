@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-history-more"
+description = "Enables the vcs_history_more command without any pre-configured scope."
+commands.allow = ["vcs_history_more"]
+
+[[permission]]
+identifier = "deny-vcs-history-more"
+description = "Denies the vcs_history_more command without any pre-configured scope."
+commands.deny = ["vcs_history_more"]

@@ -453,3 +453,185 @@ fn operations_are_planned_confirmed_and_run_through_the_host() {
             .is_err()
     );
 }
+
+#[test]
+fn history_details_and_annotations_through_the_host() {
+    use sorite_web::vcs_diff::WireComparison;
+    use sorite_web::vcs_history::{
+        WireAnnotation, WireRevisionAnnotation, WireRevisionDetail, WireVcsHistoryFilter,
+    };
+    let s = session();
+    fs::write(s.ws.join("src/main.rs"), "fn main() {}\nfn two() {}\n").unwrap();
+    git(&s.ws, &["commit", "-q", "-am", "two"]);
+    let repo = s.until("a ready repository", |s| {
+        s.state()
+            .repositories
+            .iter()
+            .find(|r| matches!(r.status, WireRepoStatus::Ready { .. }))
+            .filter(|r| r.capabilities.iter().any(|c| c == "history"))
+            .map(|r| r.id.clone())
+    });
+    assert!(
+        s.call(|o| Ok(o.hello()))
+            .unwrap()
+            .capabilities
+            .contains(&"versionControlHistory")
+    );
+
+    // The repository's history, with a graph.
+    let r = repo.clone();
+    let id = s
+        .call(move |o| o.vcs_open_history(Some(&r), None, false))
+        .unwrap();
+    let i = id.clone();
+    let view = s.until("a history page", |s| {
+        let i = i.clone();
+        let v = s.call(move |o| o.vcs_history(&i, 0)).unwrap();
+        (!v.loading).then_some(v)
+    });
+    assert_eq!(view.scope, "repository");
+    let subjects: Vec<&str> = view.revisions.iter().map(|r| r.subject.as_str()).collect();
+    assert_eq!(subjects, ["two", "init"]);
+    assert_eq!(view.graph.as_ref().map(Vec::len), Some(2));
+    assert!(
+        view.revisions[0]
+            .refs
+            .iter()
+            .any(|r| r.name == "main" && r.current)
+    );
+    // A slice from an offset.
+    let i = id.clone();
+    let tail = s.call(move |o| o.vcs_history(&i, 1)).unwrap();
+    assert_eq!((tail.from, tail.total, tail.revisions.len()), (1, 2, 1));
+    // A filter starts again.
+    let i = id.clone();
+    s.call(move |o| {
+        o.vcs_history_filter(
+            &i,
+            &WireVcsHistoryFilter {
+                text: "init".into(),
+                ..WireVcsHistoryFilter::default()
+            },
+        )
+    })
+    .unwrap();
+    let i = id.clone();
+    let filtered = s.until("the filtered page", |s| {
+        let i = i.clone();
+        let v = s.call(move |o| o.vcs_history(&i, 0)).unwrap();
+        (!v.loading && v.generation != view.generation).then_some(v)
+    });
+    assert_eq!(filtered.revisions.len(), 1);
+    assert!(filtered.graph.is_none());
+
+    // Details, and a change in the diff view.
+    let newest = view.revisions[0].id.clone();
+    let (r, n) = (repo.clone(), newest.clone());
+    let detail = s.until("revision details", |s| {
+        let (r, n) = (r.clone(), n.clone());
+        match s.call(move |o| o.vcs_revision(&r, &n)).unwrap() {
+            WireRevisionDetail::Loading => None,
+            other => Some(other),
+        }
+    });
+    let WireRevisionDetail::Ready(ready) = detail else {
+        panic!("{detail:?}")
+    };
+    let (changes, compared_with) = (ready.changes, ready.compared_with);
+    assert_eq!(changes[0].path, "src/main.rs");
+    assert_eq!(changes[0].open_path.as_deref(), Some("src/main.rs"));
+    assert_eq!(compared_with, view.revisions[1].id);
+    let (r, n) = (repo.clone(), newest.clone());
+    let cmp = s
+        .call(move |o| o.vcs_compare_revision_change(&r, &n, 0))
+        .unwrap();
+    let ready = s.until("the comparison", |s| {
+        let c = cmp.clone();
+        match s.call(move |o| o.vcs_comparison(&c)).unwrap() {
+            WireComparison::Loading => None,
+            other => Some(other),
+        }
+    });
+    let WireComparison::Ready(c) = ready else {
+        panic!("{ready:?}")
+    };
+    assert_eq!(c.hunks.as_ref().map(Vec::len), Some(1));
+    // Bad input is refused.
+    let r = repo.clone();
+    assert!(s.call(move |o| o.vcs_revision(&r, "a\nb")).is_err());
+    assert!(s.call(|o| o.vcs_open_history(None, None, false)).is_err());
+
+    // An open document's annotation, with an unsaved line.
+    let opened = s
+        .owner
+        .call_deferred_blocking(&s.g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let doc = opened.doc.clone();
+    let d = doc.clone();
+    s.call(move |o| o.vcs_annotate(&d, true)).unwrap();
+    let d = doc.clone();
+    let rev = opened.state.revision.clone();
+    s.call(move |o| {
+        use sorite_web::documents::{WireChange, WireHint, WireUpdate};
+        o.sync_document(
+            &d,
+            &rev,
+            None,
+            vec![WireUpdate {
+                changes: vec![WireChange {
+                    from: 0,
+                    to: 0,
+                    insert: "// new\n".into(),
+                }],
+                hint: WireHint::Typing,
+                seal: false,
+                selection: None,
+                secondary: None,
+            }],
+        )
+    })
+    .unwrap();
+    let lines = s.until("the annotation", |s| {
+        let d = doc.clone();
+        match s.call(move |o| o.vcs_annotation(&d)).unwrap() {
+            WireAnnotation::Ready { lines, .. } if lines.len() == 3 => Some(lines),
+            WireAnnotation::Ready { lines, .. } if lines.len() == 2 => None,
+            WireAnnotation::Loading | WireAnnotation::Off => None,
+            other => panic!("{other:?}"),
+        }
+    });
+    assert_eq!(lines[0], -2, "the new line is unsaved");
+    assert!(lines[1] >= 0 && lines[2] >= 0);
+    let d = doc.clone();
+    s.call(move |o| o.vcs_annotate(&d, false)).unwrap();
+    let d = doc.clone();
+    assert_eq!(
+        s.call(move |o| o.vcs_annotation(&d)).unwrap(),
+        WireAnnotation::Off
+    );
+
+    // The file at an older revision, annotated.
+    let old = view.revisions[1].id.clone();
+    let id = s
+        .call(move |o| o.vcs_annotate_revision("src/main.rs", &old))
+        .unwrap();
+    let ann = s.until("the revision annotation", |s| {
+        let i = id.clone();
+        match s.call(move |o| o.vcs_revision_annotation(&i)).unwrap() {
+            WireRevisionAnnotation::Loading => None,
+            other => Some(other),
+        }
+    });
+    let WireRevisionAnnotation::Ready {
+        text,
+        lines,
+        revisions,
+        ..
+    } = ann
+    else {
+        panic!("{ann:?}")
+    };
+    assert_eq!(text, "fn main() {}\n");
+    assert_eq!(lines, [0]);
+    assert_eq!(revisions[0].subject, "init");
+}

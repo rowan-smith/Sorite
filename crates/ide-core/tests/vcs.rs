@@ -382,6 +382,7 @@ fn the_provider_contract_is_listed_at_the_version_this_build_implements() {
         "sorite.vcs.provider",
         "sorite.vcs.diff",
         "sorite.vcs.operations",
+        "sorite.vcs.history",
     ] {
         let spec = ide_core::extensions::contracts::CONTRACTS
             .iter()
@@ -394,14 +395,12 @@ fn the_provider_contract_is_listed_at_the_version_this_build_implements() {
         );
     }
     // Later VCS contracts stay unsupported until their tasks.
-    for id in ["sorite.vcs.history", "sorite.vcs.conflicts"] {
-        let spec = ide_core::extensions::contracts::CONTRACTS
-            .iter()
-            .find(|c| c.id == id)
-            .unwrap();
-        assert!(matches!(
-            spec.status,
-            ide_core::extensions::contracts::ContractStatus::Unsupported(_)
-        ));
-    }
+    let spec = ide_core::extensions::contracts::CONTRACTS
+        .iter()
+        .find(|c| c.id == "sorite.vcs.conflicts")
+        .unwrap();
+    assert!(matches!(
+        spec.status,
+        ide_core::extensions::contracts::ContractStatus::Unsupported(_)
+    ));
 }
