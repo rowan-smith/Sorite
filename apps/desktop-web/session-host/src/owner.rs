@@ -128,6 +128,8 @@ pub struct OwnerOptions {
         ide_core::languages::LanguageId,
         Option<ide_core::languages::lsp::ServerConfig>,
     )>,
+    /// Digest of the generated command contract (reported in `hello`).
+    pub contract_digest: Option<String>,
 }
 
 impl OwnerHandle {
@@ -141,6 +143,7 @@ impl OwnerHandle {
         let waker_tx = tx.clone();
         let ai_waker = tx.clone();
         let server_overrides = options.server_overrides;
+        let contract_digest = options.contract_digest.clone();
         let config = options
             .config
             .clone()
@@ -193,6 +196,7 @@ impl OwnerHandle {
                     views: HashMap::new(),
                     config,
                     workbench,
+                    contract_digest,
                 };
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
@@ -367,6 +371,8 @@ pub struct Owner {
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
     /// Explorer tree version last reported (`explorerChanged`).
     pub(crate) tree_seen: u64,
+    /// Digest of the generated command contract, for `hello`.
+    contract_digest: Option<String>,
     /// Local history and resource transaction versions last reported
     /// (`historyChanged`).
     pub(crate) history_seen: (u64, u64),
@@ -436,6 +442,22 @@ pub struct Hello {
     pub initial_file: Option<String>,
     pub workspace: Option<WorkspaceInfo>,
     pub notices: Vec<String>,
+    /// Digest of the generated command contract the host was built with;
+    /// a page built from another contract refuses to run (version skew).
+    /// `None` when the transport does not know it.
+    pub contract: Option<String>,
+    /// Capability contracts this build knows, with their versions.
+    pub contracts: Vec<WireContract>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireContract {
+    pub id: String,
+    pub version: u32,
+    /// Why it is not available in this build, if it is not.
+    pub unsupported: Option<String>,
 }
 
 /// Version of the frontend <-> session host protocol. Bump on any
@@ -958,6 +980,20 @@ impl Owner {
             generation: self.generation.clone(),
             workspace: self.workspace_info(),
             notices: std::mem::take(&mut self.notices),
+            contract: self.contract_digest.clone(),
+            contracts: ide_core::extensions::contracts::CONTRACTS
+                .iter()
+                .map(|c| WireContract {
+                    id: c.id.to_owned(),
+                    version: c.version,
+                    unsupported: match c.status {
+                        ide_core::extensions::contracts::ContractStatus::Implemented => None,
+                        ide_core::extensions::contracts::ContractStatus::Unsupported(why) => {
+                            Some(why.to_owned())
+                        }
+                    },
+                })
+                .collect(),
         }
     }
 

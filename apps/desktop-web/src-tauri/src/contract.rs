@@ -12,6 +12,28 @@
 
 use serde::Deserialize;
 
+/// The generated TypeScript contract this binary was built with.
+const GENERATED_TS: &str = include_str!("../../src/bridge/generated/contract.ts");
+/// The line that ends the generated file and carries its digest.
+const DIGEST_MARKER: &str = "export const CONTRACT_DIGEST = ";
+
+/// FNV-1a over the generated contract (without its digest line): a page
+/// bundled from another contract sees a different value in `hello` and
+/// refuses to run, instead of calling commands whose shapes differ.
+pub fn contract_digest() -> String {
+    digest_of(GENERATED_TS)
+}
+
+fn digest_of(file: &str) -> String {
+    let body = file.rfind(DIGEST_MARKER).map_or(file, |end| &file[..end]);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in body.replace("\r\n", "\n").bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
 /// `hello` takes no arguments; unknown fields are refused like everywhere.
 #[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
@@ -329,6 +351,10 @@ mod tests {
             crate::app::PermissionReply,
             sorite_session_host::commands::CommandInfo,
             sorite_session_host::commands::WireChord,
+            sorite_session_host::commands::WireCommandContext,
+            sorite_session_host::commands::WireMenu,
+            sorite_session_host::commands::WireInvocation,
+            crate::owner::WireContract,
             sorite_session_host::commands::CommandRun,
             sorite_session_host::workbench::WireLayout,
             sorite_session_host::workbench::RecentFolder,
@@ -354,6 +380,7 @@ mod tests {
             sorite_session_host::appearance::DecorationsReply,
             sorite_session_host::extensions::ExtensionsReply,
             sorite_session_host::extensions::WireExtension,
+            sorite_session_host::extensions::WireCapability,
             sorite_session_host::extensions::WireExtensionState,
             sorite_session_host::ai::AiStateReply,
             sorite_session_host::ai::WireSetup,
@@ -549,7 +576,17 @@ mod tests {
             QuitArgs,
         );
         out.push_str(&typescript_commands(&cfg));
+        out.push('\n');
+        let digest = super::digest_of(&out);
+        out.push_str(&format!("{}\"{digest}\";\n", super::DIGEST_MARKER));
         out
+    }
+
+    #[test]
+    fn the_built_in_digest_is_the_generated_files() {
+        let fresh = render();
+        let line = fresh.lines().last().unwrap();
+        assert_eq!(line, format!("{DIGEST_MARKER}\"{}\";", contract_digest()));
     }
 
     #[test]

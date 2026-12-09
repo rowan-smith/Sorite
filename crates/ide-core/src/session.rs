@@ -12,15 +12,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ide_extensions::contracts::{BindingStatus, CapabilityBinding};
 use ide_extensions::{
-    CommandAction, Contributed, ExtensionRegistry, ExtensionSource, SettingContribution,
+    ActiveContributions, CommandAction, Contributed, ExtensionRegistry, ExtensionSource,
+    SettingContribution,
 };
 use ide_languages::lsp::{
     LanguageServiceManager, ManagerEvent, ServerConfig, ServiceKey, ServiceState, path_to_uri,
 };
 use ide_languages::provider::{
     CancelToken, DiscoveryReport, LanguageProvider, LanguageProviders, PROVIDER_CONTRACT_VERSION,
-    ProviderError, ProviderRegistry, ProviderRole, RootMarker, SnapshotLimits,
+    ProviderError, ProviderId, ProviderRegistry, ProviderRole, RootMarker, SnapshotLimits,
 };
 use ide_languages::{
     Capability, CapabilitySet, DefinitionSource, DocumentCapabilities, GrammarId, HighlightClass,
@@ -111,6 +113,15 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
 const ROOT_SEARCH_DEPTH: usize = 8;
 /// Names read per folder when a marker is a file-name suffix.
 const ROOT_SEARCH_ENTRIES: usize = 512;
+
+/// A capability binding of an active extension and what the host made of
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityState {
+    pub extension: String,
+    pub binding: CapabilityBinding,
+    pub status: BindingStatus,
+}
 
 /// Project discovery for the open workspace. Discovery is lazy: it starts
 /// on the first [`Ide::request_projects`] and reads names only.
@@ -402,6 +413,9 @@ pub struct Ide {
     providers_generation: u64,
     snapshot_limits: SnapshotLimits,
     settings_contributions: Vec<Contributed<SettingContribution>>,
+    /// Every capability binding of the active extensions and what became
+    /// of it.
+    capability_states: Vec<CapabilityState>,
     extensions: ExtensionRegistry,
     themes: Vec<Theme>,
     theme: Theme,
@@ -608,6 +622,7 @@ impl Ide {
             providers_generation: 0,
             snapshot_limits: options.snapshot_limits,
             settings_contributions: Vec::new(),
+            capability_states: Vec::new(),
             extensions,
             themes: Vec::new(),
             theme: theme::builtin_dark(),
@@ -2820,6 +2835,37 @@ impl Ide {
     // ---- commands, themes, extensions -----------------------------------------
 
     /// Execute a command by id against the active document.
+    /// Run a command after checking its contexts and permission. The
+    /// caller reports where it was invoked (`selection`, the Explorer);
+    /// the workspace, trust and active editor are the core's own facts.
+    pub fn execute_command_in(
+        &mut self,
+        id: &str,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> Result<CommandOutcome, String> {
+        let state = crate::commands::CommandState {
+            workspace: !self.roots.is_empty(),
+            // The folder of the active document decides (multi-root),
+            // else the first folder.
+            trusted: active
+                .and_then(|d| self.documents.get(&d))
+                .and_then(|d| self.owner_root(&d.path))
+                .or_else(|| self.workspace())
+                .is_some_and(|ws| ws.trust().is_trusted()),
+            editor: active.is_some_and(|d| self.documents.contains_key(&d)),
+            selection: reported.selection && active.is_some(),
+            explorer_file: reported.explorer_file,
+            explorer_folder: reported.explorer_folder,
+        };
+        if let crate::commands::Availability::Unavailable(why) =
+            self.commands.availability(id, &state)
+        {
+            return Err(why);
+        }
+        self.execute_command(id, active)
+    }
+
     pub fn execute_command(
         &mut self,
         id: &str,
@@ -2975,11 +3021,43 @@ impl Ide {
                 );
                 continue;
             }
-            let references = item
-                .providers
-                .iter()
-                .map(|(role, id)| (role_from_label(role), id.to_owned()))
-                .collect();
+            // Provider references come from the extension's capability
+            // bindings: format 2 `providers` migrated, plus format 3
+            // `sorite.language.*` bindings naming this language.
+            let mut references = std::collections::BTreeMap::new();
+            let mut newer = None;
+            for binding in contributions.capabilities.iter().filter(|b| {
+                b.extension_id == contributed.extension_id && b.item.languages.contains(&item.id)
+            }) {
+                let Some(role) = role_of_contract(&binding.item.contract) else {
+                    continue;
+                };
+                if binding.item.version > PROVIDER_CONTRACT_VERSION {
+                    newer = Some(binding.item.version);
+                }
+                if references
+                    .insert(role, binding.item.provider.clone())
+                    .is_some_and(|old| old != binding.item.provider)
+                {
+                    warn(
+                        &mut self.notices,
+                        format!(
+                            "two {} providers; using `{}`",
+                            role.label(),
+                            binding.item.provider
+                        ),
+                    );
+                }
+            }
+            if let Some(version) = newer {
+                warn(
+                    &mut self.notices,
+                    format!(
+                        "needs provider contract {version}, this build provides {PROVIDER_CONTRACT_VERSION}"
+                    ),
+                );
+                continue;
+            }
             let providers = match self.providers.resolve(&references) {
                 Ok(providers) => providers,
                 Err(err) => {
@@ -3022,6 +3100,7 @@ impl Ide {
         let providers_changed = provider_set(&self.languages) != provider_set(&languages);
         self.languages = languages;
         self.settings_contributions = contributions.settings.clone();
+        self.capability_states = self.capability_states_of(&contributions);
         if providers_changed {
             self.providers_generation += 1;
             if !matches!(self.projects, ProjectsState::NotRequested) {
@@ -3072,16 +3151,72 @@ impl Ide {
         self.rebuild_keymap();
     }
 
+    /// Capability bindings of the active extensions: available, or why
+    /// not (a contract this build does not implement yet, a newer version,
+    /// an unknown provider).
+    pub fn capability_states(&self) -> &[CapabilityState] {
+        &self.capability_states
+    }
+
+    fn capability_states_of(&self, contributions: &ActiveContributions) -> Vec<CapabilityState> {
+        contributions
+            .capabilities
+            .iter()
+            .map(|b| {
+                let mut status = b.item.status();
+                if status == BindingStatus::Available {
+                    status = match role_of_contract(&b.item.contract) {
+                        Some(role) => {
+                            let own_language = contributions.languages.iter().any(|l| {
+                                l.extension_id == b.extension_id
+                                    && b.item.languages.contains(&l.item.id)
+                            });
+                            match ProviderId::parse(&b.item.provider)
+                                .ok()
+                                .and_then(|id| self.providers.get(&id).cloned())
+                            {
+                                _ if !own_language => BindingStatus::Unsupported(
+                                    "language roles apply to languages the same extension contributes".into(),
+                                ),
+                                None => BindingStatus::Unsupported(format!(
+                                    "unknown provider `{}`",
+                                    b.item.provider
+                                )),
+                                Some(p) if !p.roles().contains(&role) => {
+                                    BindingStatus::Unsupported(format!(
+                                        "`{}` does not offer {}",
+                                        b.item.provider,
+                                        role.label()
+                                    ))
+                                }
+                                Some(_) => BindingStatus::Available,
+                            }
+                        }
+                        None => BindingStatus::Unsupported(
+                            "contributed declaratively in the manifest, not by a provider".into(),
+                        ),
+                    };
+                }
+                CapabilityState {
+                    extension: b.extension_id.clone(),
+                    binding: b.item.clone(),
+                    status,
+                }
+            })
+            .collect()
+    }
+
     /// Effective shortcuts from the defaults and `[keybindings]`.
     pub fn keymap(&self) -> &crate::keybindings::Keymap {
         &self.keymap
     }
 
     fn rebuild_keymap(&mut self) {
-        let (keymap, warnings) =
-            crate::keybindings::Keymap::build(&self.settings.keybindings, |id| {
-                self.commands.get(id).is_some()
-            });
+        let (keymap, warnings) = crate::keybindings::Keymap::build_with(
+            &self.settings.keybindings,
+            &self.commands.extension_defaults(),
+            |id| self.commands.get(id).is_some(),
+        );
         self.notices
             .extend(warnings.into_iter().map(Notice::Warning));
         self.commands.apply_keymap(&keymap);
@@ -3180,11 +3315,14 @@ impl Drop for Ide {
     }
 }
 
-fn role_from_label(label: &str) -> ProviderRole {
+/// The language provider role a capability contract stands for.
+fn role_of_contract(contract: &str) -> Option<ProviderRole> {
+    let (label, _) = ide_extensions::contracts::LANGUAGE_ROLE_CONTRACTS
+        .iter()
+        .find(|(_, c)| *c == contract)?;
     ProviderRole::ALL
         .into_iter()
-        .find(|role| role.label() == label)
-        .expect("manifest roles match provider roles")
+        .find(|role| role.label() == *label)
 }
 
 /// Which providers the languages use, to notice when discovery is stale.

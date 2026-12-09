@@ -19,7 +19,17 @@ capabilities: string[], generation: string,
 /**
  * File given on the command line, relative to the workspace.
  */
-initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, };
+initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, 
+/**
+ * Digest of the generated command contract the host was built with;
+ * a page built from another contract refuses to run (version skew).
+ * `None` when the transport does not know it.
+ */
+contract: string | null, 
+/**
+ * Capability contracts this build knows, with their versions.
+ */
+contracts: Array<WireContract>, };
 
 export type WorkspaceInfo = { name: string, trusted: boolean, 
 /**
@@ -80,13 +90,57 @@ extension: string | null,
 /**
  * The core can run it (`execute_command`); otherwise the workbench must.
  */
-core: boolean, };
+core: boolean, description: string, 
+/**
+ * Palette and menu group.
+ */
+category: string, icon: string | null, 
+/**
+ * The shortcut before the user's overrides.
+ */
+defaultShortcut: string | null, 
+/**
+ * All must hold for the command to be available.
+ */
+when: Array<WireCommandContext>, 
+/**
+ * Where it is listed besides key bindings.
+ */
+menus: Array<WireMenu>, 
+/**
+ * It runs or starts tools: the folder must be trusted.
+ */
+needsTrust: boolean, 
+/**
+ * Capability contracts it relies on.
+ */
+capabilities: Array<string>, };
 
 export type WireChord = { primary: boolean, shift: boolean, alt: boolean, 
 /**
  * `A`–`Z`, a digit, or a named key (`Tab`, `F5`, `Slash`, ...).
  */
 key: string, };
+
+export type WireCommandContext = "workspace" | "trusted" | "editor" | "selection" | "explorerFile" | "explorerFolder";
+
+export type WireMenu = "palette" | "mainMenu" | "toolbar" | "editorContext" | "explorerContext" | "tabContext";
+
+export type WireInvocation = { 
+/**
+ * The active editor has a non-empty selection.
+ */
+selection: boolean, 
+/**
+ * Invoked on a file (or folder) in the Explorer.
+ */
+explorerFile: boolean, explorerFolder: boolean, };
+
+export type WireContract = { id: string, version: number, 
+/**
+ * Why it is not available in this build, if it is not.
+ */
+unsupported: string | null, };
 
 export type CommandRun = "done";
 
@@ -209,7 +263,17 @@ export type ExtensionsReply = {
  */
 folder: string, profile: string, items: Array<WireExtension>, };
 
-export type WireExtension = { id: string, name: string, version: string, bundled: boolean, state: WireExtensionState, };
+export type WireExtension = { id: string, name: string, version: string, bundled: boolean, state: WireExtensionState, 
+/**
+ * Its capability bindings and what became of each (active only).
+ */
+capabilities: Array<WireCapability>, };
+
+export type WireCapability = { contract: string, version: number, provider: string, languages: Array<string>, 
+/**
+ * Why it is not in use, if it is not.
+ */
+unavailable: string | null, };
 
 export type WireExtensionState = { "state": "enabled" } | { "state": "disabled" } | { "state": "waiting", reason: string, } | { "state": "broken", reason: string, };
 
@@ -763,7 +827,17 @@ capabilities: string[], generation: string,
 /**
  * File given on the command line, relative to the workspace.
  */
-initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, };
+initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, 
+/**
+ * Digest of the generated command contract the host was built with;
+ * a page built from another contract refuses to run (version skew).
+ * `None` when the transport does not know it.
+ */
+contract: string | null, 
+/**
+ * Capability contracts this build knows, with their versions.
+ */
+contracts: Array<WireContract>, };
 
 export type EngineReport = { sandbox: SandboxState, renderer: Decision, };
 
@@ -890,7 +964,11 @@ export type ExecuteArgs = { generation: string, id: string,
 /**
  * The active view's document, for commands that act on one.
  */
-doc: string | null, };
+doc: string | null, 
+/**
+ * Where it was invoked (selection, Explorer); absent means neither.
+ */
+invocation: WireInvocation | null, };
 
 export type LayoutArgs = { generation: string, layout: WireLayout, };
 
@@ -1215,3 +1293,5 @@ export interface Commands {
   selftest_report: { args: SelftestReportArgs; reply: null };
   quit: { args: QuitArgs; reply: QuitReply };
 }
+
+export const CONTRACT_DIGEST = "66e9b3f47e0bfe5b";

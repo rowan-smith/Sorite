@@ -16,12 +16,12 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 002 | Multi-root workspace ownership and trust | Done (limits listed) |
 | 003 | Shared filesystem monitoring, exclusions and incremental search | Done (limits listed) |
 | 004 | Local history and extended document transactions | Done (limits listed) |
-| 005 | Versioned capability, schema and command contracts | Pending |
-| 006 | Git repository discovery, status and ignore integration | Pending |
-| 007 | Git diffs, editor decorations and granular staging | Pending |
-| 008 | Git repository and branch operations | Pending |
-| 009 | Git tree viewer, commit history and blame | Pending |
-| 010 | Submodules, worktrees and three-way merge | Pending |
+| 005 | Versioned capability, schema and command contracts | Done (limits listed; awaiting review) |
+| 006 | Version control foundation; Git discovery, status and ignore integration | Pending |
+| 007 | Shared diffs and change decorations; Git staging | Pending |
+| 008 | VCS operation framework; Git repository and branch operations | Pending |
+| 009 | Shared history and annotations; Git commit graph | Pending |
+| 010 | Shared three-way merge; Git submodules and worktrees | Pending |
 | 011 | Desktop shell, shared commands, editor groups and docking | Pending |
 | 012 | Advanced semantic intelligence, refactoring and inspections | Pending |
 | 013 | Supporting files, shared schemas and EditorConfig | Pending |
@@ -246,6 +246,51 @@ Not run here: `cargo deny` (no new dependencies), macOS and Windows (CI), a real
 - File operations are not atomic across steps; the completed part is reported and undoable instead of rolled back.
 - No drag and drop or trash yet; *Move To…* takes a typed path.
 - The egui fallback takes copies through the shared core but has no history panel or new Explorer commands (ADR 0029).
+
+## 005 — Versioned capability, schema and command contracts
+
+Commit `phase3(005): versioned capability contracts, manifest format 3, command metadata and one command path`. Design: [Capability and command contracts](../architecture/contracts.md), proposed [ADR 0033](../adr/0033-capability-and-command-contracts.md). The same commit records the owner's provider-neutral version control direction: [Version control (design)](../architecture/version-control.md), proposed [ADR 0034](../adr/0034-provider-neutral-version-control.md), rewritten requirements for 006–010, 036 and 037, and `sorite.vcs.*` contracts listed as Unsupported.
+
+**Changed:** `crates/ide-extensions/src/{contracts.rs (new), manifest, lib}.rs`, `crates/ide-core/src/{commands, keybindings, session, lib}.rs`, `crates/ide-core/tests/contracts.rs` (new), `session-host/src/{commands, contract, extensions, owner}.rs`, `src-tauri/{src/app.rs, src/contract.rs, tests/workbench.rs, tests/language.rs}`, `src/bridge/{host, protocol}.ts`, generated `contract.ts`, `src/workbench/{commandModel.ts (new), App, Extensions}.tsx`, `a11y/harness.tsx`, `tests/{transport, workbench}.test.ts`, `tools/ci/test-tiers.toml`, docs and Phase 3 queue files 006–010, 036, 037.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Narrow contracts with stable qualified ids, versions and explicit Unsupported | `ide_extensions::contracts` table: language roles (v3), theme, decorations, commands implemented; semantic, inspections, refactor, templates, execution suggestions, testing, coverage, packages, artifacts, profiler, docs, supporting-file format, embedded regions, schema, AI context and tools, and VCS listed as Unsupported with their task | `contract_ids_are_valid_unique_and_language_roles_map_to_contracts`, `bindings_say_available_unsupported_or_incompatible`, core `language_role_contracts_track_the_provider_contract` |
+| Old manifest migration | Formats 1 and 2 load unchanged; format 2 `providers` read as `sorite.language.*` bindings; format 3 fields refused in older formats | `format_3_bindings_and_migrated_format_2_references_reach_the_same_model`, manifest unit tests |
+| Unavailable role, duplicate and wrong ids | Unknown provider or missing role skips that language with a warning; newer version Incompatible; planned contract Unsupported; malformed ids and duplicate bindings or commands rejected | `duplicate_and_wrong_ids_are_refused_with_a_reason`, manifest tests |
+| Independent activation and disable with cleanup | Bindings follow their extension; disabling stops its language services and cancels in-flight provider work; other extensions unaffected | `disabling_an_extension_cancels_its_work_in_flight_and_drops_its_results` |
+| Command metadata: label, description, icon, category, default shortcut, selection context, capabilities, availability, permission, handler | `CommandMeta` in the core registry for built-ins and contributions; `availability()`; trusted commands (run, build, test, terminal, debug) need trust; built-in default keys win over extension defaults | `contributed_commands_have_contexts_default_keys_and_permissions`, `built_ins_carry_metadata_and_tool_commands_need_trust` |
+| One command path for menus, palette, keys, toolbar, rails, context menus | One `runCommand` in the page; palette, keys, toolbar buttons, Explorer and tab menus and the editor's registry menu use it; the page sends only where it was invoked and the core decides workspace, trust and editor | host `command_metadata_contexts_and_contract_versions_reach_the_page`, Vitest command surfaces |
+| Validate registrations and bridge inputs | Manifest limits (description, category, icon set, contexts, menus); `WireInvocation` refuses unknown fields and a file and folder together | manifest tests, host test |
+| Contract generation and version skew | Generated `contract.ts` ends with its digest; the host reports it in `hello` with the contract list; a page from another contract refuses to connect | `the_built_in_digest_is_the_generated_files`, Vitest `refuses a host built from another command contract` |
+| Candidate crates only if justified | None created; each task creates the crate it needs (ADR 0033) | — |
+| Owner and consumer relationships documented | Table in [contracts](../architecture/contracts.md) | docs build |
+
+Fixed while testing: `workspace_symbols_stream_to_the_page_and_open_where_they_are` (task 003) re-sent its query every 50 ms, and each new query cancels the previous one, so under a loaded full run a slow server never finished. The test now waits for each query to complete before re-sending. This was the flake noted in 004; it failed once more here before the fix and passed after.
+
+### Commands (Linux x86_64 VM, Rust 1.97.0, Node 22, WebKitGTK 2.52.6, Xvfb)
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace --locked` | 619 passed, 0 failed |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `src-tauri`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --no-fail-fast` | clean; 77 passed, 0 failed, 3 ignored |
+| `session-host`: `cargo fmt --check`, clippy | clean |
+| `npm run check`, `npm test`, `npm run build` | pass; 1050 tests |
+| `selftest.py`, `compat.py` (debug build, Xvfb) | pass; 42/42 |
+| `python3 -m unittest discover -s tools/ci` | pass (`contracts` classified fast) |
+| `npm run build` in `docs` | success |
+
+Not run here: `cargo deny` (no new dependencies), macOS and Windows (CI), the Tauri 3 reference host, a real-window check of the new context menu items and toolbar buttons (covered by host, core and Vitest tests).
+
+### Limitations
+
+- Most contracts are Unsupported until their tasks; only language roles, theme, decorations and commands are live.
+- Extension command actions are still insert text and switch theme, so Explorer and tab menu commands act on the active editor.
+- No main menu bar in the WebView yet (task 011); the editor's registry menu opens from the keyboard, right-click keeps the platform menu.
+- The egui fallback keeps its palette and runs commands without the new context checks (ADR 0029: no new UI there).
 
 ## Final acceptance
 

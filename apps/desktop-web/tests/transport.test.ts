@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Host } from "../src/bridge/host";
 import { MemoryTransport } from "../src/bridge/memory";
 import type { BridgeEvent, Hello, SyncReply } from "../src/bridge/protocol";
+import { CONTRACT_DIGEST } from "../src/bridge/generated/contract";
 
 // Every frontend source file, as text (Vite glob: no Node APIs needed).
 const SOURCES = import.meta.glob<string>("../src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true });
@@ -23,6 +24,8 @@ const hello = (over: Partial<Hello> = {}): Hello => ({
   compat: false,
   perfBridge: false,
   perfCycles: null, perfWorkload: null, diag: [], engine: { sandbox: "notApplicable", renderer: { software: false, reason: "", probe: false } },
+  contract: null,
+  contracts: [],
   ...over,
 });
 
@@ -60,6 +63,30 @@ describe("transport independence", () => {
     const t = new MemoryTransport({ hello: () => hello({ protocol: 99 }) });
     await expect(Host.connect(() => undefined, t)).rejects.toEqual({ kind: "unsupported", detail: "protocol 99" });
     expect(t.subscribedGeneration).toBeNull();
+  });
+
+  it("refuses a host built from another command contract", async () => {
+    const t = new MemoryTransport({ hello: () => hello({ contract: "0000000000000000" }) });
+    await expect(Host.connect(() => undefined, t)).rejects.toMatchObject({ kind: "unsupported" });
+    expect(t.subscribedGeneration).toBeNull();
+    const same = new MemoryTransport({ hello: () => hello({ contract: CONTRACT_DIGEST }) });
+    expect((await Host.connect(() => undefined, same)).generation).toBe("g1");
+  });
+
+  it("sends where a command was invoked from", async () => {
+    let seen: unknown = null;
+    const t = new MemoryTransport({
+      hello: () => hello(),
+      execute_command: (args: unknown) => {
+        seen = args;
+        return "done";
+      },
+    });
+    const host = await Host.connect(() => undefined, t);
+    await host.executeCommand("ext.run", "1", { selection: true, explorerFile: false, explorerFolder: false });
+    expect(seen).toEqual({ generation: "g1", id: "ext.run", doc: "1", invocation: { selection: true, explorerFile: false, explorerFolder: false } });
+    await host.executeCommand("ext.run", null);
+    expect((seen as { invocation: unknown }).invocation).toBeNull();
   });
 
   it("sends typed commands with session identity and transaction id", async () => {

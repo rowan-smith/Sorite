@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../src/workbench/App";
 import { MemoryTransport, type Handlers } from "../src/bridge/memory";
 import { auditAccessibility } from "../src/perf/a11y";
+import { localCommand } from "../src/workbench/commandModel";
 
 const state = { revision: "1", lenUtf16: 13, dirty: false, selection: [0, 0] as [number, number], secondary: [] };
 const commands = [
@@ -32,9 +33,11 @@ const handlers = {
     perfWorkload: null,
     diag: [],
     engine: { sandbox: "notApplicable", renderer: { software: false, reason: "", probe: false } },
+    contract: null,
+    contracts: [],
   }),
   list_commands: () =>
-    commands.map(([id, title, shortcut]) => ({ id, title, chord: null, shortcut, extension: null, core: false })),
+    commands.map(([id, title, shortcut]) => ({ ...localCommand(id, title), shortcut })),
   workbench_state: () => ({
     layout: { sidebarVisible: true, sidebarWidth: 260, panelVisible: true, panelHeight: 180, activity: "explorer" },
     recent: [],

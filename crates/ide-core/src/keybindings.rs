@@ -169,11 +169,35 @@ impl Keymap {
         overrides: &BTreeMap<String, String>,
         known: impl Fn(&str) -> bool,
     ) -> (Self, Vec<String>) {
+        Self::build_with(overrides, &[], known)
+    }
+
+    /// [`Keymap::build`] with extension commands' default keys, which give
+    /// way to built-in defaults using the same chord.
+    pub fn build_with(
+        overrides: &BTreeMap<String, String>,
+        extension_defaults: &[(String, String)],
+        known: impl Fn(&str) -> bool,
+    ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
         let mut by_command: BTreeMap<String, KeyChord> = DEFAULT_BINDINGS
             .iter()
             .map(|(c, k)| ((*c).to_owned(), KeyChord::parse(k).expect("valid defaults")))
             .collect();
+        for (command, chord) in extension_defaults {
+            match KeyChord::parse(chord) {
+                Ok(chord) => {
+                    if let Some((other, _)) = by_command.iter().find(|(_, k)| **k == chord) {
+                        warnings.push(format!(
+                            "keybindings: `{chord}` of `{command}` is already used by `{other}`"
+                        ));
+                    } else {
+                        by_command.insert(command.clone(), chord);
+                    }
+                }
+                Err(err) => warnings.push(format!("keybindings: `{command}`: {err}")),
+            }
+        }
         for (command, chord) in overrides {
             if !known(command) {
                 warnings.push(format!("keybindings: unknown command `{command}`"));

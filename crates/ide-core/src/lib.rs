@@ -29,8 +29,9 @@ mod workspace_fs;
 
 pub use background::{BackgroundLimits, Busy};
 pub use session::{
-    Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
-    LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
+    Authorization, BUNDLED_EXTENSIONS, CapabilityState, CloseError, CommandOutcome, Ide, IdeEvent,
+    IdeOptions, LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState,
+    SemanticStatus,
 };
 pub use session::{
     debug, fileops, history, prediction, recovery, replica, resources, roots, search, semantics,

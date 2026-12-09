@@ -49,6 +49,8 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0030](./0030-multi-root-workspaces.md) | Multi-root workspaces: ordered roots, one owner per path, per-root authority | Proposed |
 | [0031](./0031-shared-watcher-and-ignore-service.md) | One file watcher and one ignore service for every consumer | Proposed |
 | [0032](./0032-local-history-and-resource-transactions.md) | Local history and checked resource transactions | Proposed |
+| [0033](./0033-capability-and-command-contracts.md) | Versioned capability contracts and one command path | Proposed |
+| [0034](./0034-provider-neutral-version-control.md) | Provider-neutral version control with Git as the first provider | Proposed |
 
 ## Template
 

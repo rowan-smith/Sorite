@@ -901,9 +901,12 @@ async fn execute_command(
         generation,
         id,
         doc,
+        invocation,
     } = args;
     host.owner
-        .call(&generation, move |o| o.execute_command(&id, doc.as_deref()))
+        .call(&generation, move |o| {
+            o.execute_command_in(&id, doc.as_deref(), invocation.unwrap_or_default())
+        })
         .await
 }
 
@@ -2627,6 +2630,7 @@ pub fn build<R: Runtime>(
         config: args.config.clone(),
         workspace: args.path.clone(),
         capacity: None,
+        contract_digest: Some(crate::contract::contract_digest()),
         ..Default::default()
     });
     let idle_memory = args.perf_idle_memory;

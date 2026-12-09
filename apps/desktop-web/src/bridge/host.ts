@@ -42,6 +42,7 @@ import type {
   DecorationsReply,
   BridgeEvent,
   CommandInfo,
+  WireInvocation,
   CommandRun,
   DiagnosticsReply,
   ProblemsReply,
@@ -76,6 +77,7 @@ import type {
   WorkbenchInfo,
 } from "./protocol";
 import { cancellable, type ClientError, type Transport } from "./transport";
+import { CONTRACT_DIGEST } from "./generated/contract";
 
 let requestCounter = 0;
 /** Client request ids: unique within this page (the host scopes them to
@@ -99,6 +101,12 @@ export class Host implements DocumentTransport {
     const hello = await transport.call("hello", {});
     if (!SUPPORTED_PROTOCOLS.includes(hello.protocol)) {
       throw { kind: "unsupported", detail: `protocol ${hello.protocol}` } satisfies ClientError;
+    }
+    // Version skew: a page built from another command contract than the
+    // host's would send arguments the host cannot read. A host that does
+    // not report a digest predates the check and is still accepted.
+    if (hello.contract !== null && hello.contract !== CONTRACT_DIGEST) {
+      throw { kind: "unsupported", detail: `contract ${hello.contract} (page ${CONTRACT_DIGEST})` } satisfies ClientError;
     }
     await transport.subscribe(hello.generation, onEvent);
     return new Host(hello, transport);
@@ -206,8 +214,10 @@ export class Host implements DocumentTransport {
   }
 
   /** Run a core command; the host refuses anything that is not core-run. */
-  executeCommand(id: string, doc: string | null): Promise<CommandRun> {
-    return this.transport.call("execute_command", { generation: this.generation, id, doc });
+  /** `invocation` says where it was invoked from (selection, Explorer
+   * item); the core decides workspace, trust and editor itself. */
+  executeCommand(id: string, doc: string | null, invocation: WireInvocation | null = null): Promise<CommandRun> {
+    return this.transport.call("execute_command", { generation: this.generation, id, doc, invocation });
   }
 
   /** Saved layout and recent folders. */

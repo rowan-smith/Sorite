@@ -1,7 +1,15 @@
 //! Command registry. Commands are identified by string ids so built-in,
 //! UI and extension commands share one namespace and one palette.
+//!
+//! Every command carries its metadata here (title, description, category,
+//! icon, default shortcut, contexts, menus, permission), so the palette,
+//! main menu, keys, toolbar, rails and context menus of every frontend list
+//! the same commands from one source and run them through one path. The
+//! core checks a command's contexts and permission again when it runs one
+//! ([`CommandRegistry::availability`]).
 
 use ide_extensions::{ActiveContributions, CommandAction};
+pub use ide_extensions::{CommandContext, MenuLocation};
 
 /// Built-in command ids. UI-only commands (dialogs, palette) are listed so
 /// they appear in the palette; the UI executes them.
@@ -101,6 +109,221 @@ pub struct CommandDescriptor {
     pub shortcut: Option<String>,
     pub source: CommandSource,
     pub handler: CommandHandler,
+    pub meta: CommandMeta,
+}
+
+/// What a command needs before it can run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CommandPermission {
+    #[default]
+    None,
+    /// The workspace must be trusted (it runs or starts tools).
+    Trusted,
+}
+
+/// Command metadata shared by every place a command is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandMeta {
+    pub description: String,
+    /// Palette and menu group (`File`, `Edit`, ...).
+    pub category: String,
+    pub icon: Option<String>,
+    /// The default shortcut, before the user's overrides.
+    pub default_shortcut: Option<String>,
+    /// All must hold for the command to be available.
+    pub when: Vec<CommandContext>,
+    /// Where it is listed besides key bindings.
+    pub menus: Vec<MenuLocation>,
+    pub permission: CommandPermission,
+    /// Capability contracts it needs (`sorite.language.tasks`, ...).
+    pub capabilities: Vec<&'static str>,
+}
+
+/// The state a command is invoked in, as the frontend reports it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommandState {
+    pub workspace: bool,
+    pub trusted: bool,
+    pub editor: bool,
+    pub selection: bool,
+    pub explorer_file: bool,
+    pub explorer_folder: bool,
+}
+
+impl CommandState {
+    fn holds(&self, context: CommandContext) -> bool {
+        match context {
+            CommandContext::Workspace => self.workspace,
+            CommandContext::Trusted => self.trusted,
+            CommandContext::Editor => self.editor,
+            CommandContext::Selection => self.selection,
+            CommandContext::ExplorerFile => self.explorer_file,
+            CommandContext::ExplorerFolder => self.explorer_folder,
+        }
+    }
+}
+
+/// Whether a command can run now, and why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    Unavailable(String),
+}
+
+fn context_label(context: CommandContext) -> &'static str {
+    match context {
+        CommandContext::Workspace => "open a folder first",
+        CommandContext::Trusted => "trust the workspace first",
+        CommandContext::Editor => "open an editor first",
+        CommandContext::Selection => "select some text first",
+        CommandContext::ExplorerFile => "run it on a file in the Explorer",
+        CommandContext::ExplorerFolder => "run it on a folder in the Explorer",
+    }
+}
+
+/// Category of a built-in command, from its id's prefix.
+fn builtin_category(id: &str) -> &'static str {
+    match id.split('.').next().unwrap_or("") {
+        "file" => "File",
+        "edit" => "Edit",
+        "view" | "app" => "View",
+        "go" => "Go",
+        "search" => "Search",
+        "language" | "editor" => "Language",
+        "tasks" => "Run",
+        "terminal" => "Terminal",
+        "debug" => "Debug",
+        "ai" => "AI",
+        "workspace" => "Workspace",
+        "extensions" => "Extensions",
+        _ => "Other",
+    }
+}
+
+/// Contexts, menus, permission and contracts of the built-in commands.
+fn builtin_meta(id: &str) -> CommandMeta {
+    use CommandContext as C;
+    use MenuLocation as M;
+    let mut meta = CommandMeta {
+        category: builtin_category(id).to_owned(),
+        default_shortcut: crate::keybindings::DEFAULT_BINDINGS
+            .iter()
+            .find(|(c, _)| *c == id)
+            .map(|(_, k)| (*k).to_owned()),
+        menus: vec![M::Palette, M::MainMenu],
+        ..CommandMeta::default()
+    };
+    let editor = [
+        ids::SAVE,
+        ids::SAVE_AS,
+        ids::CLOSE,
+        ids::UNDO,
+        ids::REDO,
+        ids::SELECT_ALL,
+        ids::FIND,
+        ids::REPLACE,
+        ids::GO_TO_LINE,
+        ids::TRIGGER_SUGGEST,
+        ids::SIGNATURE_HELP,
+        ids::SHOW_HOVER,
+        ids::GOTO_DEFINITION,
+        ids::FIND_REFERENCES,
+        ids::RENAME_SYMBOL,
+        ids::FORMAT_DOCUMENT,
+        ids::QUICK_FIX,
+        ids::TOGGLE_BREAKPOINT,
+        ids::AI_INLINE_SUGGEST,
+        ids::AI_EXPLAIN_SYMBOL,
+        ids::AI_GENERATE_TESTS,
+    ];
+    let workspace = [
+        ids::FIND_IN_FILES,
+        ids::QUICK_OPEN,
+        ids::NEW_FILE,
+        ids::RENAME_FILE,
+        ids::DELETE_FILE,
+        ids::TRUST_WORKSPACE,
+        ids::RESTRICT_WORKSPACE,
+        ids::ALLOW_SHARING,
+        ids::DENY_SHARING,
+        ids::CONFIGURE_TASKS,
+        ids::TOGGLE_TASKS,
+        ids::TOGGLE_DEBUG,
+        // Servers only run in trusted folders; restarting elsewhere is a
+        // harmless no-op, so it needs no trust of its own.
+        ids::RESTART_SERVERS,
+    ];
+    let trusted = [
+        ids::RUN_TASK,
+        ids::BUILD_TASK,
+        ids::TEST_TASK,
+        ids::NEW_TERMINAL,
+        ids::DEBUG_START,
+    ];
+    if editor.contains(&id) {
+        meta.when.push(C::Editor);
+    }
+    if workspace.contains(&id) || trusted.contains(&id) {
+        meta.when.push(C::Workspace);
+    }
+    if trusted.contains(&id) {
+        meta.when.push(C::Trusted);
+        meta.permission = CommandPermission::Trusted;
+    }
+    if [ids::EXPLAIN_SELECTION, ids::AI_EDIT_SELECTION].contains(&id) {
+        meta.when.extend([C::Editor, C::Selection]);
+    }
+    if [
+        ids::GOTO_DEFINITION,
+        ids::FIND_REFERENCES,
+        ids::RENAME_SYMBOL,
+        ids::FORMAT_DOCUMENT,
+        ids::QUICK_FIX,
+        ids::EXPLAIN_SELECTION,
+        ids::AI_EDIT_SELECTION,
+    ]
+    .contains(&id)
+    {
+        meta.menus.push(M::EditorContext);
+    }
+    if [ids::SAVE, ids::CLOSE].contains(&id) {
+        meta.menus.push(M::TabContext);
+    }
+    if [ids::NEW_FILE, ids::RENAME_FILE, ids::DELETE_FILE].contains(&id) {
+        meta.menus.push(M::ExplorerContext);
+    }
+    if [ids::SAVE, ids::DEBUG_START, ids::BUILD_TASK].contains(&id) {
+        meta.menus.push(M::Toolbar);
+    }
+    meta.icon = match id {
+        ids::SAVE | ids::SAVE_ALL | ids::SAVE_AS | ids::NEW_FILE => Some("file"),
+        ids::OPEN_FOLDER => Some("folder"),
+        ids::FIND | ids::FIND_IN_FILES | ids::QUICK_OPEN => Some("search"),
+        ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK => Some("play"),
+        ids::DEBUG_START => Some("debug"),
+        ids::DEBUG_STOP => Some("stop"),
+        ids::NEW_TERMINAL => Some("terminal"),
+        _ if id.starts_with("ai.") => Some("sparkle"),
+        _ => None,
+    }
+    .map(str::to_owned);
+    meta.capabilities = match id {
+        ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK | ids::CONFIGURE_TASKS => {
+            vec!["sorite.language.tasks"]
+        }
+        ids::DEBUG_START => vec!["sorite.language.debug"],
+        ids::GOTO_DEFINITION
+        | ids::FIND_REFERENCES
+        | ids::RENAME_SYMBOL
+        | ids::FORMAT_DOCUMENT
+        | ids::QUICK_FIX
+        | ids::TRIGGER_SUGGEST
+        | ids::SIGNATURE_HELP
+        | ids::SHOW_HOVER
+        | ids::RESTART_SERVERS => vec!["sorite.language.semantic"],
+        _ => Vec::new(),
+    };
+    meta
 }
 
 #[derive(Debug, Clone, Default)]
@@ -195,9 +418,42 @@ impl CommandRegistry {
                     shortcut: None,
                     source: CommandSource::BuiltIn,
                     handler: CommandHandler::BuiltIn,
+                    meta: builtin_meta(id),
                 })
                 .collect(),
         }
+    }
+
+    /// Whether `id` can run in `state`: it exists, every context holds and
+    /// its permission is granted.
+    pub fn availability(&self, id: &str, state: &CommandState) -> Availability {
+        let Some(command) = self.get(id) else {
+            return Availability::Unavailable(format!("unknown command `{id}`"));
+        };
+        if let Some(missing) = command.meta.when.iter().find(|c| !state.holds(**c)) {
+            return Availability::Unavailable(format!(
+                "{}: {}",
+                command.title,
+                context_label(*missing)
+            ));
+        }
+        if command.meta.permission == CommandPermission::Trusted && !state.trusted {
+            return Availability::Unavailable(format!(
+                "{}: {}",
+                command.title,
+                context_label(CommandContext::Trusted)
+            ));
+        }
+        Availability::Available
+    }
+
+    /// Default shortcuts of extension commands, for the keymap.
+    pub fn extension_defaults(&self) -> Vec<(String, String)> {
+        self.commands
+            .iter()
+            .filter(|c| matches!(c.source, CommandSource::Extension(_)))
+            .filter_map(|c| Some((c.id.clone(), c.meta.default_shortcut.clone()?)))
+            .collect()
     }
 
     /// Show the effective shortcuts.
@@ -211,12 +467,46 @@ impl CommandRegistry {
     pub fn set_extension_commands(&mut self, contributions: &ActiveContributions) {
         self.commands.retain(|c| c.source == CommandSource::BuiltIn);
         for contributed in &contributions.commands {
+            let item = &contributed.item;
+            let id = contributed.qualified_id(&item.id);
+            // Ids are validated by the manifest and namespaced by the
+            // extension id, so they cannot collide with built-ins; a
+            // repeated one (two copies of an extension) keeps the first.
+            if self.get(&id).is_some() {
+                log::warn!("command `{id}` is registered twice; keeping the first");
+                continue;
+            }
+            let mut when = item.when.clone();
+            if matches!(item.action, CommandAction::InsertText(_))
+                && !when.contains(&CommandContext::Editor)
+            {
+                // Inserting text needs an editor whatever the manifest says.
+                when.push(CommandContext::Editor);
+            }
             self.commands.push(CommandDescriptor {
-                id: contributed.qualified_id(&contributed.item.id),
-                title: contributed.item.title.clone(),
+                id,
+                title: item.title.clone(),
                 shortcut: None,
                 source: CommandSource::Extension(contributed.extension_id.clone()),
-                handler: CommandHandler::Action(contributed.item.action.clone()),
+                handler: CommandHandler::Action(item.action.clone()),
+                meta: CommandMeta {
+                    description: item.description.clone(),
+                    category: if item.category.is_empty() {
+                        "Extensions".into()
+                    } else {
+                        item.category.clone()
+                    },
+                    icon: item.icon.clone(),
+                    default_shortcut: item.key.clone(),
+                    when,
+                    menus: if item.menus.is_empty() {
+                        vec![MenuLocation::Palette]
+                    } else {
+                        item.menus.clone()
+                    },
+                    permission: CommandPermission::None,
+                    capabilities: Vec::new(),
+                },
             });
         }
     }
@@ -259,6 +549,12 @@ mod tests {
                     id: "hi".into(),
                     title: "Say Hi".into(),
                     action: CommandAction::InsertText("hi".into()),
+                    description: String::new(),
+                    category: String::new(),
+                    icon: None,
+                    key: Some("Ctrl+Alt+H".into()),
+                    when: vec![CommandContext::Selection],
+                    menus: Vec::new(),
                 },
             }],
             ..Default::default()
@@ -267,8 +563,81 @@ mod tests {
         let command = registry.get("ex.one/hi").unwrap();
         assert_eq!(command.source, CommandSource::Extension("ex.one".into()));
         assert_eq!(registry.search("sayhi").len(), 1);
+        // Metadata: an insert needs an editor; the default key is offered
+        // to the keymap; the palette is the default menu.
+        assert_eq!(
+            command.meta.when,
+            [CommandContext::Selection, CommandContext::Editor]
+        );
+        assert_eq!(command.meta.menus, [MenuLocation::Palette]);
+        assert_eq!(command.meta.category, "Extensions");
+        assert_eq!(
+            registry.extension_defaults(),
+            [("ex.one/hi".to_owned(), "Ctrl+Alt+H".to_owned())]
+        );
+        let editor = CommandState {
+            editor: true,
+            ..CommandState::default()
+        };
+        assert!(matches!(
+            registry.availability("ex.one/hi", &editor),
+            Availability::Unavailable(why) if why.contains("select")
+        ));
+        let selection = CommandState {
+            selection: true,
+            ..editor
+        };
+        assert_eq!(
+            registry.availability("ex.one/hi", &selection),
+            Availability::Available
+        );
         registry.set_extension_commands(&ActiveContributions::default());
         assert!(registry.get("ex.one/hi").is_none());
         assert!(registry.get(ids::SAVE).is_some());
+    }
+
+    #[test]
+    fn built_ins_carry_metadata_and_tool_commands_need_trust() {
+        let registry = CommandRegistry::with_builtins();
+        let build = registry.get(ids::BUILD_TASK).unwrap();
+        assert_eq!(build.meta.category, "Run");
+        assert_eq!(build.meta.default_shortcut.as_deref(), Some("Ctrl+Shift+B"));
+        assert_eq!(build.meta.permission, CommandPermission::Trusted);
+        assert_eq!(build.meta.capabilities, ["sorite.language.tasks"]);
+        let open = CommandState {
+            workspace: true,
+            ..CommandState::default()
+        };
+        assert!(matches!(
+            registry.availability(ids::BUILD_TASK, &open),
+            Availability::Unavailable(why) if why.contains("trust")
+        ));
+        let trusted = CommandState {
+            trusted: true,
+            ..open
+        };
+        assert_eq!(
+            registry.availability(ids::BUILD_TASK, &trusted),
+            Availability::Available
+        );
+        assert!(
+            registry
+                .get(ids::GOTO_DEFINITION)
+                .unwrap()
+                .meta
+                .menus
+                .contains(&MenuLocation::EditorContext)
+        );
+        assert!(matches!(
+            registry.availability("no.such", &trusted),
+            Availability::Unavailable(_)
+        ));
+        // Every built-in has a category, every capability is a known contract.
+        for c in registry.iter() {
+            assert_ne!(c.meta.category, "Other", "{}", c.id);
+            for cap in &c.meta.capabilities {
+                assert!(ide_extensions::contracts::contract(cap).is_some(), "{cap}");
+            }
+        }
     }
 }

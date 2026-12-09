@@ -16,6 +16,7 @@
 //! Extensions are only discovered from bundled data and the user's
 //! extension directory, never from the opened workspace.
 
+pub mod contracts;
 mod manifest;
 
 use std::collections::BTreeSet;
@@ -23,10 +24,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use manifest::{
-    CommandAction, CommandContribution, Contributes, DecorationContribution, DecorationStyle,
-    EXTENSION_API_VERSION, LanguageContribution, MANIFEST_FORMAT, MAX_CONTRIBUTIONS_PER_KIND,
-    MAX_REQUIRES, MIN_MANIFEST_FORMAT, Manifest, ManifestError, ProviderRefs, SettingContribution,
-    SettingValue, ThemeContribution, ThemeKind,
+    COMMAND_ICONS, CapabilityContribution, CommandAction, CommandContext, CommandContribution,
+    Contributes, DecorationContribution, DecorationStyle, EXTENSION_API_VERSION,
+    LanguageContribution, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY, MAX_COMMAND_DESCRIPTION,
+    MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT, Manifest, ManifestError,
+    MenuLocation, ProviderRefs, SettingContribution, SettingValue, ThemeContribution, ThemeKind,
 };
 
 pub const MANIFEST_FILE: &str = "extension.toml";
@@ -89,6 +91,9 @@ pub struct ActiveContributions {
     pub decorations: Vec<Contributed<DecorationContribution>>,
     pub commands: Vec<Contributed<CommandContribution>>,
     pub settings: Vec<Contributed<SettingContribution>>,
+    /// Capability bindings, format 2 language references migrated
+    /// (see [`Manifest::capability_bindings`]).
+    pub capabilities: Vec<Contributed<contracts::CapabilityBinding>>,
 }
 
 #[derive(Debug, Default)]
@@ -349,6 +354,16 @@ impl ExtensionRegistry {
                     extension_id: wrap(&record.id),
                     item,
                 }));
+            out.capabilities
+                .extend(
+                    manifest
+                        .capability_bindings()
+                        .into_iter()
+                        .map(|item| Contributed {
+                            extension_id: wrap(&record.id),
+                            item,
+                        }),
+                );
         }
         out
     }

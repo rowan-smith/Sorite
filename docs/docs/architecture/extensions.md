@@ -4,7 +4,7 @@ title: Extensions
 
 # Extensions
 
-Extensions contribute through a versioned manifest, `extension.toml`. Formats 1 and 2 are **declarative**: they add data the IDE interprets (themes, language mappings, decoration rules, commands with built-in actions, settings) and name trusted providers compiled into the IDE. No extension code runs. Bundled extensions in `extensions/` use exactly the same format and validation as user extensions.
+Extensions contribute through a versioned manifest, `extension.toml`. Formats 1 to 3 are **declarative**: they add data the IDE interprets (themes, language mappings, decoration rules, commands with built-in actions, settings) and name trusted providers compiled into the IDE. No extension code runs. Bundled extensions in `extensions/` use exactly the same format and validation as user extensions.
 
 ## Lifecycle
 
@@ -33,7 +33,7 @@ flowchart LR
 ## Manifest reference
 
 ```toml
-manifest_version = 2                # required: 1 or 2
+manifest_version = 3                # required: 1, 2 or 3
 id = "example.todo"                 # required
 name = "TODO tools"                 # required
 version = "1.0.0"                   # required, semver
@@ -52,6 +52,18 @@ languages = ["*"]                   # language ids or "*"
 id = "insert-todo"
 title = "Insert TODO Comment"
 action = { insert_text = "// TODO: " }        # or { set_editor_theme = "light" }
+description = "Insert a TODO marker"  # format 3, up to 300 characters
+category = "Edit"                   # format 3, palette and menu group
+icon = "edit"                       # format 3, from the built-in icon set
+key = "Ctrl+Alt+T"                  # format 3, default; built-ins and the user's keymap win
+when = ["editor"]                   # format 3: workspace, trusted, editor, selection, explorerFile, explorerFolder
+menus = ["palette", "editorContext"] # format 3: palette, mainMenu, toolbar, editorContext, explorerContext, tabContext
+
+[[contributes.capabilities]]        # format 3: bind a compiled-in provider to a contract
+contract = "sorite.language.tasks"
+version = 3
+provider = "axiom.rust/cargo"
+languages = ["rust"]
 
 [[contributes.themes]]              # editor colours over the built-in light/dark base
 id = "paper"
@@ -79,7 +91,11 @@ value = { integer = { default = 2, min = 1, max = 5 } }  # or bool / string
 
 A language may name one provider per role: `project`, `toolchain`, `semantic`, `tasks`, `debug`, `prediction`, `ai_context`. Values are qualified ids of **providers compiled into the IDE**. A manifest cannot name a program, script or library. An unknown id, a provider that does not offer that role, or a newer `provider_contract` skips that language with a warning; the rest of the extension and other extensions still load. See [language capabilities](./languages.md#providers) for the bundled providers.
 
-Format 1 manifests load unchanged; using a format 2 field in a format 1 manifest is an error.
+### Capabilities and command metadata (format 3)
+
+Format 3 binds providers to [capability contracts](./contracts.md) by id and version instead of the format 2 `providers` table, and describes commands for every surface (palette, toolbar, context menus, keys). A binding to a contract this build does not implement is shown as unsupported with the reason; a newer version is incompatible. Commands that insert text automatically need an editor.
+
+Format 1 and 2 manifests load unchanged (format 2 provider tables are read as bindings); using a newer field in an older format is an error.
 
 Unknown fields are rejected, so a manifest written for a future runtime (for example with a `main` entry point) cannot load with weaker semantics. Limits: 256 KiB per manifest, 64 contributions per kind, 16 `requires`, 512-byte patterns (which may not match empty text), 4 KiB string settings. Theme keys are listed in [themes and decorations](./theming.md).
 

@@ -34,6 +34,8 @@ module.exports = {
         'architecture/lifecycle',
         'architecture/files-and-search',
         'architecture/history-and-file-operations',
+        'architecture/contracts',
+        'architecture/version-control',
         'architecture/text',
         'architecture/languages',
         'architecture/lsp',
