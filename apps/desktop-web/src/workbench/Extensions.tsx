@@ -62,6 +62,17 @@ export function ExtensionsDialog({
                   )}
                   <span className="muted"> {x.id}{x.bundled ? " (built in)" : ""}</span>
                   {(x.state.state === "waiting" || x.state.state === "broken") && <div className="warn">{x.state.reason}</div>}
+                  {x.capabilities.length > 0 && (
+                    <ul className="extension-capabilities" aria-label={`Capabilities of ${label}`}>
+                      {x.capabilities.map((c) => (
+                        <li key={`${c.contract}:${c.provider}`} className={c.unavailable ? "muted" : undefined}>
+                          {c.contract} v{c.version}
+                          {c.languages.length > 0 ? ` (${c.languages.join(", ")})` : ""}
+                          {c.unavailable ? `: ${c.unavailable}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </li>
               );
             })}

@@ -8,9 +8,12 @@
 //! executable here: they go through `set_workspace_permission`, which needs
 //! the user's native confirmation for a grant.
 
-use ide_core::commands::{CommandHandler, CommandSource, ids};
+use ide_core::commands::{
+    CommandContext, CommandHandler, CommandPermission, CommandSource, CommandState, MenuLocation,
+    ids,
+};
 use ide_core::keybindings::KeyChord;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::owner::Owner;
 use crate::protocol::BridgeError;
@@ -45,6 +48,79 @@ pub struct CommandInfo {
     pub extension: Option<String>,
     /// The core can run it (`execute_command`); otherwise the workbench must.
     pub core: bool,
+    pub description: String,
+    /// Palette and menu group.
+    pub category: String,
+    pub icon: Option<String>,
+    /// The shortcut before the user's overrides.
+    pub default_shortcut: Option<String>,
+    /// All must hold for the command to be available.
+    pub when: Vec<WireCommandContext>,
+    /// Where it is listed besides key bindings.
+    pub menus: Vec<WireMenu>,
+    /// It runs or starts tools: the folder must be trusted.
+    pub needs_trust: bool,
+    /// Capability contracts it relies on.
+    pub capabilities: Vec<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WireCommandContext {
+    Workspace,
+    Trusted,
+    Editor,
+    Selection,
+    ExplorerFile,
+    ExplorerFolder,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WireMenu {
+    Palette,
+    MainMenu,
+    Toolbar,
+    EditorContext,
+    ExplorerContext,
+    TabContext,
+}
+
+/// Where the page invoked a command. Workspace, trust and the active editor
+/// are the core's own facts and cannot be claimed here.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WireInvocation {
+    /// The active editor has a non-empty selection.
+    pub selection: bool,
+    /// Invoked on a file (or folder) in the Explorer.
+    pub explorer_file: bool,
+    pub explorer_folder: bool,
+}
+
+fn wire_context(c: CommandContext) -> WireCommandContext {
+    match c {
+        CommandContext::Workspace => WireCommandContext::Workspace,
+        CommandContext::Trusted => WireCommandContext::Trusted,
+        CommandContext::Editor => WireCommandContext::Editor,
+        CommandContext::Selection => WireCommandContext::Selection,
+        CommandContext::ExplorerFile => WireCommandContext::ExplorerFile,
+        CommandContext::ExplorerFolder => WireCommandContext::ExplorerFolder,
+    }
+}
+
+fn wire_menu(m: MenuLocation) -> WireMenu {
+    match m {
+        MenuLocation::Palette => WireMenu::Palette,
+        MenuLocation::MainMenu => WireMenu::MainMenu,
+        MenuLocation::Toolbar => WireMenu::Toolbar,
+        MenuLocation::EditorContext => WireMenu::EditorContext,
+        MenuLocation::ExplorerContext => WireMenu::ExplorerContext,
+        MenuLocation::TabContext => WireMenu::TabContext,
+    }
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -78,6 +154,19 @@ impl Owner {
                     CommandSource::BuiltIn => None,
                 },
                 core: core_executable(&c.handler, &c.id),
+                description: c.meta.description.clone(),
+                category: c.meta.category.clone(),
+                icon: c.meta.icon.clone(),
+                default_shortcut: c.meta.default_shortcut.clone(),
+                when: c.meta.when.iter().copied().map(wire_context).collect(),
+                menus: c.meta.menus.iter().copied().map(wire_menu).collect(),
+                needs_trust: c.meta.permission == CommandPermission::Trusted,
+                capabilities: c
+                    .meta
+                    .capabilities
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect(),
             })
             .collect()
     }
@@ -89,6 +178,20 @@ impl Owner {
         id: &str,
         doc: Option<&str>,
     ) -> Result<CommandRun, BridgeError> {
+        self.execute_command_in(id, doc, WireInvocation::default())
+    }
+
+    /// [`Owner::execute_command`] with where the page invoked it; the core
+    /// checks the command's contexts and permission first.
+    pub fn execute_command_in(
+        &mut self,
+        id: &str,
+        doc: Option<&str>,
+        invocation: WireInvocation,
+    ) -> Result<CommandRun, BridgeError> {
+        if invocation.explorer_file && invocation.explorer_folder {
+            return Err(BridgeError::invalid("explorer file and folder at once"));
+        }
         if id.is_empty() || id.len() > 256 {
             return Err(BridgeError::invalid("command id length"));
         }
@@ -103,8 +206,14 @@ impl Owner {
             )));
         }
         let active = doc.map(|d| self.document_id(d)).transpose()?;
+        let reported = CommandState {
+            selection: invocation.selection,
+            explorer_file: invocation.explorer_file,
+            explorer_folder: invocation.explorer_folder,
+            ..CommandState::default()
+        };
         self.ide
-            .execute_command(id, active)
+            .execute_command_in(id, active, reported)
             .map_err(BridgeError::Refused)?;
         Ok(CommandRun::Done)
     }

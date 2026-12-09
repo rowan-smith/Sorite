@@ -1,4 +1,4 @@
-//! The extension manifest (`extension.toml`), formats 1 and 2.
+//! The extension manifest (`extension.toml`), formats 1 to 3.
 //!
 //! Extensions are *declarative*: they contribute data (themes, language
 //! associations, decoration rules, commands with built-in actions, settings)
@@ -11,6 +11,13 @@
 //! contract version and settings. Format 1 manifests load unchanged: they
 //! are read into the same model with those fields empty, and using a
 //! format 2 field in a format 1 manifest is an error.
+//!
+//! Format 3 adds capability bindings (`contributes.capabilities`: a
+//! [contract](crate::contracts) bound to a compiled-in provider) and
+//! command metadata (description, category, icon, default key, contexts,
+//! menus, permission). Format 2 language provider references are migrated
+//! to capability bindings by [`Manifest::capability_bindings`], so both
+//! forms reach the host as one model.
 
 use std::collections::BTreeMap;
 
@@ -23,7 +30,7 @@ use serde::Deserialize;
 pub const EXTENSION_API_VERSION: Version = Version::new(0, 1, 0);
 
 /// The newest manifest format understood by this build.
-pub const MANIFEST_FORMAT: u32 = 2;
+pub const MANIFEST_FORMAT: u32 = 3;
 /// The oldest manifest format still accepted.
 pub const MIN_MANIFEST_FORMAT: u32 = 1;
 /// Upper bound on `requires` entries.
@@ -48,6 +55,8 @@ pub enum ManifestError {
     UnsupportedFormat(u32),
     #[error("`{0}` needs manifest_version 2")]
     NeedsFormat2(&'static str),
+    #[error("`{0}` needs manifest_version 3")]
+    NeedsFormat3(&'static str),
     #[error("invalid dependency `{0}`: {1}")]
     InvalidDependency(String, String),
     #[error(
@@ -104,6 +113,24 @@ pub struct Contributes {
     /// Settings with typed defaults (format 2).
     #[serde(default)]
     pub settings: Vec<SettingContribution>,
+    /// Capability contracts bound to compiled-in providers (format 3).
+    #[serde(default)]
+    pub capabilities: Vec<CapabilityContribution>,
+}
+
+/// A contract bound to a trusted, compiled-in provider (format 3).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityContribution {
+    /// Qualified contract id, e.g. `sorite.language.tasks`.
+    pub contract: String,
+    /// The contract version this binding was written for.
+    pub version: u32,
+    /// Qualified provider id, `publisher.extension/name`.
+    pub provider: String,
+    /// Language ids it applies to; empty for any.
+    #[serde(default)]
+    pub languages: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -234,7 +261,66 @@ pub struct CommandContribution {
     pub id: String,
     pub title: String,
     pub action: CommandAction,
+    /// One sentence for the palette and tooltips (format 3).
+    #[serde(default)]
+    pub description: String,
+    /// Palette and menu group, e.g. `Edit` (format 3).
+    #[serde(default)]
+    pub category: String,
+    /// One of [`COMMAND_ICONS`] (format 3).
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Default shortcut, e.g. `Ctrl+Alt+T`; the user's keymap wins
+    /// (format 3).
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Where the command applies; all must hold (format 3).
+    #[serde(default)]
+    pub when: Vec<CommandContext>,
+    /// Where the command is shown besides key bindings (format 3);
+    /// default: the palette.
+    #[serde(default)]
+    pub menus: Vec<MenuLocation>,
 }
+
+/// A condition for a command to be available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandContext {
+    /// A folder is open.
+    Workspace,
+    /// The workspace is trusted.
+    Trusted,
+    /// An editor is active.
+    Editor,
+    /// The active editor has a non-empty selection.
+    Selection,
+    /// Invoked on a file in the Explorer.
+    ExplorerFile,
+    /// Invoked on a folder in the Explorer.
+    ExplorerFolder,
+}
+
+/// Where a command is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuLocation {
+    Palette,
+    MainMenu,
+    Toolbar,
+    EditorContext,
+    ExplorerContext,
+    TabContext,
+}
+
+/// Icons a command may name (drawn by the workbench).
+pub const COMMAND_ICONS: &[&str] = &[
+    "file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle",
+    "check", "close", "edit", "copy", "link", "list", "tag", "beaker",
+];
+/// Longest command description and category.
+pub const MAX_COMMAND_DESCRIPTION: usize = 300;
+pub const MAX_COMMAND_CATEGORY: usize = 32;
 
 /// Built-in actions a declarative command may perform. Extensions cannot
 /// run arbitrary code in manifest format 1.
@@ -306,6 +392,9 @@ impl Manifest {
         }
         if self.manifest_version < 2 {
             self.reject_format2_fields()?;
+        }
+        if self.manifest_version < 3 {
+            self.reject_format3_fields()?;
         }
         if self.requires.len() > MAX_REQUIRES {
             return Err(ManifestError::TooManyContributions("requires"));
@@ -397,6 +486,86 @@ impl Manifest {
             if command.title.trim().is_empty() {
                 return Err(invalid("command", &command.id, "title is empty".into()));
             }
+            if command.description.len() > MAX_COMMAND_DESCRIPTION
+                || command.category.len() > MAX_COMMAND_CATEGORY
+                || command.title.len() > MAX_COMMAND_DESCRIPTION
+            {
+                return Err(invalid(
+                    "command",
+                    &command.id,
+                    "title, description or category is too long".into(),
+                ));
+            }
+            if let Some(icon) = &command.icon
+                && !COMMAND_ICONS.contains(&icon.as_str())
+            {
+                return Err(invalid(
+                    "command",
+                    &command.id,
+                    format!("unknown icon `{icon}`"),
+                ));
+            }
+            if let Some(key) = &command.key
+                && (key.is_empty() || key.len() > 64)
+            {
+                return Err(invalid("command", &command.id, "invalid key".into()));
+            }
+            if duplicate_of(&command.when).is_some() || duplicate_of(&command.menus).is_some() {
+                return Err(invalid(
+                    "command",
+                    &command.id,
+                    "a context or menu is listed twice".into(),
+                ));
+            }
+            if command.when.contains(&CommandContext::ExplorerFile)
+                && command.when.contains(&CommandContext::ExplorerFolder)
+            {
+                return Err(invalid(
+                    "command",
+                    &command.id,
+                    "explorerFile and explorerFolder cannot both hold".into(),
+                ));
+            }
+        }
+        if c.capabilities.len() > MAX_CONTRIBUTIONS_PER_KIND {
+            return Err(ManifestError::TooManyContributions("capability"));
+        }
+        let mut bindings = std::collections::BTreeSet::new();
+        for capability in &c.capabilities {
+            let id = &capability.contract;
+            if !crate::contracts::valid_contract_id(id) {
+                return Err(invalid(
+                    "capability",
+                    id,
+                    "contract ids look like `sorite.area.name`".into(),
+                ));
+            }
+            if capability.version == 0 {
+                return Err(invalid("capability", id, "versions start at 1".into()));
+            }
+            if !valid_provider_id(&capability.provider) {
+                return Err(invalid(
+                    "capability",
+                    id,
+                    format!(
+                        "provider `{}` must be `publisher.extension/name`",
+                        capability.provider
+                    ),
+                ));
+            }
+            if capability.languages.len() > MAX_CONTRIBUTIONS_PER_KIND
+                || capability.languages.iter().any(|l| !valid_local_id(l))
+            {
+                return Err(invalid("capability", id, "invalid language id".into()));
+            }
+            let mut languages = capability.languages.clone();
+            languages.sort();
+            if !bindings.insert((id.clone(), capability.provider.clone(), languages)) {
+                return Err(ManifestError::DuplicateContribution {
+                    kind: "capability",
+                    id: format!("{id} by {}", capability.provider),
+                });
+            }
         }
         for language in &c.languages {
             if language.provider_contract == Some(0) {
@@ -450,6 +619,58 @@ impl Manifest {
         Ok(())
     }
 
+    fn reject_format3_fields(&self) -> Result<(), ManifestError> {
+        let c = &self.contributes;
+        if !c.capabilities.is_empty() {
+            return Err(ManifestError::NeedsFormat3("contributes.capabilities"));
+        }
+        for command in &c.commands {
+            if !command.description.is_empty()
+                || !command.category.is_empty()
+                || command.icon.is_some()
+                || command.key.is_some()
+                || !command.when.is_empty()
+                || !command.menus.is_empty()
+            {
+                return Err(ManifestError::NeedsFormat3("command metadata"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every capability this manifest offers, as one model: format 3
+    /// `capabilities`, plus format 2 language provider references migrated
+    /// to their `sorite.language.*` contracts (version: the language's
+    /// `provider_contract`, 1 when unset).
+    pub fn capability_bindings(&self) -> Vec<crate::contracts::CapabilityBinding> {
+        use crate::contracts::{CapabilityBinding, LANGUAGE_ROLE_CONTRACTS};
+        let mut out = Vec::new();
+        for language in &self.contributes.languages {
+            for (role, provider) in language.providers.iter() {
+                let contract = LANGUAGE_ROLE_CONTRACTS
+                    .iter()
+                    .find(|(r, _)| *r == role)
+                    .map(|(_, c)| *c)
+                    .expect("every role has a contract");
+                out.push(CapabilityBinding {
+                    contract: contract.to_owned(),
+                    version: language.provider_contract.unwrap_or(1),
+                    provider: provider.to_owned(),
+                    languages: vec![language.id.clone()],
+                });
+            }
+        }
+        for capability in &self.contributes.capabilities {
+            out.push(CapabilityBinding {
+                contract: capability.contract.clone(),
+                version: capability.version,
+                provider: capability.provider.clone(),
+                languages: capability.languages.clone(),
+            });
+        }
+        out
+    }
+
     fn reject_format2_fields(&self) -> Result<(), ManifestError> {
         let c = &self.contributes;
         if !self.requires.is_empty() {
@@ -475,6 +696,11 @@ fn valid_provider_id(id: &str) -> bool {
         && id
             .split_once('/')
             .is_some_and(|(owner, local)| valid_extension_id(owner) && valid_local_id(local))
+}
+
+fn duplicate_of<T: Ord>(items: &[T]) -> Option<&T> {
+    let mut seen = std::collections::BTreeSet::new();
+    items.iter().find(|item| !seen.insert(*item))
 }
 
 fn duplicate<'a>(mut items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
@@ -569,7 +795,7 @@ syntax = { keyword = "#0000ffcc" }
     #[test]
     fn rejects_bad_metadata() {
         let cases = [
-            ("manifest_version = 1", "manifest_version = 3"),
+            ("manifest_version = 1", "manifest_version = 4"),
             ("manifest_version = 1", "manifest_version = 0"),
             ("id = \"example.todo\"", "id = \"NoPublisher\""),
             ("version = \"1.2.3\"", "version = \"one\""),
@@ -717,5 +943,124 @@ value = { integer = { default = 3, min = 0, max = 10 } }
             assert_ne!(source, V2, "replacement {from} applied");
             assert!(Manifest::parse(&source).is_err(), "{to}");
         }
+    }
+
+    const V3: &str = r##"
+manifest_version = 3
+id = "example.tools"
+name = "Tools"
+version = "1.0.0"
+engine = "^0.1"
+
+[[contributes.languages]]
+id = "lang"
+name = "Lang"
+extensions = ["lang"]
+provider_contract = 3
+providers = { tasks = "axiom.rust/project" }
+
+[[contributes.capabilities]]
+contract = "sorite.testing"
+version = 1
+provider = "example.tools/tests"
+languages = ["lang"]
+
+[[contributes.commands]]
+id = "stamp"
+title = "Insert Stamp"
+action = { insert_text = "stamp" }
+description = "Inserts a stamp at the caret."
+category = "Edit"
+icon = "tag"
+key = "Ctrl+Alt+S"
+when = ["editor", "selection"]
+menus = ["palette", "editorContext"]
+"##;
+
+    #[test]
+    fn format_3_binds_contracts_and_migrates_format_2_roles() {
+        let manifest = Manifest::parse(V3).unwrap();
+        let bindings = manifest.capability_bindings();
+        assert_eq!(bindings.len(), 2);
+        assert_eq!(bindings[0].contract, "sorite.language.tasks");
+        assert_eq!(bindings[0].version, 3);
+        assert_eq!(bindings[0].languages, ["lang"]);
+        assert_eq!(bindings[1].contract, "sorite.testing");
+        let command = &manifest.contributes.commands[0];
+        assert_eq!(
+            command.when,
+            [CommandContext::Editor, CommandContext::Selection]
+        );
+        assert_eq!(
+            command.menus,
+            [MenuLocation::Palette, MenuLocation::EditorContext]
+        );
+        // A format 2 manifest's references reach the host the same way.
+        let old = Manifest::parse(V2).unwrap().capability_bindings();
+        assert_eq!(
+            old.iter()
+                .map(|b| (b.contract.as_str(), b.version))
+                .collect::<Vec<_>>(),
+            [
+                ("sorite.language.project", 1),
+                ("sorite.language.semantic", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn format_3_fields_are_refused_in_older_formats_and_checked() {
+        let as_v2 = V3.replace("manifest_version = 3", "manifest_version = 2");
+        assert_eq!(
+            Manifest::parse(&as_v2),
+            Err(ManifestError::NeedsFormat3("contributes.capabilities"))
+        );
+        let cases = [
+            ("contract = \"sorite.testing\"", "contract = \"testing\""),
+            (
+                "contract = \"sorite.testing\"",
+                "contract = \"sorite.Testing\"",
+            ),
+            ("version = 1\nprovider", "version = 0\nprovider"),
+            (
+                "provider = \"example.tools/tests\"",
+                "provider = \"/bin/sh\"",
+            ),
+            ("languages = [\"lang\"]", "languages = [\"Bad\"]"),
+            ("icon = \"tag\"", "icon = \"skull\""),
+            (
+                "when = [\"editor\", \"selection\"]",
+                "when = [\"editor\", \"editor\"]",
+            ),
+            (
+                "when = [\"editor\", \"selection\"]",
+                "when = [\"explorerFile\", \"explorerFolder\"]",
+            ),
+            ("when = [\"editor\", \"selection\"]", "when = [\"always\"]"),
+            (
+                "menus = [\"palette\", \"editorContext\"]",
+                "menus = [\"statusBar\"]",
+            ),
+            (
+                "category = \"Edit\"",
+                "category = \"A category name that is far too long\"",
+            ),
+        ];
+        for (from, to) in cases {
+            let source = V3.replace(from, to);
+            assert_ne!(source, V3, "replacement {from} applied");
+            assert!(Manifest::parse(&source).is_err(), "{to}");
+        }
+        // The same binding twice is a duplicate; unknown contracts parse
+        // (they are reported as unsupported by the host, not fatal).
+        let twice = format!(
+            "{V3}\n[[contributes.capabilities]]\ncontract = \"sorite.testing\"\nversion = 1\nprovider = \"example.tools/tests\"\nlanguages = [\"lang\"]\n"
+        );
+        assert!(matches!(
+            Manifest::parse(&twice),
+            Err(ManifestError::DuplicateContribution { .. })
+        ));
+        let unknown = V3.replace("sorite.testing", "sorite.future.thing");
+        assert!(Manifest::parse(&unknown).is_ok());
     }
 }

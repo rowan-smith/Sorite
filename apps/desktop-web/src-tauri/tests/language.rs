@@ -711,17 +711,25 @@ fn workspace_symbols_stream_to_the_page_and_open_where_they_are() {
         .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
         .unwrap();
     // Wait for the server: a query that reaches it.
+    // Each query runs to completion before the next is sent: a new query
+    // cancels the previous one, so re-sending on a timer never finishes
+    // when the server answers slowly (as under a loaded test run).
     let mut reply = None;
     for _ in 0..200 {
         let generation = owner.call_blocking(g, |o| o.symbol_search("help")).unwrap();
-        wait_for(&s.events, "searchChanged", |e| {
-            matches!(e, Event::SearchChanged)
-        });
-        let r = owner
-            .call_blocking(g, |o| Ok(o.symbol_results()))
-            .unwrap()
-            .unwrap();
-        if r.query_generation == generation && r.pending == 0 && !r.symbols.is_empty() {
+        let r = loop {
+            wait_for(&s.events, "searchChanged", |e| {
+                matches!(e, Event::SearchChanged)
+            });
+            let r = owner
+                .call_blocking(g, |o| Ok(o.symbol_results()))
+                .unwrap()
+                .unwrap();
+            if r.query_generation != generation || r.pending == 0 {
+                break r;
+            }
+        };
+        if r.query_generation == generation && !r.symbols.is_empty() {
             reply = Some(r);
             break;
         }

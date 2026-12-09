@@ -143,6 +143,9 @@ pub struct ExecuteArgs {
     pub id: String,
     /// The active view's document, for commands that act on one.
     pub doc: Option<String>,
+    /// Where it was invoked (selection, Explorer); absent means neither.
+    #[serde(default)]
+    pub invocation: Option<crate::commands::WireInvocation>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

@@ -3,6 +3,7 @@
 //! persists in settings and rebuilds the contributions (languages, themes,
 //! commands); extension tasks still run only in trusted folders.
 
+use ide_core::extensions::contracts::BindingStatus;
 use ide_core::extensions::{ExtensionSource, ExtensionState};
 use serde::Serialize;
 
@@ -42,6 +43,20 @@ pub struct WireExtension {
     pub version: String,
     pub bundled: bool,
     pub state: WireExtensionState,
+    /// Its capability bindings and what became of each (active only).
+    pub capabilities: Vec<WireCapability>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireCapability {
+    pub contract: String,
+    pub version: u32,
+    pub provider: String,
+    pub languages: Vec<String>,
+    /// Why it is not in use, if it is not.
+    pub unavailable: Option<String>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -56,6 +71,7 @@ pub struct ExtensionsReply {
 
 impl Owner {
     pub fn extensions_state(&self) -> ExtensionsReply {
+        let states = self.ide.capability_states();
         ExtensionsReply {
             folder: self.ide.config_paths().extensions().display().to_string(),
             profile: self.ide.profile().name.clone(),
@@ -77,6 +93,22 @@ impl Owner {
                         .map(|m| m.version.clone())
                         .unwrap_or_default(),
                     bundled: matches!(r.source, ExtensionSource::Bundled),
+                    capabilities: states
+                        .iter()
+                        .filter(|c| c.extension == r.id)
+                        .take(64)
+                        .map(|c| WireCapability {
+                            contract: c.binding.contract.clone(),
+                            version: c.binding.version,
+                            provider: c.binding.provider.clone(),
+                            languages: c.binding.languages.clone(),
+                            unavailable: match &c.status {
+                                BindingStatus::Available => None,
+                                BindingStatus::Unsupported(why)
+                                | BindingStatus::Incompatible(why) => Some(why.clone()),
+                            },
+                        })
+                        .collect(),
                     state: match &r.state {
                         ExtensionState::Enabled => WireExtensionState::Enabled,
                         ExtensionState::Disabled => WireExtensionState::Disabled,

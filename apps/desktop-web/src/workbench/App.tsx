@@ -21,7 +21,7 @@ import {
   type WireState,
   type WorkspaceInfo,
 } from "../bridge/protocol";
-import type { CommandInfo, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
+import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
 import type { AiStart, RootInfo, RootsReply, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
@@ -32,6 +32,7 @@ import { SyncRegistry } from "../editor/registry";
 import { SemanticEvents } from "../editor/semantics";
 import type { Conflict, SyncObserver, SyncStatus } from "../editor/sync";
 import { CommandPalette } from "./CommandPalette";
+import { enabledIn, invocationOf, listedIn, localCommand, type CommandScene } from "./commandModel";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
 import { FindBar } from "./FindBar";
 import { LocationsView } from "./Locations";
@@ -104,14 +105,14 @@ const TASKS = "tasks";
 /** Commands of this workbench that the core's registry does not have
  * (the egui app has no split editor or diff view yet). */
 const LOCAL_COMMANDS: CommandInfo[] = [
-  { id: "view.splitEditor", title: "Split Editor", chord: null, shortcut: null, extension: null, core: false },
-  { id: "file.compareWithSaved", title: "Compare with Saved", chord: null, shortcut: null, extension: null, core: false },
-  { id: "view.selectTheme", title: "Select Color Theme", chord: null, shortcut: null, extension: null, core: false },
-  { id: "go.workspaceSymbol", title: "Go to Symbol in Workspace…", chord: null, shortcut: null, extension: null, core: false },
-  { id: "workspace.addFolder", title: "Add Folder to Workspace…", chord: null, shortcut: null, extension: null, core: false },
-  { id: "workspace.openFile", title: "Open Workspace…", chord: null, shortcut: null, extension: null, core: false },
-  { id: "workspace.saveAs", title: "Save Workspace As…", chord: null, shortcut: null, extension: null, core: false },
-  { id: "view.localHistory", title: "Show Local History", chord: null, shortcut: null, extension: null, core: false },
+  localCommand("view.splitEditor", "Split Editor", "View", ["editor"]),
+  localCommand("file.compareWithSaved", "Compare with Saved", "File", ["editor"]),
+  localCommand("view.selectTheme", "Select Color Theme"),
+  localCommand("go.workspaceSymbol", "Go to Symbol in Workspace…", "Go", ["workspace"]),
+  localCommand("workspace.addFolder", "Add Folder to Workspace…", "Workspace"),
+  localCommand("workspace.openFile", "Open Workspace…", "Workspace"),
+  localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
+  localCommand("view.localHistory", "Show Local History"),
 ];
 
 /** Notices kept in the Output panel. */
@@ -1071,7 +1072,7 @@ export function App({ transport }: { transport: Transport }) {
         showTasks();
         return;
       }
-      setTaskPicker(list.tasks.map((t) => ({ id: t.id, title: `${t.label} (${t.action})`, chord: null, shortcut: null, extension: null, core: false })));
+      setTaskPicker(list.tasks.map((t) => localCommand(t.id, `${t.label} (${t.action})`, "Tasks")));
     } catch (err) {
       fail("Could not list tasks", err);
     }
@@ -1143,18 +1144,47 @@ export function App({ transport }: { transport: Transport }) {
     setFind((f) => (f && !initial ? { ...f, replace } : { replace, initial, key: (f?.key ?? 0) + 1 }));
   }
 
-  const runCommand = async (id: string) => {
+  const keyMenuAt = useRef(0);
+  /** Where a command is invoked from, as far as the page can tell. */
+  const sceneOf = (from: Partial<CommandScene> = {}): CommandScene => {
+    const sel = editor.current?.view?.state.selection.main;
+    return {
+      workspace: workspace !== null,
+      editor: active !== null,
+      selection: active !== null && !!sel && !sel.empty,
+      explorerFile: false,
+      explorerFolder: false,
+      ...from,
+    };
+  };
+
+  // One path for every surface: palette, keys, toolbar and context menus.
+  const runCommand = async (id: string, from: Partial<CommandScene> = {}) => {
     const own = workbenchCommands[id];
     if (own) return own();
     const info = commands.find((c) => c.id === id);
     if (!host || !info?.core) return;
+    const scene = sceneOf(from);
+    if (!enabledIn(info, scene)) {
+      say("info", `${info.title} is not available here`);
+      return;
+    }
     // The core acts on its own copy: let it see every edit first.
     await editor.current?.sync.settled();
     try {
-      await host.executeCommand(id, active);
+      await host.executeCommand(id, active, invocationOf(scene));
     } catch (err) {
       fail(info.title, err);
     }
+  };
+
+  /** Menu items for registry commands an extension placed on `menu`
+   * (built-in ones already have their own items there). */
+  const contributedItems = (menu: WireMenu, from: Partial<CommandScene> = {}): MenuItem[] => {
+    const scene = sceneOf(from);
+    return listedIn(available, menu)
+      .filter((c) => c.extension !== null)
+      .map((c) => ({ label: c.title, run: () => void runCommand(c.id, from), disabled: !enabledIn(c, scene) }));
   };
   const runRef = useRef(runCommand);
   runRef.current = runCommand;
@@ -1362,6 +1392,7 @@ export function App({ transport }: { transport: Transport }) {
       disabled: tabs.length < 2,
     },
     { label: "Copy Path", run: () => void navigator.clipboard.writeText(doc.path) },
+    ...(doc.doc === active ? contributedItems("tabContext") : []),
   ];
   const fileOps = host?.has("fileOps") ?? false;
   const transactions = host?.has("fileTransactions") ?? false;
@@ -1402,6 +1433,7 @@ export function App({ transport }: { transport: Transport }) {
       );
     }
     if (entry === null) items.push(addFolder);
+    if (entry) items.push(...contributedItems("explorerContext", { explorerFile: !entry.folder, explorerFolder: entry.folder }));
     return items;
   };
 
@@ -1439,6 +1471,11 @@ export function App({ transport }: { transport: Transport }) {
         <button type="button" disabled={!active} onClick={() => void reloadDocument(false)}>Reload</button>
         <span className="spacer" />
         <button type="button" onClick={() => setPalette(true)}>Commands…</button>
+        {contributedItems("toolbar").map((item) => (
+          <button key={item.label} type="button" disabled={item.disabled} onClick={item.run}>
+            {item.label}
+          </button>
+        ))}
         <button
           type="button"
           aria-pressed={layout.panelVisible}
@@ -1800,7 +1837,30 @@ export function App({ transport }: { transport: Transport }) {
             fail={fail}
           />
         )}
-        <div className="editors">
+        <div
+          className="editors"
+          onKeyDown={(e) => {
+            // The keyboard's menu key lists the editor's registry commands;
+            // a right-click keeps the platform's own menu (cut, copy, paste).
+            if (!active || !(e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
+            e.preventDefault();
+            keyMenuAt.current = performance.now();
+            const scene = sceneOf();
+            const items = listedIn(available, "editorContext").map((c) => ({
+              label: c.title,
+              run: () => void runCommand(c.id),
+              disabled: !enabledIn(c, scene),
+            }));
+            const view = editor.current?.view;
+            const at = view?.coordsAtPos(view.state.selection.main.head);
+            if (items.length === 0) return;
+            setMenu(at ? { x: at.left, y: at.bottom, items, returnFocus: view?.contentDOM ?? null } : menuAt(e, items));
+          }}
+          onContextMenu={(e) => {
+            // The same key press also raises a context menu event.
+            if (performance.now() - keyMenuAt.current < 500) e.preventDefault();
+          }}
+        >
           {host &&
             tabs.map((t) => (
               <EditorSlot
@@ -1893,7 +1953,7 @@ export function App({ transport }: { transport: Transport }) {
           </>
         )}
       </footer>
-      {palette && <CommandPalette commands={available} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
+      {palette && <CommandPalette commands={listedIn(available, "palette")} run={(id) => void runCommand(id)} close={() => setPalette(false)} />}
       {quickOpen && host && <QuickOpen source={host} tick={searchTick} initial={quickOpenInitial} open={(p) => void open(p)} close={() => setQuickOpen(false)} />}
       {taskEditor && host && (
         <TaskEditor
@@ -1931,14 +1991,9 @@ export function App({ transport }: { transport: Transport }) {
         <CommandPalette
           label="Color theme"
           placeholder="Select a color theme"
-          commands={appearance.themes.map((t) => ({
-            id: t.id,
-            title: t.id === appearance.theme.id ? `${t.label} (current)` : t.label,
-            chord: null,
-            shortcut: null,
-            extension: null,
-            core: false,
-          }))}
+          commands={appearance.themes.map((t) =>
+            localCommand(t.id, t.id === appearance.theme.id ? `${t.label} (current)` : t.label),
+          )}
           run={(id) => void chooseTheme(id)}
           close={() => setThemePicker(false)}
         />

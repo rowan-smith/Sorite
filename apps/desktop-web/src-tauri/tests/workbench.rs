@@ -72,6 +72,96 @@ fn commands_come_from_the_core_registry_and_only_safe_ones_run_there() {
         .unwrap();
 }
 
+/// Commands carry their metadata to the page; contexts and permissions
+/// are checked by the core whatever the page says; `hello` lists the
+/// capability contracts and the contract digest (version skew).
+#[test]
+fn command_metadata_contexts_and_contract_versions_reach_the_page() {
+    use sorite_session_host::commands::{WireCommandContext, WireInvocation, WireMenu};
+    let dir = fixture();
+    fs::create_dir_all(dir.path().join("config/extensions/cmd")).unwrap();
+    fs::write(
+        dir.path().join("config/extensions/cmd/extension.toml"),
+        "manifest_version = 3\nid = \"test.cmd\"\nname = \"Cmd\"\nversion = \"0.1.0\"\nengine = \"^0.1\"\n\
+         [[contributes.commands]]\nid = \"wrap\"\ntitle = \"Wrap\"\naction = { insert_text = \"[]\" }\n\
+         category = \"Edit\"\nwhen = [\"selection\"]\nmenus = [\"editorContext\"]\n",
+    )
+    .unwrap();
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(dir.path().join("config")),
+        workspace: Some(dir.path().join("one")),
+        contract_digest: Some("abc".into()),
+        ..Default::default()
+    });
+    let g = owner.generation().to_owned();
+    let commands = owner.call_blocking(&g, |o| Ok(o.list_commands())).unwrap();
+    let build = commands.iter().find(|c| c.id == "tasks.build").unwrap();
+    assert_eq!(build.category, "Run");
+    assert!(build.needs_trust);
+    assert_eq!(build.capabilities, ["sorite.language.tasks"]);
+    let wrap = commands.iter().find(|c| c.id == "test.cmd/wrap").unwrap();
+    assert_eq!(wrap.menus, [WireMenu::EditorContext]);
+    assert!(wrap.when.contains(&WireCommandContext::Selection));
+    assert!(wrap.core);
+
+    let opened = owner
+        .call_deferred_blocking(&g, |o, r| o.open_document("a.txt", None, r))
+        .unwrap();
+    let doc = opened.doc.clone();
+    let d = doc.clone();
+    let err = owner
+        .call_blocking(&g, move |o| {
+            o.execute_command_in("test.cmd/wrap", Some(&d), WireInvocation::default())
+        })
+        .unwrap_err();
+    assert!(
+        matches!(&err, BridgeError::Refused(why) if why.contains("select")),
+        "{err:?}"
+    );
+    let d = doc.clone();
+    owner
+        .call_blocking(&g, move |o| {
+            o.execute_command_in(
+                "test.cmd/wrap",
+                Some(&d),
+                WireInvocation {
+                    selection: true,
+                    ..WireInvocation::default()
+                },
+            )
+        })
+        .unwrap();
+    let err = owner
+        .call_blocking(&g, |o| {
+            o.execute_command_in(
+                "test.cmd/wrap",
+                None,
+                WireInvocation {
+                    explorer_file: true,
+                    explorer_folder: true,
+                    ..WireInvocation::default()
+                },
+            )
+        })
+        .unwrap_err();
+    assert!(matches!(err, BridgeError::Invalid(_)), "{err:?}");
+
+    let hello = owner.call_blocking(&g, |o| Ok(o.hello())).unwrap();
+    assert_eq!(hello.contract.as_deref(), Some("abc"));
+    let testing = hello
+        .contracts
+        .iter()
+        .find(|c| c.id == "sorite.testing")
+        .unwrap();
+    assert!(testing.unsupported.is_some());
+    let tasks = hello
+        .contracts
+        .iter()
+        .find(|c| c.id == "sorite.language.tasks")
+        .unwrap();
+    assert_eq!((tasks.version, tasks.unsupported.as_deref()), (3, None));
+}
+
 #[test]
 fn layout_and_recent_folders_persist_and_recent_reopens_by_index() {
     let dir = fixture();
