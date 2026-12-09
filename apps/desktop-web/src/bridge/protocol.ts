@@ -118,6 +118,8 @@ export type {
   WireLanguageStatus,
   WireSchemaStatus,
   WireMarkdownPreview,
+  WireGenerated,
+  WireEditing,
   WireService,
   QuickOpenReply,
   WireHit,
