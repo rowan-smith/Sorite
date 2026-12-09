@@ -1,0 +1,99 @@
+---
+title: Remote development boundaries (proposed)
+sidebar_label: Remote development
+---
+
+# Remote development boundaries
+
+:::info[Status]
+
+Proposed in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). Nothing remote is implemented and none is planned by this specification. The architecture decision belongs to P4-039 (remote, SSH and WSL assessment) and P4-038 (containers). This page only fixes boundaries so that those packages are not blocked by choices made earlier.
+
+:::
+
+Remote development means the workspace, its tools and possibly its files live somewhere other than the machine showing the window: a WSL distribution, an SSH host, a container. The foundations must not assume that "the core", "the files" and "the tools" are on one machine.
+
+## Three roles
+
+```mermaid
+flowchart LR
+  subgraph local[User's machine]
+    fe[Local frontend]
+    ph[Local platform host]
+  end
+  subgraph remote[Workspace machine: local, WSL, SSH host or container]
+    wh[Workspace host]
+    tools[Language servers, debug adapters,<br/>tasks, terminals, VCS, toolchains]
+  end
+  fe <-- commands, queries, invalidations --> ph
+  ph <-- contracts over a transport --> wh
+  wh --> tools
+```
+
+Today all three roles run in one process. The contracts are drawn so that the line between the platform host and the workspace host can become a transport later.
+
+| Responsibility | Local frontend | Local platform host | Workspace host |
+|---|---|---|---|
+| Windows, rendering, input, accessibility, native dialogs | Yes | | |
+| Consent, trust and sharing decisions; the trust store | Shows them | **Owns** | Enforces what it is told, per call |
+| Credentials, secrets, OS key store | | **Owns**; forwards a secret only for one approved call | Never stores |
+| Settings, profiles, keymap, layout, themes | Renders | **Owns** | Receives the subset it needs |
+| Extension installation, permissions, the registries' merged view | | **Owns** | Hosts `runs_on = "workspace"` extensions |
+| UI extensions and custom views | Renders | Hosts `runs_on = "ui"` extensions | |
+| AI: grants, previews, provider calls, audit | Renders | **Owns**. Model calls leave from the user's machine. | Answers queries and runs approved tools |
+| Command registry and dispatch | Invokes | **Owns** the merged registry | Runs workspace-side handlers |
+| Files, watching, exclusions, search | | | **Owns** |
+| Version control | | | **Owns** (provider runs where the repository is) |
+| Toolchain discovery and managed installs | | Shows and approves | **Owns** (`ide-toolchains` `Host` is this machine) |
+| Language servers, debug adapters, tasks, terminals | | | **Owns** and supervises |
+| Indexes (Phase 4) | | | **Owns** |
+| Authoritative documents and undo | | **Open** | **Open** |
+
+### The open question: where documents live
+
+Two shapes are possible, and P4-039 is the package that assesses them:
+
+- **Tools remote, files local.** The platform host keeps the documents and reads files through a mount (the WSL case can work this way). Only process launches cross the boundary.
+- **Workspace host owns files and documents.** The frontend's machine holds a replica, as the WebView editor does today with the core.
+
+The replica protocol (Existing: incremental changes against a base revision, a bounded change feed, transaction ids for retries) was designed for a local process boundary and already tolerates latency and lost replies, so the second shape does not need a new editing model. This specification does not choose between them.
+
+## What the foundations do now so remote stays possible
+
+| Decision in this plan | Why it matters for remote |
+|---|---|
+| **`ExecutionTarget`** in `ide-contracts`, carried in the provider header and in every process launch specification. `Local` is the only value implemented. | A target becomes a parameter of existing services, as P4-039 requires, not a parallel implementation. |
+| **Workspace paths on contracts are a root id and a relative path**, never an absolute local path. | An absolute path means nothing on another machine. Many core types already work this way (`RelPath`, the wire paths of multi-root workspaces). |
+| **Provider and capability contracts are serialisable, asynchronous, cancellable and coarse.** | The same property that allows isolated extensions allows a network hop. |
+| **Providers read the workspace through a bounded snapshot or the anchored reader**, never by opening paths themselves (Existing for language providers). | The reader can be served from the workspace host. |
+| **The core emits invalidations**; consumers pull. | Coarse, coalesced events survive latency. Fingerprinting state across a network would not. |
+| **Toolchain discovery runs against a replaceable `Host`** (Existing since 013A). | Discovery on a WSL distribution or SSH host is another `Host`. |
+| **Manifest `runs_on`** distinguishes UI extensions from workspace extensions. | Decided at authoring time, so extensions do not need rewriting. |
+| **Process supervision is behind `ide-process`** with typed launch specifications. | A remote supervisor can implement the same specification. |
+| **Trust, grants and secrets are owned by the platform host** and passed per call as an authorisation. | A compromised or simply different remote machine never holds the user's standing permissions. |
+| **AI provider calls originate on the user's machine.** | The sharing permission and the outbound policy are enforced where the user is. |
+| **The session-host protocol is transport-independent** ([ADR 0028](../../adr/0028-rendering-runtime-independence.md), Existing). | The frontend link is already not tied to in-process calls. |
+
+## Scenarios
+
+| Scenario | Workspace host is | Notes |
+|---|---|---|
+| WSL | A process inside the distribution, or the Windows process using the distribution as an execution target | Path translation and file-watching behaviour decide which. |
+| SSH | A process on the remote host, started over the connection | Host identity is explicit, user-configured and confirmed natively (P4-039). |
+| Remote workspace | As SSH, with files remote | The replica shape. |
+| Development container | A process in the container, or the container as an execution target | Container definitions come from the workspace and are untrusted until the root is trusted (P4-038). |
+| Local and remote language services together | Services carry their target; the service key gains the target | A local formatter and a remote server can serve one document. |
+| Remote debugging, terminals, tasks | Launched by the workspace host's supervisor | Output and state reach the platform host as queries and invalidations. |
+
+## Security notes specific to remote
+
+- A remote target is a trust boundary. The platform host treats everything from it as untrusted input: bounded, validated, revision-checked.
+- Nothing from a workspace file selects or adds a target silently.
+- Workspace trust is per root **and** per target: trusting a folder locally does not trust the same path on a remote machine.
+- Secrets are forwarded only for a specific approved call and never written to the remote disk by Sorite.
+
+## Decisions avoided on purpose
+
+- No transport, serialisation format or agent binary is chosen.
+- No commitment to either document-ownership shape.
+- No remote extension host design beyond the `runs_on` field.

@@ -1,0 +1,186 @@
+---
+title: AI platform (proposed)
+sidebar_label: AI platform
+---
+
+# AI platform
+
+:::info[Status]
+
+Proposed in [ADR 0056](../../adr/0056-ai-platform-and-interoperability.md). The provider trait, grants, sealed previews, the agent loop and its limits, and review of AI edits are **Existing** ([AI boundary](../ai.md), ADRs 0008 and 0024 to 0026). No external agent or tool protocol is selected.
+
+:::
+
+AI becomes a consumer of the same registries as everything else. A model, an agent, a tool, a context source and a workflow are each a registered item with an origin, a class and limits. The model side still only ever sees data that an authorised call returned.
+
+## Shape
+
+```mermaid
+flowchart TB
+  subgraph surface[AI surfaces]
+    chat[Chat and inline]
+    wf[Workflows]
+    ag[Agents: built in or external]
+  end
+  subgraph ai[ide-ai: orchestration, no file or process access]
+    svc[Service: routing, previews, grants, scheduling, audit]
+    loop[Agent runs]
+    interop[Interoperability adapters]
+  end
+  subgraph core[ide-core]
+    access[Access check]
+    caps[Capability registry: queries, tools, context sources]
+    cmds[Commands]
+    tx[Proposals and review]
+    ev[Invalidations]
+  end
+  models[Model providers]
+  extern[External agents and tool servers]
+  surface --> svc --> models
+  loop --> access --> caps & cmds
+  caps -- changes --> tx
+  ev -- filtered --> loop
+  interop <--> extern
+  interop --> access
+```
+
+`ide-ai` keeps its rule: no dependency on the core, no files, no processes. It reaches the IDE only through the host traits, which are now backed by the capability registry.
+
+## Registration
+
+| What | Registry | Contributed by | Notes |
+|---|---|---|---|
+| **Model providers** | Providers (model) | Built in (OpenAI-compatible, Anthropic, local); settings for new endpoints; extensions for new wire formats | The `AiProvider` trait (Existing). The closed `ProviderKind` becomes a registry keyed by id. |
+| **Agents** | Agents | Built in (Sorite's loop); external agents through an adapter | An agent is a driver that plans and calls tools. Every driver is bound by the same run limits and approvals. |
+| **Tools** | Capabilities (tool) | Any subsystem; extensions; external tool servers through an adapter | Schema, class, budget, origin. The eleven existing tools register first, unchanged. |
+| **Context sources** | Capabilities (context source) | Any subsystem; language providers (the `ai_context` role); extensions | Can list candidates with a cost estimate, and fetch one. |
+| **Workflows** | Workflows | Built in; settings; extensions (data only) | An instruction template, a context recipe, an answer kind and an allowed tool list. The eleven existing commands become data. |
+
+## Controlled access to the IDE
+
+Every row is reached through a registered query, tool or command. "Proposal" means the result is a reviewed change, never a direct write.
+
+| Area | Queries (read) | Actions | Events |
+|---|---|---|---|
+| Editor | Selection, document ranges, caret context, open documents | Proposal: text edits | Document revision moved; active editor changed |
+| Language intelligence | Definitions, references, implementations, hover and type, outline, workspace symbols, call and type hierarchies, diagnostics, inspections, available code actions | Proposal: rename, apply a code action, organise imports, format | Diagnostics changed; semantics changed |
+| Semantic indexes | Symbol and reference search, project and dependency graph (Phase 4 indexes when they exist) | none | Index state changed |
+| Refactoring | Preview of a refactoring | Proposal only, through the transaction engine | |
+| Debugging | Snapshot of the paused program (stack, scopes, observed values), breakpoints list. Needs the debugger grant. | None by default. Debugger control stays excluded ([ADR 0026](../../adr/0026-ai-tools-and-agent.md)); changing that is an owner decision. | Stopped, continued, ended |
+| Predictive debugging | The deterministic prediction and its evidence | none | Prediction changed |
+| Testing | Discovered tests, results, coverage summary | Privileged: run a configured test task, with approval | Run finished |
+| Build systems | Targets, task list, last results, compiler diagnostics | Privileged: run a configured task, with approval | Run finished |
+| Terminals | Bounded recent output of a terminal the user shares. Needs the runtime sensitivity grant. | None. No shell tool. | Terminal exited |
+| Version control | Status, diff, history, annotation through the provider-neutral interfaces | Proposal: staged change sets and commit messages for the user to apply. No commit, push or rebase. | Status changed |
+| Tasks | Configured tasks and runs | Privileged: run, with approval of the exact plan (Existing) | Run state changed |
+| Workspace state | Roots, files (anchored reader), search results, recent files | Proposal: create, move, delete files | Explorer changed |
+| Extension capabilities | Whatever extensions register | As registered, by class | As registered |
+
+The exclusions in `ide-ai/src/tools.rs` stay as the default: no shell, no arbitrary commands, no environment changes, no version control writes, no installing or publishing, no security settings, no debugger control.
+
+## Typed events and hooks
+
+- AI consumers subscribe to the core's [invalidations](./shared-contracts.md#3-typed-invalidation-events), filtered by what the run may query. Events carry identity only; the run then issues a query.
+- **Hooks are declarative triggers, not callbacks.** A workflow may declare `when` conditions such as "debugger stopped", "task failed", "diagnostics appeared in the active document". When one fires, Sorite **offers** the workflow (a suggestion in the interface). It does not send anything to a model until the user accepts or has granted that workflow a standing opt-in, scoped and expiring like the inline opt-in today.
+- No hook runs on the typing path. Inline suggestions keep their debounce and their explicit opt-in (Existing).
+
+## Context discovery, selection and budgeting
+
+```mermaid
+flowchart LR
+  need[Request or workflow recipe] --> disc[Discover: ask context sources for candidates and estimated size]
+  disc --> rank[Select within the budget: required first, then by recipe weight]
+  rank --> fetch[Fetch through authorised queries]
+  fetch --> red[Redact and bound at the boundary]
+  red --> prev[Sealed preview with provenance and omissions]
+  prev --> send[Send after approval or under a grant]
+```
+
+- Each context source reports candidates and an estimated size without fetching content.
+- Selection is deterministic for a given state, so a preview can be reproduced and tested.
+- The budget (`ContextBudget`, Existing) is divided by the recipe; what did not fit is listed as omitted, never dropped silently.
+- Every item carries provenance: file and revision, provider, repository and revision, or the contributing extension.
+- Redaction and the outbound path policy apply once, at the boundary between the registry and `ide-ai`, not inside each source.
+
+## Structured code modification
+
+- A model's change request becomes a `Proposal` in one of two ways: a **semantic action** (rename this symbol, apply this code action), which the language service computes; or an **edit plan** (Existing), validated against document revisions.
+- Semantic actions are preferred where they exist, because they are correct by construction and smaller to review.
+- Proposals may include file operations.
+- Review, preflight, undo and the journal are the transaction engine's (Existing). AI cannot apply a proposal; only the user can.
+
+## Agent lifecycle and orchestration
+
+```mermaid
+stateDiagram-v2
+  [*] --> Planning: user starts a run
+  Planning --> AwaitingPlanApproval
+  AwaitingPlanApproval --> Running: user approves scope and plan
+  AwaitingPlanApproval --> Cancelled
+  Running --> AwaitingTool: tool call authorised
+  AwaitingTool --> Running: result or typed error
+  Running --> AwaitingApproval: privileged call or proposal
+  AwaitingApproval --> Running: approved or declined
+  Running --> Completed
+  Running --> BudgetExhausted
+  Running --> Failed
+  Running --> Cancelled: user, permission change, workspace switch
+```
+
+- One orchestrator in the core session owns runs (today each frontend holds and polls the AI session). Frontends render state and forward choices.
+- A run has an identity (`Caller::Agent`) and limits: iterations, tool calls, tokens, context bytes, tool output bytes, wall time, files, cost (Existing `AgentLimits`).
+- The run's grant is bound to the workspace root, permission epoch, provider, model and endpoint (Existing). Any change ends the run.
+- Concurrent runs are bounded by the scheduler (Existing) and by per-caller limits on the owner thread.
+- External agents plug in as a **driver**: the adapter translates between the agent's protocol and Sorite's run. The external agent proposes tool calls; Sorite authorises and executes them. It never receives a handle to the core.
+
+## Streaming, cancellation and progress
+
+- Model output streams as typed events into a bounded buffer (Existing `StreamEvent`); the interface is told by `Invalidation::Ai` and pulls.
+- One `CancelToken` per run, with hooks that abort blocked network I/O (Existing behaviour, shared type). Cancelling a run cancels its pending tool calls.
+- Tools report progress as bounded, structured status (stage, counts), not free text streams.
+- Deadlines apply to every tool call; a time-out is a typed result the model can see.
+
+## Permissions, caller identity and approvals
+
+| Rule | Status |
+|---|---|
+| Everything is denied unless the user granted it; grants are scoped to workspace, epoch, provider, model, endpoint, operation, paths and expiry | Existing |
+| The exact outbound request is previewed and sealed to the approval | Existing |
+| A tool's class is assigned by the host from its registration and the contributor's permissions, never self-declared at call time | Proposed |
+| Privileged calls need approval of the exact plan, bound to a fingerprint and epoch | Existing for tasks; generalised |
+| Contributed tool descriptions and outputs are untrusted text: bounded, attributed in the plan and the review, framed as data to the model | Proposed |
+| A contributed tool cannot see the conversation, the grants, other tools' results or the provider credentials | Proposed |
+| AI is optional: with it disabled, every other feature works | Existing |
+
+**AI cannot bypass** workspace trust (execution needs a trusted root), sharing permission (content leaves only with external sharing allowed), transaction validation (changes are proposals) or user approval (privileged calls and applying proposals), because the registry is the only way in and the access check runs inside it.
+
+## Interoperability with external agents and tools
+
+Interoperability is an **architectural requirement**: Sorite must be able to work with third-party AI providers, agents and tool ecosystems without redesign. The protocol choice stays deferred.
+
+The requirement is met by four properties of the design:
+
+| Property | Why it gives interoperability |
+|---|---|
+| Tools and context sources are described by JSON Schema with stable ids, versions and classes | This is the common denominator of current tool-calling and agent protocols, so an adapter is a translation, not a redesign. |
+| Adapters are a defined seam in `ide-ai` with two directions | **Outward:** Sorite exposes selected registry entries to an external agent, which becomes a caller with its own identity and grants. **Inward:** an external tool server's tools are registered with origin External, class assigned by the host, descriptions treated as untrusted. |
+| Agents are drivers behind one run lifecycle | An external agent is bound by the same limits, approvals and audit as the built-in loop. |
+| Model providers are a registry keyed by id | A new wire format is a provider registration, not an edit to a factory. |
+
+Constraints on any adapter:
+
+- It runs behind the access check; an external caller can never do more than a user-approved scope allows.
+- An outward endpoint is off by default, local only unless the user configures otherwise, and visible while active.
+- Inward tools need the same consent as an extension with network or process permissions.
+- Each adapter's protocol is chosen by a proposed ADR when it is built, evaluated against these constraints. Until then no protocol is a dependency of the core.
+
+## What changes for existing code
+
+| Today (Existing) | Becomes |
+|---|---|
+| `ToolInput` and `ContextRequest` enums in `ide-ai`; a `match` in `ide-core` | Registered descriptors with native handlers; the same eleven of each, same behaviour |
+| `AiCommand` enum and eleven command ids | Built-in workflow descriptors |
+| `ProviderKind` and `default_factory` | Provider registry keyed by id |
+| `AiSession` held and polled by each frontend | Owned and polled by the core session |
+| `ToolAccess`, `Operation` | The shared access classes |
+| Tool ids `axiom.*` | `sorite.*` with aliases |
