@@ -12,14 +12,14 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{
-    BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageProvider,
-    LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget,
-    ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction, TaskDescriptor,
-    TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainRequest,
-    ToolchainStatus, WorkspaceSnapshot, find_on_path,
+use ide_language_api::prelude::{
+    BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
+    LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
+    ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction,
+    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
-use crate::language::LanguageId;
+use ide_toolchains::find_on_path;
 
 /// Largest solution or project file read.
 const MAX_PROJECT_FILE: u64 = 1024 * 1024;

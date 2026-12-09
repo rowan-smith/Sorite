@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::SnapshotLimits;
+use ide_language_api::prelude::SnapshotLimits;
 
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);

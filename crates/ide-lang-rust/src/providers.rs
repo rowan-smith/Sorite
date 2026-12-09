@@ -11,15 +11,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::bundled::{find_versioned_on_path, read_small_toml};
-use super::{
-    BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageProvider,
-    LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget,
-    ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction, TaskDescriptor,
-    TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainRequest,
-    ToolchainStatus, WorkspaceSnapshot, find_on_path,
+use ide_toolchains::{find_on_path, find_versioned_on_path};
+
+use crate::read_small_toml;
+use ide_language_api::prelude::{
+    BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
+    LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
+    ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction,
+    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
-use crate::language::LanguageId;
 
 /// Tasks offered per project at most.
 const MAX_TASKS: usize = 200;
@@ -824,7 +825,7 @@ impl LanguageProvider for RustDebug {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::SnapshotLimits;
+    use ide_language_api::prelude::SnapshotLimits;
 
     fn write(root: &Path, rel: &str, text: &str) {
         let path = root.join(rel);

@@ -15,15 +15,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use super::bundled::read_small_toml;
-use super::{
-    CancelToken, DebugConfig, DebugRequest, Invocation, LanguageProvider, LaunchPlan, OutputParser,
-    OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget, ProviderError, ProviderId,
-    ProviderRole, RootMarker, TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan,
-    TaskSeverity, TestOutcome, TestResult, ToolchainCandidate, ToolchainRequest, ToolchainStatus,
-    WorkspaceSnapshot, find_on_path,
+use ide_toolchains::find_on_path;
+
+use crate::read_small_toml;
+use ide_language_api::prelude::{
+    CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId, LanguageProvider, LaunchPlan,
+    OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget, ProviderError,
+    ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic,
+    TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainCandidate, ToolchainRequest,
+    ToolchainStatus, WorkspaceSnapshot,
 };
-use crate::language::LanguageId;
 
 /// Conventional environment folders, in order of preference.
 const VENV_DIRS: &[&str] = &[".venv", "venv", "env"];
@@ -376,7 +377,7 @@ impl LanguageProvider for PythonToolchain {
         &self,
         project: &ProjectDescriptor,
         path_var: Option<&std::ffi::OsStr>,
-    ) -> Vec<super::ToolchainCandidate> {
+    ) -> Vec<ide_language_api::prelude::ToolchainCandidate> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         for dir in project.root.ancestors().take(3) {
@@ -533,10 +534,10 @@ impl LanguageProvider for PyrightSemantic {
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Semantic]
     }
-    fn semantic(&self) -> Result<super::SemanticConfig, ProviderError> {
+    fn semantic(&self) -> Result<ide_language_api::prelude::SemanticConfig, ProviderError> {
         use ide_language_api::{Capability, CapabilitySet};
-        Ok(super::SemanticConfig {
-            server: crate::lsp::ServerConfig::pyright(),
+        Ok(ide_language_api::prelude::SemanticConfig {
+            server: crate::pyright(),
             capabilities: CapabilitySet::empty()
                 .with(Capability::Diagnostics)
                 .with(Capability::Definition),

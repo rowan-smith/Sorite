@@ -108,6 +108,14 @@ jobs:
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+      - name: Language ecosystems build one at a time (ADR 0042)
+        if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
+        run: |
+          for f in "" rust dotnet python; do
+            echo "features: [$f]"
+            cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
+          done
+          cargo test --locked -p ide-languages --no-default-features --lib
       - name: Test (${{ needs.plan.outputs.tier }} tier)
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
       - name: Install runtime libraries for a headless launch

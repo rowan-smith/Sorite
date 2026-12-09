@@ -2,6 +2,8 @@
 //! only a system folder, as after a desktop launch, and the tools live
 //! where their version managers put them.
 
+// The bundled ecosystems are all compiled in (the default features).
+#![cfg(all(feature = "rust", feature = "dotnet", feature = "python"))]
 // Some tests describe a Unix PATH and run on Unix only.
 #![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 

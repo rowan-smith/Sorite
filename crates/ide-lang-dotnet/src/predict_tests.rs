@@ -1,5 +1,5 @@
 use super::*;
-use crate::predict::testing::{assigned, conditions, input, int, unreachable};
+use ide_language_api::predict::testing::{assigned, conditions, input, int, unreachable};
 
 fn run(source: &str, line: u32, locals: &[(&str, Value)]) -> PredictResult {
     predict(&input(source, line, locals), &CancelToken::new())

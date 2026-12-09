@@ -17,33 +17,14 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    pub fn rust_analyzer() -> Self {
+    /// A server started as `command args...`, with no settings. Named
+    /// configurations (rust-analyzer, csharp-ls, Pyright) live in their
+    /// ecosystem crates.
+    pub fn new(id: &str, command: impl Into<PathBuf>, args: &[&str]) -> Self {
         Self {
-            id: "rust-analyzer".into(),
-            command: PathBuf::from("rust-analyzer"),
-            args: Vec::new(),
-            settings: None,
-        }
-    }
-
-    /// Pyright's language server (MIT), installed by the user with npm or
-    /// pip; it needs Node.js.
-    pub fn pyright() -> Self {
-        Self {
-            id: "pyright".into(),
-            command: PathBuf::from("pyright-langserver"),
-            args: vec!["--stdio".into()],
-            settings: None,
-        }
-    }
-
-    /// csharp-ls (MIT), a Roslyn-based C# server the user installs with
-    /// `dotnet tool install --global csharp-ls`.
-    pub fn csharp_ls() -> Self {
-        Self {
-            id: "csharp-ls".into(),
-            command: PathBuf::from("csharp-ls"),
-            args: Vec::new(),
+            id: id.to_owned(),
+            command: command.into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
         }
     }

@@ -1716,6 +1716,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-dotnet"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "ide-toolchains",
+ "roxmltree",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+]
+
+[[package]]
+name = "ide-lang-python"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "ide-toolchains",
+ "roxmltree",
+ "serde_json",
+ "toml",
+ "tree-sitter",
+ "tree-sitter-python",
+]
+
+[[package]]
+name = "ide-lang-rust"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "ide-toolchains",
+ "serde_json",
+ "toml",
+ "tree-sitter",
+ "tree-sitter-rust",
+]
+
+[[package]]
 name = "ide-language-api"
 version = "0.1.0"
 dependencies = [
@@ -1731,6 +1768,9 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "ide-contracts",
+ "ide-lang-dotnet",
+ "ide-lang-python",
+ "ide-lang-rust",
  "ide-language-api",
  "ide-process",
  "ide-text",

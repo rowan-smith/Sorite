@@ -19,8 +19,20 @@ mod predict_syntax;
 pub mod provider;
 mod server;
 pub mod snapshot;
+pub mod support;
 pub mod task;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
 pub use server::ServerConfig;
+
+/// The contract types a provider implementation uses, in one import.
+pub mod prelude {
+    pub use crate::provider::*;
+    pub use crate::snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
+    pub use crate::task::{
+        BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction,
+        TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    };
+    pub use crate::{Capability, CapabilitySet, LanguageId, ServerConfig};
+}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::predict::testing::{assigned, conditions, input, unreachable};
+use ide_language_api::predict::testing::{assigned, conditions, input, unreachable};
 
 fn i(v: i128) -> Value {
     Value::Int {
