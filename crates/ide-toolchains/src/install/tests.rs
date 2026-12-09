@@ -793,6 +793,31 @@ fn hostile_archives_are_refused() {
         let (_d, r) = unpack_bytes(&a, Archive::TarGz, l);
         assert!(refused(&r), "{target}: {r:?}");
     }
+    // Chains that each look inside on their own: a link below a link, and
+    // a link resolving through another link.
+    let link = |name: &'static [u8], target: &'static str| TarEntry {
+        name,
+        kind: tar::EntryType::Symlink,
+        mode: 0o777,
+        data: b"",
+        link: Some(target),
+    };
+    for entries in [
+        vec![link(b"a", "."), link(b"a/l", "..")],
+        vec![link(b"x/l1", ".."), link(b"x/l2", "l1/../..")],
+        vec![link(b"x/l2", "l1/../.."), link(b"x/l1", "..")],
+    ] {
+        let (d, r) = unpack_bytes(&targz(&entries), Archive::TarGz, l);
+        assert!(refused(&r), "{r:?}");
+        drop(d);
+    }
+    // A link to a sibling link's folder that stays lexical is still fine.
+    #[cfg(unix)]
+    {
+        let a = targz(&[file("bin/tool", b"x"), link(b"current", "bin")]);
+        let (_d, r) = unpack_bytes(&a, Archive::TarGz, l);
+        assert!(r.is_ok(), "{r:?}");
+    }
     // On Windows no symbolic link is unpacked, even a harmless one.
     #[cfg(not(unix))]
     {
