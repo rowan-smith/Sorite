@@ -1,0 +1,3 @@
+{"app": "slice-egui", "on_bus": true, "nodes": 19, "roles": {"application": 1, "frame": 1, "panel": 4, "push button": 11, "separator": 1, "unknown": 1}, "editable_text_nodes": 0, "has_menu_title": true, "has_open_menu_item": true, "has_file_name": true}
+{"app": "slice-iced", "on_bus": false, "nodes": 0, "roles": {}, "editable_text_nodes": 0, "has_menu_title": false, "has_open_menu_item": false, "has_file_name": false}
+{"app": "slice-slint", "on_bus": true, "nodes": 29, "roles": {"application": 1, "frame": 1, "push button": 10, "label": 14, "list box": 1, "page tab": 1, "image": 1}, "editable_text_nodes": 0, "has_menu_title": true, "has_open_menu_item": true, "has_file_name": true}
