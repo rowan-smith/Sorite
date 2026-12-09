@@ -15,7 +15,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 |---|---|---|
 | PF-001 | Baseline, reconciliation and ledger | Done (limits listed) |
 | PF-002 | The `ide-contracts` crate | Done (limits listed) |
-| PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Pending |
+| PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected) |
 | PF-004 | Typed invalidation events from the core | Pending |
 | PF-005 | Caller identity and access classification | Pending |
 | PF-006 | Subsystem ownership and lifecycle | Pending |
@@ -235,3 +235,50 @@ Commits `1e820d1` (crate and adoption) and the close-out commit. Environment as 
 - Most types are not used yet: access classes, invalidations, proposals and the call context wait for PF-004, PF-005 and PF-008. They are tested as data only.
 - The core keeps its own cancellation flags, `RootId` and `DocumentId`; they move as later packages touch each subsystem.
 - Windows: `cargo check --tests --target x86_64-pc-windows-gnu` with warnings denied for `ide-contracts`, `ide-vcs` and `ide-ai` is clean; Windows tests and macOS run in the extended CI tier only.
+
+## PF-003: Executable runtime evaluation, SDK requirements and licensing questions
+
+Written package: the close-out commit only. No product code, no dependency, no measurement. Third-party facts were checked on 2026-12-09 against crates.io, project documentation and vendor pages; each is listed with version and date in the page's sources, and anything not checked is labelled *unverified*.
+
+### Changed files
+
+- New: [extension runtime evaluation](./extension-runtime-evaluation.md) (in the roadmap sidebar).
+- [Extension platform](../architecture/platform/extension-platform.md): the candidate table now covers all eight candidates with a finding each and links the evaluation; grammar row and measurement section link it.
+- [Security model](../architecture/platform/security-model.md): links to the per-platform mechanisms and to the licensing-consequence table.
+- [Dependencies](../development/dependencies.md): candidate crates reviewed, none added (`birdcage` noted as GPL-3.0, excluded by policy; `wasmtime` needs a licence exception).
+- `next-impl/platform-foundations/003-…` deleted; its queue line replaced by the Stage A checkpoint note.
+
+### Decisions
+
+- **Nothing is selected.** The page suggests that P4-036 prototype a WebAssembly component (A), a supervised process (B) and optionally a component runtime hosted in a process (A′); that is a suggestion for the owner, and P4-036's roadmap text is unchanged.
+- **Shape rules of ADR 0051 confirmed** for every remaining candidate. Four additions are **proposed** to the owner, not applied: declared size limits per contract, no host callbacks or handles across the boundary, explicit bounded streams, typed errors as data.
+- **No performance figure** appears except the ADR 0005 estimate ("tens of MB"), which is labelled as an unmeasured repository estimate.
+
+### Requirement to evidence
+
+| Requirement or criterion | Answered in |
+|---|---|
+| Eight candidates evaluated (declarative, adapters, WebAssembly, processes, embedded scripting, JavaScript, WebView script, native libraries) | [Candidates](./extension-runtime-evaluation.md#candidates) 1 to 8 |
+| Security, with fault isolation apart from sandboxing, and what each does **not** protect | "Security" item of each candidate; [answer first](./extension-runtime-evaluation.md#answer-first) |
+| Performance and memory: what to measure, no invented numbers | "Performance" item of each candidate; [measurement plan](./extension-runtime-evaluation.md#measurement-plan-for-p4-036) |
+| Start-up and idle cost | "Start-up and idle" items; M-1, M-2, M-6 |
+| Portability (Linux, macOS, Windows; x86_64, arm64) | "Portability" items; Wasmtime tier table cited |
+| Author reach, debugging and tooling, maintenance, dependency size | the matching items of each candidate; [comparison](./extension-runtime-evaluation.md#comparison) |
+| Licences of runtimes and of what an SDK would ship | "Licences" items; dependencies page table |
+| Third-party claims verified with date and version, or labelled | [Sources](./extension-runtime-evaluation.md#sources); *unverified* labels inline |
+| SDK requirements independent of the runtime | [SDK requirements](./extension-runtime-evaluation.md#sdk-requirements-independent-of-the-runtime) |
+| P4-036 measurement plan: workloads, hostile cases, per-extension memory and start-up, pass criteria for the owner | [Measurement plan](./extension-runtime-evaluation.md#measurement-plan-for-p4-036) |
+| Third-party grammars (R-28) and the form untrusted grammar code would need | [Third-party grammars](./extension-runtime-evaluation.md#third-party-grammars-r-28) |
+| OS sandbox mechanisms per platform | [Operating-system mechanisms](./extension-runtime-evaluation.md#operating-system-mechanisms) |
+| Seven licensing questions with what each answer changes; no commitment | [Licensing questions](./extension-runtime-evaluation.md#licensing-questions-and-what-each-answer-changes) |
+| Ecosystem objective (open-source and proprietary extensions, separately usable SDK) against each candidate | "Proprietary extensions" item of each candidate; comparison column |
+| No candidate called secure where unverified | Mechanism table "status" column; constraint in [answer first](./extension-runtime-evaluation.md#answer-first) |
+| ADR 0051 shape rules confirmed or amendments proposed | [Shape rules](./extension-runtime-evaluation.md#shape-rules-adr-0051-against-the-candidates) |
+| Page ends with constraints on contract design and open decisions | last two sections of the page |
+| Docs build passes; links resolve | `cd docs && npm run build`: success (only the existing CSS minimiser warning); no broken-link warnings |
+
+### Limitations and unverified behaviour
+
+- No candidate and no OS mechanism was exercised for Sorite; the only existing evidence is WebKitGTK's bubblewrap sandbox and Windows job-object tree ownership.
+- Not verified: Landlock kernel releases for ABIs after 1, Ubuntu's default for the user-namespace restriction per release, the status of macOS `sandbox_init`, AppContainer for unpackaged desktop helpers, cgroup use without systemd, V8's own licence, WebAssembly debugging per platform, componentisation toolchains for JavaScript, Python, .NET and Go.
+- No licensing question has an answer; the page marks which conclusions depend on them.

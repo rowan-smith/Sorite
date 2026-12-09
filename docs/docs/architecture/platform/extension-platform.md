@@ -39,7 +39,7 @@ Tiers 0 and 1 need no new runtime and cover a large part of the ecosystem: most 
 | Contribution | Registry | Lowest tier | Notes |
 |---|---|---|---|
 | Language: file mapping, comments, brackets, snippets | Providers (language) | 0 | Existing in part |
-| Language: grammar | Providers (language) | 0 with a bundled grammar; third-party grammars are Open (a sandboxed grammar format is evaluated with the runtime) | |
+| Language: grammar | Providers (language) | 0 with a bundled grammar; third-party grammars are Open | The safe form evaluated in PF-003 is a Tree-sitter grammar compiled to WebAssembly with limits ([grammars](../../roadmap/extension-runtime-evaluation.md#third-party-grammars-r-28)) |
 | Language: semantics through a language server | Providers (language, semantic role) | 1 | The LSP client is generic (Existing) |
 | Language: deep semantics without a server | Providers (language, semantic) | 2 | |
 | Debugger through a debug adapter | Providers (debug) | 1 | The DAP client is generic (Existing) |
@@ -247,7 +247,7 @@ The package format carries a signature field from the start so that adding ident
 
 ## Execution model candidates
 
-No runtime is selected. This section fixes what a runtime must satisfy and how candidates will be compared. The written evaluation is package PF-003; measured prototypes and the decision remain in P4-036.
+No runtime is selected. This section fixes what a runtime must satisfy and how candidates will be compared. The written evaluation is done ([PF-003](../../roadmap/extension-runtime-evaluation.md)); measured prototypes and the decision remain in P4-036.
 
 ### Requirements
 
@@ -268,13 +268,18 @@ No runtime is selected. This section fixes what a runtime must satisfy and how c
 
 ### Candidates
 
-| Candidate | Security | Performance | Portability | Licensing | Open questions |
+The written evaluation is in [extension runtime evaluation](../../roadmap/extension-runtime-evaluation.md) (PF-003, 2026-12-09). It checks third-party facts with their versions and dates, says what each candidate does not protect, and sets out the P4-036 measurement plan. Summary:
+
+| Candidate | Security | Performance | Portability | Licensing | Finding |
 |---|---|---|---|---|---|
-| **Supervised process with a versioned protocol** ([ADR 0005](../../adr/0005-extension-execution-model.md) direction) | Fault isolation by process. Not a sandbox unless an OS sandbox is added per platform. | No idle cost if started on demand; a runtime baseline per process; a round trip per call. | Any language; the author ships or requires a runtime. | Protocol boundary; the usual reading is more favourable to independent works, but this is for counsel. | One host per extension or shared? Which languages get an SDK? How are binaries distributed and verified? |
-| **WebAssembly components in process** | Capability-based: only imported host functions are reachable. A large runtime inside the trusted process. | Near-call cost for simple values, copies for buffers; per-instance memory; compile or cache at load; runtime size in the binary. | Authors need a language that targets it well; same module on every platform. | Runtime licence to review; the linking question for modules is for counsel. | Threads and async support; enforcing memory and time; runtime's unsafe code under the project's policy. |
-| **Scripting runtime in a sidecar process** | As the process option. | A language runtime baseline per host. | Large author base for some languages. | Runtime licence to review. | A second large runtime beside the frontend's. |
-| **Script in the workbench page** | Weak: the page can call every bridge command; needs per-extension frames and a policy change. | No extra process while a WebView frontend exists. | Tied to a WebView frontend, which proposed ADR 0044 would remove from the default path. | n/a | Not recommended for extension logic. Kept only as the basis of Tier 3 isolated views. |
-| **Native dynamic libraries** | None. | Best. | Per platform, per compiler. | n/a | Rejected (ADR 0005, ADR 0042). |
+| **Declarative only** (Tier 0, Existing) | No extension code; risk limited to host interpreters | Registration only | Everywhere | Data; SDK questions only | Kept; covers most theme and language mappings |
+| **Declared protocol adapters** (Tier 1, approved) | Fault isolation by process; the tool has the user's privileges and is not sandboxed | One process per active adapter, as language servers | Wherever the user's tool runs | Nothing new in Sorite | Kept; covers most language and debugger extensions |
+| **WebAssembly components with host calls** | Reach limited to imported host functions; the runtime itself is trusted code in Sorite's process unless hosted in a process | Per-instance memory, compile or cache time, copies for buffers; to be measured | One module everywhere; Wasmtime 51 is Tier 1 on x86_64 only, Tier 2 on macOS and Linux arm64 | Wasmtime is Apache-2.0 WITH LLVM-exception (review needed); Wasmer and wasmi are MIT or MIT/Apache | Prototype in P4-036 |
+| **Supervised process with a versioned protocol** ([ADR 0005](../../adr/0005-extension-execution-model.md) direction) | Fault isolation by process; a sandbox only with an OS mechanism per platform | No idle cost if started on demand; runtime baseline per process; a round trip per call | Any language; the author ships or requires a runtime | Clearest separation technically; the legal effect is for counsel | Prototype in P4-036 |
+| **Embedded restricted scripting** (Lua, Luau, Rhai) | Language-level restriction only; no fault isolation in the core process | Small; interpreter speed | Good | MIT or MIT/Apache | Not the general runtime; possible inside a process |
+| **JavaScript runtime** (embedded or subprocess) | Embedded: no fault isolation and a large engine in process. Subprocess: as the process option; Node.js's permission model is a "seat belt", not a sandbox, by its own documentation | A substantial baseline per process or isolate; to be measured | Good as a subprocess | Engines are MIT or similar; embedded V8 is large | A language choice inside the process or WebAssembly options, not an architecture |
+| **Script in the workbench page** | Weak: the page can call every bridge command | No extra process while a WebView frontend exists | Tied to a WebView frontend, which ADR 0044 removes from the default path | n/a | Not for extension logic; only the basis of isolated Tier 3 views |
+| **Native dynamic libraries** | None | Best | Per platform, per compiler | n/a | Rejected (ADR 0005, ADR 0042) |
 
 The candidates are not exclusive. A plausible end state combines Tier 1 adapters, one logic runtime, and isolated views. That is a possible outcome, not a decision.
 
@@ -289,4 +294,4 @@ On physical hardware where available, with the existing drivers, for each candid
 5. Containment and recovery for the hostile suite.
 6. Binary size and start-up time with the runtime present and unused.
 
-No number is stated here because none has been measured.
+No number is stated here because none has been measured. The full plan, with sample counts, the hostile suite and the pass criteria the owner will be asked to set, is in the [evaluation](../../roadmap/extension-runtime-evaluation.md#measurement-plan-for-p4-036).
