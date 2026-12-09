@@ -1,0 +1,393 @@
+//! Toolchain discovery in the core (Phase 3 task 013A): one lazy,
+//! cancellable background service over `ide-toolchains`.
+//!
+//! Nothing runs until an ecosystem is needed: when project discovery
+//! finds a project of that ecosystem's languages, when a Git repository
+//! is found, or when the toolchain listing is asked for. Each run takes
+//! the active ecosystems' probes on a worker thread and produces an
+//! immutable snapshot; a newer generation cancels the older run, whose
+//! result is dropped. Rediscovery happens on request and when the
+//! watcher reports a change to a version file the probes name, never on
+//! a timer. A binary inside a workspace folder is run (to read its
+//! version) only when that folder has execution permission. The login
+//! shell's environment is imported only when the user turned it on.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, OnceLock};
+
+use ide_toolchains::launch::{self, ImportError, Imported, LaunchEnvironment};
+use ide_toolchains::{Host, Options, Override, OverrideScope, Probes, Snapshot, SupervisedRunner};
+
+use super::Ide;
+use crate::trust::Permission;
+
+/// Ecosystem of Git's probes.
+pub const GIT_ECOSYSTEM: &str = "git";
+
+/// Every probe set the core knows: the bundled languages' and Git's.
+pub fn all_probes() -> &'static [Probes] {
+    static ALL: OnceLock<Vec<Probes>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: Vec<Probes> = ide_languages::provider::toolchain_probes().to_vec();
+        match Probes::parse(ide_vcs::git::TOOLCHAIN_PROBES) {
+            Ok(git) => all.push(git),
+            Err(e) => log::error!("Git toolchain probes: {e}"),
+        }
+        all
+    })
+}
+
+/// The login-shell import, as diagnostics show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellImport {
+    /// Turned off in settings (the default).
+    Off,
+    Running,
+    Done {
+        shell: PathBuf,
+        path: Vec<PathBuf>,
+        variables: usize,
+        millis: u64,
+    },
+    Failed(String),
+}
+
+enum Message {
+    Done {
+        generation: u64,
+        snapshot: Snapshot,
+        import: Option<Result<Arc<Imported>, ImportError>>,
+    },
+}
+
+pub(crate) struct ToolDiscovery {
+    probes: &'static [Probes],
+    active: BTreeSet<String>,
+    snapshot: Option<Arc<Snapshot>>,
+    generation: u64,
+    version: u64,
+    running: Option<Arc<AtomicBool>>,
+    /// Asked again while running: run once more afterwards.
+    again: bool,
+    imported: Option<Arc<Imported>>,
+    import: ShellImport,
+    launch: LaunchEnvironment,
+    runner: Arc<SupervisedRunner>,
+    tx: Sender<Message>,
+    rx: Receiver<Message>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+    /// Tests replace the machine.
+    host: Option<Host>,
+}
+
+impl ToolDiscovery {
+    pub(crate) fn new(waker: Arc<dyn Fn() + Send + Sync>, host: Option<Host>) -> Self {
+        let (tx, rx) = channel();
+        let launch = LaunchEnvironment::of(host.as_ref().unwrap_or(&Host::current()));
+        Self {
+            probes: all_probes(),
+            active: BTreeSet::new(),
+            snapshot: None,
+            generation: 0,
+            version: 0,
+            running: None,
+            again: false,
+            imported: None,
+            import: ShellImport::Off,
+            launch,
+            runner: Arc::new(SupervisedRunner::new(Arc::new(
+                ide_process::Supervisor::new(),
+            ))),
+            tx,
+            rx,
+            waker,
+            host,
+        }
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        if let Some(flag) = self.running.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for ToolDiscovery {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl Ide {
+    /// Activate the ecosystems of these languages (and rediscover if any
+    /// is new).
+    pub fn toolchains_activate_languages(&mut self, languages: &[&str]) {
+        let names: Vec<String> =
+            ide_toolchains::discover::ecosystems_for(self.tools.probes, languages)
+                .iter()
+                .map(|p| p.ecosystem().to_owned())
+                .collect();
+        self.toolchains_activate(names);
+    }
+
+    /// Activate ecosystems by name (unknown names are ignored).
+    pub fn toolchains_activate(&mut self, ecosystems: impl IntoIterator<Item = String>) {
+        let mut added = false;
+        for e in ecosystems {
+            if self.tools.probes.iter().any(|p| p.ecosystem() == e) {
+                added |= self.tools.active.insert(e);
+            }
+        }
+        if added {
+            self.toolchains_rediscover();
+        }
+    }
+
+    /// Activate every ecosystem (the toolchain listing was opened).
+    pub fn toolchains_activate_all(&mut self) {
+        let all: Vec<String> = self
+            .tools
+            .probes
+            .iter()
+            .map(|p| p.ecosystem().to_owned())
+            .collect();
+        self.toolchains_activate(all);
+    }
+
+    /// Ecosystems discovery covers now.
+    pub fn toolchains_active(&self) -> Vec<String> {
+        self.tools.active.iter().cloned().collect()
+    }
+
+    /// Run discovery again for the active ecosystems (cancels a run in
+    /// flight). Nothing happens while no ecosystem is active.
+    pub fn toolchains_rediscover(&mut self) {
+        if self.tools.active.is_empty() {
+            return;
+        }
+        if self.tools.running.is_some() {
+            // Let the run in flight finish (its result is current enough
+            // to show) and run once more after it.
+            self.tools.again = true;
+            return;
+        }
+        self.tools.generation += 1;
+        let generation = self.tools.generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.tools.running = Some(Arc::clone(&cancel));
+        let probes: Vec<&'static Probes> = self
+            .tools
+            .probes
+            .iter()
+            .filter(|p| self.tools.active.contains(p.ecosystem()))
+            .collect();
+        let overrides: Vec<Override> = self
+            .settings
+            .toolchains
+            .overrides
+            .iter()
+            .map(|o| Override {
+                tool: o.tool.clone(),
+                scope: OverrideScope::User,
+                path: o.path.clone(),
+            })
+            .collect();
+        // Execution decisions per folder, taken now: the worker never
+        // asks the owner.
+        let folders: Vec<(PathBuf, bool)> = self
+            .roots
+            .iter()
+            .map(|r| {
+                let granted = self
+                    .authorize_in(Permission::WorkspaceExecution, r.root())
+                    .is_ok();
+                (r.root().to_path_buf(), granted)
+            })
+            .collect();
+        let want_import =
+            self.settings.toolchains.import_login_shell && self.tools.imported.is_none();
+        if want_import {
+            self.tools.import = ShellImport::Running;
+        }
+        let mut host = self.tools.host.clone();
+        let imported = self.tools.imported.clone();
+        let runner = Arc::clone(&self.tools.runner);
+        let tx = self.tools.tx.clone();
+        let waker = Arc::clone(&self.tools.waker);
+        let spawned = std::thread::Builder::new()
+            .name("toolchain-discovery".into())
+            .spawn(move || {
+                let mut host = host.take().unwrap_or_else(Host::current);
+                let import = want_import
+                    .then(|| launch::import_login_shell(&host, runner.as_ref()).map(Arc::new));
+                let login = match (&import, &imported) {
+                    (Some(Ok(i)), _) | (None, Some(i)) => i.path.clone(),
+                    _ => Vec::new(),
+                };
+                host.login_path = login;
+                let may_run = |path: &Path| may_run_in(&folders, path);
+                let options = Options {
+                    overrides: &overrides,
+                    may_run: &may_run,
+                    runner: Some(runner.as_ref()),
+                    registry: None,
+                    cancel: Some(&cancel),
+                    ..Options::default()
+                };
+                #[cfg(windows)]
+                let reg = ide_toolchains::host::RegQuery {
+                    runner: runner.as_ref(),
+                    reg: PathBuf::from(r"C:\Windows\System32\reg.exe"),
+                };
+                #[cfg(windows)]
+                let options = Options {
+                    registry: Some(&reg),
+                    ..options
+                };
+                let snapshot = ide_toolchains::discover(&probes, &host, &options);
+                let _ = tx.send(Message::Done {
+                    generation,
+                    snapshot,
+                    import,
+                });
+                waker();
+            });
+        if let Err(e) = spawned {
+            log::warn!("could not start toolchain discovery: {e}");
+            self.tools.running = None;
+        }
+        self.tools.version += 1;
+    }
+
+    /// Take finished runs (owner thread, bounded bookkeeping).
+    pub(crate) fn toolchains_tick(&mut self, events: &mut Vec<super::IdeEvent>) {
+        let mut changed = false;
+        while let Ok(Message::Done {
+            generation,
+            snapshot,
+            import,
+        }) = self.tools.rx.try_recv()
+        {
+            if let Some(import) = import {
+                self.tools.import = match import {
+                    Ok(i) => {
+                        let done = ShellImport::Done {
+                            shell: i.shell.clone(),
+                            path: i.path.clone(),
+                            variables: i.variables.len(),
+                            millis: i.took.as_millis() as u64,
+                        };
+                        self.tools.imported = Some(i);
+                        done
+                    }
+                    Err(e) => ShellImport::Failed(e.to_string()),
+                };
+            }
+            if generation != self.tools.generation {
+                continue;
+            }
+            self.tools.running = None;
+            self.tools.snapshot = Some(Arc::new(snapshot));
+            self.tools.version += 1;
+            changed = true;
+        }
+        if changed {
+            events.push(super::IdeEvent::Changed);
+            if std::mem::take(&mut self.tools.again) {
+                self.toolchains_rediscover();
+            }
+        }
+    }
+
+    /// From the watcher: rediscover when a version file the active
+    /// probes name changed.
+    pub(crate) fn toolchains_paths_changed(&mut self, paths: &[PathBuf]) {
+        if self.tools.active.is_empty() {
+            return;
+        }
+        let watched = |p: &PathBuf| {
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                return false;
+            };
+            self.tools
+                .probes
+                .iter()
+                .filter(|s| self.tools.active.contains(s.ecosystem()))
+                .any(|s| s.set.watch.iter().any(|w| w == name))
+        };
+        if paths.iter().any(watched) {
+            self.toolchains_rediscover();
+        }
+    }
+
+    /// The latest snapshot (`None` before the first run finishes).
+    pub fn toolchains(&self) -> Option<Arc<Snapshot>> {
+        self.tools.snapshot.clone()
+    }
+
+    /// Bumped when a run starts or a result arrives.
+    pub fn toolchains_version(&self) -> u64 {
+        self.tools.version
+    }
+
+    pub fn toolchains_discovering(&self) -> bool {
+        self.tools.running.is_some()
+    }
+
+    pub fn launch_environment(&self) -> &LaunchEnvironment {
+        &self.tools.launch
+    }
+
+    pub fn shell_import(&self) -> &ShellImport {
+        if !self.settings.toolchains.import_login_shell {
+            return &ShellImport::Off;
+        }
+        &self.tools.import
+    }
+}
+
+/// Whether `path` may run: outside every folder, or in a folder with
+/// execution permission (the deepest folder decides).
+fn may_run_in(folders: &[(PathBuf, bool)], path: &Path) -> bool {
+    folders
+        .iter()
+        .filter(|(root, _)| path.starts_with(root))
+        .max_by_key(|(root, _)| root.components().count())
+        .is_none_or(|(_, granted)| *granted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_deepest_folder_decides_execution() {
+        let folders = vec![
+            (PathBuf::from("/ws"), true),
+            (PathBuf::from("/ws/vendor"), false),
+        ];
+        assert!(may_run_in(&folders, Path::new("/usr/bin/python3")));
+        assert!(may_run_in(&folders, Path::new("/ws/.venv/bin/python")));
+        assert!(!may_run_in(&folders, Path::new("/ws/vendor/bin/tool")));
+    }
+
+    #[test]
+    fn every_probe_set_is_known() {
+        let names: Vec<&str> = all_probes().iter().map(Probes::ecosystem).collect();
+        for e in [
+            "rust",
+            "python",
+            "dotnet",
+            "javascript",
+            "java",
+            "cpp",
+            "native-debug",
+            GIT_ECOSYSTEM,
+        ] {
+            assert!(names.contains(&e), "{e}");
+        }
+    }
+}

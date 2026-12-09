@@ -554,6 +554,30 @@ pub struct Settings {
     pub files: FilesSettings,
     /// Schema associations (`[schemas]`).
     pub schemas: SchemasSettings,
+    /// Toolchain discovery (`[toolchains]`).
+    pub toolchains: ToolchainsSettings,
+}
+
+/// `[toolchains]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ToolchainsSettings {
+    /// Read `PATH` from the user's login shell once per session (off by
+    /// default): finds tools that only shell profiles put on `PATH`.
+    pub import_login_shell: bool,
+    /// Explicit executables or installation folders (`[[toolchains.override]]`).
+    #[serde(rename = "override")]
+    pub overrides: Vec<ToolOverride>,
+}
+
+/// One `[[toolchains.override]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolOverride {
+    /// Tool id (`node`, `python`, `rustc`…).
+    pub tool: String,
+    /// An executable, or a folder holding it (directly or in `bin`).
+    pub path: PathBuf,
 }
 
 /// `[schemas]` settings.
@@ -730,6 +754,7 @@ impl Default for Settings {
             inspections: Default::default(),
             files: FilesSettings::default(),
             schemas: SchemasSettings::default(),
+            toolchains: ToolchainsSettings::default(),
         }
     }
 }

@@ -1,0 +1,140 @@
+# Where Python tools live. Read by ide-toolchains (probe format 1).
+format = 1
+ecosystem = "python"
+languages = ["python"]
+watch = [".python-version", ".tool-versions", "pyproject.toml", "pyvenv.cfg"]
+
+[[tool]]
+id = "python"
+kind = "runtime"
+executables = ["python3", "python"]
+
+[[tool.location]]
+origin = { version-manager = "pyenv" }
+roots = ["$PYENV_ROOT/versions/*", "~/.pyenv/versions/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "pyenv-win" }
+roots = ["$PYENV_ROOT/versions/*", "~/.pyenv/pyenv-win/versions/*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { version-manager = "uv" }
+roots = ["$UV_PYTHON_INSTALL_DIR/*", "$XDG_DATA_HOME/uv/python/*", "~/.local/share/uv/python/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "uv" }
+roots = ["$UV_PYTHON_INSTALL_DIR/*", "$APPDATA/uv/python/*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { version-manager = "conda" }
+roots = ["~/miniconda3", "~/anaconda3", "~/miniforge3", "~/mambaforge", "/opt/conda", "~/miniconda3/envs/*", "~/anaconda3/envs/*", "~/miniforge3/envs/*", "~/mambaforge/envs/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "conda" }
+roots = ["~/miniconda3", "~/anaconda3", "~/miniforge3", "~/miniconda3/envs/*", "~/anaconda3/envs/*", "~/miniforge3/envs/*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { version-manager = "asdf" }
+roots = ["$ASDF_DATA_DIR/installs/python/*", "~/.asdf/installs/python/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "mise" }
+roots = ["$MISE_DATA_DIR/installs/python/*", "~/.local/share/mise/installs/python/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/python@*", "/usr/local/opt/python@*"]
+bin = "libexec/bin"
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/Library/Frameworks/Python.framework/Versions/*"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/local", "/usr"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$LOCALAPPDATA/Programs/Python/Python*", "${ProgramFiles}/Python*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { vendor = "registry" }
+locator = { registry = { key = 'HKCU\Software\Python\PythonCore\*\InstallPath', value = "" } }
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { vendor = "registry" }
+locator = { registry = { key = 'HKLM\Software\Python\PythonCore\*\InstallPath', value = "" } }
+bin = "."
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = '(?:versions|installs/python|Versions)/([0-9][0-9.]*[0-9a-z]*)(?:/|$)'
+
+[[tool.version]]
+from = "path"
+pattern = 'cpython-([0-9][0-9.]*)'
+
+[[tool.version]]
+from = "path"
+pattern = 'python@([0-9][0-9.]*)'
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'Python ([0-9][^\s]*)'
+
+[[tool]]
+id = "pyright-langserver"
+kind = "language-server"
+executables = ["pyright-langserver", "basedpyright-langserver"]
+
+[[tool.location]]
+origin = { package-manager = "pipx" }
+roots = ["~/.local"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "npm" }
+roots = ["$NPM_CONFIG_PREFIX", "~/.npm-global"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "npm" }
+roots = ["$APPDATA/npm"]
+bin = "."
+os = ["windows"]
+
+[[tool]]
+id = "ruff"
+kind = "formatter-or-linter"
+executables = ["ruff"]
+
+[[tool.location]]
+origin = { package-manager = "pipx" }
+roots = ["~/.local"]
+os = ["linux", "macos"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'ruff ([0-9][^\s]*)'

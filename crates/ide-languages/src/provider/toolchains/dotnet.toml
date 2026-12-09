@@ -1,0 +1,123 @@
+# Where .NET tools live. Read by ide-toolchains (probe format 1).
+format = 1
+ecosystem = "dotnet"
+languages = ["csharp"]
+watch = ["global.json"]
+
+[[tool]]
+id = "dotnet"
+kind = "build-tool"
+executables = ["dotnet"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT", "~/.dotnet", "/usr/share/dotnet", "/usr/lib/dotnet", "/usr/lib64/dotnet"]
+bin = "."
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT", "~/.dotnet", "/usr/local/share/dotnet"]
+bin = "."
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/dotnet/libexec", "/usr/local/opt/dotnet/libexec"]
+bin = "."
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT", "${ProgramFiles}/dotnet", "~/.dotnet"]
+bin = "."
+os = ["windows"]
+
+[[tool]]
+id = "dotnet-sdk"
+kind = "sdk"
+executables = ["dotnet"]
+path = false
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT/sdk/*", "~/.dotnet/sdk/*", "/usr/share/dotnet/sdk/*", "/usr/lib/dotnet/sdk/*", "/usr/lib64/dotnet/sdk/*"]
+bin = "../.."
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT/sdk/*", "~/.dotnet/sdk/*", "/usr/local/share/dotnet/sdk/*"]
+bin = "../.."
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/dotnet/libexec/sdk/*", "/usr/local/opt/dotnet/libexec/sdk/*"]
+bin = "../.."
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT/sdk/*", "${ProgramFiles}/dotnet/sdk/*", "~/.dotnet/sdk/*"]
+bin = "../.."
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = 'sdk/([0-9][^/]*)$'
+
+[[tool]]
+id = "dotnet-runtime"
+kind = "runtime"
+executables = ["dotnet"]
+path = false
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT/shared/Microsoft.NETCore.App/*", "~/.dotnet/shared/Microsoft.NETCore.App/*", "/usr/share/dotnet/shared/Microsoft.NETCore.App/*", "/usr/lib/dotnet/shared/Microsoft.NETCore.App/*", "/usr/lib64/dotnet/shared/Microsoft.NETCore.App/*"]
+bin = "../../.."
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT/shared/Microsoft.NETCore.App/*", "~/.dotnet/shared/Microsoft.NETCore.App/*", "/usr/local/share/dotnet/shared/Microsoft.NETCore.App/*"]
+bin = "../../.."
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$DOTNET_ROOT/shared/Microsoft.NETCore.App/*", "${ProgramFiles}/dotnet/shared/Microsoft.NETCore.App/*", "~/.dotnet/shared/Microsoft.NETCore.App/*"]
+bin = "../../.."
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = 'Microsoft\.NETCore\.App/([0-9][^/]*)$'
+
+[[tool]]
+id = "csharp-ls"
+kind = "language-server"
+executables = ["csharp-ls"]
+
+[[tool.location]]
+origin = { package-manager = "dotnet tool" }
+roots = ["~/.dotnet/tools"]
+bin = "."
+
+[[tool]]
+id = "netcoredbg"
+kind = "debug-adapter"
+executables = ["netcoredbg"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/local/netcoredbg", "/opt/netcoredbg", "~/.local/share/netcoredbg", "~/netcoredbg"]
+bin = "."
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/netcoredbg", "$LOCALAPPDATA/netcoredbg"]
+bin = "."
+os = ["windows"]
