@@ -212,6 +212,7 @@ pub fn document_reference(format: Format, text: &str) -> Option<String> {
         Format::Toml => TOML
             .get_or_init(|| Regex::new(r"(?m)^#:schema\s+(\S{1,2048})").expect("valid"))
             .captures(text),
+        Format::Lines(_) => return None,
         // Front matter: YAML between `---` lines or TOML between `+++`.
         Format::Markdown => {
             return if text.starts_with("+++") {
