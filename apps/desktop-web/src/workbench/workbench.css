@@ -81,11 +81,19 @@ body { background: var(--bg); color: var(--fg); font: 13px var(--font-ui); }
 .workbench {
   display: grid;
   height: 100%;
-  grid-template-columns: 44px var(--sidebar-width) 4px minmax(0, 1fr);
+  /* Columns are set inline: left rail, left side bar, splitter, editors,
+     splitter, right side bar, right rail (task 011). */
+  grid-template-columns: 44px 240px 4px minmax(0, 1fr) 0 0 0;
   grid-template-rows: 32px minmax(0, 1fr) 24px;
-  grid-template-areas: "toolbar toolbar toolbar toolbar" "activity sidebar split main" "status status status status";
+  grid-template-areas: "toolbar toolbar toolbar toolbar toolbar toolbar toolbar" "activity sidebar split main rsplit right ractivity" "status status status status status status status";
 }
-.workbench.no-sidebar { grid-template-columns: 44px 0 0 minmax(0, 1fr); }
+.workbench > .rsplit { grid-area: rsplit; display: grid; }
+.sidebar.right { grid-area: right; border-right: 0; border-left: 1px solid var(--border); }
+.activitybar.right { grid-area: ractivity; border-right: 0; border-left: 1px solid var(--border); }
+.activitybar.right button { border-left: 0; border-right: 2px solid transparent; }
+.activitybar.right button[aria-pressed="true"] { border-right-color: var(--accent); }
+.activitybar[hidden], .sidebar[hidden] { display: none; }
+.view-letter { font-weight: 600; font-size: 14px; }
 .toolbar { grid-area: toolbar; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .toolbar .title { font-weight: 600; flex: none; width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .spacer { flex: 1; }

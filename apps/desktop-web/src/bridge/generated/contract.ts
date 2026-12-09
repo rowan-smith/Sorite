@@ -144,7 +144,23 @@ unsupported: string | null, };
 
 export type CommandRun = "done";
 
-export type WireLayout = { sidebarVisible: boolean, sidebarWidth: number, panelVisible: boolean, panelHeight: number, activity: string, };
+export type WireLayout = { sidebarVisible: boolean, sidebarWidth: number, panelVisible: boolean, panelHeight: number, 
+/**
+ * The left sidebar's view.
+ */
+activity: string, rightVisible: boolean, rightWidth: number, rightActivity: string, panelActivity: string, 
+/**
+ * Views moved from their default place: id → `left`, `right`, `bottom`.
+ */
+docks: { [key in string]: string }, 
+/**
+ * View ids in the user's order.
+ */
+order: Array<string>, 
+/**
+ * Distraction-free.
+ */
+zen: boolean, };
 
 export type RecentFolder = { name: string, 
 /**
@@ -1776,4 +1792,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "ee3528d011a08120";
+export const CONTRACT_DIGEST = "1ce9f7b311230d52";

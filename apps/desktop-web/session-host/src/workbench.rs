@@ -7,6 +7,7 @@
 //! folder the core reads is either chosen in the native chooser or one
 //! the user opened before.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use ide_core::config::WorkbenchLayout;
@@ -23,7 +24,18 @@ pub struct WireLayout {
     pub sidebar_width: u32,
     pub panel_visible: bool,
     pub panel_height: u32,
+    /// The left sidebar's view.
     pub activity: String,
+    pub right_visible: bool,
+    pub right_width: u32,
+    pub right_activity: String,
+    pub panel_activity: String,
+    /// Views moved from their default place: id → `left`, `right`, `bottom`.
+    pub docks: BTreeMap<String, String>,
+    /// View ids in the user's order.
+    pub order: Vec<String>,
+    /// Distraction-free.
+    pub zen: bool,
 }
 
 impl From<WorkbenchLayout> for WireLayout {
@@ -34,6 +46,13 @@ impl From<WorkbenchLayout> for WireLayout {
             panel_visible: l.panel_visible,
             panel_height: l.panel_height,
             activity: l.activity,
+            right_visible: l.right_visible,
+            right_width: l.right_width,
+            right_activity: l.right_activity,
+            panel_activity: l.panel_activity,
+            docks: l.docks,
+            order: l.order,
+            zen: l.zen,
         }
     }
 }
@@ -46,6 +65,13 @@ impl From<WireLayout> for WorkbenchLayout {
             panel_visible: l.panel_visible,
             panel_height: l.panel_height,
             activity: l.activity,
+            right_visible: l.right_visible,
+            right_width: l.right_width,
+            right_activity: l.right_activity,
+            panel_activity: l.panel_activity,
+            docks: l.docks,
+            order: l.order,
+            zen: l.zen,
         }
     }
 }
@@ -88,7 +114,10 @@ pub struct WireEditorSettings {
 impl Owner {
     pub fn workbench_info(&self) -> WorkbenchInfo {
         WorkbenchInfo {
-            layout: self.workbench.layout.clone().into(),
+            layout: self
+                .workbench
+                .layout_for(self.workspace_root().as_deref())
+                .into(),
             recent: self
                 .workbench
                 .recent
@@ -115,9 +144,12 @@ impl Owner {
         }
     }
 
-    /// Store the layout (sizes are clamped to usable bounds).
+    /// Store the layout (sizes are clamped to usable bounds) as the global
+    /// one and as the open workspace's own.
     pub fn save_layout(&mut self, layout: WireLayout) -> Result<WireLayout, BridgeError> {
-        self.workbench.layout = WorkbenchLayout::from(layout).clamped();
+        let root = self.workspace_root();
+        self.workbench
+            .set_layout(root.as_deref(), WorkbenchLayout::from(layout));
         self.save_workbench()?;
         Ok(self.workbench.layout.clone().into())
     }
