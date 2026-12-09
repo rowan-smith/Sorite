@@ -644,6 +644,53 @@ Extended CI on `5e334da`: run 48246841163 (Linux, macOS, Windows, real toolchain
 - Submodule recursion stops at 8 levels; update and add need network consent and execution permission.
 - The egui fallback has no merge, submodule or worktree UI (ADR 0029).
 
+## Checkpoint review after 010
+
+Owner-requested targeted review of 001–010 before 011. Commits `phase3(review): …` (`a6ff671`, `5073806`) and this section. Data: [`phase-3-checkpoint-010.json`](./data/phase-3-checkpoint-010.json).
+
+### Findings and fixes
+
+| Area | Finding | Fix | Evidence |
+|---|---|---|---|
+| Filter discovery failure | Any non-`fatal` failure of `git config --get-regexp ^filter\.` (a malformed or unreadable configuration file, a timeout, too much output) was taken as "no filters", so the read could run with a filter left on | Only Git's silent exit 1 means "none"; every other failure refuses the read ("could not list the repository's filters, so Git was not run") | ide-vcs `filter_discovery_failures_and_late_filters_are_refused` (malformed config → refused, status refused, works again after repair) |
+| Configuration changed between inspection and execution | The filter list is taken before the read; a filter added in between (for example through an `include.path` to a tracked file changed by a checkout) would not be overridden | After reads that can apply a filter (status, working-tree blame) the list is taken again; a new filter makes the result `Stale` and it is discarded. The core keeps the last status and reads again after the debounce | same test (late filter → `Stale`, then accepted once known); residual below |
+| Concurrent index writes inside Sorite | Two stage/unstage requests, or a stage and *Mark Resolved*, could run Git at once in one repository and race for `index.lock`; staging and resolving were not refused while an operation (commit, rebase…) ran there | Index writes take a per-repository lock in the worker (quick clicks queue); stage/unstage and resolve are refused while an operation runs in that repository (or one nested in or around it), and an operation is refused while an index write is pending | core unit `writes_are_counted_per_repository_and_cover_nesting`; existing staging/merge tests |
+| Index held by another Git process | Git's "Unable to create …/index.lock: File exists" was shown raw | Reported as "another Git process is using the repository (index.lock exists); try again"; the lock is never removed | ide-vcs `a_held_index_lock_is_reported_and_left_alone` |
+| Stale state | Partial staging re-checks the index token before `update-index`; merge resolve re-checks the provider token and the disk; operations re-plan before running (unchanged, re-reviewed) | — | existing tests from 007, 008, 010 |
+| Credential prompts | `ssh` could ask for a passphrase or host-key confirmation on the terminal Sorite was started from, stopping the process until its 30-minute deadline | Operations run `ssh` with `SSH_ASKPASS_REQUIRE=force` and a program that always declines, so it fails at once with SSH's message (OpenSSH 8.4+). Git's own prompts were already off (`GIT_TERMINAL_PROMPT=0`, empty `GIT_ASKPASS`) | ide-vcs `ssh_never_prompts_on_a_terminal` (fake `core.sshCommand` records the environment) |
+| Secret redaction | Progress lines were redacted, but an operation's error text and summary (Git's messages can quote `https://user:token@host`) went to notices unredacted; bare GitHub/GitLab tokens were not recognised | Errors and summaries are redacted like progress; `ghp_…`, `gho_…`, `github_pat_…`, `glpat-…` are masked anywhere | ide-process `redacts_credentials` |
+| Destructive safeguards and cancellation | Reviewed: destructive operations (branch, stash and tag delete, worktree and submodule remove) need native confirmation and are re-planned before running; cancellation kills the process tree; merge, history and diff jobs are cancelled on close or supersede | No change needed | `destructive_and_unconsented_requests_are_refused`, `a_hanging_remote_can_be_cancelled`, core cancellation tests |
+
+### Benchmarks (advisory, Linux VM, Xvfb, llvmpipe)
+
+Release builds of Phase 2.5H final (`77b2f93`, main) and this checkpoint (`5073806`), same machine and target directory, run back to back. Whole process tree = host, WebKit web and network processes and `bwrap`.
+
+| Measure | 2.5H | Now | Note |
+|---|---|---|---|
+| Startup to ready, empty folder (median of 5) | 491 ms | 459 ms | |
+| Startup to ready, `small.rs` (median of 5; runs) | 469 ms (441–605) | 580 ms (523–615) | Host and bundle start are unchanged; the time after the page script grew by ~50 ms (more panels and the version control, diff and history bridges at start). Investigate in 011 (start-up requests) |
+| Startup to ready, 1 MB / 10 MB file | 504 / 668 ms | 580 / 685 ms | |
+| Whole-tree PSS after start, `small.rs` | 249 MiB | 257 MiB | host +8 MiB (larger binary: `ide-vcs`, merge, history) |
+| Idle 10 s whole-tree PSS (end) | 247 MiB | 254 MiB | |
+| Typing to next frame, 100k-line file p50 / p95 / p99 | 16 / 23 / 30 ms | 15 / 20 / 25 ms | 300 keystrokes |
+| Typing to next frame, 900k-line file p50 / p95 / p99 | 17 / 23 / 27 ms | 15 / 21 / 25 ms | |
+| Idle CPU, 10 s window (median of 3, whole tree) | 0.09 s | 0.08 s | 0.0 s unfocused in both |
+| Memory cycles 20 × 10 MB: start / after cycles / after 30 s idle | 234 / 520 / 368 MiB | 236 / 509 / 372 MiB | WebKit web process returns to ~150 MiB in both |
+| Repository refresh, 20,000 files, 200 changed (provider status p50 / p95) | — | 33.6 / 37.9 ms | plain `git status` 26.1 / 31.9 ms: the difference is the filter discovery and re-check. `cargo run --release -p ide-vcs --example status_bench` |
+
+### CI and builds
+
+Extended run [48256527104](https://github.com/rowan-smith/Sorite/actions/runs/48256527104) on `5073806`: Rust on Linux, Windows and macOS, WebView candidate on all three, real toolchains, .NET SDKs, licences and advisories, documentation — all passed. The same run built the experimental archives for `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin` and `x86_64-apple-darwin` (artifacts kept until 23 Dec 2026; a failed smoke test fails its job). Since `54b8655` these builds are made automatically after every passing push that touches the WebView app or its crates. Local: `cargo fmt`, clippy `-D warnings` and tests for `ide-process`, `ide-vcs`, `ide-core` pass.
+
+### Remaining limitations
+
+- The filter re-check detects a filter added during a read and discards the result; it cannot stop a filter that was added and used inside that window from having run. Reads stay protected against every filter configured when the read starts.
+- `ssh` older than OpenSSH 8.4 ignores `SSH_ASKPASS_REQUIRE` and may still prompt on a terminal Sorite was started from (the operation's deadline still applies).
+- Index writes are serialised within Sorite; a different Git process writing at the same time gets Git's own lock refusal, reported plainly.
+- Ref-only operations that run hardened (branch, tag) do not repeat the filter check: they do not read file content.
+- Startup with a file is ~50 ms slower than Phase 2.5H on this VM (advisory; no gate).
+- Dependabot alerts in the reference hosts' lockfiles (`hosts/tauri3-wry`, `hosts/tauri2-servo`) remain an owner decision.
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
