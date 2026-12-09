@@ -10,7 +10,7 @@ This is an investigation. The WebView workbench is the default frontend, [ADR 00
 
 Every figure was measured on the development virtual machine (4 virtual CPUs, 15 GiB, Linux, Xvfb, software OpenGL through llvmpipe). **None is a hardware result**, and editor-only or slice-only figures are not estimates of a production workbench. Each section keeps three things apart: what was **measured**, what is an **estimate**, and what is a **hypothesis** that was not tested.
 
-Raw data: [`data/frontend-feasibility-c/`](./data/frontend-feasibility-c/).
+Raw data: the files in `docs/docs/roadmap/data/frontend-feasibility-c/` in the repository, named by task (`c4-`, `c7-`, `c10-`, `c11-`, `c2-`).
 
 ## C4: on-demand WebView
 
