@@ -546,6 +546,7 @@ mod tests {
             sorite_session_host::files::FolderReply,
             sorite_session_host::files::FileOpReply,
             sorite_session_host::semantics::WireSemanticRequest,
+            sorite_session_host::semantics::WireHierarchy,
             sorite_session_host::semantics::SemanticReply,
             sorite_session_host::semantics::WireSemanticAction,
             sorite_session_host::semantics::WireCompletionEntry,

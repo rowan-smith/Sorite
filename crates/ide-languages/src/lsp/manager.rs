@@ -1009,7 +1009,16 @@ impl LanguageServiceManager {
             TransportEvent::Response { kind, result, .. } => {
                 match kind {
                     PendingKind::Initialize => match result.map_err(|e| e.message).and_then(|v| {
-                        serde_json::from_value::<InitializeResult>(v).map_err(|e| e.to_string())
+                        let type_hierarchy = !matches!(
+                            v["capabilities"].get("typeHierarchyProvider"),
+                            None | Some(Value::Null) | Some(Value::Bool(false))
+                        );
+                        let mut init = serde_json::from_value::<InitializeResult>(v)
+                            .map_err(|e| e.to_string())?;
+                        if type_hierarchy {
+                            record_type_hierarchy(&mut init.capabilities);
+                        }
+                        Ok(init)
                     }) {
                         Ok(init)
                             if init.capabilities.position_encoding.as_ref().is_some_and(
@@ -1388,6 +1397,22 @@ fn initialize_params(root: &std::path::Path) -> InitializeParams {
     }
 }
 
+/// Note `typeHierarchyProvider` (missing from the typed capabilities)
+/// under [`super::semantic::TYPE_HIERARCHY_KEY`] in `experimental`.
+fn record_type_hierarchy(caps: &mut lsp_types::ServerCapabilities) {
+    let key = super::semantic::TYPE_HIERARCHY_KEY.to_owned();
+    match &mut caps.experimental {
+        Some(Value::Object(map)) => {
+            map.insert(key, Value::Bool(true));
+        }
+        other => {
+            let mut map = serde_json::Map::new();
+            map.insert(key, Value::Bool(true));
+            *other = Some(Value::Object(map));
+        }
+    }
+}
+
 /// What the editor can do with each semantic answer. Every capability
 /// announced here is implemented; see the capability matrix in the docs.
 fn text_document_capabilities() -> TextDocumentClientCapabilities {
@@ -1453,6 +1478,12 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             range_limit: Some(super::semantic::MAX_FOLDING_RANGES as u32),
             ..Default::default()
         }),
+        implementation: Some(GotoCapability {
+            link_support: Some(true),
+            ..Default::default()
+        }),
+        call_hierarchy: Some(Default::default()),
+        type_hierarchy: Some(Default::default()),
         semantic_tokens: Some(lsp_types::SemanticTokensClientCapabilities {
             requests: lsp_types::SemanticTokensClientCapabilitiesRequests {
                 range: Some(false),

@@ -12,6 +12,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use ide_core::languages::lsp::semantic::CompletionTrigger;
+use ide_core::semantics::Hierarchy;
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::bounded;
@@ -47,6 +48,11 @@ pub enum WireSemanticRequest {
     Definition,
     /// References to the symbol at the caret (a location list).
     References,
+    /// Implementations of the symbol at the caret (navigates or a list).
+    Implementations,
+    /// Callers, callees, supertypes or subtypes of the symbol at the caret
+    /// (a location list).
+    Hierarchy { of: WireHierarchy },
     /// Code actions (quick fixes) at the selection.
     CodeActions,
     /// The document's outline (symbols); fetch it with `semantic_outline`
@@ -61,6 +67,16 @@ pub enum WireSemanticRequest {
     /// Semantic tokens (a delta when the server offers it); fetch them
     /// with `semantic_tokens` once `tokensRevision` matches.
     SemanticTokens,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireHierarchy {
+    IncomingCalls,
+    OutgoingCalls,
+    Supertypes,
+    Subtypes,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -304,6 +320,16 @@ impl Owner {
             WireSemanticRequest::SignatureHelp => self.ide.request_signature_help(id, None, false),
             WireSemanticRequest::Definition => self.ide.goto_definition(id),
             WireSemanticRequest::References => self.ide.find_references(id),
+            WireSemanticRequest::Implementations => self.ide.go_to_implementations(id),
+            WireSemanticRequest::Hierarchy { of } => self.ide.show_hierarchy(
+                id,
+                match of {
+                    WireHierarchy::IncomingCalls => Hierarchy::IncomingCalls,
+                    WireHierarchy::OutgoingCalls => Hierarchy::OutgoingCalls,
+                    WireHierarchy::Supertypes => Hierarchy::Supertypes,
+                    WireHierarchy::Subtypes => Hierarchy::Subtypes,
+                },
+            ),
             WireSemanticRequest::CodeActions => self.ide.request_code_actions(id),
             WireSemanticRequest::Outline => self.ide.request_outline(id),
             WireSemanticRequest::Occurrences { at } => {

@@ -87,6 +87,9 @@ pub fn capabilities() -> Value {
             "full": { "delta": true },
         },
         "foldingRangeProvider": true,
+        "implementationProvider": true,
+        "callHierarchyProvider": true,
+        "typeHierarchyProvider": true,
         "inlayHintProvider": true,
     })
 }
@@ -319,6 +322,127 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             };
             store.insert(uri.to_owned(), (id, data));
             answer
+        }
+        // Implementations of NAME: every `impl NAME for X` line.
+        "textDocument/implementation" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            let word = doc.slice_to_string(start..end);
+            let text = doc.text();
+            let needle = format!("impl {word} for ");
+            let out: Vec<Value> = text
+                .match_indices(&needle)
+                .map(|(i, _)| {
+                    let c = text[..i].chars().count();
+                    json!({ "uri": uri, "range": range(doc, c, c + needle.chars().count() - 5) })
+                })
+                .collect();
+            Value::Array(out)
+        }
+        // Call and type hierarchy over `fn` names in this document: the
+        // item is the word at the caret; callers are `fn`s whose line calls
+        // it, callees are words followed by `(` on its own line; a type's
+        // supertypes are the X in `impl X for TYPE`, subtypes the reverse.
+        "textDocument/prepareCallHierarchy" | "textDocument/prepareTypeHierarchy" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            if start == end {
+                return Some(Value::Null);
+            }
+            let name = doc.slice_to_string(start..end);
+            json!([{ "name": name, "kind": 12, "uri": uri,
+                     "range": range(doc, start, end), "selectionRange": range(doc, start, end) }])
+        }
+        "callHierarchy/incomingCalls"
+        | "callHierarchy/outgoingCalls"
+        | "typeHierarchy/supertypes"
+        | "typeHierarchy/subtypes" => {
+            let item = &params["item"];
+            let item_uri = item["uri"].as_str().unwrap_or_default();
+            let name = item["name"].as_str().unwrap_or_default().to_owned();
+            let Some(Open { doc, .. }) = docs.get(item_uri) else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut out = Vec::new();
+            let mut offset = 0usize;
+            let mut current_fn: Option<(String, usize)> = None;
+            for line in text.split_inclusive('\n') {
+                let chars = line.chars().count();
+                if let Some(at) = line.find("fn ") {
+                    let n: String = line[at + 3..].chars().take_while(|c| is_word(*c)).collect();
+                    let c = offset + line[..at + 3].chars().count();
+                    current_fn = Some((n, c));
+                }
+                let item_at = |n: &str, c: usize| {
+                    json!({ "name": n, "kind": 12, "uri": item_uri,
+                            "range": range(doc, c, c + n.chars().count()),
+                            "selectionRange": range(doc, c, c + n.chars().count()) })
+                };
+                match method {
+                    "callHierarchy/incomingCalls" => {
+                        if let (Some(i), Some((caller, c))) =
+                            (line.find(&format!("{name}(")), &current_fn)
+                            && !line.contains(&format!("fn {name}("))
+                        {
+                            let call = offset + line[..i].chars().count();
+                            out.push(json!({ "from": item_at(caller, *c),
+                                             "fromRanges": [range(doc, call, call + name.chars().count())] }));
+                        }
+                    }
+                    "callHierarchy/outgoingCalls" => {
+                        if current_fn.as_ref().is_some_and(|(n, _)| *n == name)
+                            && !line.contains("fn ")
+                        {
+                            for (i, _) in line.match_indices('(') {
+                                let callee: String = line[..i]
+                                    .chars()
+                                    .rev()
+                                    .take_while(|c| is_word(*c))
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .rev()
+                                    .collect();
+                                if let Some(def) = text.find(&format!("fn {callee}(")) {
+                                    let c = text[..def + 3].chars().count();
+                                    out.push(
+                                        json!({ "to": item_at(&callee, c), "fromRanges": [] }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        let sub = method.ends_with("subtypes");
+                        if let Some(i) = line.find("impl ") {
+                            let rest = &line[i + 5..];
+                            if let Some((a, b)) = rest.split_once(" for ") {
+                                let b: String = b.chars().take_while(|c| is_word(*c)).collect();
+                                let (this, other) = if sub {
+                                    (a, b.as_str())
+                                } else {
+                                    (b.as_str(), a)
+                                };
+                                if this == name {
+                                    let col = if sub {
+                                        rest.len() - rest.trim_start_matches(a).len() + a.len() + 5
+                                    } else {
+                                        0
+                                    };
+                                    let c = offset + line[..i + 5 + col].chars().count();
+                                    out.push(item_at(other, c));
+                                }
+                            }
+                        }
+                    }
+                }
+                offset += chars;
+            }
+            Value::Array(out)
         }
         "textDocument/foldingRange" => {
             // Each line ending in `{` folds to its matching `}` line.

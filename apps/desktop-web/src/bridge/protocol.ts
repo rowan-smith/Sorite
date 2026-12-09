@@ -158,6 +158,7 @@ export type {
   WireOccurrence,
   WireSemanticAction,
   WireSemanticRequest,
+  WireHierarchy,
   WireCompletion,
   WireCompletionEntry,
   WireHover,

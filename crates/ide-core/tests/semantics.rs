@@ -492,6 +492,58 @@ fn semantic_tokens_use_deltas_and_fall_back_to_the_whole_set() {
     assert_eq!(decode_tokens(f.ide.semantic_tokens(main).unwrap()).len(), 6);
 }
 
+/// Run `ask` with the caret inside `needle`, then the location list's lines.
+fn list_lines(
+    f: &mut Fixture,
+    id: DocumentId,
+    needle: &str,
+    ask: impl Fn(&mut Ide) -> Result<(), String>,
+) -> (String, Vec<u32>) {
+    f.ide.close_locations();
+    caret_after(&mut f.ide, id, needle);
+    ask(&mut f.ide).unwrap();
+    poll_until(&mut f.ide, needle, |ide, _| ide.locations().is_some());
+    let list = f.ide.locations().unwrap();
+    (
+        list.title.clone(),
+        list.items.iter().map(|i| i.position.line).collect(),
+    )
+}
+
+#[test]
+fn implementations_and_call_and_type_hierarchies_become_location_lists() {
+    use ide_core::semantics::Hierarchy;
+    let source = "trait Shape {}\nstruct Circle;\nimpl Shape for Circle {}\nfn helper() {}\nfn main() {\n    helper();\n}\nfn other() {\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    // One implementation navigates.
+    caret_after(&mut f.ide, main, "trait Sha");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.go_to_implementations(main).is_ok()
+    });
+    poll_until(&mut f.ide, "navigated", |ide, _| {
+        let d = ide.document(main).unwrap();
+        d.text.char_to_utf16(d.selection.head).line == 2
+    });
+
+    let (title, lines) = list_lines(&mut f, main, "fn hel", |ide| {
+        ide.show_hierarchy(main, Hierarchy::IncomingCalls)
+    });
+    assert_eq!((title.as_str(), lines), ("2 callers", vec![5, 8]));
+    let (title, lines) = list_lines(&mut f, main, "fn ma", |ide| {
+        ide.show_hierarchy(main, Hierarchy::OutgoingCalls)
+    });
+    assert_eq!((title.as_str(), lines), ("1 callees", vec![3]));
+    let (title, lines) = list_lines(&mut f, main, "trait Sha", |ide| {
+        ide.show_hierarchy(main, Hierarchy::Subtypes)
+    });
+    assert_eq!((title.as_str(), lines), ("1 subtypes", vec![2]));
+    let (title, lines) = list_lines(&mut f, main, "struct Cir", |ide| {
+        ide.show_hierarchy(main, Hierarchy::Supertypes)
+    });
+    assert_eq!((title.as_str(), lines), ("1 supertypes", vec![2]));
+}
+
 #[test]
 fn references_formatting_rename_and_code_actions() {
     let main_text = "fn helper() {}   \nfn main() {\n    helper();\n    let bad = ERROR;\n}\n";
@@ -659,6 +711,41 @@ fn servers_without_a_capability_are_not_asked() {
     assert!(err.contains("does not support completion"), "{err}");
     assert!(f.ide.request_hover(main, 3).unwrap_err().contains("hover"));
     assert!(f.ide.prepare_rename(main).unwrap_err().contains("rename"));
+    // The 012 requests are refused before anything is sent as well.
+    use ide_core::semantics::Hierarchy;
+    for (err, what) in [
+        (f.ide.request_outline(main).unwrap_err(), "outline"),
+        (
+            f.ide.request_occurrences(main, 3).unwrap_err(),
+            "occurrences",
+        ),
+        (f.ide.request_folds(main).unwrap_err(), "folding"),
+        (
+            f.ide.request_inlay_hints(main, 0..5).unwrap_err(),
+            "inlay hints",
+        ),
+        (
+            f.ide.request_semantic_tokens(main).unwrap_err(),
+            "semantic highlighting",
+        ),
+        (
+            f.ide.go_to_implementations(main).unwrap_err(),
+            "implementations",
+        ),
+        (
+            f.ide
+                .show_hierarchy(main, Hierarchy::IncomingCalls)
+                .unwrap_err(),
+            "call hierarchy",
+        ),
+        (
+            f.ide.show_hierarchy(main, Hierarchy::Subtypes).unwrap_err(),
+            "type hierarchy",
+        ),
+    ] {
+        assert!(err.contains(what), "{what}: {err}");
+    }
+    assert_eq!(f.ide.semantic_token_requests(), (0, 0), "nothing was sent");
     // Typing does not ask either.
     caret_after(&mut f.ide, main, "    hel");
     type_text(&mut f.ide, main, "p");

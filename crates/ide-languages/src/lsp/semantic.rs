@@ -83,7 +83,21 @@ pub enum SemanticOp {
     SemanticTokens,
     /// `textDocument/semanticTokens/full/delta`: changes since a result.
     SemanticTokensDelta,
+    /// `textDocument/implementation`.
+    Implementation,
+    /// `textDocument/prepareCallHierarchy`, then incoming or outgoing calls.
+    PrepareCallHierarchy,
+    IncomingCalls,
+    OutgoingCalls,
+    /// `textDocument/prepareTypeHierarchy`, then supertypes or subtypes.
+    PrepareTypeHierarchy,
+    Supertypes,
+    Subtypes,
 }
+
+/// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
+/// LSP types used here; the manager records it under this experimental key.
+pub const TYPE_HIERARCHY_KEY: &str = "sorite.typeHierarchyProvider";
 
 impl SemanticOp {
     pub fn method(self) -> &'static str {
@@ -106,6 +120,13 @@ impl SemanticOp {
             SemanticOp::InlayHints => "textDocument/inlayHint",
             SemanticOp::SemanticTokens => "textDocument/semanticTokens/full",
             SemanticOp::SemanticTokensDelta => "textDocument/semanticTokens/full/delta",
+            SemanticOp::Implementation => "textDocument/implementation",
+            SemanticOp::PrepareCallHierarchy => "textDocument/prepareCallHierarchy",
+            SemanticOp::IncomingCalls => "callHierarchy/incomingCalls",
+            SemanticOp::OutgoingCalls => "callHierarchy/outgoingCalls",
+            SemanticOp::PrepareTypeHierarchy => "textDocument/prepareTypeHierarchy",
+            SemanticOp::Supertypes => "typeHierarchy/supertypes",
+            SemanticOp::Subtypes => "typeHierarchy/subtypes",
         }
     }
 
@@ -129,6 +150,13 @@ impl SemanticOp {
             SemanticOp::FoldingRanges => "folding",
             SemanticOp::InlayHints => "inlay hints",
             SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => "semantic highlighting",
+            SemanticOp::Implementation => "go to implementations",
+            SemanticOp::PrepareCallHierarchy
+            | SemanticOp::IncomingCalls
+            | SemanticOp::OutgoingCalls => "call hierarchy",
+            SemanticOp::PrepareTypeHierarchy | SemanticOp::Supertypes | SemanticOp::Subtypes => {
+                "type hierarchy"
+            }
         }
     }
 
@@ -184,6 +212,21 @@ impl SemanticOp {
                         | Some(lsp_types::SemanticTokensFullOptions::Delta { .. })
                 )
             }),
+            SemanticOp::Implementation => !matches!(
+                caps.implementation_provider,
+                None | Some(lsp_types::ImplementationProviderCapability::Simple(false))
+            ),
+            SemanticOp::PrepareCallHierarchy
+            | SemanticOp::IncomingCalls
+            | SemanticOp::OutgoingCalls => !matches!(
+                caps.call_hierarchy_provider,
+                None | Some(lsp_types::CallHierarchyServerCapability::Simple(false))
+            ),
+            SemanticOp::PrepareTypeHierarchy | SemanticOp::Supertypes | SemanticOp::Subtypes => {
+                caps.experimental
+                    .as_ref()
+                    .is_some_and(|e| e.get(TYPE_HIERARCHY_KEY) == Some(&Value::Bool(true)))
+            }
             SemanticOp::SemanticTokensDelta => token_options(caps).is_some_and(|o| {
                 matches!(
                     o.full,
@@ -331,6 +374,19 @@ pub enum SemanticRequest {
     SemanticTokensDelta {
         previous: String,
     },
+    Implementation {
+        position: Position,
+    },
+    PrepareCallHierarchy {
+        position: Position,
+    },
+    IncomingCalls(Box<lsp_types::CallHierarchyItem>),
+    OutgoingCalls(Box<lsp_types::CallHierarchyItem>),
+    PrepareTypeHierarchy {
+        position: Position,
+    },
+    Supertypes(Box<lsp_types::TypeHierarchyItem>),
+    Subtypes(Box<lsp_types::TypeHierarchyItem>),
 }
 
 impl SemanticRequest {
@@ -354,6 +410,13 @@ impl SemanticRequest {
             SemanticRequest::InlayHints { .. } => SemanticOp::InlayHints,
             SemanticRequest::SemanticTokens => SemanticOp::SemanticTokens,
             SemanticRequest::SemanticTokensDelta { .. } => SemanticOp::SemanticTokensDelta,
+            SemanticRequest::Implementation { .. } => SemanticOp::Implementation,
+            SemanticRequest::PrepareCallHierarchy { .. } => SemanticOp::PrepareCallHierarchy,
+            SemanticRequest::IncomingCalls(_) => SemanticOp::IncomingCalls,
+            SemanticRequest::OutgoingCalls(_) => SemanticOp::OutgoingCalls,
+            SemanticRequest::PrepareTypeHierarchy { .. } => SemanticOp::PrepareTypeHierarchy,
+            SemanticRequest::Supertypes(_) => SemanticOp::Supertypes,
+            SemanticRequest::Subtypes(_) => SemanticOp::Subtypes,
         }
     }
 
@@ -471,6 +534,53 @@ impl SemanticRequest {
                     partial_result_params: Default::default(),
                 })
             }
+            SemanticRequest::Implementation { position } => {
+                serde_json::to_value(GotoDefinitionParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::PrepareCallHierarchy { position } => {
+                serde_json::to_value(lsp_types::CallHierarchyPrepareParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                })
+            }
+            SemanticRequest::IncomingCalls(item) => {
+                serde_json::to_value(lsp_types::CallHierarchyIncomingCallsParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::OutgoingCalls(item) => {
+                serde_json::to_value(lsp_types::CallHierarchyOutgoingCallsParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::PrepareTypeHierarchy { position } => {
+                serde_json::to_value(lsp_types::TypeHierarchyPrepareParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                })
+            }
+            SemanticRequest::Supertypes(item) => {
+                serde_json::to_value(lsp_types::TypeHierarchySupertypesParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::Subtypes(item) => {
+                serde_json::to_value(lsp_types::TypeHierarchySubtypesParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
             SemanticRequest::SemanticTokens => {
                 serde_json::to_value(lsp_types::SemanticTokensParams {
                     text_document: document(),
@@ -551,6 +661,9 @@ pub enum SemanticResponse {
         result_id: Option<String>,
         data: Vec<u32>,
     },
+    /// The item(s) at a position, for a hierarchy's second request.
+    CallItems(Vec<lsp_types::CallHierarchyItem>),
+    TypeItems(Vec<lsp_types::TypeHierarchyItem>),
     /// Changes to the previous set (apply with [`apply_token_edits`]).
     TokenEdits {
         result_id: Option<String>,
@@ -815,6 +928,63 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
         SemanticOp::DocumentSymbols => {
             let (symbols, truncated) = outline(parse(op, value)?);
             SemanticResponse::Outline { symbols, truncated }
+        }
+        SemanticOp::Implementation => {
+            let mut locations = locations(parse(op, value)?);
+            locations.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(locations)
+        }
+        SemanticOp::PrepareCallHierarchy => SemanticResponse::CallItems(
+            parse::<Option<Vec<lsp_types::CallHierarchyItem>>>(op, value)?.unwrap_or_default(),
+        ),
+        SemanticOp::PrepareTypeHierarchy => SemanticResponse::TypeItems(
+            parse::<Option<Vec<lsp_types::TypeHierarchyItem>>>(op, value)?.unwrap_or_default(),
+        ),
+        // Callers: each call site in the caller's file.
+        SemanticOp::IncomingCalls => {
+            let calls: Vec<lsp_types::CallHierarchyIncomingCall> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut out = Vec::new();
+            for call in calls {
+                let ranges = if call.from_ranges.is_empty() {
+                    vec![call.from.selection_range]
+                } else {
+                    call.from_ranges
+                };
+                out.extend(ranges.into_iter().map(|range| Location {
+                    uri: call.from.uri.clone(),
+                    range,
+                }));
+            }
+            out.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(out)
+        }
+        // Callees: where each called item is declared.
+        SemanticOp::OutgoingCalls => {
+            let calls: Vec<lsp_types::CallHierarchyOutgoingCall> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut out: Vec<Location> = calls
+                .into_iter()
+                .map(|c| Location {
+                    uri: c.to.uri,
+                    range: c.to.selection_range,
+                })
+                .collect();
+            out.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(out)
+        }
+        SemanticOp::Supertypes | SemanticOp::Subtypes => {
+            let items: Vec<lsp_types::TypeHierarchyItem> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut out: Vec<Location> = items
+                .into_iter()
+                .map(|t| Location {
+                    uri: t.uri,
+                    range: t.selection_range,
+                })
+                .collect();
+            out.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(out)
         }
         SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => {
             let answer: Option<lsp_types::SemanticTokensFullDeltaResult> = parse(op, value)?;
