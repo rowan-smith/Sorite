@@ -71,6 +71,8 @@ The owner asked (amendments to ADR 0044) that budgets be stated per layer, so th
 | **Language services** | Language servers, debug adapters, toolchain discovery and their child processes | Language and toolchain packages | Per-service memory and start time, reported per process and never folded into the frontend or core figure |
 | **Complete workspace** | The whole process tree for a named scenario (the 500-file sample with one language server; a large repository) | Checkpoints | The existing whole-tree objectives above |
 
+The native frontend specification uses four scopes with the same names: frontend overhead, core document cost, language services and complete workspace. This page adds one, **platform overhead**, for the cost of the registries and checks introduced here. In a four-scope report it is counted inside core document cost and reported as its own line.
+
 **Recording conditions.** Every frame-time, latency or memory result records the display resolution, the scale factor and the refresh rate of the display it was taken on, the renderer in use, and whether the session was headless or virtual. Results taken under a virtual display are labelled as such and are not compared with physical-hardware results. The ledger entry format in PF-001 has fields for these.
 
 **Attribution rule.** A change fails its budget only in the layer it touches. If a whole-workspace figure moves and no layer figure explains it, the investigation is recorded before the change is accepted.

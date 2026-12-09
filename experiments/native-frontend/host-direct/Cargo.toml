@@ -1,0 +1,18 @@
+[package]
+name = "host-direct"
+description = "Feasibility experiment: the editor view in a bare window with a retained surface, damage tracking and a separately composed caret. A reference for what a host can cost at least, not a toolkit."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sorite-direct-exp"
+path = "src/main.rs"
+
+[dependencies]
+editor-view = { path = "../editor-view" }
+core-bridge = { path = "../core-bridge" }
+winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "rwh_06"] }
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "wayland"] }

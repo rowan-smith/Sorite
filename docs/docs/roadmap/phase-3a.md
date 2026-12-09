@@ -19,7 +19,7 @@ Phase 3A makes Sorite's core extensible from the inside: shared contract types, 
 |---|---|
 | Phase 3 working branch `claude/project-thread-yyz7ay` | `60f625a` (Phase 3 013A, second commit) |
 | Audit pin | `31db36c` |
-| Native frontend branch `claude/project-thread-hkfn62` | `ada8ea8` (ADR 0044 as amended, queue NF-001 to NF-029) |
+| Native frontend plan | `ada8ea8`, merged into the working branch at `e37d5bc` (ADR 0044 as amended, queue NF-001 to NF-029) |
 | Planning branch | `claude/project-thread-1mmru4` (the Phase 3 head merged in) |
 
 ## Packages and order
