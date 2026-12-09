@@ -146,6 +146,12 @@ enum Dialog {
         then: Option<ide_ai::commands::AiCommand>,
     },
     Extensions,
+    /// The development environment as a plain list (013D; the WebView
+    /// has the full view): rebuilt when the toolchain state changes.
+    DevEnvironment {
+        version: u64,
+        lines: Vec<(bool, String)>,
+    },
     RunTask(Picker),
     TaskEditor(Box<TaskDraft>),
 }
@@ -929,6 +935,13 @@ impl AxiomApp {
                     }
                 });
                 item(ui, ids::MANAGE_EXTENSIONS, "");
+                if ui.button("Development Environment").clicked() {
+                    self.dialog = Some(Dialog::DevEnvironment {
+                        version: u64::MAX,
+                        lines: Vec::new(),
+                    });
+                    ui.close();
+                }
                 if let Some(ai) = self.ide.settings().ai.as_ref() {
                     let mut enabled = ai.enabled;
                     if ui.checkbox(&mut enabled, "AI Enabled").changed() {
@@ -2503,6 +2516,44 @@ impl AxiomApp {
                     next = Some(Dialog::Extensions);
                 }
             }
+            Dialog::DevEnvironment { version, mut lines } => {
+                let now = self.ide.toolchains_version();
+                if now != version {
+                    lines = dev_environment_lines(&mut self.ide);
+                }
+                modal.show(ctx, |ui| {
+                    ui.set_width(640.0);
+                    ui.heading("Development Environment");
+                    ui.label("Choosing, installing and overrides are in the WebView frontend.");
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(420.0)
+                        .show(ui, |ui| {
+                            for (problem, line) in &lines {
+                                if *problem {
+                                    ui.colored_label(ui.visuals().warn_fg_color, line);
+                                } else {
+                                    ui.label(line);
+                                }
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Rediscover").clicked() {
+                            self.ide.toolchains_rediscover();
+                        }
+                        if ui.button("Close").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if keep_open && !escape {
+                    next = Some(Dialog::DevEnvironment {
+                        version: now,
+                        lines,
+                    });
+                }
+            }
         }
         if self.dialog.is_none() {
             self.dialog = next;
@@ -2933,3 +2984,56 @@ mod perf_workloads;
 #[cfg(test)]
 #[path = "ui_tests.rs"]
 mod ui_tests;
+
+/// The plain list the fallback frontend shows: each project's tools, what
+/// they resolve to and why, then the user's overrides (bounded by the
+/// core's view).
+fn dev_environment_lines(ide: &mut Ide) -> Vec<(bool, String)> {
+    use ide_core::toolchains::requirements::Outcome;
+    let view = ide.project_toolchains();
+    let mut lines = Vec::new();
+    if view.reading {
+        lines.push((false, "Reading project files…".to_owned()));
+    }
+    for project in &view.projects {
+        lines.push((
+            false,
+            format!("{} · {}", project.language, project.root.display()),
+        ));
+        for r in &project.resolutions {
+            let req = &r.requirement;
+            let problem = !matches!(r.outcome, Outcome::Chosen(_)) || !r.problems.is_empty();
+            let chosen = match r.chosen() {
+                Some(i) => format!(
+                    "{} {} ({})",
+                    i.tool,
+                    i.version.as_deref().unwrap_or("unknown version"),
+                    i.origin.describe()
+                ),
+                None => "not found".to_owned(),
+            };
+            lines.push((
+                problem,
+                format!(
+                    "    {} {}: {chosen}. {}",
+                    req.tool,
+                    req.constraint.describe(),
+                    r.explanation
+                ),
+            ));
+            for p in &r.problems {
+                lines.push((true, format!("      {p}")));
+            }
+        }
+        for (file, message) in &project.file_problems {
+            lines.push((true, format!("    {}: {message}", file.display())));
+        }
+    }
+    for (tool, path, _) in ide.tool_overrides() {
+        lines.push((false, format!("Override: {tool} = {}", path.display())));
+    }
+    if lines.is_empty() {
+        lines.push((false, "No projects found.".to_owned()));
+    }
+    lines
+}
