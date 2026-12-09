@@ -1565,7 +1565,6 @@ dependencies = [
  "editor-view",
  "eframe",
  "ide-core",
- "serde_json",
 ]
 
 [[package]]
