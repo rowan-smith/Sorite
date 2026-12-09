@@ -1739,11 +1739,23 @@ fn explain_failure(plan: &OperationPlan, run: &OperationRun) -> String {
     format!("{} failed: {}", plan.label, run.failure())
 }
 
+/// Git's "first bad commit" line, the same across versions (newer Git
+/// releases quote the term: `is the first 'bad' commit`).
+fn first_bad_line(out: &str) -> Option<String> {
+    out.lines()
+        .map(str::trim)
+        .find(|l| {
+            let plain = l.replace('\'', "");
+            plain.contains(" is the first ") && plain.ends_with(" commit")
+        })
+        .map(|l| l.replace('\'', ""))
+}
+
 fn success_message(plan: &OperationPlan, run: &OperationRun) -> String {
     if plan.operation.starts_with("git.bisect") {
         let out = String::from_utf8_lossy(&run.stdout);
-        if let Some(line) = out.lines().find(|l| l.contains("is the first bad commit")) {
-            return line.trim().to_owned();
+        if let Some(line) = first_bad_line(&out) {
+            return line;
         }
         if let Some(line) = out.lines().find(|l| l.starts_with("Bisecting:")) {
             return line.trim().to_owned();
@@ -1755,6 +1767,20 @@ fn success_message(plan: &OperationPlan, run: &OperationRun) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_bad_commit_reads_the_same_in_every_git() {
+        for out in [
+            "abc is the first bad commit\ncommit abc\n",
+            "abc is the first 'bad' commit\ncommit abc\n",
+        ] {
+            assert_eq!(
+                first_bad_line(out).as_deref(),
+                Some("abc is the first bad commit")
+            );
+        }
+        assert!(first_bad_line("Bisecting: 3 revisions left").is_none());
+    }
 
     #[test]
     fn ref_names_follow_git_rules() {
