@@ -476,6 +476,8 @@ pub(super) fn annotate(
             git.run(&["blame", "--porcelain", "--no-textconv", &full, "--", &rel])?
         }
     };
+    // Blaming the working tree reads it through any filter it names.
+    git.confirm_filters()?;
     parse_blame(&git.repo.root, &out)
 }
 

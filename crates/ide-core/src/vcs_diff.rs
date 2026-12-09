@@ -484,6 +484,11 @@ impl Ide {
             }
             _ => return Err("a selection needs its comparison".into()),
         };
+        if self.vcs_operation_running_in(&repo.root) {
+            return Err(
+                "an operation is running in this repository; try again when it ends".into(),
+            );
+        }
         let request = ChangeRequest {
             action: action.id.clone(),
             path: path.to_path_buf(),
@@ -502,10 +507,17 @@ impl Ide {
             path.file_name().unwrap_or_default().to_string_lossy()
         );
         self.vcs.diffs.applying += 1;
+        let root = repo.root.clone();
+        let lock = self.vcs.writes.begin(&root);
         std::thread::Builder::new()
             .name("vcs-change".into())
             .spawn(move || {
-                let result = provider.apply_change(&repo, &request, &ctx);
+                // One index write at a time per repository: two quick
+                // stage clicks queue instead of racing for `index.lock`.
+                let result = {
+                    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    provider.apply_change(&repo, &request, &ctx)
+                };
                 let _ = tx.send(Message::Applied {
                     key,
                     comparison,
@@ -516,6 +528,7 @@ impl Ide {
             })
             .map_err(|e| {
                 self.vcs.diffs.applying -= 1;
+                self.vcs.writes.end(&root);
                 e.to_string()
             })?;
         Ok(())
@@ -645,6 +658,7 @@ impl Ide {
                 result,
             } => {
                 self.vcs.diffs.applying -= 1;
+                self.vcs.writes.end(&key.1);
                 match result {
                     Ok(()) => self.notices.push(Notice::Info(format!("{label}: done"))),
                     Err(e) => self.notices.push(Notice::Error(format!("{label}: {e}"))),

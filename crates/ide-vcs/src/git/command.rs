@@ -174,6 +174,9 @@ pub fn run_with_input(
         ide_process::ExitReason::Exited => {}
     }
     if !report.success {
+        if report.code == Some(1) && report.stderr_tail.iter().all(|l| l.trim().is_empty()) {
+            return Err(VcsError::Failed(QUIET_EXIT_ONE.into()));
+        }
         let message = report
             .stderr_tail
             .iter()
@@ -181,7 +184,13 @@ pub fn run_with_input(
             .or_else(|| report.stderr_tail.first())
             .cloned()
             .unwrap_or_else(|| format!("Git failed ({})", report.status));
-        return Err(if message.contains("dubious ownership") {
+        return Err(if let Some(lock) = held_lock(&report.stderr_tail) {
+            // Another Git process (a terminal, another tool) is writing.
+            // Its lock is never removed here: that could corrupt its write.
+            VcsError::Refused(format!(
+                "another Git process is using the repository ({lock} exists); try again when it finishes"
+            ))
+        } else if message.contains("dubious ownership") {
             VcsError::Refused(
                 "Git refuses this repository: it belongs to another user (safe.directory)".into(),
             )
@@ -196,6 +205,24 @@ pub fn run_with_input(
     }
     Ok(report.stdout)
 }
+
+/// The lock file named by Git's "Unable to create '…/x.lock': File exists".
+pub fn held_lock(stderr: &[String]) -> Option<String> {
+    stderr.iter().find_map(|l| {
+        let rest = l.split("Unable to create '").nth(1)?;
+        let path = rest.split("': File exists").next()?;
+        (path.ends_with(".lock") && rest.contains("': File exists")).then(|| {
+            Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_owned())
+        })
+    })
+}
+
+/// What a silent exit with status 1 is reported as. `git config
+/// --get-regexp` exits so when nothing matched; anything else is an error.
+pub const QUIET_EXIT_ONE: &str = "Git exited with status 1 and no message";
 
 /// Names of every configured filter driver (`filter.<name>.<key>`), from
 /// every configuration file Git reads for this repository. `git config`
@@ -217,8 +244,15 @@ pub fn filter_names(
         operation,
     ) {
         Ok(out) => out,
-        // Exit code 1: nothing matched.
-        Err(VcsError::Failed(message)) if !message.starts_with("fatal") => Vec::new(),
+        // A silent exit 1: nothing matched. Any other failure (an unreadable
+        // or malformed configuration file, a timeout, too much output) is
+        // not "no filters": the read is refused rather than run unprotected.
+        Err(VcsError::Failed(message)) if message == QUIET_EXIT_ONE => Vec::new(),
+        Err(VcsError::Failed(message)) => {
+            return Err(VcsError::Refused(format!(
+                "could not list the repository's filters, so Git was not run: {message}"
+            )));
+        }
         Err(e) => return Err(e),
     };
     let mut names: Vec<String> = out
@@ -239,6 +273,28 @@ pub fn filter_names(
         )));
     }
     Ok(names)
+}
+
+/// Re-reads the filter drivers after a hardened read and refuses its result
+/// when one appeared that the read did not turn off: the configuration (or
+/// a file it includes, which may be tracked) changed between inspection and
+/// execution, so the output may come from a filter. The caller retries on
+/// the next refresh with the new list.
+pub fn confirm_filters(
+    git: &Path,
+    repo_root: &Path,
+    git_dir: &Path,
+    before: &[String],
+    ctx: &StatusContext,
+    operation: u64,
+) -> Result<(), VcsError> {
+    let after = filter_names(git, repo_root, git_dir, ctx, operation)?;
+    match after.iter().find(|n| !before.contains(n)) {
+        None => Ok(()),
+        Some(name) => Err(VcsError::Stale(format!(
+            "the Git configuration changed while reading (filter `{name}` appeared)"
+        ))),
+    }
 }
 
 /// Git on `PATH` (absolute entries only).

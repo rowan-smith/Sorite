@@ -464,6 +464,11 @@ impl Ide {
             .owner_with(path, Capability::Conflicts)
             .ok_or("no repository owns this file any more")?;
         let key = session.key.clone();
+        if self.vcs_operation_running_in(&repo.root) {
+            return Err(
+                "an operation is running in this repository; try again when it ends".into(),
+            );
+        }
         if let Some(Session {
             state: MergeState::Ready(view),
             ..
@@ -481,9 +486,12 @@ impl Ide {
         let tx = self.vcs.merges.tx.clone();
         let waker = self.vcs.waker.clone();
         let path = path.to_path_buf();
+        let root = repo.root.clone();
+        let lock = self.vcs.writes.begin(&root);
         std::thread::Builder::new()
             .name("vcs-resolve".into())
             .spawn(move || {
+                let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
                 let result = (|| {
                     // The file on disk is what gets recorded: it must be
                     // the text that was checked.
@@ -505,7 +513,10 @@ impl Ide {
                 let _ = tx.send(Message::Resolved { path, key, result });
                 waker();
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                self.vcs.writes.end(&root);
+                e.to_string()
+            })?;
         Ok(())
     }
 
@@ -570,6 +581,7 @@ impl Ide {
                     self.vcs.merges.changed.insert(path);
                 }
                 Message::Resolved { path, key, result } => {
+                    self.vcs.writes.end(&key.1);
                     let name = path
                         .file_name()
                         .unwrap_or_default()

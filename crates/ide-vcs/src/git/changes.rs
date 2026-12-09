@@ -122,6 +122,19 @@ impl Git<'_> {
         )
     }
 
+    /// See [`command::confirm_filters`]: after a read that may apply a
+    /// filter (status, blame of the working tree).
+    pub fn confirm_filters(&self) -> Result<(), VcsError> {
+        command::confirm_filters(
+            self.git,
+            &self.repo.root,
+            &self.repo.storage,
+            &self.filters,
+            self.ctx,
+            self.operation,
+        )
+    }
+
     pub(super) fn run_input(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, VcsError> {
         command::run_with_input(
             self.git,

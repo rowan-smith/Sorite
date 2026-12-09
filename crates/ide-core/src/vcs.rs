@@ -154,6 +154,44 @@ pub(crate) struct VcsState {
     ops: ops::OpsState,
     history: history::HistoryState,
     merges: merge::MergeSessions,
+    /// Index writes (staging, marking resolved) per repository root: they
+    /// run one at a time and never beside an operation in that repository.
+    writes: IndexWrites,
+}
+
+#[derive(Default)]
+pub(crate) struct IndexWrites {
+    /// Held by the worker thread while it writes.
+    locks: HashMap<PathBuf, Arc<std::sync::Mutex<()>>>,
+    /// Started and not yet reported back.
+    pending: HashMap<PathBuf, usize>,
+}
+
+impl IndexWrites {
+    /// Start a write in `root`: the lock the worker must hold.
+    pub(crate) fn begin(&mut self, root: &Path) -> Arc<std::sync::Mutex<()>> {
+        *self.pending.entry(root.to_path_buf()).or_default() += 1;
+        self.locks.entry(root.to_path_buf()).or_default().clone()
+    }
+
+    /// A write in `root` reported back (or never started).
+    pub(crate) fn end(&mut self, root: &Path) {
+        if let Some(n) = self.pending.get_mut(root) {
+            *n -= 1;
+            if *n == 0 {
+                self.pending.remove(root);
+                self.locks.remove(root);
+            }
+        }
+    }
+
+    /// Whether a write is pending in `root` or a repository nested in or
+    /// around it.
+    pub(crate) fn busy(&self, root: &Path) -> bool {
+        self.pending
+            .keys()
+            .any(|r| r == root || r.starts_with(root) || root.starts_with(r))
+    }
 }
 
 impl std::fmt::Debug for VcsState {
@@ -194,6 +232,7 @@ impl VcsState {
             ops: ops::OpsState::default(),
             history: history::HistoryState::default(),
             merges: merge::MergeSessions::default(),
+            writes: IndexWrites::default(),
         }
     }
 
@@ -755,6 +794,15 @@ impl Ide {
                     let status = match result {
                         Ok(report) => RepoStatus::Ready(report),
                         Err(VcsError::Cancelled) => continue,
+                        // The configuration changed while reading: keep the
+                        // last status and read again soon.
+                        Err(VcsError::Stale(_)) => {
+                            self.vcs.dirty.insert(key);
+                            let soon = Instant::now() + self.vcs.limits.debounce;
+                            self.vcs.refresh_at =
+                                Some(self.vcs.refresh_at.map_or(soon, |t| t.min(soon)));
+                            continue;
+                        }
                         Err(VcsError::NotInitialised) => {
                             RepoStatus::Unavailable(VcsError::NotInitialised.to_string())
                         }
@@ -878,4 +926,27 @@ fn read_small(path: &Path) -> Result<String, String> {
         return Err(format!("{} is too large to edit here", path.display()));
     }
     std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod index_write_tests {
+    use super::IndexWrites;
+    use std::path::Path;
+
+    #[test]
+    fn writes_are_counted_per_repository_and_cover_nesting() {
+        let mut w = IndexWrites::default();
+        let a = w.begin(Path::new("/r"));
+        let b = w.begin(Path::new("/r"));
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "one lock per repository");
+        assert!(w.busy(Path::new("/r")));
+        assert!(w.busy(Path::new("/r/sub")), "a nested repository waits too");
+        assert!(!w.busy(Path::new("/other")));
+        w.end(Path::new("/r"));
+        assert!(w.busy(Path::new("/r")));
+        w.end(Path::new("/r"));
+        assert!(!w.busy(Path::new("/r")));
+        w.end(Path::new("/r"));
+        assert!(!w.busy(Path::new("/r")), "an extra end is harmless");
+    }
 }
