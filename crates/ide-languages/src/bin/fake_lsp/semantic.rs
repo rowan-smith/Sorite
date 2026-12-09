@@ -37,6 +37,8 @@ pub fn capabilities() -> Value {
         "renameProvider": { "prepareProvider": true },
         "codeActionProvider": { "resolveProvider": true },
         "workspaceSymbolProvider": true,
+        "documentSymbolProvider": true,
+        "documentHighlightProvider": true,
     })
 }
 
@@ -181,6 +183,82 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                 }
             }
             item
+        }
+        "textDocument/documentSymbol" => {
+            // `fn` and `mod` lines; indented ones are children of the last
+            // unindented symbol, which spans to its closing `}` line.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut top: Vec<Value> = Vec::new();
+            let mut offset = 0usize;
+            for line in text.split_inclusive('\n') {
+                let chars = line.chars().count();
+                let trimmed = line.trim_start();
+                let indent = line.chars().count() - trimmed.chars().count();
+                let found = ["fn ", "mod "]
+                    .iter()
+                    .find(|k| trimmed.starts_with(**k))
+                    .map(|k| (k.len(), if *k == "fn " { 12 } else { 2 }));
+                if let Some((skip, kind)) = found {
+                    let name: String = trimmed[skip..]
+                        .chars()
+                        .take_while(|c| is_word(*c))
+                        .collect();
+                    let start = offset + indent + skip;
+                    let line_end = offset + line.trim_end_matches('\n').chars().count();
+                    let symbol = json!({
+                        "name": name, "kind": kind,
+                        "range": range(doc, offset + indent, line_end),
+                        "selectionRange": range(doc, start, start + name.chars().count()),
+                        "children": [],
+                    });
+                    match top.last_mut() {
+                        Some(parent) if indent > 0 => {
+                            parent["children"].as_array_mut().unwrap().push(symbol)
+                        }
+                        _ => top.push(symbol),
+                    }
+                } else if line.starts_with('}')
+                    && let Some(parent) = top.last_mut()
+                {
+                    parent["range"]["end"] = pos(doc, offset + 1);
+                }
+                offset += chars;
+            }
+            Value::Array(top)
+        }
+        "textDocument/documentHighlight" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            if start == end {
+                return Some(Value::Null);
+            }
+            let word = doc.slice_to_string(start..end);
+            let chars: Vec<char> = doc.text().chars().collect();
+            let wlen = word.chars().count();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i + wlen <= chars.len() {
+                let hit = chars[i..i + wlen].iter().copied().eq(word.chars())
+                    && (i == 0 || !is_word(chars[i - 1]))
+                    && chars.get(i + wlen).is_none_or(|c| !is_word(*c));
+                if hit {
+                    let after: String = chars[i + wlen..].iter().take(3).collect();
+                    let write = after.starts_with(" =") && !after.starts_with(" ==");
+                    out.push(json!({
+                        "range": range(doc, i, i + wlen),
+                        "kind": if write { 3 } else { 2 },
+                    }));
+                    i += wlen;
+                } else {
+                    i += 1;
+                }
+            }
+            Value::Array(out)
         }
         "textDocument/hover" => {
             let Some(Open { doc, .. }) = open else {

@@ -14,12 +14,13 @@ use lsp_types::{
     CodeAction, CodeActionContext, CodeActionOrCommand, CodeActionParams,
     CodeActionProviderCapability, CodeActionTriggerKind, CompletionContext, CompletionItem,
     CompletionParams, CompletionResponse, CompletionTriggerKind, Diagnostic,
-    DocumentFormattingParams, FormattingOptions, GotoDefinitionParams, GotoDefinitionResponse,
-    Hover, HoverParams, HoverProviderCapability, Location, OneOf, Position, PrepareRenameResponse,
-    Range, ReferenceContext, ReferenceParams, RenameParams, ServerCapabilities, SignatureHelp,
-    SignatureHelpContext, SignatureHelpParams, SignatureHelpTriggerKind, TextDocumentIdentifier,
-    TextDocumentPositionParams, TextEdit, Uri, WorkspaceEdit, WorkspaceSymbolParams,
-    WorkspaceSymbolResponse,
+    DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams,
+    DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse, FormattingOptions,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
+    Location, OneOf, Position, PrepareRenameResponse, Range, ReferenceContext, ReferenceParams,
+    RenameParams, ServerCapabilities, SignatureHelp, SignatureHelpContext, SignatureHelpParams,
+    SignatureHelpTriggerKind, TextDocumentIdentifier, TextDocumentPositionParams, TextEdit, Uri,
+    WorkspaceEdit, WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 use serde_json::Value;
 
@@ -34,6 +35,12 @@ pub const MAX_CODE_ACTIONS: usize = 200;
 pub const MAX_WORKSPACE_SYMBOLS: usize = 2_000;
 /// Longest workspace symbol query sent to a server, in bytes.
 pub const MAX_SYMBOL_QUERY: usize = 256;
+/// Most outline symbols kept from one document symbol answer.
+pub const MAX_OUTLINE_SYMBOLS: usize = 5_000;
+/// Deepest outline nesting kept (deeper children are dropped).
+pub const MAX_OUTLINE_DEPTH: usize = 32;
+/// Most occurrences kept from one document highlight answer.
+pub const MAX_HIGHLIGHTS: usize = 5_000;
 /// Most edits accepted from a formatting answer.
 pub const MAX_FORMAT_EDITS: usize = 50_000;
 
@@ -55,6 +62,11 @@ pub enum SemanticOp {
     /// `workspace/symbol`: not about one document; sent to each running
     /// server of the workspace.
     WorkspaceSymbols,
+    /// `textDocument/documentSymbol`: the outline of one document.
+    DocumentSymbols,
+    /// `textDocument/documentHighlight`: occurrences of the symbol at a
+    /// position in the same document.
+    DocumentHighlight,
 }
 
 impl SemanticOp {
@@ -72,6 +84,8 @@ impl SemanticOp {
             SemanticOp::CodeActions => "textDocument/codeAction",
             SemanticOp::CodeActionResolve => "codeAction/resolve",
             SemanticOp::WorkspaceSymbols => "workspace/symbol",
+            SemanticOp::DocumentSymbols => "textDocument/documentSymbol",
+            SemanticOp::DocumentHighlight => "textDocument/documentHighlight",
         }
     }
 
@@ -90,6 +104,8 @@ impl SemanticOp {
             SemanticOp::CodeActions => "code actions",
             SemanticOp::CodeActionResolve => "code action details",
             SemanticOp::WorkspaceSymbols => "workspace symbols",
+            SemanticOp::DocumentSymbols => "outline",
+            SemanticOp::DocumentHighlight => "occurrences",
         }
     }
 
@@ -131,6 +147,8 @@ impl SemanticOp {
                     if options.resolve_provider == Some(true)
             ),
             SemanticOp::WorkspaceSymbols => one_of(&caps.workspace_symbol_provider),
+            SemanticOp::DocumentSymbols => one_of(&caps.document_symbol_provider),
+            SemanticOp::DocumentHighlight => one_of(&caps.document_highlight_provider),
         }
     }
 }
@@ -190,6 +208,10 @@ pub enum SemanticRequest {
     WorkspaceSymbols {
         query: String,
     },
+    DocumentSymbols,
+    DocumentHighlight {
+        position: Position,
+    },
 }
 
 impl SemanticRequest {
@@ -207,6 +229,8 @@ impl SemanticRequest {
             SemanticRequest::CodeActions { .. } => SemanticOp::CodeActions,
             SemanticRequest::CodeActionResolve(_) => SemanticOp::CodeActionResolve,
             SemanticRequest::WorkspaceSymbols { .. } => SemanticOp::WorkspaceSymbols,
+            SemanticRequest::DocumentSymbols => SemanticOp::DocumentSymbols,
+            SemanticRequest::DocumentHighlight { .. } => SemanticOp::DocumentHighlight,
         }
     }
 
@@ -312,6 +336,18 @@ impl SemanticRequest {
                 })
             }
             SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
+            SemanticRequest::DocumentSymbols => serde_json::to_value(DocumentSymbolParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::DocumentHighlight { position } => {
+                serde_json::to_value(DocumentHighlightParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
             SemanticRequest::WorkspaceSymbols { query } => {
                 let mut end = query.len().min(MAX_SYMBOL_QUERY);
                 while !query.is_char_boundary(end) {
@@ -351,6 +387,92 @@ pub enum SemanticResponse {
         /// More than [`MAX_WORKSPACE_SYMBOLS`] arrived.
         truncated: bool,
     },
+    Outline {
+        symbols: Vec<OutlineSymbol>,
+        /// Symbols were dropped (count or depth limit).
+        truncated: bool,
+    },
+    Highlights(Vec<Occurrence>),
+}
+
+/// One outline entry, flattened in document order with its depth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineSymbol {
+    pub name: String,
+    pub detail: Option<String>,
+    /// LSP symbol kind number (1 = file ... 26 = type parameter).
+    pub kind: u32,
+    /// The whole symbol (for breadcrumbs: the symbols containing the caret).
+    pub range: Range,
+    /// Its name (where navigation goes).
+    pub selection: Range,
+    pub depth: usize,
+}
+
+/// One occurrence of the symbol under the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Occurrence {
+    pub range: Range,
+    /// Written to (assignment) rather than read or plain text.
+    pub write: bool,
+}
+
+fn symbol_kind_number(kind: lsp_types::SymbolKind) -> u32 {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_u64())
+        .map_or(0, |n| n as u32)
+}
+
+/// Flatten a document symbol answer (hierarchical or the old flat form),
+/// bounded by [`MAX_OUTLINE_SYMBOLS`] and [`MAX_OUTLINE_DEPTH`].
+fn outline(response: Option<DocumentSymbolResponse>) -> (Vec<OutlineSymbol>, bool) {
+    fn walk(list: Vec<DocumentSymbol>, depth: usize, out: &mut Vec<OutlineSymbol>, cut: &mut bool) {
+        for s in list {
+            if out.len() >= MAX_OUTLINE_SYMBOLS {
+                *cut = true;
+                return;
+            }
+            out.push(OutlineSymbol {
+                name: s.name,
+                detail: s.detail,
+                kind: symbol_kind_number(s.kind),
+                range: s.range,
+                selection: s.selection_range,
+                depth,
+            });
+            if let Some(children) = s.children {
+                if depth + 1 >= MAX_OUTLINE_DEPTH {
+                    *cut |= !children.is_empty();
+                } else {
+                    walk(children, depth + 1, out, cut);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut cut = false;
+    match response {
+        None => {}
+        Some(DocumentSymbolResponse::Nested(list)) => walk(list, 0, &mut out, &mut cut),
+        #[allow(deprecated)] // `deprecated` field of the old form
+        Some(DocumentSymbolResponse::Flat(list)) => {
+            cut = list.len() > MAX_OUTLINE_SYMBOLS;
+            out.extend(
+                list.into_iter()
+                    .take(MAX_OUTLINE_SYMBOLS)
+                    .map(|s| OutlineSymbol {
+                        depth: usize::from(s.container_name.is_some()),
+                        name: s.name,
+                        detail: None,
+                        kind: symbol_kind_number(s.kind),
+                        range: s.location.range,
+                        selection: s.location.range,
+                    }),
+            );
+        }
+    }
+    (out, cut)
 }
 
 /// One `workspace/symbol` result, flattened from either answer form.
@@ -423,6 +545,23 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             SemanticResponse::CodeActions(actions)
         }
         SemanticOp::CodeActionResolve => SemanticResponse::CodeAction(parse(op, value)?),
+        SemanticOp::DocumentSymbols => {
+            let (symbols, truncated) = outline(parse(op, value)?);
+            SemanticResponse::Outline { symbols, truncated }
+        }
+        SemanticOp::DocumentHighlight => {
+            let list: Vec<DocumentHighlight> =
+                parse::<Option<Vec<DocumentHighlight>>>(op, value)?.unwrap_or_default();
+            SemanticResponse::Highlights(
+                list.into_iter()
+                    .take(MAX_HIGHLIGHTS)
+                    .map(|h| Occurrence {
+                        range: h.range,
+                        write: h.kind == Some(DocumentHighlightKind::WRITE),
+                    })
+                    .collect(),
+            )
+        }
         SemanticOp::WorkspaceSymbols => {
             let mut symbols: Vec<SymbolMatch> =
                 match parse::<Option<WorkspaceSymbolResponse>>(op, value)? {
