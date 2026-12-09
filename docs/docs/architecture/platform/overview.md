@@ -30,7 +30,7 @@ It follows the [Platform Architecture and Extensibility Audit](https://github.co
 |---|---|---|
 | Phase 3 working branch `claude/project-thread-yyz7ay` | `60f625a1c10c269fdb715904ddb527405d0439fc` (2026-12-09, Phase 3 013A, second commit) | Current implementation, queues and ADRs 0001 to 0043 |
 | Audit pin | `31db36cf45f9bdaf9911dc76a7c47f4102c9c910` | Findings and evidence |
-| Native frontend branch `claude/project-thread-hkfn62` | `ada8ea816cf9307139e5ab8241530e0133540da1` | ADR 0044 as amended and accepted in direction, the migration specification and the NF queue; read only |
+| Native frontend plan, written on `claude/project-thread-hkfn62` and merged into the working branch at `e37d5bc` | `ada8ea816cf9307139e5ab8241530e0133540da1` | ADR 0044 as amended and accepted in direction, the migration specification and the NF queue; read only |
 | `main` | `77b2f9398066446c4978b8052d33bad625fdb9dc` | Baseline |
 
 ### What changed since the audit

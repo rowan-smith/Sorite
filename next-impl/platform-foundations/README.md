@@ -4,7 +4,7 @@
 
 Canonical specification: /docs/docs/architecture/platform/ (overview, crates, shared contracts, interface definitions, extension platform, AI platform, remote development, security model, performance budgets). Plan, traceability for all 34 audit recommendations, reconciliation with the other queues and the owner decisions: /docs/docs/roadmap/phase-3a.md. Proposed decisions: ADRs 0050 to 0058. Evidence ledger: /docs/docs/roadmap/phase-3a-validation.md (created by PF-001). This directory is a temporary operational queue; permanent documentation lives under /docs/docs/.
 
-Sources used to write the queue: Phase 3 branch `claude/project-thread-yyz7ay` at `60f625a`; audit pin `31db36c`; native frontend branch `claude/project-thread-hkfn62` at `ada8ea8` (ADR 0044 as amended by the owner, queue NF-001 to NF-029); `main` at `77b2f93`.
+Sources used to write the queue: Phase 3 branch `claude/project-thread-yyz7ay` at `60f625a`; audit pin `31db36c`; the native frontend plan at `ada8ea8` (ADR 0044 as amended by the owner, queue NF-001 to NF-029), since merged into the working branch at `e37d5bc`; `main` at `77b2f93`.
 
 ## Who executes it
 

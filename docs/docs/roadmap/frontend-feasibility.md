@@ -4,7 +4,7 @@ title: Frontend feasibility experiment
 
 # Frontend feasibility experiment
 
-Status: specification, approved in principle by the owner on 2026-12-09 with final amendments included below. Stages F and B are authorised; work stops at Gate 1. It follows the [frontend architecture review](./frontend-architecture-review.md), which the owner accepted in principle.
+Status: specification, approved in principle by the owner on 2026-12-09 with final amendments included below. Stages F and B are complete ([ledger](./frontend-feasibility-ledger.md)). The owner approved Gate 1 on 2026-12-09: Stage C is authorised with the added requirements listed under it, and work stops at Gate 2. This is not approval to migrate. It follows the [frontend architecture review](./frontend-architecture-review.md), which the owner accepted in principle. Stage C is complete ([Stage C ledger](./frontend-feasibility-stage-c.md)). **Gate 2, 2026-12-10:** the owner judged the evidence sufficient for architectural selection and migration planning, chose a native workbench and editor with on-demand WebViews as the preferred direction, deferred Stage A into implementation and hardening, and kept hardware performance and accessibility verification as mandatory production acceptance criteria. The owner then approved [ADR 0044](../adr/0044-native-workbench-and-editor.md) and the [migration specification](./native-frontend-migration.md) with amendments. The implementation queue is prepared; migration has not started, and the WebView workbench stays the production default until the owner approves the switch.
 
 :::warning[This is not a migration]
 
@@ -127,6 +127,28 @@ Starts only after Gate 1.
 | C4 | On-demand WebView: a Markdown preview created when opened and destroyed when closed, using the existing Wry and sandbox configuration. Measure 1, 20 and 100 create and destroy cycles. If memory is not reclaimed in-process, investigate an isolated preview host process that can be ended, before drawing any conclusion about the hybrid. | C1 | After closing, memory returns to within 15 MiB of the earlier level within 30 s, and growth over 100 cycles is bounded, in-process or with the isolated host. Opening never blocks the editor. |
 | C5 | Security assessment of the hybrid: workspace trust and native confirmations without a bridge boundary, isolation of on-demand WebViews (sandbox, content policy, no core access beyond a typed, bounded channel), and how extension interfaces and executable extensions would be isolated. | C1, C4 | A written threat review with each current WebView protection mapped to its hybrid equivalent or marked as a gap. |
 | C6 | Stage C report: measurements, the security assessment, a migration outline with a parity checklist and effort estimate, and the effect on Phase 5. | C1 to C5 | The owner has what Gate 2 needs. |
+
+#### Requirements added at Gate 1
+
+The owner approved Gate 1 on 2026-12-09 with these additions. They are part of Stage C and of its report. The task table above is unchanged; where an addition widens a task, the addition wins.
+
+| Task | Work | Acceptance |
+|---|---|---|
+| C1 (widened) | Evaluate rendering hosts objectively, without committing to a framework early. Keep the core's document model authoritative and the editor view host-independent. | The comparison uses the same slice, the same measurements and the same editor view crate in every host. "None suitable" and "keep the WebView" stay valid results. |
+| C7 | Retained rendering, damage tracking and independent caret composition. The measure is idle CPU and rendering cost, not a particular repaint mechanism. | Idle CPU while the caret blinks, and the cost of a frame that changes one line, measured per host and per technique tried. |
+| C8 | Long-line shaping that is correct in bounded memory: piece borders respect grapheme boundaries, contextual shaping and bidirectional text. | Tests show that a cluster, a ligature and a bidirectional run across a former piece border are laid out as in an unbroken line, with the read and cache bounds of Stage B still holding, or the remaining gap is stated. |
+| C9 | A path to accessibility of the whole document, not only the visible lines. | A design with a working slice: an assistive client can read and navigate text outside the viewport without the view holding the document. Limits stated. |
+| C10 | Representative workbench functions in the candidate host or hosts: docking, virtualised trees, menus, popups, terminals, overlays, a diff view, keyboard navigation and accessibility. This widens C2 and C3. | Each function has a working slice or a stated gap, with what it cost. |
+| C11 | Benchmark equivalence: start-up readiness, frame submission, externally observed presentation and the resources of a complete workbench, with the same boundary for every application wherever the platform allows. Memory separated into core, editor, workbench, rendering and subprocesses where practical. | Each figure names its boundary. Figures with different boundaries are not placed in one comparison. |
+| C4 (widened) | The reclamation experiment covers repeated creation and destruction, subprocesses that stay alive, memory growth and the time to reopen. | Figures for each, in-process and with an isolated host process. |
+| C6 (widened) | The report gives a workbench parity estimate that separates implementation, platform integration, testing and ongoing maintenance; lists technical risks, stop conditions, maintenance costs and open questions; keeps measured results apart from estimates and hypotheses; and gives a comparative recommendation covering the existing WebView, native alternatives and the hybrid. | Keeping the existing architecture is a valid recommendation. |
+
+Standing conditions from the same decision:
+
+- Verification with real input methods, real screen readers and on every supported platform stays a mandatory gate before any migration. Stage C cannot waive it.
+- Editor-only figures from the virtual machine are not to be extrapolated into claims about a production workbench.
+- The core applies its typing rules to one selection only. That limit is recorded as a backend improvement candidate in the [backlog](./backlog.md), separate from this experiment.
+- No migration and no change to an accepted architectural decision without further approval.
 
 ### Stage D: rendering decision
 

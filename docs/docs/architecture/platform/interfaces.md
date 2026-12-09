@@ -88,7 +88,18 @@ pub enum ExecutionTarget {
 
 /// Where a workspace resource is. Opaque to frontends, which show `display`.
 /// Never an absolute path on a contract.
-pub struct ResourceId { pub target: ExecutionTarget, pub root: RootId, pub path: RelPath }
+pub struct ResourceId { pub target: ExecutionTarget, pub place: Place }
+
+pub enum Place {
+    /// A file inside a workspace root.
+    Workspace { root: RootId, path: RelPath },
+    /// A file outside every root that the user opened explicitly (command
+    /// line, file dialog, drop). The host that owns the file keeps the real
+    /// path; the token is valid for the session and names nothing else.
+    Loose(LooseFileId),
+    /// A file Sorite owns: user settings, keybindings, a recovery copy.
+    Application { kind: AppFileKind, name: String },
+}
 
 /// Identifies an open document for its lifetime. Survives rename, move and
 /// reconnection; never encodes a path or a target.

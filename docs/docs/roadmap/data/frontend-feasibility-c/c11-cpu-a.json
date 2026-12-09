@@ -1,0 +1,178 @@
+{
+ "apps": {
+  "egui": "product: egui fallback workbench",
+  "web": "product: WebView workbench",
+  "native": "experiment: editor only, egui host (Stage B)",
+  "direct": "experiment: editor only, bare window, retained surface",
+  "direct-full": "experiment: editor only, bare window, whole window redrawn",
+  "slice-egui": "experiment: workbench slice, egui",
+  "slice-iced": "experiment: workbench slice, Iced, default renderer (wgpu)",
+  "slice-iced-sw": "experiment: workbench slice, Iced, software renderer (tiny-skia)",
+  "slice-slint": "experiment: workbench slice, Slint, default renderer (FemtoVG, OpenGL)",
+  "slice-slint-sw": "experiment: workbench slice, Slint, software renderer"
+ },
+ "runs": [
+  {
+   "app": "egui",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "egui",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.0,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "web",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.12,
+   "window_s": 10
+  },
+  {
+   "app": "web",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.7,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.11,
+   "window_s": 10
+  },
+  {
+   "app": "native",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "native",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.21,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "direct",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "direct",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.0,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-egui",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.01,
+   "window_s": 10
+  },
+  {
+   "app": "slice-egui",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.24,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-iced",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-iced",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 1.11,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-iced-sw",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-iced-sw",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.24,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.01,
+   "window_s": 10
+  },
+  {
+   "app": "slice-slint",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-slint",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.39,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-slint-sw",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "app": "slice-slint-sw",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.05,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  }
+ ]
+}
