@@ -11,6 +11,7 @@ Owner requested Phase 3 and both addenda on 2026-12-09. Baseline 77b2f9398066446
 - Append ledger entry with task ID, changed files, commit subject, requirements/evidence, exact commands/outcomes/tool versions/OS, fixes, unverified cases and blockers. Never fabricate or claim unsupported feature. Update canonical architecture/guides/limitations, record tests not run.
 - Delete only completed current numbered task in same commit as code/tests/docs/ledger (phase3(NNN): ...). Blocked task stays; record blocker and stop dependent work. P2 deferral requires owner approval. No merges, force pushes, tags, publishing or security setting changes. Push only if authorised by owner. Do not erase other queues.
 - Stop for independent owner review after 005, 010, 013E, 018, 025, 030, 035, 036 and 039. At checkpoint record actual extended results, outstanding issues and wait for approval; correct accepted findings before proceeding. 038 separately gated installer/signing/publication decisions per ADR 0029.
+- Language compatibility record (since 013E): every package that changes what a language supports updates its file in /docs/docs/roadmap/data/languages/ in the same commit and runs `python3 tools/docs/language_matrix.py --write`; a verified or implemented cell needs evidence that resolves (`test:<file>::<fn>` or `doc:<page>#<heading>`), and CI checks it on every push.
 - 039 must independently trace all requirements including supporting files and application shell. Remove Phase 3 README only with final approval, leave canonical spec and ledger and Phase 2.5 files intact.
 
 ## Amendment 2026-12-09: toolchain management brought forward
@@ -37,7 +38,6 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 - 002 — Multi-root workspace ownership and trust (depends 001)
 - 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
 - 004 — Local history and extended document transactions (depends 002, 003)
-- 013E — Language compatibility matrices and toolchain checkpoint (depends 013A, 013B, 013C, 013D)
 - 014 — Java bundled vertical slice (depends 013E, 005, 012, 013)
 - 015 — JavaScript and TypeScript bundled vertical slice (depends 013E, 005, 012, 013)
 - 016 — C and C++ bundled vertical slice (depends 013E, 005, 012, 013)
