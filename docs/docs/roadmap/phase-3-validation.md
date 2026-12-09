@@ -635,7 +635,7 @@ Real app (Xvfb, debug build, Git 2.43): a merge conflict in `a.txt`; *Open in Me
 | `python3 -m unittest` in `tools/ci` | pass |
 | `npm run build` in `docs` | success |
 
-Not run here: macOS and Windows (extended CI after push).
+Extended CI on `5e334da`: run 48246841163 (Linux, macOS, Windows, real toolchains) and push run 48246842329 both passed.
 
 ### Limitations
 
