@@ -32,6 +32,8 @@ pub enum Provenance {
     Document,
     /// The user's `[schemas] associations` entry with this pattern.
     User(String),
+    /// The project's `.sorite/schemas.toml` entry with this pattern.
+    Project(String),
     /// The bundled file pattern.
     Bundled(String),
     /// The document's content (Kubernetes `apiVersion` and `kind`).
@@ -43,6 +45,7 @@ impl Provenance {
         match self {
             Self::Document => "referenced by the file".into(),
             Self::User(glob) => format!("your association `{glob}`"),
+            Self::Project(glob) => format!("the project's association `{glob}`"),
             Self::Bundled(glob) => format!("built in for `{glob}`"),
             Self::Content(what) => format!("detected from {what}"),
         }
@@ -92,6 +95,56 @@ impl Pattern {
     }
 }
 
+/// Where a project keeps its schema associations, relative to a workspace
+/// folder: a TOML file with an `[associations]` table of glob = schema.
+pub const PROJECT_FILE: &str = ".sorite/schemas.toml";
+/// Largest project association file read.
+pub const MAX_PROJECT_FILE_BYTES: u64 = 64 * 1024;
+
+/// A project's associations (from [`PROJECT_FILE`]). Paths in them are
+/// relative to the project folder. They come from the repository, so they
+/// rank below the user's own and grant nothing: remote schemas still need
+/// the user's permission to download, and local ones must be inside a
+/// workspace folder.
+pub struct ProjectAssociations {
+    root: PathBuf,
+    patterns: Vec<(Pattern, String)>,
+}
+
+impl std::fmt::Debug for ProjectAssociations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectAssociations")
+            .field("root", &self.root)
+            .field("patterns", &self.patterns.len())
+            .finish()
+    }
+}
+
+impl ProjectAssociations {
+    pub fn new(root: &Path, associations: &BTreeMap<String, String>) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            patterns: associations
+                .iter()
+                .take(MAX_USER_ASSOCIATIONS)
+                .filter_map(|(glob, target)| Some((Pattern::new(glob)?, target.clone())))
+                .collect(),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn len(&self) -> usize {
+        self.patterns.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.patterns.is_empty()
+    }
+}
+
 /// Compiled associations: the user's, then the bundled ones.
 pub struct Associations {
     user: Vec<(Pattern, String)>,
@@ -134,6 +187,19 @@ impl Associations {
         head: &str,
         dir: &Path,
     ) -> Option<Association> {
+        self.associate_in(path, format, head, dir, None)
+    }
+
+    /// [`Associations::associate`] with the project's associations, which
+    /// rank after the user's and before the bundled ones.
+    pub fn associate_in(
+        &self,
+        path: &Path,
+        format: Format,
+        head: &str,
+        dir: &Path,
+        project: Option<&ProjectAssociations>,
+    ) -> Option<Association> {
         if let Some(reference) = document_reference(format, head) {
             return Some(Association {
                 schema: resolve(&reference, dir),
@@ -152,6 +218,19 @@ impl Associations {
             return Some(Association {
                 schema: resolve(target, dir),
                 provenance: Provenance::User(pattern.glob.clone()),
+                reference: target.clone(),
+            });
+        }
+        if let Some(project) = project
+            && let Some((pattern, target)) = project
+                .patterns
+                .iter()
+                .filter(|(p, _)| p.matches(path))
+                .max_by(longest)
+        {
+            return Some(Association {
+                schema: resolve(target, &project.root),
+                provenance: Provenance::Project(pattern.glob.clone()),
                 reference: target.clone(),
             });
         }
@@ -297,6 +376,40 @@ mod tests {
             pick(&a, "Cargo.toml", Format::Toml, "[package]\n").map(|x| x.1),
             Some(Provenance::User("Cargo.toml".into())),
             "the user's association wins over the built-in one"
+        );
+        let mut shared = BTreeMap::new();
+        shared.insert(
+            "Cargo.toml".to_owned(),
+            "https://example.test/c.json".to_owned(),
+        );
+        shared.insert("conf/*.yaml".to_owned(), "schemas/conf.json".to_owned());
+        let project = ProjectAssociations::new(Path::new("/ws"), &shared);
+        let pick_in = |path: &str, format, head| {
+            a.associate_in(
+                Path::new(path),
+                format,
+                head,
+                Path::new("/ws/dir"),
+                Some(&project),
+            )
+            .map(|x| (x.schema, x.provenance))
+        };
+        assert_eq!(
+            pick_in("Cargo.toml", Format::Toml, "[package]\n").map(|x| x.1),
+            Some(Provenance::User("Cargo.toml".into())),
+            "the user's association wins over the project's"
+        );
+        assert_eq!(
+            pick_in("conf/app.yaml", Format::Yaml, "a: 1\n"),
+            Some((
+                SchemaRef::File("/ws/schemas/conf.json".into()),
+                Provenance::Project("conf/*.yaml".into())
+            )),
+            "project paths are relative to the project folder"
+        );
+        assert_eq!(
+            pick_in(".github/workflows/ci.yml", Format::Yaml, "on: push\n").map(|x| x.1),
+            Some(Provenance::Bundled(".github/workflows/*.yml".into()))
         );
         assert_eq!(
             pick(&a, "x/deploy/a.yaml", Format::Yaml, "a: 1\n").map(|x| x.0),
