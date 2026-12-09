@@ -950,6 +950,8 @@ enum Reply {
     Stream(Vec<String>, Duration),
     /// Build the chunks from the request body.
     Echo(EchoFn),
+    /// As `Echo`, waiting `pause` before the end (the test acts meanwhile).
+    EchoAfter(EchoFn, Duration),
     /// An HTTP error status.
     Status(u16),
     /// One tool call (name and arguments) built from the request body.
@@ -1013,6 +1015,7 @@ fn fake_ai(replies: Vec<Reply>) -> FakeAi {
                 let (chunks, pause) = match reply {
                     Some(Reply::Stream(chunks, pause)) => (chunks, pause),
                     Some(Reply::Echo(f)) => (f(&body), Duration::ZERO),
+                    Some(Reply::EchoAfter(f, pause)) => (f(&body), pause),
                     Some(Reply::Status(code)) => {
                         let text = format!(
                             "HTTP/1.1 {code} Error\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
@@ -1310,9 +1313,12 @@ fn ai_edit_proposals_are_reviewed_partially_or_fully_and_undone_together() {
         })),
         Reply::Echo(Box::new(|body| plan_reply(body, "src/util.rs", "src/x.rs"))),
         Reply::Stream(vec!["Sure! I renamed it.".into()], Duration::ZERO),
-        Reply::Echo(Box::new(|body| {
-            plan_reply(body, "src/main.rs", "src/renamed.rs")
-        })),
+        // Held open so the document is edited before the answer ends (on
+        // fast runners an immediate answer was reviewed before the edit).
+        Reply::EchoAfter(
+            Box::new(|body| plan_reply(body, "src/main.rs", "src/renamed.rs")),
+            Duration::from_millis(500),
+        ),
     ]);
     ai_settings(&f, &ai.url, "");
     let mut h = launch(&f);
