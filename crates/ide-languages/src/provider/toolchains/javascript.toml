@@ -11,6 +11,17 @@ kind = "runtime"
 executables = ["node"]
 
 [[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/node/*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
 origin = { version-manager = "nvm" }
 roots = ["$NVM_DIR/versions/node/*", "~/.nvm/versions/node/*"]
 os = ["linux", "macos"]
@@ -91,6 +102,17 @@ pattern = 'v([0-9][^\s]*)'
 id = "npm"
 kind = "package-manager"
 executables = ["npm"]
+
+[[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/node/*"]
+bin = "."
+os = ["windows"]
 
 [[tool.location]]
 origin = { version-manager = "nvm" }

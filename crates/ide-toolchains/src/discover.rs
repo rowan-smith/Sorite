@@ -233,9 +233,20 @@ impl Run<'_> {
                 } else {
                     vec![bin]
                 };
+                // A managed location counts only inside a completed
+                // installation (its manifest is written before the
+                // atomic rename that makes it appear).
+                let manifest = if location.origin == Origin::Managed {
+                    match managed_manifest(&root) {
+                        Some(m) => Some(m),
+                        None => continue,
+                    }
+                } else {
+                    None
+                };
                 for bin in bins {
                     if let Some((exe, shim)) = self.find_in(&bin, tool) {
-                        found.push(self.install(
+                        let mut found_one = self.install(
                             ecosystem,
                             tool,
                             patterns,
@@ -243,7 +254,16 @@ impl Run<'_> {
                             exe,
                             location.origin.clone(),
                             shim || location.shim,
-                        ));
+                        );
+                        if let Some((dir, m)) = &manifest
+                            && m.tool == tool.id
+                        {
+                            found_one.version = Some(m.version.clone());
+                            found_one.version_source = Some(VersionSource::File(
+                                dir.join(crate::install::store::MANIFEST),
+                            ));
+                        }
+                        found.push(found_one);
                     }
                 }
             }
@@ -655,6 +675,14 @@ impl Run<'_> {
             .ok()?;
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
+}
+
+/// The manifest of the managed installation `root` is in (the root or
+/// one of its four nearest ancestors).
+fn managed_manifest(root: &Path) -> Option<(PathBuf, crate::install::store::Manifest)> {
+    root.ancestors()
+        .take(5)
+        .find_map(|dir| crate::install::store::Manifest::read(dir).map(|m| (dir.to_path_buf(), m)))
 }
 
 fn health_of(executable: &Path) -> Health {

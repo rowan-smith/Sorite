@@ -10,6 +10,11 @@ kind = "build-tool"
 executables = ["dotnet"]
 
 [[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/dotnet-sdk/*"]
+bin = "."
+
+[[tool.location]]
 origin = "system"
 roots = ["$DOTNET_ROOT", "~/.dotnet", "/usr/share/dotnet", "/usr/lib/dotnet", "/usr/lib64/dotnet"]
 bin = "."
@@ -39,6 +44,11 @@ kind = "sdk"
 executables = ["dotnet"]
 path = false
 environment = { DOTNET_ROOT = "{bin}" }
+
+[[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/dotnet-sdk/*/sdk/*"]
+bin = "../.."
 
 [[tool.location]]
 origin = "system"
@@ -74,6 +84,11 @@ kind = "runtime"
 executables = ["dotnet"]
 path = false
 environment = { DOTNET_ROOT = "{bin}" }
+
+[[tool.location]]
+origin = "managed"
+roots = ["$SORITE_TOOLCHAINS/dotnet-sdk/*/shared/Microsoft.NETCore.App/*"]
+bin = "../../.."
 
 [[tool.location]]
 origin = "system"
