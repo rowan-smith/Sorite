@@ -45,6 +45,8 @@ pub const MAX_HIGHLIGHTS: usize = 5_000;
 pub const MAX_FOLDING_RANGES: usize = 5_000;
 /// Inlay hints kept from one answer (they are asked for the visible lines).
 pub const MAX_INLAY_HINTS: usize = 2_000;
+/// Code lenses kept from one answer.
+pub const MAX_CODE_LENSES: usize = 1_000;
 /// Semantic token data kept (five numbers per token).
 pub const MAX_SEMANTIC_TOKEN_DATA: usize = 5 * 200_000;
 /// Longest inlay hint label kept, in chars.
@@ -93,6 +95,10 @@ pub enum SemanticOp {
     PrepareTypeHierarchy,
     Supertypes,
     Subtypes,
+    /// `textDocument/codeLens`, then `codeLens/resolve` for lenses that
+    /// arrive without a command.
+    CodeLens,
+    CodeLensResolve,
 }
 
 /// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
@@ -127,6 +133,8 @@ impl SemanticOp {
             SemanticOp::PrepareTypeHierarchy => "textDocument/prepareTypeHierarchy",
             SemanticOp::Supertypes => "typeHierarchy/supertypes",
             SemanticOp::Subtypes => "typeHierarchy/subtypes",
+            SemanticOp::CodeLens => "textDocument/codeLens",
+            SemanticOp::CodeLensResolve => "codeLens/resolve",
         }
     }
 
@@ -157,6 +165,7 @@ impl SemanticOp {
             SemanticOp::PrepareTypeHierarchy | SemanticOp::Supertypes | SemanticOp::Subtypes => {
                 "type hierarchy"
             }
+            SemanticOp::CodeLens | SemanticOp::CodeLensResolve => "code lenses",
         }
     }
 
@@ -179,6 +188,11 @@ impl SemanticOp {
             SemanticOp::SignatureHelp => caps.signature_help_provider.is_some(),
             SemanticOp::Definition => one_of(&caps.definition_provider),
             SemanticOp::References => one_of(&caps.references_provider),
+            SemanticOp::CodeLens => caps.code_lens_provider.is_some(),
+            SemanticOp::CodeLensResolve => caps
+                .code_lens_provider
+                .as_ref()
+                .is_some_and(|c| c.resolve_provider == Some(true)),
             SemanticOp::Formatting => one_of(&caps.document_formatting_provider),
             SemanticOp::Rename => one_of(&caps.rename_provider),
             SemanticOp::PrepareRename => matches!(
@@ -244,6 +258,12 @@ fn token_options(caps: &ServerCapabilities) -> Option<&lsp_types::SemanticTokens
             Some(&o.semantic_tokens_options)
         }
     }
+}
+
+/// The locations argument of a lens command (`[uri, position, locations]`).
+pub fn command_locations(command: &lsp_types::Command) -> Option<Vec<Location>> {
+    let value = command.arguments.as_ref()?.get(2)?;
+    serde_json::from_value(value.clone()).ok()
 }
 
 /// The server's token type and modifier names (the legend that token
@@ -387,6 +407,8 @@ pub enum SemanticRequest {
     },
     Supertypes(Box<lsp_types::TypeHierarchyItem>),
     Subtypes(Box<lsp_types::TypeHierarchyItem>),
+    CodeLens,
+    CodeLensResolve(Box<lsp_types::CodeLens>),
 }
 
 impl SemanticRequest {
@@ -417,6 +439,8 @@ impl SemanticRequest {
             SemanticRequest::PrepareTypeHierarchy { .. } => SemanticOp::PrepareTypeHierarchy,
             SemanticRequest::Supertypes(_) => SemanticOp::Supertypes,
             SemanticRequest::Subtypes(_) => SemanticOp::Subtypes,
+            SemanticRequest::CodeLens => SemanticOp::CodeLens,
+            SemanticRequest::CodeLensResolve(_) => SemanticOp::CodeLensResolve,
         }
     }
 
@@ -534,6 +558,12 @@ impl SemanticRequest {
                     partial_result_params: Default::default(),
                 })
             }
+            SemanticRequest::CodeLens => serde_json::to_value(lsp_types::CodeLensParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::CodeLensResolve(lens) => serde_json::to_value(lens),
             SemanticRequest::Implementation { position } => {
                 serde_json::to_value(GotoDefinitionParams {
                     text_document_position_params: at(position),
@@ -661,6 +691,8 @@ pub enum SemanticResponse {
         result_id: Option<String>,
         data: Vec<u32>,
     },
+    Lenses(Vec<lsp_types::CodeLens>),
+    Lens(Box<lsp_types::CodeLens>),
     /// The item(s) at a position, for a hierarchy's second request.
     CallItems(Vec<lsp_types::CallHierarchyItem>),
     TypeItems(Vec<lsp_types::TypeHierarchyItem>),
@@ -929,6 +961,13 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             let (symbols, truncated) = outline(parse(op, value)?);
             SemanticResponse::Outline { symbols, truncated }
         }
+        SemanticOp::CodeLens => {
+            let mut lenses: Vec<lsp_types::CodeLens> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            lenses.truncate(MAX_CODE_LENSES);
+            SemanticResponse::Lenses(lenses)
+        }
+        SemanticOp::CodeLensResolve => SemanticResponse::Lens(parse(op, value)?),
         SemanticOp::Implementation => {
             let mut locations = locations(parse(op, value)?);
             locations.truncate(MAX_LOCATIONS);

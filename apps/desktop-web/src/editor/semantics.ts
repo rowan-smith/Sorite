@@ -328,6 +328,76 @@ export const tokensField = StateField.define<DecorationSet>({
   provide: (f) => Prec.high(EditorView.decorations.from(f)),
 });
 
+class LensWidget extends WidgetType {
+  constructor(
+    readonly lenses: readonly { index: number; title: string; runnable: boolean }[],
+    readonly indent: string,
+  ) {
+    super();
+  }
+  override eq(other: LensWidget): boolean {
+    return other.indent === this.indent && JSON.stringify(other.lenses) === JSON.stringify(this.lenses);
+  }
+  toDOM(): HTMLElement {
+    const div = document.createElement("div");
+    div.className = "cm-lens";
+    div.style.paddingLeft = `${this.indent.length}ch`;
+    this.lenses.forEach((l, i) => {
+      if (i > 0) div.append(" | ");
+      const span = document.createElement(l.runnable ? "button" : "span");
+      span.textContent = l.title;
+      if (l.runnable) {
+        span.className = "cm-lens-run";
+        span.dataset.lens = String(l.index);
+        (span as HTMLButtonElement).type = "button";
+      } else {
+        span.title = "Shown by the language server; Sorite does not run server commands";
+      }
+      div.appendChild(span);
+    });
+    return div;
+  }
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+export interface Lens {
+  index: number;
+  at: number;
+  title: string;
+  runnable: boolean;
+}
+
+export const setLenses = StateEffect.define<readonly Lens[]>();
+
+/** Code lenses as a line of text above the lines they belong to. */
+export const lensesField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setLenses)) {
+        const byLine = new Map<number, Lens[]>();
+        for (const l of e.value) {
+          if (l.at > tr.state.doc.length) continue;
+          const from = tr.state.doc.lineAt(l.at).from;
+          byLine.set(from, [...(byLine.get(from) ?? []), l]);
+        }
+        const ranges = [...byLine.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([from, lenses]) => {
+            const text = tr.state.doc.lineAt(from).text;
+            const indent = text.slice(0, text.length - text.trimStart().length);
+            return Decoration.widget({ widget: new LensWidget(lenses, indent), block: true, side: -1 }).range(from);
+          });
+        return Decoration.set(ranges);
+      }
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 /** Lines of semantic tokens asked beyond the viewport. */
 const TOKEN_MARGIN_LINES = 200;
 
@@ -525,6 +595,7 @@ export function semantics(
   let tokensFor: string | null = null;
   let tokensCover: { revision: string; from: number; to: number } | null = null;
   let tokensFetching = false;
+  let lastLenses = "null";
 
   const apply = (state: SemanticState) => {
     const view = getView();
@@ -571,6 +642,14 @@ export function semantics(
       }
     }
     if (state.tokensRevision && state.tokensRevision === state.revision) fetchTokens(state.tokensRevision);
+    if (state.lenses) {
+      const lenses = state.lenses.map((l) => ({ ...l, at: map(l.at, -1) }));
+      const key = JSON.stringify(lenses);
+      if (key !== lastLenses) {
+        lastLenses = key;
+        view.dispatch({ effects: setLenses.of(lenses) });
+      }
+    }
     if (state.hintsRange) {
       hintsCover = { revision: state.revision, from: map(state.hintsRange[0], -1), to: map(state.hintsRange[1], 1) };
       const hints = state.hints.map((h) => ({ ...h, at: map(h.at, 1) }));
@@ -651,6 +730,7 @@ export function semantics(
       const revision = sync.confirmedRevision;
       if (revision === outlineShown || revision === outlineAsked) return;
       void source.semanticRequest(doc, revision, { kind: "folds" }).catch(() => undefined);
+      void source.semanticRequest(doc, revision, { kind: "codeLenses" }).catch(() => undefined);
       if (source.semanticTokens && tokensFor !== revision) {
         void source.semanticRequest(doc, revision, { kind: "semanticTokens" }).catch(() => undefined);
       }
@@ -859,6 +939,15 @@ export function semantics(
 
   const clicks = EditorView.domEventHandlers({
     mousedown(event, view) {
+      const lens = (event.target as HTMLElement).closest?.(".cm-lens-run") as HTMLElement | null;
+      if (lens?.dataset.lens !== undefined) {
+        event.preventDefault();
+        const index = Number(lens.dataset.lens);
+        void source
+          .semanticAction(doc, { kind: "runLens", index })
+          .catch((err: unknown) => onUnavailable?.(err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err)));
+        return true;
+      }
       const action = (event.target as HTMLElement).closest?.(".cm-sem-action") as HTMLElement | null;
       if (action?.dataset.action !== undefined) {
         event.preventDefault();
@@ -915,7 +1004,7 @@ export function semantics(
   scheduleOutline();
 
   return {
-    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, restWatch],
+    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, lensesField, restWatch],
     refresh,
     request: (req) => void request(req).then((reply) => {
       if (reply?.status === "unavailable") onUnavailable?.(reply.message);
