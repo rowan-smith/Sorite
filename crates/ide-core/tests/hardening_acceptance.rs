@@ -264,6 +264,7 @@ fn hardened_paths_hold_together_in_one_session() {
         }
         pids.len() == 2
     });
+    #[cfg(unix)]
     let servers = ide.service_pids();
     ide.set_workspace_trust(false).unwrap();
     until(&mut ide, "revocation", |ide| {

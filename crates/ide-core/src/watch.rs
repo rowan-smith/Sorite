@@ -490,11 +490,11 @@ impl Ide {
             }
         }
         if rules || !refresh.is_empty() {
-            self.invalidate_file_list();
+            self.refresh_file_list();
         }
         if manifests && !matches!(self.projects, super::ProjectsState::NotRequested) {
             // Consumers ask again (the tasks view does on `Changed`).
-            self.cancel_discovery();
+            self.rediscover_projects();
         }
         refresh.sort();
         refresh.dedup();

@@ -301,6 +301,8 @@ mod tests {
         }
     }
 
+    // `/proc` and device links are Linux concepts.
+    #[cfg(unix)]
     #[test]
     fn web_process_render_node_scan() {
         let dir = tempfile::tempdir().unwrap();
@@ -309,7 +311,6 @@ mod tests {
             let p = proc_dir.join(pid.to_string());
             std::fs::create_dir_all(p.join("fd")).unwrap();
             std::fs::write(p.join("stat"), format!("{pid} ({name}) S {ppid} 1 1")).unwrap();
-            #[cfg(unix)]
             for (i, t) in fds.iter().enumerate() {
                 std::os::unix::fs::symlink(t, p.join("fd").join(i.to_string())).unwrap();
             }

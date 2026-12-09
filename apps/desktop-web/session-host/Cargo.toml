@@ -24,7 +24,11 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
 getrandom = "0.3"
 thiserror = "2.0"
 # TypeScript contract generation (tests only; see contract drift test in src-tauri).
-ts-rs = { version = "12", optional = true }
+# `no-serde-warnings`: ts-rs does not model `deny_unknown_fields` on enums and
+# warns about it; the attribute does not change the TypeScript shape, the
+# drift test checks the shape, and `tagged_inputs_refuse_unknown_fields` (in
+# src-tauri) checks the attribute still works.
+ts-rs = { version = "12", optional = true, features = ["no-serde-warnings"] }
 
 [features]
 ts = ["dep:ts-rs"]

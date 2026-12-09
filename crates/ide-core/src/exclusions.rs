@@ -322,7 +322,9 @@ impl Exclusions {
         }
         // Never read rules through a link: a folder reached through one
         // (its canonical path differs) is beyond Git's reach too.
-        let real = fs::canonicalize(dir).is_ok_and(|c| c == dir);
+        // (`workspace::canonicalize`: on Windows `fs::canonicalize` gives the
+        // `\\?\` form, which never equals the drive form the roots use.)
+        let real = crate::workspace::canonicalize(dir).is_ok_and(|c| c == dir);
         let rules = real
             .then(|| read_rules(dir, &dir.join(".gitignore"), repo.case_insensitive))
             .flatten()

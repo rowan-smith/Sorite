@@ -530,6 +530,32 @@ pub fn owner_index<'a>(roots: impl IntoIterator<Item = &'a Path>, path: &Path) -
         .map(|(i, _)| i)
 }
 
+/// `path` spelled under the canonical roots it belongs to. Roots are held
+/// canonical (macOS `/private/var`, Windows long names and drive form), while
+/// callers may pass another spelling of the same folder (`/var/...`,
+/// `C:\\Users\\RUNNER~1\\...`). A path already under a root is returned as
+/// is; otherwise its ancestors are canonicalised shortest first and the first
+/// one under a root re-spells the path, the rest staying lexical (so links
+/// inside the workspace are not followed).
+pub fn respell_under<'a>(
+    roots: impl IntoIterator<Item = &'a Path> + Clone,
+    path: &Path,
+) -> Option<PathBuf> {
+    if owner_index(roots.clone(), path).is_some() {
+        return Some(path.to_path_buf());
+    }
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut ancestors: Vec<&Path> = path.ancestors().collect();
+    ancestors.reverse();
+    ancestors.into_iter().find_map(|a| {
+        let canonical = canonicalize(a).ok()?;
+        owner_index(roots.clone(), &canonical)?;
+        Some(canonical.join(path.strip_prefix(a).ok()?))
+    })
+}
+
 impl Workspace {
     pub fn open(
         path: &Path,

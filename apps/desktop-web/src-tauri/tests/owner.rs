@@ -139,6 +139,9 @@ fn paths_must_stay_inside_the_workspace() {
         .unwrap();
         assert!(matches!(resolve("link.txt"), Err(BridgeError::Invalid(_))));
     }
+    // (Links need Unix here; the folder lives until the checks are done.)
+    #[cfg(not(unix))]
+    drop(dir);
 }
 
 /// Phase 3 001: queued edits are bounded by bytes across requests, not only

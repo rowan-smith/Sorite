@@ -132,6 +132,10 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # Code behind platform conditions is only compiled here: warnings
+    # (unused items, deprecations) fail the build as clippy does on Linux.
+    env:
+      RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml

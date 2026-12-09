@@ -407,6 +407,9 @@ pub struct Ide {
     providers: ProviderRegistry,
     server_overrides: Vec<(LanguageId, Option<ServerConfig>)>,
     projects: ProjectsState,
+    /// The last report while a manifest change re-runs discovery: still
+    /// right for choosing which project the active file belongs to.
+    stale_projects: Option<DiscoveryReport>,
     /// The running discovery, cancelled when its inputs change.
     discovery: Option<(JobId, CancelToken)>,
     /// Bumped when the set of active providers changes.
@@ -618,6 +621,7 @@ impl Ide {
             providers,
             server_overrides: options.server_overrides,
             projects: ProjectsState::NotRequested,
+            stale_projects: None,
             discovery: None,
             providers_generation: 0,
             snapshot_limits: options.snapshot_limits,
@@ -805,6 +809,27 @@ impl Ide {
             self.jobs.remove(&job);
         }
         self.projects = ProjectsState::NotRequested;
+        self.stale_projects = None;
+    }
+
+    /// Manifests changed: discover again when asked, keeping the current
+    /// report for choosing projects until the new one arrives.
+    pub(crate) fn rediscover_projects(&mut self) {
+        let previous = std::mem::take(&mut self.projects);
+        self.cancel_discovery();
+        self.stale_projects = match previous {
+            ProjectsState::Ready(report) => Some(report),
+            _ => None,
+        };
+    }
+
+    /// The current project report, or the previous one while discovery
+    /// re-runs after a manifest change.
+    pub(crate) fn current_or_stale_projects(&self) -> Option<&DiscoveryReport> {
+        match &self.projects {
+            ProjectsState::Ready(report) => Some(report),
+            _ => self.stale_projects.as_ref(),
+        }
     }
 
     /// The primary (first) root. Single-folder callers, such as the egui
@@ -2374,6 +2399,7 @@ impl Ide {
                         continue;
                     }
                     self.discovery = None;
+                    self.stale_projects = None;
                     self.projects = match result {
                         Ok(report) => {
                             for (provider, message) in &report.failures {

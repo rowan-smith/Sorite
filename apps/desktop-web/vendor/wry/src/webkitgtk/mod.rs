@@ -398,9 +398,8 @@ impl InnerWebView {
       if let LoadEvent::Committed = event {
         let mut pending_scripts_ = pending_scripts.lock().unwrap();
         if let Some(pending_scripts) = pending_scripts_.take() {
-          let cancellable: Option<&Cancellable> = None;
           for script in pending_scripts {
-            webview.run_javascript(&script, cancellable, |_result| {
+            run_script(webview, &script, |_result| {
               #[cfg(feature = "tracing")]
               if let Err(error) = _result {
                 tracing::debug!("Exception during script eval: {error}");
@@ -641,9 +640,8 @@ impl InnerWebView {
           let is_audio = media_request.is_for_audio_device();
           let is_video = media_request.is_for_video_device();
 
-          #[cfg(feature = "v2_42")]
-          let is_display = media_request.is_for_display_device();
-          #[cfg(not(feature = "v2_42"))]
+          // (Sorite patch: the `v2_42` branch named a feature that neither
+          // this crate nor webkit2gtk 2.0 has, so it could never build.)
           let is_display = !is_audio && !is_video;
 
           if is_display {
@@ -827,12 +825,10 @@ impl InnerWebView {
     if let Some(pending_scripts) = &mut *self.pending_scripts.lock().unwrap() {
       pending_scripts.push(js.into());
     } else {
-      let cancellable: Option<&Cancellable> = None;
-
       #[cfg(feature = "tracing")]
       let span = SendEnteredSpan(tracing::debug_span!("wry::eval").entered());
 
-      self.webview.run_javascript(js, cancellable, |result| {
+      run_script(&self.webview, js, |result| {
         #[cfg(feature = "tracing")]
         drop(span);
 
@@ -842,13 +838,7 @@ impl InnerWebView {
         }
 
         if let Some(callback) = callback {
-          let result = result
-            .map(|r| r.js_value().and_then(|js| js.to_json(0)))
-            .unwrap_or_default()
-            .unwrap_or_default()
-            .to_string();
-
-          callback(result);
+          callback(result.unwrap_or_default().unwrap_or_default());
         }
       });
     }
@@ -1602,4 +1592,31 @@ mod tests {
       allocation.height()
     );
   }
+}
+
+/// Run `script` in the page's main world; the callback gets its value as
+/// JSON. (Sorite patch: WebKitGTK 2.40 replaced `run_javascript` with
+/// `evaluate_javascript`; `linux-body` enables 2.40, as Tauri does.)
+#[cfg(feature = "linux-body")]
+pub(crate) fn run_script(
+  webview: &WebView,
+  script: &str,
+  callback: impl FnOnce(std::result::Result<Option<String>, gtk::glib::Error>) + 'static,
+) {
+  let cancellable: Option<&Cancellable> = None;
+  webview.evaluate_javascript(script, None, None, cancellable, move |result| {
+    callback(result.map(|value| value.to_json(0).map(|json| json.to_string())))
+  });
+}
+
+#[cfg(not(feature = "linux-body"))]
+pub(crate) fn run_script(
+  webview: &WebView,
+  script: &str,
+  callback: impl FnOnce(std::result::Result<Option<String>, gtk::glib::Error>) + 'static,
+) {
+  let cancellable: Option<&Cancellable> = None;
+  webview.run_javascript(script, cancellable, move |result| {
+    callback(result.map(|r| r.js_value().and_then(|js| js.to_json(0)).map(|json| json.to_string())))
+  });
 }

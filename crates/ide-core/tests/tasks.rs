@@ -752,3 +752,50 @@ fn terminals_need_trust_are_bounded_and_close_on_revoke() {
         "revoking trust closes terminals"
     );
 }
+
+#[test]
+fn a_task_queued_while_a_manifest_change_rediscovers_waits_for_the_new_report() {
+    // Regression (Phase 3 003): the watcher dropped the project report when
+    // a build wrote a lock file, and a provider task queued meanwhile failed
+    // with "the task's provider or project is no longer available".
+    let f = fixture(&[("app/fake.proj", ""), ("app/src/main.fk", "one\n")]);
+    let mut ide = provider_ide(&f);
+    fs::write(f.root.join("Cargo.lock"), "# written by a build\n").unwrap();
+    wait(&mut ide, "the manifest change", |ide| {
+        !matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let run = ide.run_task_action(TaskAction::Test).unwrap();
+    let state = wait_finished(&mut ide, run);
+    assert!(
+        matches!(
+            state,
+            RunState::Exited {
+                code: Some(101),
+                ..
+            }
+        ),
+        "{state:?}"
+    );
+    assert!(matches!(ide.projects(), ProjectsState::Ready(_)));
+}
+
+#[test]
+fn the_active_files_project_is_chosen_while_discovery_re_runs() {
+    let f = fixture(&[
+        ("a/fake.proj", ""),
+        ("b/fake.proj", ""),
+        ("b/src/main.fk", "one\n"),
+    ]);
+    let mut ide = provider_ide(&f);
+    fs::write(f.root.join("Cargo.lock"), "# written by a build\n").unwrap();
+    wait(&mut ide, "the manifest change", |ide| {
+        !matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let file = f.root.join("b/src/main.fk");
+    let run = ide
+        .run_task_action_for(TaskAction::Test, Some(&file))
+        .unwrap();
+    let task = ide.task_run(run).unwrap().task.clone();
+    assert!(task.0.contains("#b#"), "{task:?}");
+    wait_finished(&mut ide, run);
+}

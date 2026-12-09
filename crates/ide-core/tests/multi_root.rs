@@ -162,9 +162,13 @@ fn custom_task(ide: &mut Ide) -> ide_core::tasks::TaskId {
 #[test]
 fn overlapping_aliased_and_unrelated_roots_have_one_owner_each() {
     let mut f = fixture();
-    let link = f.base.join("app-alias");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&f.app, &link).unwrap();
+    let link = {
+        let link = f.base.join("app-alias");
+        std::os::unix::fs::symlink(&f.app, &link).unwrap();
+        link
+    };
+    // Without links (Windows CI), the same folder named twice.
     #[cfg(not(unix))]
     let link = f.app.clone();
     let notices = add(&mut f.ide, &[&f.vendor, &f.other, &link]);

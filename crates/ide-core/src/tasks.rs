@@ -807,14 +807,16 @@ impl Ide {
         action: TaskAction,
         file: Option<&std::path::Path>,
     ) -> Result<RunId, String> {
-        let owner = file.and_then(|file| match &self.projects {
-            crate::ProjectsState::Ready(report) => report
+        // While a manifest change re-runs discovery the previous report
+        // still says which project owns the file; the run itself waits for
+        // the new report before it starts.
+        let owner = file.and_then(|file| {
+            self.current_or_stale_projects()?
                 .projects
                 .iter()
                 .filter(|p| file.starts_with(&p.root))
                 .max_by_key(|p| p.root.components().count())
-                .map(|p| p.id.clone()),
-            _ => None,
+                .map(|p| p.id.clone())
         });
         let candidates = || self.tasks.configs.iter().filter(|c| c.action == action);
         let id = owner
@@ -939,6 +941,23 @@ impl Ide {
             let Some(run) = self.tasks.run(id).cloned() else {
                 continue;
             };
+            // A manifest change (for example the lock file a build writes)
+            // re-runs project discovery. A provider task waits for the new
+            // report instead of failing against a missing one.
+            if matches!(run.config.command, TaskCommand::Provider { .. })
+                && !matches!(self.projects, ProjectsState::Ready(_))
+            {
+                if matches!(
+                    self.projects,
+                    ProjectsState::NotRequested | ProjectsState::Failed(_)
+                ) {
+                    let _ = self.request_projects();
+                }
+                if matches!(self.projects, ProjectsState::Discovering) {
+                    self.tasks.queue.push_front(id);
+                    break;
+                }
+            }
             // Re-check trust at start, not only when queued.
             let authorized = self
                 .authorize_in(Permission::WorkspaceExecution, &run.root)

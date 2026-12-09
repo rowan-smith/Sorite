@@ -436,3 +436,48 @@ fn oversized_requests_are_refused_before_their_command_runs() {
     // The session still answers.
     assert!(invoke(&webview, "hello", json!({"args": {}})).is_ok());
 }
+
+/// Tagged input enums refuse fields they do not know (serde
+/// `deny_unknown_fields`). The TypeScript generator does not model that
+/// attribute on enums, so this guards it directly.
+#[test]
+fn tagged_inputs_refuse_unknown_fields() {
+    fn check<T: serde::de::DeserializeOwned>(name: &str, good: Value) {
+        assert!(
+            serde_json::from_value::<T>(good.clone()).is_ok(),
+            "{name}: {good}"
+        );
+        let mut bad = good;
+        bad.as_object_mut()
+            .unwrap()
+            .insert("extra".into(), json!(1));
+        assert!(
+            serde_json::from_value::<T>(bad).is_err(),
+            "{name} accepted an extra field"
+        );
+    }
+    check::<sorite_web::debug::WireDebugTarget>(
+        "WireDebugTarget",
+        json!({"kind": "program", "project": "p", "path": "a.py"}),
+    );
+    check::<sorite_web::history::WireResourceOp>(
+        "WireResourceOp",
+        json!({"kind": "move", "from": "a", "to": "b"}),
+    );
+    check::<sorite_web::terminal::WireTermInput>(
+        "WireTermInput",
+        json!({"kind": "text", "text": "x"}),
+    );
+    check::<sorite_web::semantics::WireSemanticRequest>(
+        "WireSemanticRequest",
+        json!({"kind": "hover", "at": 1}),
+    );
+    check::<sorite_web::semantics::WireSemanticAction>(
+        "WireSemanticAction",
+        json!({"kind": "select", "delta": 1}),
+    );
+    check::<sorite_web::navigation::WireLocationAction>(
+        "WireLocationAction",
+        json!({"kind": "open", "index": 0}),
+    );
+}

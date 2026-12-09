@@ -231,6 +231,14 @@ impl Ide {
         owner_index(self.roots.iter().map(Workspace::root), path).map(|i| &self.roots[i])
     }
 
+    /// The root that owns `path` and the path spelled under it, accepting
+    /// another spelling of a root folder (see
+    /// [`crate::workspace::respell_under`]).
+    pub fn owner_root_respelled(&self, path: &Path) -> Option<(&Workspace, PathBuf)> {
+        let path = crate::workspace::respell_under(self.roots.iter().map(Workspace::root), path)?;
+        self.owner_root(&path).map(|w| (w, path))
+    }
+
     /// The saved definition the workspace was opened from (or last saved
     /// to).
     pub fn workspace_definition(&self) -> Option<&Path> {

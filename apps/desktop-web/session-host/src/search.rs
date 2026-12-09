@@ -216,6 +216,11 @@ impl Owner {
                 paths: Vec::new(),
             });
         }
+        if self.ide.file_list_stale() {
+            // Files changed: answer from the current list while a new one
+            // is made (`searchChanged` when it arrives).
+            let _ = self.ide.request_file_list();
+        }
         let paths = self
             .ide
             .quick_open(query, limit.clamp(1, MAX_QUICK_OPEN))
@@ -292,6 +297,7 @@ impl Owner {
     pub(crate) fn search_fingerprint(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.ide.file_list_ready().hash(&mut h);
+        self.ide.file_list_stale().hash(&mut h);
         match self.ide.search_state() {
             SearchState::Idle => 0u8.hash(&mut h),
             SearchState::Running => {
