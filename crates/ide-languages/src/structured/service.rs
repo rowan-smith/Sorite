@@ -64,6 +64,9 @@ impl StructuredService {
         });
         let worker = thread::Builder::new()
             .name("structured".into())
+            // Schema validation recurses through data and references
+            // (bounded): give it room.
+            .stack_size(16 * 1024 * 1024)
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || worker_loop(&shared)

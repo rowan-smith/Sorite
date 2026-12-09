@@ -1833,6 +1833,7 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "pulldown-cmark",
+ "regex",
  "roxmltree",
  "saphyr-parser",
  "serde",
