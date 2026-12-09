@@ -24,6 +24,8 @@ pub const MAX_SELECT_DELTA: isize = 1000;
 /// Code actions returned for one menu.
 pub const MAX_CODE_ACTIONS: usize = 200;
 pub const MAX_OCCURRENCES: usize = 1000;
+/// Lines one `semantic_tokens` call may cover.
+pub const MAX_TOKEN_LINES: usize = 5000;
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
@@ -56,6 +58,9 @@ pub enum WireSemanticRequest {
     Folds,
     /// Inlay hints for UTF-16 `[from, to)` (the visible lines).
     InlayHints { from: usize, to: usize },
+    /// Semantic tokens (a delta when the server offers it); fetch them
+    /// with `semantic_tokens` once `tokensRevision` matches.
+    SemanticTokens,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -207,6 +212,19 @@ pub struct WireOutlineEntry {
     pub depth: usize,
 }
 
+/// Semantic tokens for some lines, flattened: four numbers per token
+/// (UTF-16 start offset in the document, UTF-16 length, type index into
+/// `types`, modifier bits indexing `modifiers`).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireTokens {
+    pub revision: String,
+    pub types: Vec<String>,
+    pub modifiers: Vec<String>,
+    pub data: Vec<u32>,
+}
+
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -240,6 +258,8 @@ pub struct SemanticState {
     #[cfg_attr(feature = "ts", ts(type = "[number, number] | null"))]
     pub hints_range: Option<(usize, usize)>,
     pub hints: Vec<WireInlayHint>,
+    /// Set when semantic tokens for this revision are ready (`semantic_tokens`).
+    pub tokens_revision: Option<String>,
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -293,6 +313,7 @@ impl Owner {
                 self.ide.request_occurrences(id, offset)
             }
             WireSemanticRequest::Folds => self.ide.request_folds(id),
+            WireSemanticRequest::SemanticTokens => self.ide.request_semantic_tokens(id),
             WireSemanticRequest::InlayHints { from, to } => {
                 let (Some(a), Some(b)) = (
                     text.checked_utf16_offset_to_char(*from),
@@ -396,6 +417,55 @@ impl Owner {
         }))
     }
 
+    /// Semantic tokens of lines `[from_line, to_line)` at the current
+    /// revision (`None`: not ready or out of date).
+    pub fn semantic_tokens(
+        &self,
+        doc: &str,
+        from_line: usize,
+        to_line: usize,
+    ) -> Result<Option<WireTokens>, BridgeError> {
+        let id = self.document_id(doc)?;
+        if to_line < from_line || to_line - from_line > MAX_TOKEN_LINES {
+            return Err(BridgeError::invalid("line range"));
+        }
+        let text = &self.ide.document(id).expect("exists").text;
+        let Some(tokens) = self.ide.semantic_tokens(id) else {
+            return Ok(None);
+        };
+        let lines = text.len_lines();
+        let mut data = Vec::new();
+        let (mut line, mut col) = (0usize, 0usize);
+        for t in tokens.data.chunks_exact(5) {
+            line += t[0] as usize;
+            col = if t[0] == 0 {
+                col + t[1] as usize
+            } else {
+                t[1] as usize
+            };
+            if line >= to_line || line >= lines {
+                break;
+            }
+            if line < from_line || t[3] as usize >= tokens.types.len() {
+                continue;
+            }
+            let first = text.line_to_char(line);
+            let start = text.char_to_utf16_offset(first);
+            let end_of_line = text.char_to_utf16_offset(first + text.line_len_chars(line));
+            let (from, len) = (start + col, t[2] as usize);
+            if from + len > end_of_line {
+                continue; // multi-line or out of range: not drawn
+            }
+            data.extend([from as u32, len as u32, t[3], t[4]]);
+        }
+        Ok(Some(WireTokens {
+            revision: tokens.revision.0.to_string(),
+            types: tokens.types.iter().map(|t| bounded(t)).collect(),
+            modifiers: tokens.modifiers.iter().map(|m| bounded(m)).collect(),
+            data,
+        }))
+    }
+
     pub fn semantic_state(&self, doc: &str) -> Result<SemanticState, BridgeError> {
         let id = self.document_id(doc)?;
         Ok(self.state_of(id))
@@ -493,7 +563,12 @@ impl Owner {
                     .collect()
             })
             .unwrap_or_default();
+        let tokens_revision = self
+            .ide
+            .semantic_tokens(id)
+            .map(|t| t.revision.0.to_string());
         SemanticState {
+            tokens_revision,
             folds,
             hints_range,
             hints,
@@ -520,6 +595,7 @@ impl Owner {
             self.ide.occurrences_document(),
             self.ide.folds_document(),
             self.ide.hints_document(),
+            self.ide.tokens_document(),
         ];
         let mut any = false;
         for id in docs.into_iter().flatten() {

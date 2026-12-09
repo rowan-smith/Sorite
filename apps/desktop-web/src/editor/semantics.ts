@@ -30,6 +30,7 @@ import type {
   WireSemanticRequest,
   WireOutline,
   WireSignature,
+  WireTokens,
 } from "../bridge/generated/contract";
 import { confirmedMapper } from "./find";
 import { serverFolds, setServerFolds } from "./folding";
@@ -41,6 +42,8 @@ export interface SemanticSource {
   semanticState(doc: string): Promise<SemanticState>;
   /** The outline at the core's revision (hosts without it: no outline). */
   semanticOutline?(doc: string): Promise<WireOutline | null>;
+  /** Semantic tokens of 0-based lines `[fromLine, toLine)`. */
+  semanticTokens?(doc: string, fromLine: number, toLine: number): Promise<WireTokens | null>;
 }
 
 /** `semanticChanged` events, by document, for every view of it. */
@@ -252,6 +255,82 @@ export const hintsField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/** Theme classes for semantic token types (the syntax colours, so every
+ * theme applies); unknown types draw nothing. */
+const TOKEN_CLASS: Record<string, string> = {
+  namespace: "tok-module",
+  type: "tok-type",
+  class: "tok-type",
+  enum: "tok-type",
+  interface: "tok-type",
+  struct: "tok-type",
+  typeParameter: "tok-type",
+  parameter: "tok-variable",
+  variable: "tok-variable",
+  property: "tok-property",
+  enumMember: "tok-constant",
+  function: "tok-function",
+  method: "tok-function",
+  macro: "tok-macro",
+  keyword: "tok-keyword",
+  modifier: "tok-keyword",
+  comment: "tok-comment",
+  string: "tok-string",
+  regexp: "tok-string",
+  number: "tok-number",
+  operator: "tok-operator",
+  decorator: "tok-attribute",
+};
+
+export interface Token {
+  from: number;
+  to: number;
+  cls: string;
+}
+
+/** Decode `semantic_tokens` data (start, length, type, modifier bits). */
+export function decodeTokens(t: WireTokens, map: (pos: number, assoc: -1 | 1) => number): Token[] {
+  const out: Token[] = [];
+  const marks = new Map<number, string>();
+  t.modifiers.forEach((m, i) => {
+    if (m === "deprecated") marks.set(i, "cm-st-deprecated");
+    else if (m === "defaultLibrary") marks.set(i, "cm-st-library");
+  });
+  for (let i = 0; i + 3 < t.data.length; i += 4) {
+    const [start, len, type, mods] = [t.data[i]!, t.data[i + 1]!, t.data[i + 2]!, t.data[i + 3]!];
+    const base = TOKEN_CLASS[t.types[type] ?? ""];
+    let extra = "";
+    for (const [bit, cls] of marks) if (mods & (1 << bit)) extra += ` ${cls}`;
+    if (!base && !extra) continue;
+    const from = map(start, 1);
+    const to = map(start + len, -1);
+    if (to > from) out.push({ from, to, cls: `cm-st${base ? ` ${base}` : ""}${extra}` });
+  }
+  return out;
+}
+
+export const setTokens = StateEffect.define<readonly Token[]>();
+
+/** Semantic highlighting over the syntax colours (innermost wins). */
+export const tokensField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setTokens)) {
+        return Decoration.set(
+          e.value.map((t) => Decoration.mark({ class: t.cls }).range(t.from, t.to)),
+          true,
+        );
+      }
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (f) => Prec.high(EditorView.decorations.from(f)),
+});
+
+/** Lines of semantic tokens asked beyond the viewport. */
+const TOKEN_MARGIN_LINES = 200;
+
 const HINT_DELAY_MS = 150;
 /** Lines asked beyond the viewport, so short scrolls need no request. */
 const HINT_MARGIN_LINES = 60;
@@ -442,6 +521,10 @@ export function semantics(
   let lastHints = "[]";
   let hintsCover: { revision: string; from: number; to: number } | null = null;
   let hintTimer: ReturnType<typeof setTimeout> | null = null;
+  // Semantic tokens: the revision they are for, and the lines covered.
+  let tokensFor: string | null = null;
+  let tokensCover: { revision: string; from: number; to: number } | null = null;
+  let tokensFetching = false;
 
   const apply = (state: SemanticState) => {
     const view = getView();
@@ -487,6 +570,7 @@ export function semantics(
         stale = true;
       }
     }
+    if (state.tokensRevision && state.tokensRevision === state.revision) fetchTokens(state.tokensRevision);
     if (state.hintsRange) {
       hintsCover = { revision: state.revision, from: map(state.hintsRange[0], -1), to: map(state.hintsRange[1], 1) };
       const hints = state.hints.map((h) => ({ ...h, at: map(h.at, 1) }));
@@ -567,6 +651,9 @@ export function semantics(
       const revision = sync.confirmedRevision;
       if (revision === outlineShown || revision === outlineAsked) return;
       void source.semanticRequest(doc, revision, { kind: "folds" }).catch(() => undefined);
+      if (source.semanticTokens && tokensFor !== revision) {
+        void source.semanticRequest(doc, revision, { kind: "semanticTokens" }).catch(() => undefined);
+      }
       void source
         .semanticRequest(doc, revision, { kind: "outline" })
         .then((reply) => {
@@ -582,6 +669,35 @@ export function semantics(
         })
         .catch(() => undefined);
     }, delay);
+  };
+
+  /** Fetch tokens for the visible lines (with a margin) unless the lines
+   * are already covered at this revision. */
+  const fetchTokens = (revision: string) => {
+    const view = getView();
+    if (!view || disposed || tokensFetching || !source.semanticTokens) return;
+    const { doc: text } = view.state;
+    const first = text.lineAt(view.viewport.from).number - 1;
+    const last = text.lineAt(view.viewport.to).number;
+    const cover = tokensCover;
+    if (cover && cover.revision === revision && cover.from <= first && last <= cover.to) return;
+    const from = Math.max(0, first - TOKEN_MARGIN_LINES);
+    const to = Math.min(text.lines, last + TOKEN_MARGIN_LINES);
+    tokensFetching = true;
+    void source
+      .semanticTokens(doc, from, to)
+      .then((tokens) => {
+        const v = getView();
+        if (!tokens || !v || disposed || tokens.revision !== revision || revision !== sync.confirmedRevision) return;
+        const map = confirmedMapper(v.state, sync.confirmedLen);
+        if (!map) return;
+        tokensFor = revision;
+        tokensCover = { revision, from, to };
+        v.dispatch({ effects: setTokens.of(decodeTokens(tokens, map)) });
+      }, () => undefined)
+      .finally(() => {
+        tokensFetching = false;
+      });
   };
 
   /** Inlay hints for the visible lines (with a margin), after scrolling or
@@ -738,6 +854,7 @@ export function semantics(
   const restWatch = EditorView.updateListener.of((update) => {
     if (update.selectionSet || update.docChanged) scheduleOccurrences();
     if (update.viewportChanged || update.docChanged) scheduleHints();
+    if (update.viewportChanged && tokensFor === sync.confirmedRevision) fetchTokens(tokensFor);
   });
 
   const clicks = EditorView.domEventHandlers({
@@ -798,7 +915,7 @@ export function semantics(
   scheduleOutline();
 
   return {
-    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, restWatch],
+    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, tokensField, restWatch],
     refresh,
     request: (req) => void request(req).then((reply) => {
       if (reply?.status === "unavailable") onUnavailable?.(reply.message);

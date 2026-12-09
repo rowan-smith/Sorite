@@ -1053,7 +1053,7 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "semanticTokens" };
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
@@ -1116,7 +1116,11 @@ folds: Array<WireFold> | null,
 /**
  * Inlay hints for this revision, with the UTF-16 range they cover.
  */
-hintsRange: [number, number] | null, hints: Array<WireInlayHint>, };
+hintsRange: [number, number] | null, hints: Array<WireInlayHint>, 
+/**
+ * Set when semantic tokens for this revision are ready (`semantic_tokens`).
+ */
+tokensRevision: string | null, };
 
 export type WireOccurrence = { 
 /**
@@ -1163,6 +1167,8 @@ revision: string, entries: Array<WireOutlineEntry>,
  * The server answered more than the bounds allow.
  */
 truncated: boolean, };
+
+export type WireTokens = { revision: string, types: Array<string>, modifiers: Array<string>, data: Array<number>, };
 
 export type WireCodeAction = { title: string, kind: string | null, preferred: boolean, 
 /**
@@ -1723,6 +1729,7 @@ export interface Commands {
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };
   semantic_outline: { args: DocArgs; reply: WireOutline | null };
+  semantic_tokens: { args: LinesArgs; reply: WireTokens | null };
   locations: { args: GenerationArgs; reply: LocationsReply | null };
   location_action: { args: LocationActionArgs; reply: null };
   attach_document: { args: DocArgs; reply: OpenedDocument };
@@ -1856,4 +1863,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "a5f8a0ed71c4db8f";
+export const CONTRACT_DIGEST = "ca9ecc7c37ac623f";
