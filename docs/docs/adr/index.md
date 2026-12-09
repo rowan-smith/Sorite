@@ -45,7 +45,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0026](./0026-ai-tools-and-agent.md) | Typed AI tools, a bounded agent and debugger assistance | Proposed |
 | [0027](./0027-webview-frontend-candidate.md) | Tauri 2, React and CodeMirror 6 frontend over the Rust core (incremental migration; egui stays default until 014) | Accepted |
 | [0028](./0028-rendering-runtime-independence.md) | Rendering runtime independence; Wry as the WebView runtime, Servo deferred | Accepted |
-| [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView is the default frontend, egui a lightweight fallback | Accepted |
+| [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView is the default frontend, egui a lightweight fallback | Accepted; superseded in part by 0044 |
 | [0030](./0030-multi-root-workspaces.md) | Multi-root workspaces: ordered roots, one owner per path, per-root authority | Proposed |
 | [0031](./0031-shared-watcher-and-ignore-service.md) | One file watcher and one ignore service for every consumer | Proposed |
 | [0032](./0032-local-history-and-resource-transactions.md) | Local history and checked resource transactions | Proposed |
@@ -60,7 +60,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0041](./0041-advanced-semantic-intelligence.md) | Advanced language features stay server-backed, revision-bound and reviewed | Proposed |
 | [0042](./0042-ecosystem-language-crates.md) | Language ecosystems move into their own crates, statically linked | Proposed |
 | [0043](./0043-supporting-files-in-the-core.md) | Supporting files are understood in the core, without servers | Proposed |
-| [0044](./0044-native-workbench-and-editor.md) | Native workbench (egui) and host-independent editor, with WebViews on demand in separate processes | Proposed |
+| [0044](./0044-native-workbench-and-editor.md) | Native workbench (egui first) and host-independent editor, with WebViews on demand | Accepted in direction with amendments 2026-12-10; implementation not started |
 
 ## Template
 

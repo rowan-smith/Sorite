@@ -40,9 +40,11 @@ The owner accepted 005–013 functionally but not their performance, and authori
 
 **Status (2026-12-09): H01–H10 complete and reviewed. Owner decisions recorded in ADR 0029 (WebView is the primary development frontend and the production default; egui kept as a lightweight fallback; no duplicate UI work; no other framework migration). The default-selection and docs part of 014 is done; its Phase 3 handoff is not started. 014 and Phase 3 still need separate explicit approval.**
 
+**Status (2026-12-10): 014 is CLOSED AS SUPERSEDED by owner decision.** Its default-selection and documentation part was done under ADR 0029; egui is not retired (it is the initial toolkit of the native workbench, ADR 0044); the Phase 3 hand-over happened through the Phase 3 queue. The file `014-integration-handoff.md` was removed with this note. Nothing else of the Phase 2.5 record changes.
+
 ## Phase 3 queue (owner request 2026-12-09)
 
-The owner has requested the Phase 3 requirements and addenda be prepared for sequential implementation. Begin at `phase-3/README.md`, then `phase-3/001-phase2-review.md`. This does not retire egui or reverse ADR 0029. The old 014 remains separately gated and intact; Phase 3 task 001 reconciles technical prerequisites without assuming separate 014 approval. No automatic signing, installers or publication; see ADR 0029 and Phase 3 task 038. Do not mix the two queues or delete this Phase 2.5 record when closing Phase 3.
+The owner has requested the Phase 3 requirements and addenda be prepared for sequential implementation. Begin at `phase-3/README.md`, then `phase-3/001-phase2-review.md`. This does not retire egui or reverse ADR 0029. The old 014 remains separately gated and intact; Phase 3 task 001 reconciles technical prerequisites without assuming separate 014 approval. No automatic signing, installers or publication; see ADR 0029 and Phase 3 task 038. Do not mix the queues or delete this Phase 2.5 record when closing Phase 3. (The old 014 was closed as superseded on 2026-12-10; see the status note above.)
 
 ## Remaining programme: Phases 3 to 5 (owner request 2026-12-09)
 
@@ -56,7 +58,17 @@ One sequential order covers all remaining work. Finish each queue before the nex
 | 4 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4H (P4H-017) |
 | 5 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
 
-Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL. The Phase 2.5 file `014-integration-handoff.md` stays separately gated and untouched.
+### Native frontend migration queue (owner decision 2026-12-10)
+
+`native-frontend/` holds packages NF-001 to NF-029 for ADR 0044 (native workbench and editor, WebViews on demand). **It is prepared and not started; it is worked only on the owner's instruction.** It runs beside the table above, not inside it:
+
+- Phase 3 continues to 013E, which is the parity freeze for the WebView workbench. After 013E the WebView workbench receives fixes, not new views.
+- NF-001 to NF-010 (foundation) may run alongside Phase 3. Phase 3 packages from 018 on build their views natively and only after NF-018 (checkpoint B); their core, contracts and tests may proceed earlier.
+- Phase 5 targets the native frontend and does not start before NF-026 (parity).
+- Shared crates belong to the Phase 3 queue within the decisions of the foundational architecture review; see the ownership rules in `native-frontend/README.md`.
+- NF checkpoints: 010, 018, 026, 027 (default switch, explicit owner approval and mandatory hardware, accessibility and input-method verification) and 029.
+
+Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF.
 
 ### Checkpoint protocol
 

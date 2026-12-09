@@ -2,6 +2,7 @@
 
 - Status: Accepted 2026-12-09 by the owner, after reviewing the [Phase 2.5H report](../roadmap/phase-2-5h.md#h10--report-and-recommendation). Amended the same day: the WebView is also the production default.
 - Date: 2026-12-09
+- Superseded in part by [0044](./0044-native-workbench-and-editor.md) (owner, 2026-12-10): the rejection of another rendering framework migration, and the WebView as the place for new user-interface work once the Phase 3 parity freeze is reached. **Still in force:** the WebView workbench is the production default, buildable and available, until the owner explicitly approves the native default switch; the shared Rust core; no duplicate user-interface work. egui is no longer only a fallback: it is the initial toolkit of the native workbench.
 - Builds on [0027](./0027-webview-frontend-candidate.md) (WebView frontend) and [0028](./0028-rendering-runtime-independence.md) (Tauri 2 + Wry); amends the role of egui ([0002](./0002-ui-framework.md))
 
 ## Context

@@ -456,7 +456,7 @@ Closing the investigation here and staying on the WebView is a sound reading of 
 
 ### Owner decision, 2026-12-10
 
-The owner did not take the recommendation above as the outcome. The decision at Gate 2 is that the evidence is sufficient to select an architecture and plan a migration towards a native workbench and editor with on-demand WebViews; that Stage A moves into implementation and hardening; and that hardware performance and accessibility verification stay mandatory before production. The plan is the proposed [ADR 0044](../adr/0044-native-workbench-and-editor.md) and the [native frontend migration specification](./native-frontend-migration.md). The measurements, gaps and risks recorded in this ledger are unchanged by the decision and are carried into that plan's register of uncertainties.
+The owner did not take the recommendation above as the outcome. The decision at Gate 2 is that the evidence is sufficient to select an architecture and plan a migration towards a native workbench and editor with on-demand WebViews; that Stage A moves into implementation and hardening; and that hardware performance and accessibility verification stay mandatory before production. The plan, approved with amendments the same day, is [ADR 0044](../adr/0044-native-workbench-and-editor.md) and the [native frontend migration specification](./native-frontend-migration.md). The measurements, gaps and risks recorded in this ledger are unchanged by the decision and are carried into that plan's register of uncertainties.
 
 ### Budget
 
