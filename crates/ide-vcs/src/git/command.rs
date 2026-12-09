@@ -373,6 +373,21 @@ pub fn run_operation(
         .filter(|(k, _)| k != "GIT_LITERAL_PATHSPECS")
         .collect();
     spec.env.push(("GIT_EDITOR".into(), ":".into()));
+    // Never prompt on the terminal Sorite may have been started from (the
+    // process would stop there until its deadline): `ssh` (OpenSSH 8.4+)
+    // asks a program that always declines instead, so a key that needs a
+    // passphrase or an unknown host key fails at once with SSH's message.
+    // Credentials come from helpers and agents.
+    #[cfg(unix)]
+    if let Some(decline) = ["/usr/bin/false", "/bin/false"]
+        .iter()
+        .find(|p| Path::new(p).exists())
+    {
+        spec.env.retain(|(k, _)| k != "SSH_ASKPASS");
+        spec.env.push(("SSH_ASKPASS".into(), (*decline).into()));
+        spec.env
+            .push(("SSH_ASKPASS_REQUIRE".into(), "force".into()));
+    }
     spec.env.push(("GIT_MERGE_AUTOEDIT".into(), "no".into()));
     if let Some((root, git_dir)) = repo {
         spec.env.push(("GIT_DIR".into(), git_dir.into()));

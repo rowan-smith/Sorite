@@ -122,7 +122,7 @@ pub(crate) fn filtered_env(
 
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(authorization\s*[:=]\s*).*$|(bearer\s+)\S+|((?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*)[^\s,;]+|([a-z][a-z0-9+.-]*://)([^/\s@]+)@",
+        r"(?i)(authorization\s*[:=]\s*).*$|(bearer\s+)\S+|((?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*)[^\s,;]+|([a-z][a-z0-9+.-]*://)([^/\s@]+)@|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})",
     )
     .expect("valid regex")
 });
@@ -288,6 +288,16 @@ mod tests {
         );
         assert_eq!(redact("ssh://git@host/r"), "ssh://git@host/r");
         assert_eq!(redact("ssh://alice@host/r"), "ssh://[redacted]@host/r");
+        // Well-known token formats, wherever they appear.
+        assert_eq!(
+            redact("remote: ghp_abcdefghijklmnopqrstuvwxyz0123 rejected"),
+            "remote: [redacted] rejected"
+        );
+        assert_eq!(
+            redact("using glpat-ABCDEFGHIJKLMNOPQRST12"),
+            "using [redacted]"
+        );
+        assert_eq!(redact("branch ghp_short"), "branch ghp_short");
     }
 
     #[test]

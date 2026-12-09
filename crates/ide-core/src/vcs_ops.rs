@@ -170,8 +170,10 @@ impl OpsState {
     }
 }
 
+/// Errors carry Git's own messages, which may quote a remote URL with its
+/// credentials (`https://user:token@host`): masked like progress lines.
 fn error_text(e: &VcsError) -> String {
-    e.to_string()
+    ide_process::redact(&e.to_string())
 }
 
 impl Ide {
@@ -648,7 +650,8 @@ impl Ide {
                         .map(|r| r.label.clone())
                         .unwrap_or_default();
                     let state = match result {
-                        Ok(outcome) => {
+                        Ok(mut outcome) => {
+                            outcome.message = ide_process::redact(&outcome.message);
                             if !outcome.conflicts.is_empty() {
                                 self.notices.push(Notice::Error(outcome.message.clone()));
                             } else if !outcome.message.is_empty() {
