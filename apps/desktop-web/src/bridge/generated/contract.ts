@@ -201,6 +201,10 @@ revision: string, items: Array<WireDiagnostic>, truncated: boolean, };
 
 export type WireProblem = { severity: WireSeverity, message: string, source: string | null, 
 /**
+ * The rule's code; with `source` it names the rule for `inspection`.
+ */
+code: string | null, 
+/**
  * Zero-based line and UTF-16 column.
  */
 line: number, character: number, };
@@ -1448,6 +1452,12 @@ export type ThemeArgs = { generation: string, id: string, };
 
 export type LinesArgs = { generation: string, doc: string, fromLine: number, toLine: number, };
 
+export type InspectionArgs = { generation: string, action: WireInspectionAction, };
+
+export type WireInspectionAction = { "kind": "level", rule: string, level: WireInspectionLevel | null, } | { "kind": "suppress", rule: string, path: string, } | { "kind": "profile", name: string, };
+
+export type WireInspectionLevel = "error" | "warning" | "info" | "hint" | "off";
+
 export type BreakpointArgs = { generation: string, doc: string, line: number, };
 
 export type PathArgs = { generation: string, 
@@ -1768,6 +1778,7 @@ export interface Commands {
   semantic_state: { args: DocArgs; reply: SemanticState };
   semantic_outline: { args: DocArgs; reply: WireOutline | null };
   semantic_templates: { args: DocArgs; reply: Array<WireTemplate> };
+  inspection: { args: InspectionArgs; reply: null };
   semantic_tokens: { args: LinesArgs; reply: WireTokens | null };
   locations: { args: GenerationArgs; reply: LocationsReply | null };
   location_action: { args: LocationActionArgs; reply: null };
@@ -1902,4 +1913,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "28c7ffa62b17226c";
+export const CONTRACT_DIGEST = "f7b66b6f745cece6";

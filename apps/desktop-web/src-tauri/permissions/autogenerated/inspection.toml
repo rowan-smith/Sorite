@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inspection"
+description = "Enables the inspection command without any pre-configured scope."
+commands.allow = ["inspection"]
+
+[[permission]]
+identifier = "deny-inspection"
+description = "Denies the inspection command without any pre-configured scope."
+commands.deny = ["inspection"]

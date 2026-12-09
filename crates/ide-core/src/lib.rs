@@ -17,6 +17,7 @@ pub mod decorations;
 pub mod documents;
 pub mod exclusions;
 mod fsio;
+pub mod inspections;
 pub mod keybindings;
 pub mod metrics;
 pub mod profile;

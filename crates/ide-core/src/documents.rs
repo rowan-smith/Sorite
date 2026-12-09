@@ -131,6 +131,8 @@ pub struct DocumentDiagnostic {
     pub severity: Severity,
     pub message: String,
     pub source: Option<String>,
+    /// The server's code for the rule (numbers as text).
+    pub code: Option<String>,
 }
 
 #[derive(Debug)]

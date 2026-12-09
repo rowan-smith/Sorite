@@ -152,6 +152,8 @@ export type {
   SemanticState,
   WireOutline,
   WireTemplate,
+  WireInspectionAction,
+  WireInspectionLevel,
   WireTokens,
   WireFold,
   WireInlayHint,

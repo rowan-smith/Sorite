@@ -2679,6 +2679,19 @@ impl Ide {
     ) -> bool {
         // Late results from a service the document no longer uses (for
         // example after revoking trust) are dropped.
+        let Some(path) = self
+            .documents
+            .values()
+            .find(|d| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+            .map(|d| d.path.clone())
+        else {
+            return false;
+        };
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        let relative = match self.owner_root(&path) {
+            Some(w) => path.strip_prefix(w.root()).unwrap_or(&path).to_path_buf(),
+            None => path,
+        };
         let Some(doc) = self
             .documents
             .values_mut()
@@ -2699,6 +2712,14 @@ impl Ide {
         let converted: Vec<DocumentDiagnostic> = diagnostics
             .into_iter()
             .filter_map(|d| {
+                let code = d.code.as_ref().map(code_text);
+                // The user's profile may change the severity or hide it.
+                let severity = inspections.severity(
+                    Severity::from_lsp(d.severity),
+                    d.source.as_deref(),
+                    code.as_deref(),
+                    &relative,
+                )?;
                 // Strict: a range outside the text is reported, not clamped
                 // onto some other code.
                 let start = text.checked_utf16_to_char(to_utf16(d.range.start));
@@ -2706,9 +2727,10 @@ impl Ide {
                 match (start, end) {
                     (Some(start), Some(end)) if start <= end => Some(DocumentDiagnostic {
                         range: start..end,
-                        severity: Severity::from_lsp(d.severity),
+                        severity,
                         message: d.message,
                         source: d.source,
+                        code,
                     }),
                     _ => {
                         invalid += 1;
@@ -3454,5 +3476,13 @@ fn to_utf16(position: ide_languages::lsp::lsp_types::Position) -> Utf16Position 
     Utf16Position {
         line: position.line,
         character: position.character,
+    }
+}
+
+/// A diagnostic code as text (servers send numbers or strings).
+pub(crate) fn code_text(code: &ide_languages::lsp::lsp_types::NumberOrString) -> String {
+    match code {
+        ide_languages::lsp::lsp_types::NumberOrString::Number(n) => n.to_string(),
+        ide_languages::lsp::lsp_types::NumberOrString::String(s) => s.clone(),
     }
 }

@@ -35,17 +35,17 @@ use sorite_session_host::contract::{
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
     FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
-    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, LayoutArgs, LinesArgs,
-    LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs,
-    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
-    RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
-    VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs,
-    VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs,
-    VcsRevisionChangeArgs, VcsRunArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs,
+    ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs,
+    ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs,
+    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
+    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs,
+    VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs,
+    VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs,
+    VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs,
+    VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1203,6 +1203,14 @@ async fn semantic_outline(
     let DocArgs { generation, doc } = args;
     host.owner
         .call(&generation, move |o| o.semantic_outline(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn inspection(host: State<'_, Host>, args: InspectionArgs) -> Result<(), BridgeError> {
+    let InspectionArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.inspection(&action))
         .await
 }
 
@@ -3319,6 +3327,7 @@ pub fn build<R: Runtime>(
             semantic_state,
             semantic_outline,
             semantic_templates,
+            inspection,
             semantic_tokens,
             locations,
             location_action,

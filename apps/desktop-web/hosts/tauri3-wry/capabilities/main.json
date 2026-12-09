@@ -170,6 +170,7 @@
     "allow-semantic-state",
     "allow-semantic-outline",
     "allow-semantic-templates",
+    "allow-inspection",
     "allow-semantic-tokens",
     "allow-locations",
     "allow-location-action",

@@ -386,6 +386,7 @@ pub struct Problem {
     pub severity: Severity,
     pub message: String,
     pub source: Option<String>,
+    pub code: Option<String>,
     /// Zero-based line and UTF-16 column.
     pub position: Utf16Position,
 }
@@ -2265,6 +2266,103 @@ impl Ide {
         }
     }
 
+    // ---- inspections ------------------------------------------------------------
+
+    /// Set a rule's level in the active profile (or the base rules when no
+    /// profile is active); `None` removes the override. Saved to
+    /// settings.toml and applied to open documents at once.
+    pub fn set_inspection_level(
+        &mut self,
+        rule: &str,
+        level: Option<crate::inspections::Level>,
+    ) -> Result<(), String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > 200 {
+            return Err("the rule name is empty or too long".into());
+        }
+        let settings = &mut self.settings.inspections;
+        let table = if settings.profile.is_empty() {
+            &mut settings.rules
+        } else {
+            settings
+                .profiles
+                .entry(settings.profile.clone())
+                .or_default()
+        };
+        match level {
+            Some(level) => {
+                if table.len() >= crate::inspections::MAX_RULES && !table.contains_key(rule) {
+                    return Err("too many inspection rules".into());
+                }
+                table.insert(rule.to_owned(), level);
+            }
+            None => {
+                table.remove(rule);
+            }
+        }
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Turn a rule off for files matching `path` (a glob relative to the
+    /// workspace folder; empty: every file).
+    pub fn suppress_inspection(&mut self, rule: &str, path: &str) -> Result<(), String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > 200 || path.chars().count() > 400 {
+            return Err("the rule or path is empty or too long".into());
+        }
+        if !path.is_empty() && globset::Glob::new(path).is_err() {
+            return Err(format!("`{path}` is not a valid pattern"));
+        }
+        let list = &mut self.settings.inspections.suppress;
+        let entry = crate::inspections::Suppression {
+            rule: rule.to_owned(),
+            path: path.to_owned(),
+        };
+        if !list.contains(&entry) {
+            if list.len() >= crate::inspections::MAX_SUPPRESSIONS {
+                return Err("too many suppressions".into());
+            }
+            list.push(entry);
+        }
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Choose the active inspection profile (empty: none).
+    pub fn set_inspection_profile(&mut self, profile: &str) -> Result<(), String> {
+        if !profile.is_empty() && !self.settings.inspections.profiles.contains_key(profile) {
+            return Err(format!("no inspection profile `{profile}`"));
+        }
+        self.settings.inspections.profile = profile.to_owned();
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Convert the open documents' last published diagnostics again (after
+    /// the inspection settings changed). Documents whose diagnostics are
+    /// for another version wait for the server's next publication.
+    pub(crate) fn reapply_inspections(&mut self) {
+        let mut again = Vec::new();
+        for doc in self.documents.values() {
+            let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
+                continue;
+            };
+            if let Some(stored) = self.semantic.diagnostics.files.get(&doc.path)
+                && stored.server == key.server_id
+                && stored.version.is_none_or(|v| v == doc.lsp_version())
+            {
+                again.push((key, uri, stored.version, stored.diagnostics.clone()));
+            }
+        }
+        for (key, uri, version, diagnostics) in again {
+            self.apply_diagnostics(&key, &uri, version, diagnostics);
+        }
+    }
+
     // ---- problems ---------------------------------------------------------------
 
     /// Problems in the folder, grouped by file: most severe files first.
@@ -2283,6 +2381,7 @@ impl Ide {
                     severity: d.severity,
                     message: d.message.clone(),
                     source: d.source.clone(),
+                    code: d.code.clone(),
                     position: doc.text.char_to_utf16(d.range.start),
                 })
                 .collect();
@@ -2292,6 +2391,7 @@ impl Ide {
                 problems,
             });
         }
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
         for (path, stored) in &self.semantic.diagnostics.files {
             if self
                 .documents
@@ -2306,11 +2406,24 @@ impl Ide {
                 problems: stored
                     .diagnostics
                     .iter()
-                    .map(|d| Problem {
-                        severity: Severity::from_lsp(d.severity),
-                        message: d.message.clone(),
-                        source: d.source.clone(),
-                        position: to_utf16(d.range.start),
+                    .filter_map(|d| {
+                        let code = d.code.as_ref().map(super::code_text);
+                        let relative = match self.owner_root(path) {
+                            Some(w) => path.strip_prefix(w.root()).unwrap_or(path),
+                            None => path.as_path(),
+                        };
+                        Some(Problem {
+                            severity: inspections.severity(
+                                Severity::from_lsp(d.severity),
+                                d.source.as_deref(),
+                                code.as_deref(),
+                                relative,
+                            )?,
+                            message: d.message.clone(),
+                            source: d.source.clone(),
+                            code,
+                            position: to_utf16(d.range.start),
+                        })
                     })
                     .collect(),
             });

@@ -3,6 +3,7 @@
 // and shortcuts come from the core's registry; the layout and recent folders
 // are kept by the host (`workbench.toml`). React holds presentation state
 // only: document text lives in the core and in each editor's replica.
+import { inspectionChoices } from "./problemsModel";
 import { setStickyScroll, stickyScrollOn } from "../editor/sticky";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
@@ -1955,7 +1956,19 @@ host && id === "ai" && host.has("ai") ? (
     }
     return (
 id === "problems" ? (
-                  <ProblemsView problems={problems} trusted={!!workspace?.trusted} reveal={(path, line, ch) => void reveal(path, line, ch)} />
+                  <ProblemsView
+                    problems={problems}
+                    trusted={!!workspace?.trusted}
+                    reveal={(path, line, ch) => void reveal(path, line, ch)}
+                    menu={(e, path, p) => {
+                      if (!host) return;
+                      const items = inspectionChoices(p, path).map((c) => ({
+                        label: c.label,
+                        run: () => void host.inspection(c.action).catch((err: unknown) => fail("Could not change the inspection", err)),
+                      }));
+                      if (items.length) setMenu(menuAt(e, items));
+                    }}
+                  />
                 ) : id === "tasks" && host && workspace ? (
                   <TasksPanel source={host} tick={tasksTick} run={taskRun} selectRun={setTaskRun} task={taskSelected} selectTask={setTaskSelected} edit={(t) => void editTask(t)} fail={fail} />
                 ) : id === "terminal" && host && workspace ? (
