@@ -298,7 +298,9 @@ impl App {
         if self.perf.frames < 2 && index == self.focused {
             response.request_focus();
         }
-        let focused = response.has_focus();
+        // Keyboard focus counts only while the window itself has focus:
+        // an unfocused window draws no caret and schedules no blink.
+        let focused = response.has_focus() && ui.input(|i| i.focused);
         if focused {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
