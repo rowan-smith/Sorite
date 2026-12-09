@@ -6,6 +6,7 @@ Load only skills relevant to the task; combine them when responsibilities overla
 |---|---|
 | [documentation](documentation/SKILL.md) | Write or update specifications, guides, ADRs and Docusaurus pages. |
 | [architecture](architecture/SKILL.md) | Design or change subsystem boundaries, interfaces and architectural decisions. |
+| [platform-contracts](platform-contracts/SKILL.md) | Add or change a contribution point, registry, capability, command, event, proposal or provider contract. |
 | [rust-engineering](rust-engineering/SKILL.md) | Implement, refactor or review Rust code. |
 | [performance](performance/SKILL.md) | Investigate or improve latency, memory, startup, throughput and background resource use. |
 | [language-intelligence](language-intelligence/SKILL.md) | Design language profiles, semantic services, navigation, refactoring or build integration. |
