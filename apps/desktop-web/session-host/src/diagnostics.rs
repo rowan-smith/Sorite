@@ -69,9 +69,45 @@ pub struct WireProblem {
     pub severity: WireSeverity,
     pub message: String,
     pub source: Option<String>,
+    /// The rule's code; with `source` it names the rule for `inspection`.
+    pub code: Option<String>,
     /// Zero-based line and UTF-16 column.
     pub line: u32,
     pub character: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireInspectionLevel {
+    Error,
+    Warning,
+    Info,
+    Hint,
+    Off,
+}
+
+/// A change to the inspection settings. A rule is `source/code`, `code`
+/// or `source` of a problem.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WireInspectionAction {
+    /// Set the rule's level in the active profile (`null`: the server's).
+    Level {
+        rule: String,
+        level: Option<WireInspectionLevel>,
+    },
+    /// Turn the rule off for files matching `path` (a workspace-relative
+    /// glob; empty: every file).
+    Suppress { rule: String, path: String },
+    /// Choose the active profile (empty: none).
+    Profile { name: String },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -159,6 +195,7 @@ impl Owner {
                         severity: p.severity.into(),
                         message: bounded(&p.message),
                         source: p.source.as_deref().map(bounded),
+                        code: p.code.as_deref().map(bounded),
                         line: p.position.line,
                         character: p.position.character,
                     })
@@ -170,6 +207,31 @@ impl Owner {
             truncated,
             dropped_files: self.ide.problems_dropped(),
         })
+    }
+
+    /// Change a rule's level, suppress it for some files or choose the
+    /// profile; the editor and the problems list follow at once.
+    pub fn inspection(&mut self, action: &WireInspectionAction) -> Result<(), BridgeError> {
+        use ide_core::inspections::Level;
+        let result = match action {
+            WireInspectionAction::Level { rule, level } => {
+                let level = level.map(|l| match l {
+                    WireInspectionLevel::Error => Level::Error,
+                    WireInspectionLevel::Warning => Level::Warning,
+                    WireInspectionLevel::Info => Level::Info,
+                    WireInspectionLevel::Hint => Level::Hint,
+                    WireInspectionLevel::Off => Level::Off,
+                });
+                self.ide.set_inspection_level(rule, level)
+            }
+            WireInspectionAction::Suppress { rule, path } => {
+                self.ide.suppress_inspection(rule, path)
+            }
+            WireInspectionAction::Profile { name } => self.ide.set_inspection_profile(name),
+        };
+        result.map_err(|e| BridgeError::Refused(bounded(&e)))?;
+        self.pump();
+        Ok(())
     }
 
     /// A cheap summary of every diagnostic the frontend can see, to tell

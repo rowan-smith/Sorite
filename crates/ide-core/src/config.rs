@@ -543,6 +543,8 @@ pub struct Settings {
     /// Live and surround templates (`[[template]]`), see
     /// [`crate::templates`].
     pub template: Vec<crate::templates::Template>,
+    /// Severity overrides, profiles and suppressions (`[inspections]`).
+    pub inspections: crate::inspections::InspectionSettings,
 }
 
 /// Typing conveniences; both default to on.
@@ -627,6 +629,7 @@ impl Default for Settings {
             history: crate::history::HistorySettings::default(),
             language: BTreeMap::new(),
             template: Vec::new(),
+            inspections: Default::default(),
         }
     }
 }

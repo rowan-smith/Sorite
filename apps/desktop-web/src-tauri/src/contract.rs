@@ -168,17 +168,17 @@ use sorite_session_host::contract::{
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
     FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
-    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, LayoutArgs, LinesArgs,
-    LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs, ProbeArgs, ProjectArgs,
-    QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs,
-    RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs, SelectToolchainArgs,
-    SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs, TaskActionArgs,
-    TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs, TerminalOpenArgs,
-    TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs,
-    VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs,
-    VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs,
-    VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs,
-    VcsRevisionChangeArgs, VcsRunArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, OpenSymbolArgs, PathArgs, PredictionArgs,
+    ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs, RenameArgs,
+    ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs, SearchArgs,
+    SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SymbolQueryArgs, SyncArgs,
+    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
+    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs, VcsAnnotateArgs,
+    VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs, VcsChoicesStartArgs,
+    VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs, VcsHistoryIdArgs,
+    VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs,
+    VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
 };
 
 commands! {
@@ -226,6 +226,7 @@ commands! {
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
     semantic_outline: DocArgs => Option<sorite_session_host::semantics::WireOutline>;
     semantic_templates: DocArgs => Vec<sorite_session_host::semantics::WireTemplate>;
+    inspection: InspectionArgs => ();
     semantic_tokens: LinesArgs => Option<sorite_session_host::semantics::WireTokens>;
     locations: GenerationArgs => Option<sorite_session_host::navigation::LocationsReply>;
     location_action: LocationActionArgs => ();
@@ -621,6 +622,9 @@ mod tests {
             ReviewAnswerArgs,
             ThemeArgs,
             LinesArgs,
+            InspectionArgs,
+            sorite_session_host::diagnostics::WireInspectionAction,
+            sorite_session_host::diagnostics::WireInspectionLevel,
             BreakpointArgs,
             PathArgs,
             CreateArgs,

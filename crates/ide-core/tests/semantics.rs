@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::documents::DocumentId;
+use ide_core::documents::{DocumentId, Severity};
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
@@ -1177,4 +1177,72 @@ fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
         "{events:?}"
     );
     assert!(f.ide.code_actions().is_none());
+}
+
+#[test]
+fn inspection_levels_profiles_and_suppressions_follow_the_settings() {
+    use ide_core::inspections::Level;
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            ("src/main.rs", "fn main() {}\n// ERROR LINT PUBLISH_OTHER\n"),
+            ("src/other.rs", "fn x() {\n    oops();\n}\n"),
+        ],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let shown = |ide: &Ide| -> Vec<(String, Severity, Option<String>)> {
+        ide.document(main)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .map(|d| (d.message.clone(), d.severity, d.code.clone()))
+            .collect()
+    };
+    poll_until(&mut f.ide, "diagnostics", |ide, _| shown(ide).len() == 2);
+    assert!(shown(&f.ide).contains(&("lint warning".into(), Severity::Warning, Some("42".into()))));
+
+    // A level for `source/code` changes the severity at once (no new
+    // publication needed) and is saved.
+    f.ide
+        .set_inspection_level("fake-lint/42", Some(Level::Error))
+        .unwrap();
+    assert!(shown(&f.ide).contains(&("lint warning".into(), Severity::Error, Some("42".into()))));
+    let saved = fs::read_to_string(f._dir.path().join("config").join("settings.toml")).unwrap();
+    assert!(
+        saved.contains("[inspections.rules]") && saved.contains("\"fake-lint/42\" = \"error\""),
+        "{saved}"
+    );
+    f.ide.set_inspection_level("42", Some(Level::Off)).unwrap();
+    assert!(
+        shown(&f.ide).contains(&("lint warning".into(), Severity::Error, Some("42".into()))),
+        "`source/code` wins over `code`"
+    );
+    f.ide.set_inspection_level("fake-lint/42", None).unwrap();
+    assert_eq!(shown(&f.ide).len(), 1, "now `code` decides: off");
+    f.ide.set_inspection_level("42", None).unwrap();
+    assert_eq!(shown(&f.ide).len(), 2);
+
+    // Suppressing by source for a folder hides them in the editor and the
+    // problems list, including files that are not open.
+    let problems = |ide: &Ide| {
+        ide.problems()
+            .iter()
+            .map(|p| p.problems.len())
+            .sum::<usize>()
+    };
+    poll_until(&mut f.ide, "problems", |ide, _| problems(ide) == 3);
+    f.ide.suppress_inspection("fake-lsp", "src/**").unwrap();
+    assert_eq!(shown(&f.ide).len(), 1, "only the lint is left");
+    assert_eq!(problems(&f.ide), 1, "{:?}", f.ide.problems());
+    f.ide.suppress_inspection("fake-lint", "").unwrap();
+    assert!(shown(&f.ide).is_empty());
+    assert_eq!(problems(&f.ide), 0);
+    assert!(
+        f.ide.suppress_inspection("x", "[[").is_err(),
+        "invalid globs are refused"
+    );
+
+    // Profiles: unknown ones are refused.
+    assert!(f.ide.set_inspection_profile("strict").is_err());
+    f.ide.set_inspection_profile("").unwrap();
 }
