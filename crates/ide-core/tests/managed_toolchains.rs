@@ -243,3 +243,82 @@ fn disabled_sources_and_guided_tools_are_never_downloaded() {
     assert!(view.jobs.is_empty());
     assert!(view.catalogue.iter().any(|t| t.tool == "dotnet-sdk"));
 }
+
+/// One real install per downloadable class from the bundled catalogue
+/// (extended tier: `cargo test -p ide-core --test managed_toolchains --
+/// --ignored`): Node.js and the .NET SDK from their vendors, verified,
+/// then found by discovery as `managed`. Prints time and disk use.
+#[test]
+#[ignore = "downloads about 300 MB from nodejs.org and builds.dotnet.microsoft.com"]
+fn real_installs_from_the_bundled_catalogue() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("settings.toml"),
+        "[toolchains]\nsources = [\"nodejs\", \"dotnet\"]\n",
+    )
+    .unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(&config));
+    let env = std::collections::BTreeMap::from([("PATH".to_owned(), String::new())]);
+    let home = dir.path().join("home");
+    let mut host = Host::new(Os::current(), Arch::current(), Some(home.clone()), env);
+    host.system_root = Some(home.join("system-root"));
+    options.toolchain_host = Some(host);
+    let mut ide = Ide::new(options);
+    for (tool, ecosystem, version) in [
+        ("node", "javascript", "26.15.0"),
+        ("dotnet-sdk", "dotnet", "10.0.405"),
+    ] {
+        let plan = ide.toolchain_plan(tool, None).unwrap();
+        let started = Instant::now();
+        let id = ide
+            .toolchain_install(tool, None, false, true, false)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(900);
+        let result = loop {
+            ide.poll(Instant::now());
+            let view = ide.managed_toolchains();
+            if let Some(r) = view
+                .jobs
+                .iter()
+                .find(|j| j.id == id)
+                .and_then(|j| j.result.clone())
+            {
+                break r;
+            }
+            assert!(Instant::now() < deadline, "{tool} did not finish");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let took = started.elapsed();
+        result.unwrap();
+        let (_, manifest) = ide
+            .managed_toolchains()
+            .installed
+            .into_iter()
+            .find(|(_, m)| m.tool == tool)
+            .unwrap();
+        println!(
+            "MEASURE {tool} {version}: {:.1} s, download {:.1} MB, unpacked {:.1} MB in {} files",
+            took.as_secs_f64(),
+            plan.plan.size as f64 / 1e6,
+            manifest.bytes as f64 / 1e6,
+            manifest.files
+        );
+        ide.toolchains_activate([ecosystem.to_owned()]);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            ide.poll(Instant::now());
+            if !ide.toolchains_discovering()
+                && let Some(s) = ide.toolchains()
+                && let Some(i) = s.of(tool).iter().find(|i| i.origin == Origin::Managed)
+            {
+                assert_eq!(i.version.as_deref(), Some(version));
+                assert!(i.health.usable(), "{:?}", i.health);
+                break;
+            }
+            assert!(Instant::now() < deadline, "{tool} not discovered");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}

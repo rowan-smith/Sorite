@@ -195,6 +195,10 @@ jobs:
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test python_real -- --ignored
+      - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
+        # Real downloads from the vendors, verified, then discovered (013C).
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
       - name: Debugging with real adapters (lldb-dap, debugpy, netcoredbg)
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
@@ -342,6 +346,9 @@ jobs:
       - name: Python against a real interpreter and Pyright
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test python_real -- --ignored
+      - name: Managed installs from the bundled catalogue (macOS; Unix-only test)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
       - name: Debugging with debugpy
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test debug_real -- --ignored debugpy

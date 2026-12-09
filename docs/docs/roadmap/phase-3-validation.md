@@ -27,6 +27,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013 | Supporting files, shared schemas and EditorConfig | Done (limits listed) |
 | 013A | Shared toolchain model, discovery and launch environment | Done (limits listed) |
 | 013B | Project requirement detection and version resolution | Done (limits listed) |
+| 013C | Sorite-managed tool installations with verified acquisition | Done (limits listed; owner decisions open) |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -998,6 +999,79 @@ The synthetic machines keep the VM's own system folders out (`Host::system_root`
 - The following stay unresolved, by design: Node `lts` aliases (they need the 013C release catalogue), conditional or computed target frameworks, Gradle versions computed by the build, CMake toolchain files, and pyenv names that are not versions.
 - The service-versus-project core fixture runs on Unix only, because its synthetic `dotnet` is a shell script. The pure resolution tests run on every OS in CI. No physical macOS or Windows machine was used.
 - Resolution cost was not measured separately. It is a pure computation over at most 64 requirements and the bounded snapshot, done on request on the owner thread.
+
+## 013C — Sorite-managed tool installations with verified acquisition
+
+**Result:** done. Sorite can download, verify, install, repair and remove user-local tools from a catalogue it ships. Each download is confirmed natively (naming the host), or covered by consent the user remembered for that source. Installed tools are found by discovery with the `managed` origin. Design: [ADR 0061](../adr/0061-managed-tool-installations.md) (proposed); [Installation as built](../architecture/toolchains.md#installation-as-built).
+
+**Commits:**
+- `012dda9`: installer core: catalogue, fetch, verification, unpacker, journal, locks, managed discovery
+- `c5fad6e`: Windows fixes to the 013A discovery tests (found by extended CI 48341925294)
+- `5e0bdd5`: session jobs, consent, bridge, native confirmation, Toolchains view
+- this commit: real-install test, CI steps, docs, ADR
+
+**Decisions:**
+- Every source is off by default (`[toolchains] sources`). Turning one on by default needs the owner.
+- The catalogue is compiled in. Refreshing it over the network waits for a catalogue signing key, which depends on release signing (gated).
+- No catalogued vendor signs its archives in a scheme Sorite verifies. The pinned SHA-256 is the anchor, plus Node's `SHASUMS256.txt` checked at install time and the .NET SHA-512 from `releases.json`. The plan dialog says so.
+- The bundle class exists, but nothing is bundled (Phase 5 018).
+- Guided tools (Python, rustup, MSVC) show the vendor page. The page cannot open external links, so the URL is shown as text.
+
+### Requirement coverage
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Catalogue: tool, versions, platforms, URL, SHA-256, signature scheme, licence, class | `install/catalogue.rs`, `catalogue.toml` (Node 26.15.0, .NET SDK 10.0.405, three guided tools, Java discover-only) | `the_bundled_catalogue_is_reviewed_and_pinned`; `catalogues_with_foreign_hosts_or_bad_hashes_are_rejected` |
+| Licence review per entry, dated | `licence_review` required by the parser; reviews of 2026-12-09 | same tests; [table](../architecture/toolchains.md#installation-as-built) |
+| Plan shown in a native confirmation | `Ide::toolchain_plan`; `src-tauri` `toolchain_install` dialog with host, URL, size, licence, destination, verification | bridge `managed_installs_need_the_native_confirmation` |
+| Content-addressed cache with resume | `fetch::download` (`<sha256>.part`, `Range`) | `a_truncated_transfer_resumes` (requests from 0, then 100) |
+| Checksum and signature (vendor list) verification, no override | `verify_file`, `cross_check` | `checksum_mismatch_deletes_the_download`; `vendor_checksum_list_must_agree` |
+| Staging, atomic rename, manifest with provenance | `install()`, `Manifest` | `installs_verifies_and_records_provenance` |
+| Update, repair, removal (refused while in use), rediscovery | repair = re-verify and replace; `Ide::toolchain_remove` checks live language services; jobs end with rediscovery | `an_interrupted_repair_rolls_back_to_the_old_installation`; `removal_is_refused_while_in_use_and_survives_a_crash`; core `approved_downloads_install_managed_tools_that_discovery_finds` |
+| Progress, cancellation at every stage | stage and byte progress, at most 10 updates a second; cancel checked in the lock wait, transfer, hashing and unpacking | `a_stall_stops_and_cancel_is_prompt` (cancel in under 3 s) |
+| Crash recovery from a journal | `Journal` stages; `recover()` | `crashes_at_every_stage_recover_without_a_healthy_half_install` (4 stages) |
+| Offline | connection failures reported as `offline`; installed tools untouched | `offline_reports_clearly_and_installed_tools_keep_working` |
+| Lazy | nothing is read or fetched until the view or a command asks; recovery runs on first use | core tests |
+| Guided tools: no automated acceptance | `class = "guided"` with a vendor page; plan refused | `disabled_sources_and_guided_tools_are_never_downloaded` |
+| Behind a trait; local HTTP fixture; synthetic catalogue | `Fetcher` trait; `UreqFetcher::with_loopback_origin` (tests) | all installer tests |
+| One lock per tool-version across windows | OS file lock (`File::try_lock`) | `two_windows_installing_the_same_tool_install_it_once` (one download) |
+| Bounded, traversal-safe unpacker for 021 | `install/unpack.rs` | `hostile_archives_are_refused` (traversal, absolute, drive, links out, write through link, hard link, device, bomb, oversized, too many, duplicate); `set_id_bits_are_never_created`; `zip_archives_unpack_and_hostile_ones_are_refused` |
+| HTTPS only, host allowlist, no off-host redirects, no credentials | catalogue check; `open()` re-checks each redirect | `redirects_stay_on_the_source_host` |
+| Two concurrent transfers at most | global slots | `at_most_two_transfers_run_at_once` |
+| Consent names the host, remembered per source, revocable | `<config>/toolchain-consent.toml`; `toolchain_manage` `forgetSource` | core test (survives restart, then revoked) |
+| No writes outside data and cache folders | layout under `<config>` | `installs_verifies…`; core test checks the temp root |
+| Interrupted install never healthy | manifest written before the rename; discovery requires it | `discovery_finds_completed_managed_installs_only` |
+| One real install per downloadable class, then found | `real_installs_from_the_bundled_catalogue` (`--ignored`, extended tier on Linux and macOS) | passed here (see measurements) |
+
+### Measurements (Linux x86_64 VM, this container's network, one run each; advisory)
+
+| Tool | Download | Install time | Unpacked |
+|---|---|---|---|
+| Node.js 26.15.0 linux-x64 | 63.9 MB | 4.6 s | 227.2 MB, 4,744 files |
+| .NET SDK 10.0.405 linux-x64 | 243.2 MB | 15.6 s | 645.0 MB, 4,907 files |
+
+Install time includes download, both hashes, unpacking with per-file hashing, and the rename. It is dominated by the network.
+
+### Commands run (Linux x86_64 VM, rustc 1.97.0)
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-toolchains` | 41 unit, 13 + 2 integration pass |
+| `cargo test -p ide-core --test managed_toolchains` (plus `-- --ignored`) | 2 pass; real installs pass |
+| `cargo test -p ide-languages --test toolchain_probes`; `--lib toolchain` | pass |
+| `src-tauri` `cargo test --test toolchains`, contract | pass |
+| `cargo check -p ide-toolchains -p ide-languages --tests --target x86_64-pc-windows-gnu` with `-D warnings` | clean |
+| clippy `-D warnings` on the changed crates, session-host, `src-tauri`; `cargo deny check licenses bans sources` | clean |
+| `npx tsc --noEmit`; `npx vitest run` | pass; 1,417 tests |
+| `docs` `npm run build` | success (existing CSS minimizer warning only) |
+
+### Limitations and unverified behaviour
+
+- No manual install, repair or remove on physical machines. macOS gets the real-install step in extended CI. On Windows only the unit tests run, because the core tests use shell-script fixtures. Quarantine attributes, Mark-of-the-Web and antivirus delays were not exercised. Sorite's own downloads get neither attribute, and renames are retried on Windows.
+- Vendor signatures (GPG, Authenticode) are not verified. There is no network catalogue refresh.
+- Removal checks only running language services. Tasks and debug sessions started from a managed tool are not counted, except on Windows, where the move fails.
+- Symbolic links in zip archives are refused on Windows. No catalogued Windows archive has any.
+- The Toolchains view was checked by unit tests and type checks only, not in the running app.
 
 ## Final acceptance
 

@@ -37,7 +37,6 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 - 002 — Multi-root workspace ownership and trust (depends 001)
 - 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
 - 004 — Local history and extended document transactions (depends 002, 003)
-- 013C — Sorite-managed tool installations with verified acquisition (depends 013A, 013B)
 - 013D — Development-environment settings and migration of existing providers (depends 011, 013A, 013B, 013C)
 - 013E — Language compatibility matrices and toolchain checkpoint (depends 013A, 013B, 013C, 013D)
 - 014 — Java bundled vertical slice (depends 013E, 005, 012, 013)
