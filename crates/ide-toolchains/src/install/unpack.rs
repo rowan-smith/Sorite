@@ -81,6 +81,8 @@ struct Sink<'a> {
     entries: u64,
     out: Unpacked,
     links: Vec<(PathBuf, String)>,
+    /// The links' paths below the destination, in the same order.
+    link_rels: Vec<String>,
 }
 
 /// Unpack `archive` into the empty folder `dest`, dropping `strip`
@@ -104,6 +106,7 @@ pub fn unpack(
         entries: 0,
         out: Unpacked::default(),
         links: Vec::new(),
+        link_rels: Vec::new(),
     };
     match kind {
         Archive::TarGz => sink.tar(File::open(archive).map_err(io_err)?)?,
@@ -345,11 +348,48 @@ impl Sink<'_> {
         }
         self.out.links += 1;
         self.links.push((path, target.to_owned()));
+        self.link_rels.push(rel);
+        Ok(())
+    }
+
+    /// Each link was checked on its own, lexically. Chains can still leave
+    /// the folder (`a -> .`, then `a/l -> ..`; or `l1 -> ..` inside `x`,
+    /// then `x/l2 -> l1/../..`), so a link may neither sit below another
+    /// link nor resolve through one. Checked before any link is made.
+    fn check_link_chains(&self) -> Result<(), UnpackError> {
+        let links: std::collections::HashSet<&str> =
+            self.link_rels.iter().map(String::as_str).collect();
+        for (rel, (_, target)) in self.link_rels.iter().zip(&self.links) {
+            let mut at: Vec<&str> = rel.split('/').collect();
+            at.pop();
+            for i in 1..=at.len() {
+                if links.contains(at[..i].join("/").as_str()) {
+                    return Err(UnpackError::Refused(format!("{rel}: link below a link")));
+                }
+            }
+            for part in target.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        at.pop();
+                    }
+                    p => {
+                        at.push(p);
+                        if links.contains(at.join("/").as_str()) {
+                            return Err(UnpackError::Refused(format!(
+                                "{rel}: link through another link"
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
     /// Links are made last: no file was written through one.
     fn make_links(&mut self) -> Result<(), UnpackError> {
+        self.check_link_chains()?;
         for (path, target) in std::mem::take(&mut self.links) {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(io_err)?;
