@@ -5,13 +5,34 @@ sidebar_label: Interfaces
 
 # Interface definitions
 
-:::warning[These are proposals, not code]
+:::warning[Mostly proposals, not code]
 
-The shapes below show intent and constraints. Names, fields and signatures are settled by the package that implements each one, after inspecting the code at that time. Nothing here exists in the repository unless marked Existing.
+The shapes below show intent and constraints. Names, fields and signatures are settled by the package that implements each one, after inspecting the code at that time. Nothing here exists in the repository unless marked Existing in the table below.
 
 :::
 
-All shared types live in `ide-contracts` unless a comment says otherwise. They are owned, serialisable data with no behaviour beyond validation.
+All shared types live in `ide-contracts` unless a comment says otherwise. They are owned, serialisable data with no behaviour beyond validation, except the runtime objects, which are never serialised.
+
+## What exists (as built)
+
+`crates/ide-contracts` exists since PF-002. Its `wire` module holds serialisable data and its `runtime` module holds process-local objects; the crate depends only on `serde`.
+
+| Type | Status | Differences from the sketches below |
+|---|---|---|
+| `ExtensionId`, `QualifiedId`, `ContractId` | Existing | Also `TargetId`. One grammar each, at most 64 bytes (128 for qualified ids); serde refuses invalid text. The contract table in `ide-extensions` and manifest extension ids use these validators. |
+| `ContractVersion`, `VersionRange` | Existing | `VersionRange` fields are private so an empty range cannot be built, also not from data. |
+| `Origin`, `ProviderHeader` | Existing | `Origin::Extension { id }` is a struct variant. Used by the version control registry (`Registry::headers`). |
+| `ExecutionTarget`, `ResourceId`, `Place`, `RelPath`, `RootId`, `DocumentId`, `LooseFileId`, `AppFileKind` | Existing | `ExecutionTarget::Named { id }` and `Place::Loose { id }` are struct variants; `Place::Application` names its kind `file`. The core's own `RootId` and `DocumentId` are not migrated yet. |
+| `Sensitivity`, `Privilege`, `AccessClass`, `Scope` | Existing | Unused until PF-005. |
+| `Budget`, `TimeBudget`, `CancelRequest` | Existing | `Budget.time` is a `TimeBudget`, not a `Duration`. |
+| `CancelToken`, `Deadline` | Existing (runtime) | `CancelToken::child` added. The version control `Cancel` is this type; the AI and language-provider tokens wrap it and convert both ways. |
+| `Caller`, `CallContext` | Existing (runtime) | `delegate` also takes the delegate's deadline and refuses chains longer than eight. No `Deserialize`, so neither can come from request data. |
+| `CallerRecord` | Existing | New: the wire record of a caller for reviews and audit, since a `Caller` is never serialised. `Proposal.source` is a `CallerRecord`. |
+| `ContractError` | Existing | `Limit { what }` holds a `String`; `Invalid { what, reason }` added for malformed input. |
+| `Invalidation`, `RegistryKind` | Existing | `Registry { registry }` is a struct variant. Not emitted until PF-004. |
+| `Proposal`, `Change`, `TextTarget`, `Expect`, `TextEdit`, `Position`, `WorkspacePath`, `FileVersion` | Existing | `WorkspacePath.path` is a `RelPath`; `FileVersion` is a length and a content hash. `Proposal::validate` checks bounds, overlapping edits and paths written twice. Not used by the engines until PF-008. |
+| `RequestCx`, `Authorisation`, `InstallId`, `Provenance`, `Events` | Proposed | Added by the packages that need them (PF-004, PF-005, PF-013). |
+| Everything in `ide-core` and `ide-ai` below | Proposed | |
 
 ## Identity and versions
 

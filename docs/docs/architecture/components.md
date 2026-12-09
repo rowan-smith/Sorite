@@ -4,10 +4,11 @@ title: Components and dependencies
 
 # Components and dependencies
 
-Eleven library crates in the root workspace, three applications and one benchmark tool. Each crate owns one kind of state; nothing is shared through globals. This page was checked against `cargo metadata` at the Phase 3A baseline ([PF-001](../roadmap/phase-3a-validation.md)).
+Twelve library crates in the root workspace, three applications and one benchmark tool. Each crate owns one kind of state; nothing is shared through globals. This page was checked against `cargo metadata` at the Phase 3A baseline ([PF-001](../roadmap/phase-3a-validation.md)).
 
 | Crate (package) | Owns | Must not |
 |---|---|---|
+| `ide-contracts` | The shared contract vocabulary: identifiers, versions, provider headers, targets and resources, access classes, invalidations, proposals, `ContractError`, and the process-local `CancelToken`, `Deadline` and caller context ([ADR 0050](../adr/0050-platform-contracts-crate.md)). | Depend on any workspace crate, hold behaviour, I/O, threads or registries. |
 | `ide-text` | Document text (rope), revisions, undo/redo history, dirty state, coordinate conversion, caret movement. | Know about files, languages, widgets. |
 | `ide-process` | Supervised external processes: typed launch, minimal environment, owned process trees, bounded output, deadlines, reaping. | Decide whether something may run (callers check trust), know about protocols or the UI. |
 | `ide-toolchains` | Toolchain discovery (probes, versions, requirement resolution) and managed tool installations ([toolchains](./toolchains.md)). | Decide trust or consent (the core does), depend on the UI. |
@@ -53,6 +54,10 @@ flowchart LR
   debug --> process
   terminal --> process
   vcs --> process
+  vcs --> contracts[ide-contracts]
+  ai --> contracts
+  languages --> contracts
+  extensions --> contracts
 ```
 
 ## Rules

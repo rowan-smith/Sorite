@@ -14,7 +14,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | Package | Scope | Status |
 |---|---|---|
 | PF-001 | Baseline, reconciliation and ledger | Done (limits listed) |
-| PF-002 | The `ide-contracts` crate | Pending |
+| PF-002 | The `ide-contracts` crate | Done (limits listed) |
 | PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Pending |
 | PF-004 | Typed invalidation events from the core | Pending |
 | PF-005 | Caller identity and access classification | Pending |
@@ -175,3 +175,63 @@ No PF package needs amending.
 - The 100-document case uses structured-format diagnostics (broken JSON), not a language server.
 - B-6 to B-8 have no baseline; the packages that add the mechanisms record "before" as the direct call.
 - Observation for PF-004: with a file open and nothing happening, the page makes 8 `semantic_request` calls per 10 s.
+
+## PF-002: The `ide-contracts` crate
+
+Commits `1e820d1` (crate and adoption) and the close-out commit. Environment as in PF-001.
+
+### What was built
+
+- `crates/ide-contracts`, a leaf crate whose only dependency is `serde` ([ADR 0050](../adr/0050-platform-contracts-crate.md)). Module `wire`: validated `ExtensionId`, `QualifiedId`, `ContractId`, `TargetId`; `ContractVersion`, `VersionRange`; `Origin`, `ProviderHeader`; `ExecutionTarget`, `ResourceId`, `Place`, `RelPath`, `RootId`, `DocumentId`, `LooseFileId`; `Sensitivity`, `Privilege`, `AccessClass`, `Scope`, `Budget`, `TimeBudget`, `CancelRequest`, `CallerRecord`; `Invalidation`, `RegistryKind`; the plain-data `Proposal` with `Proposal::validate`; `ContractError`. Module `runtime`: `CancelToken` (with child tokens), `Deadline`, `Caller`, `CallContext`. The as-built list with its differences from the sketches is in [interfaces](../architecture/platform/interfaces.md#what-exists-as-built).
+- Consumer converted end to end: `ide-vcs`. Its `Cancel` is the shared token; `Offer.contract` is a `ContractVersion`; the registry builds a `ProviderHeader` (`sorite.vcs/<id>`, built in, local) for every enabled provider and refuses a provider whose id is not a valid qualified id.
+- Tokens shared without moving users: the AI and language-provider `CancelToken`s wrap the shared token and convert both ways, sharing one flag. The contract table (`ide-extensions`) validates ids with `ContractId`, offers `contract_id()` and `contract_version()`, and manifest extension ids use the `ExtensionId` grammar.
+
+### Decisions
+
+- **`Proposal.source` is a `CallerRecord`, not a `Caller`.** ADR 0058 wants the source to be a caller identity, and ADR 0050 forbids runtime types in wire data. A `CallerRecord` is the readable wire record of a caller; it grants nothing. `Caller::record()` produces it.
+- **Version acceptance in `ide-vcs` stays "this version or older"** (`offer.contract <= CONTRACT_VERSION`). A `VersionRange` cannot express it (its upper bound is a whole major version), and the range type is for callers stating what they accept, which comes with PF-013.
+- **`thiserror` was not added**: `ContractError` implements `Display` and `Error` by hand, so the crate has one dependency.
+- **Compile-time separation without a new dependency**: four `compile_fail` documentation tests show that `CancelToken` and `Deadline` cannot be serialised and that `Caller` and `CallContext` cannot be deserialised. Every wire type derives `Serialize`, so a runtime field in one would not compile.
+- `RelPath` refuses absolute paths, empty, `.` and `..` parts, backslashes, NUL and drive prefixes. The core's own `RootId` and `DocumentId` are not migrated (later packages, as they touch each subsystem).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Leaf crate, `serde` only, no workspace dependencies | `crates/ide-contracts/Cargo.toml`; `tests/dependencies.rs` (over `cargo metadata`) |
+| No library crate depends on `ide-core` | Same test |
+| Types and pure functions only; `wire` and `runtime` apart | Crate layout; `compile_fail` doctests |
+| Validation without panics; bounded, linear parsing | `tests/contracts.rs`: 50,000 random strings over a hostile alphabet (control characters, bidirectional marks, separators) never panic, and every accepted id round-trips |
+| Version range semantics | Exhaustive grid test against the definition; empty ranges refused, also from JSON |
+| Cancellation reaches children, once, not parents | `runtime::tests` (hooks run once, late hooks run at once, dropped children are not kept) |
+| Serde round trips of every wire type | `wire_types_round_trip`; malformed ids and paths refused on deserialisation |
+| Proposal validation of overlapping edits | Fixed cases plus 20,000 random edit sets checked against a pairwise definition |
+| One consumer converted, behaviour unchanged | `ide-vcs` tests (70, all pass; the synthetic-provider test now also checks the headers); `ide-core` VCS tests pass |
+| Semantic-version policy | Crate documentation (`lib.rs`) |
+| Fast tier and CI selection | `tools/ci/test-tiers.toml` (`contracts`, `dependencies` fast); `tools/ci/test_selection.py` dependants test |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --all-targets -- -D warnings` (root) | Clean |
+| `cargo test --workspace --locked` (root) | 877 passed, 0 failed, 25 ignored (PF-001 baseline: 857; the difference is the new tests) |
+| `cargo clippy --locked --all-targets -- -D warnings` in `session-host` and `src-tauri` | Clean (both lockfiles updated for the new crate) |
+| `cargo test --locked` in `src-tauri` (Xvfb) | 91 passed, 0 failed |
+| `python3 -m unittest discover -s tools/ci` | 28 passed |
+| `cd docs && npm run build` | Passes |
+
+### Measurements
+
+| Budget | Layer | Before (PF-001) | After | Note |
+|---|---|---|---|---|
+| B-9 clean root build | Build | 392 s | 379 s | One run each; within run-to-run variation. `ide-contracts` itself compiles in 1.8 s and starts early in the build graph. |
+| B-9 one-line edit in `ide-text` / `ide-core` / `ide-languages` | Build | 5.7 / 5.8 / 5.5 s | 5.5 / 5.5 / 5.8 s | Same |
+| B-1 keystroke | Core document | | Not re-measured | No code on the edit path changed: the edit path neither creates nor checks a cancellation token, and no type it uses moved. |
+
+### Limitations
+
+- Most types are not used yet: access classes, invalidations, proposals and the call context wait for PF-004, PF-005 and PF-008. They are tested as data only.
+- The core keeps its own cancellation flags, `RootId` and `DocumentId`; they move as later packages touch each subsystem.
+- Windows: `cargo check --tests --target x86_64-pc-windows-gnu` with warnings denied for `ide-contracts`, `ide-vcs` and `ide-ai` is clean; Windows tests and macOS run in the extended CI tier only.
