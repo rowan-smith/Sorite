@@ -82,6 +82,7 @@ fn session_with(files: &[(&str, &str)], setup: impl FnOnce(&Path)) -> Session {
                 command: fake_server(),
                 args: vec!["--semantic".into()],
                 settings: None,
+                inherit_env: Vec::new(),
             }),
         )],
         ..Default::default()

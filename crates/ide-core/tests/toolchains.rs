@@ -96,6 +96,7 @@ impl Fixture {
                 format!("ask-configuration:{section}"),
             ],
             settings: None,
+            inherit_env: Vec::new(),
         };
         options.server_overrides = vec![
             (

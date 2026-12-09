@@ -62,6 +62,7 @@ fn fixture(parent: bool, child: bool) -> Fixture {
             command: built("ide-languages", "ide-fake-lsp"),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);

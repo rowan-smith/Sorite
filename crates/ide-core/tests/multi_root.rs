@@ -55,6 +55,7 @@ fn fake_server() -> ServerConfig {
         command: built("ide-languages", "ide-fake-lsp"),
         args: Vec::new(),
         settings: None,
+        inherit_env: Vec::new(),
     }
 }
 

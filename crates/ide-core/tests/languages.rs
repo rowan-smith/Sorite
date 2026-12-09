@@ -50,6 +50,7 @@ impl LanguageProvider for FakeSemantic {
                 command: fake_server(),
                 args: Vec::new(),
                 settings: None,
+                inherit_env: Vec::new(),
             },
             capabilities: CapabilitySet::empty(),
         })
@@ -127,6 +128,7 @@ fn ide_with(f: &Fixture, extra: Vec<String>, providers: Vec<Arc<dyn LanguageProv
             command: fake_server(),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
         }),
     )];
     options.extra_extensions = extra;

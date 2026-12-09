@@ -61,8 +61,10 @@ const ALLOWED: &[&str] = &[
     "OS",
 ];
 
-/// Prefixes of toolchain variables passed on under the minimal policy.
-const ALLOWED_PREFIXES: &[&str] = &["LC_", "CARGO_", "RUSTUP_", "RUST", "DOTNET_", "NUGET_"];
+/// Prefixes passed on under the minimal policy for every process (locale).
+/// Toolchain prefixes (`CARGO_`, `DOTNET_`...) are not known here: the
+/// caller names them in [`crate::ProcessSpec::inherit_prefixes`].
+const ALLOWED_PREFIXES: &[&str] = &["LC_"];
 
 /// Name fragments that mark a variable as a likely secret; never passed on
 /// unless set explicitly in the spec.
@@ -86,7 +88,7 @@ fn looks_secret(name: &str) -> bool {
     SECRET_MARKERS.iter().any(|m| upper.contains(m))
 }
 
-fn allowed(name: &str) -> bool {
+fn allowed(name: &str, extra_prefixes: &[String]) -> bool {
     let matches = |a: &str| {
         if cfg!(windows) {
             a.eq_ignore_ascii_case(name)
@@ -97,12 +99,15 @@ fn allowed(name: &str) -> bool {
     ALLOWED.iter().any(|a| matches(a))
         || ALLOWED_PREFIXES
             .iter()
-            .any(|p| name.to_ascii_uppercase().starts_with(p))
+            .copied()
+            .chain(extra_prefixes.iter().map(String::as_str))
+            .any(|p| !p.is_empty() && name.to_ascii_uppercase().starts_with(p))
 }
 
 /// Inherited variables that may reach a child under `policy`.
 pub(crate) fn filtered_env(
     policy: EnvPolicy,
+    extra_prefixes: &[String],
     vars: impl Iterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
     vars.filter(|(name, _)| {
@@ -113,7 +118,7 @@ pub(crate) fn filtered_env(
             return false;
         }
         match policy {
-            EnvPolicy::Minimal => allowed(name),
+            EnvPolicy::Minimal => allowed(name, extra_prefixes),
             EnvPolicy::InheritWithoutSecrets => true,
         }
     })
@@ -254,20 +259,23 @@ mod tests {
             ("EDITOR", "vim"),
         ]
         .map(|(k, v)| (OsString::from(k), OsString::from(v)));
-        let names = |policy| {
-            let mut names: Vec<_> = filtered_env(policy, vars.clone().into_iter())
+        let names = |policy, prefixes: &[&str]| {
+            let prefixes: Vec<String> = prefixes.iter().map(|p| (*p).to_owned()).collect();
+            let mut names: Vec<_> = filtered_env(policy, &prefixes, vars.clone().into_iter())
                 .into_iter()
                 .map(|(k, _)| k.into_string().unwrap())
                 .collect();
             names.sort();
             names
         };
+        // Toolchain variables only when the caller names their prefixes.
+        assert_eq!(names(EnvPolicy::Minimal, &[]), ["LC_ALL", "PATH"]);
         assert_eq!(
-            names(EnvPolicy::Minimal),
+            names(EnvPolicy::Minimal, &["CARGO_", "RUSTUP_"]),
             ["CARGO_HOME", "LC_ALL", "PATH", "RUSTUP_TOOLCHAIN"]
         );
         assert_eq!(
-            names(EnvPolicy::InheritWithoutSecrets),
+            names(EnvPolicy::InheritWithoutSecrets, &[]),
             ["CARGO_HOME", "EDITOR", "LC_ALL", "PATH", "RUSTUP_TOOLCHAIN"]
         );
     }

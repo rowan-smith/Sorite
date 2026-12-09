@@ -14,6 +14,11 @@ pub struct ServerConfig {
     /// dotted section (`python` answers both `python` and
     /// `python.analysis`). `None`: every section is `null`.
     pub settings: Option<serde_json::Value>,
+    /// Prefixes of environment variables the server needs from the IDE's
+    /// environment (for example `CARGO_` for rust-analyzer), passed on
+    /// besides the minimal set the process supervisor always passes.
+    /// Variables that look like secrets are never passed.
+    pub inherit_env: Vec<String>,
 }
 
 impl ServerConfig {
@@ -26,6 +31,14 @@ impl ServerConfig {
             command: command.into(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
+            inherit_env: Vec::new(),
         }
+    }
+
+    /// The same server, passing on variables with these prefixes
+    /// ([`Self::inherit_env`]).
+    pub fn inheriting(mut self, prefixes: &[&str]) -> Self {
+        self.inherit_env = prefixes.iter().map(|p| (*p).to_owned()).collect();
+        self
     }
 }

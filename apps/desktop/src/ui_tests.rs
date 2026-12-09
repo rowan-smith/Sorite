@@ -365,6 +365,7 @@ fn semantic_features_through_the_real_ui() {
                 command: fake_server(),
                 args: vec!["--semantic".into()],
                 settings: None,
+                inherit_env: Vec::new(),
             }),
         )],
         ..Args::default()
@@ -1440,6 +1441,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
                 command: fake_server(),
                 args: vec!["--semantic".into()],
                 settings: None,
+                inherit_env: Vec::new(),
             }),
         )],
         ..Args::default()

@@ -64,6 +64,7 @@ fn ide(fixture: &Fixture) -> Ide {
             command: fake_server(),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
         }),
     )];
     Ide::new(options)
@@ -302,6 +303,7 @@ fn missing_language_server_degrades_gracefully() {
             command: PathBuf::from("no-such-language-server-xyz"),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);
