@@ -70,6 +70,11 @@ pub struct ToolProbe {
     pub locations: Vec<Location>,
     #[serde(rename = "version", default)]
     pub versions: Vec<VersionRule>,
+    /// Variables an IDE-side service gets when this tool serves it
+    /// (`DOTNET_ROOT = "{bin}"`): `{root}` is the installation folder,
+    /// `{bin}` the executable's folder. Never given to projects.
+    #[serde(default)]
+    pub environment: std::collections::BTreeMap<String, String>,
 }
 
 fn yes() -> bool {
@@ -151,6 +156,17 @@ pub struct Probes {
 }
 
 impl Probes {
+    /// The variables a service gets from `tool` ([`ToolProbe::environment`]).
+    pub fn service_variables(&self, tool: &str) -> Option<Vec<(String, String)>> {
+        let t = self.set.tools.iter().find(|t| t.id == tool)?;
+        Some(
+            t.environment
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        )
+    }
+
     /// Parse and check a probe set.
     pub fn parse(text: &str) -> Result<Self, String> {
         let set: ProbeSet = toml::from_str(text).map_err(|e| e.message().to_owned())?;
@@ -192,6 +208,16 @@ impl Probes {
                         tool.id
                     ));
                 }
+            }
+            if tool.environment.len() > 16
+                || tool.environment.keys().any(|k| {
+                    k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+            {
+                return Err(format!(
+                    "tool `{}`: at most 16 environment variables with plain names",
+                    tool.id
+                ));
             }
             let mut compiled = Vec::new();
             for rule in &tool.versions {

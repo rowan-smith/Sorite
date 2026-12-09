@@ -38,6 +38,7 @@ id = "dotnet-sdk"
 kind = "sdk"
 executables = ["dotnet"]
 path = false
+environment = { DOTNET_ROOT = "{bin}" }
 
 [[tool.location]]
 origin = "system"
@@ -72,6 +73,7 @@ id = "dotnet-runtime"
 kind = "runtime"
 executables = ["dotnet"]
 path = false
+environment = { DOTNET_ROOT = "{bin}" }
 
 [[tool.location]]
 origin = "system"
