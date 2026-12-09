@@ -23,7 +23,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 009 | Shared history and annotations; Git commit graph | Done (limits listed) |
 | 010 | Shared three-way merge; Git submodules and worktrees | Done (limits listed; checkpoint review recorded) |
 | 011 | Desktop shell, shared commands, editor groups and docking | Done (limits listed) |
-| 012 | Advanced semantic intelligence, refactoring and inspections | In progress (slices recorded; task file kept) |
+| 012 | Advanced semantic intelligence, refactoring and inspections | Done |
 | 013 | Supporting files, shared schemas and EditorConfig | Pending |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
@@ -733,40 +733,75 @@ Commits `37dfdd9` and `phase3(011): …`. Design: [WebView frontend § Docks, vi
 - Hidden views were checked not to mount by code path and the real app; there is no automated DOM test in a real WebView for it.
 - egui has no docks or right side bar (ADR 0029).
 
-## 012 — Advanced semantic intelligence, refactoring and inspections (in progress)
+## 012 — Advanced semantic intelligence, refactoring and inspections
 
-012 is being built in slices. The task file stays until every requirement is met. Commits so far: `b29ed21` (hierarchies), `0fa8a58` (code lenses), `4833a82`, `bd47e6e`, `331dcc4`, `9d8be54` (outline, breadcrumbs, occurrences); `c9bcc2c`, `c7fa9d6` (folding ranges, inlay hints); `9eb519b`, `dd84734`, `26ba8fa` (semantic tokens).
+**Result:** done. Every advanced language feature is a request to the language server, sent only when the server advertises it. Each result is tied to a document revision. Every edit is one undo step or goes through review. Design: [ADR 0041](../adr/0041-advanced-semantic-intelligence.md) (proposed).
 
-**Pattern for every slice:**
-- The LSP layer (`ide-languages` `semantic.rs`) adds a `SemanticOp` that is sent only when the server advertises it, and caps its answer.
-- The client now advertises the matching capabilities: hierarchical document symbols, document highlight, line-only folding ranges, inlay hints, and full semantic tokens with deltas.
-- The core (`ide-core` `semantics.rs`) stores one result tied to the document revision. Results are dropped when stale, and requests are cancelled by typing through the existing ticket rules.
-- The session host turns results into UTF-16 offsets: small results go in `semantic_state`, while the outline and tokens are fetched with their own commands (`semantic_outline`, `semantic_tokens`).
-- The editor maps each result through edits that are not yet confirmed.
+**Commits:**
+- `4833a82`, `bd47e6e`, `331dcc4`, `9d8be54`: outline, breadcrumbs, occurrences
+- `c9bcc2c`, `c7fa9d6`: folding ranges, inlay hints
+- `9eb519b`, `dd84734`, `26ba8fa`: semantic tokens
+- `b29ed21`: implementations and hierarchies
+- `0fa8a58`: code lenses
+- `341f149`: formatting settings
+- `20c6fc1`, `1a00049`: snippet tab stops
+- `bc4df67`: templates and sticky scroll
+- `99260d7`: refactorings and imports
+- `dcb57da`: inspections
+- this commit: contracts, docs and ADR
 
-### Requirement coverage so far
+**How each feature is built:**
+- **LSP layer** (`ide-languages` `semantic.rs`): adds an operation that is sent only when the server advertises it, and caps its answer.
+- **Core** (`ide-core` `semantics.rs`): stores one result tied to the document revision. Results are dropped when stale, and typing cancels requests in flight.
+- **Session host:** converts results to UTF-16. Large results have their own commands: `semantic_outline`, `semantic_tokens` and `semantic_templates`.
+- **Editor:** maps each result through edits that are not yet confirmed.
+
+### Requirement coverage
 
 | Requirement | Implementation | Evidence |
 |---|---|---|
-| Document symbols, outline, breadcrumbs | `DocumentSymbols` flattened with depth (bounded to 5,000 symbols and depth 32); a new *Outline* view in the left dock (*Show Outline*); breadcrumbs above the editor follow the caret (`symbolsAt`); clicking either navigates | core `outline_and_occurrences_follow_the_document_revision`; src-tauri `outline_and_occurrences_reach_the_page_in_utf16` (emoji line); Vitest outline tests; real app (fake server) |
-| Occurrences | `DocumentHighlight` bound to the offset asked about (like hover), at most 1,000 sent to the page; read and write marks; asked after the caret rests on a word for 250 ms | the same tests; real app screenshot |
-| Folding | `FoldingRanges` (outermost per start line, bounded); the editor folds by the server's ranges when it has them, otherwise by indentation | core `folding_ranges_and_inlay_hints_follow_the_revision`; Vitest (server fold replaces indentation) |
-| Inlay hints | `InlayHints` for the visible lines with a 60-line margin; labels flattened, control characters removed, at most 120 chars; covered ranges are not asked again | core and bridge tests (UTF-16 after an emoji), real app |
-| Semantic tokens with deltas and cancellation | `SemanticTokens`/`SemanticTokensDelta`: deltas against the kept set from the same server generation; a delta that does not fit (out of range, overlapping) or fails falls back to the whole set; typing cancels the request in flight; at most 200,000 tokens; the page fetches visible lines with a 200-line margin and colours them with the theme's syntax classes | core `semantic_tokens_use_deltas_and_fall_back_to_the_whole_set`; `token_edits_apply_in_order_and_refuse_bad_ranges`; bridge test; Vitest `decodeTokens` |
-| Implementations, call hierarchy, type hierarchy | Commands *Go to Implementations* (one result navigates), *Show Incoming/Outgoing Calls*, *Show Supertypes/Subtypes*: the server's item at the caret (`prepare…`), then the second request; results are a location list in References. `typeHierarchyProvider` is missing from the typed capabilities used here, so the manager records it from the raw initialize answer | core `implementations_and_call_and_type_hierarchies_become_location_lists` (`b29ed21`) |
-| CodeLens; server commands allowlisted, never generic | `CodeLens` + `CodeLensResolve` (one at a time, at most 200 per revision); lenses are a line of text above their line; only client commands in `CLIENT_LENS_COMMANDS` (show references or locations) run, as a location list; every other command is shown but refused with a message and never sent back to the server (no `workspace/executeCommand`) | core `code_lenses_resolve_and_only_allowlisted_commands_run`; bridge test (refused `RunLens`); real app (`0fa8a58`) |
-| No unsupported requests | Every new op is checked against the server's capabilities before sending (`supported_by`); background failures are quiet | `servers_without_a_capability_are_not_asked` (existing) plus the capability gates |
+| Document symbols, outline, breadcrumbs | `DocumentSymbols`, flattened with depth (at most 5,000 symbols, depth 32). An *Outline* view in the left dock; breadcrumbs above the editor | core `outline_and_occurrences_follow_the_document_revision`; bridge `outline_and_occurrences_reach_the_page_in_utf16`; Vitest; real app |
+| Sticky scroll | `src/editor/sticky.ts`: headers of the enclosing scopes, at most 5. Scopes come from the outline, otherwise from indentation (scan bounded to 500 lines). Updated once per animation frame. *Toggle Sticky Scroll* | Vitest `sticky.test.ts` (indentation, outline, bound); real-app screenshot |
+| Folding, bracket matching | Server `FoldingRanges` replace indentation folding when present; bracket matching is CodeMirror's (as before) | core `folding_ranges_and_inlay_hints_follow_the_revision`; Vitest |
+| Occurrences and related declarations | `DocumentHighlight` at the asked offset, read and write marks, at most 1,000 | same tests; real app |
+| Search matches | All matches of the find bar (unchanged since 2.5 task 007) | existing find tests |
+| Inlay hints | Visible lines with a 60-line margin; labels at most 120 chars, with control characters removed | core and bridge tests |
+| Semantic tokens with delta and cancellation | Deltas against the kept set; fall back to the whole set when a delta does not fit; at most 200,000 tokens | core `semantic_tokens_use_deltas_and_fall_back_to_the_whole_set`; `token_edits_apply_in_order_and_refuse_bad_ranges` |
+| Call and type hierarchy, implementations, usages | Two-step requests become location lists; one implementation navigates; usages are *Find References* | core `implementations_and_call_and_type_hierarchies_become_location_lists` |
+| CodeLens; server commands allowlisted | Lenses resolve one at a time, at most 200. Only the location commands in `CLIENT_LENS_COMMANDS` run; nothing is sent with `workspace/executeCommand` | core `code_lenses_resolve_and_only_allowlisted_commands_run`; bridge refusal test |
+| Extract (variable, function, method, interface), change signature, rename, moves, safe delete | *Refactor…*, *Extract…*, *Move…*: the server's code actions asked for by kind and filtered again on arrival, then reviewed. Rename and safe delete are reviewed proposals; file operations use resource transactions (004) | core `refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope`; existing rename and resource tests |
+| Imports, unused imports, bulk fixes | *Organize Imports*, *Remove Unused Imports*, *Fix All*: whole-file code actions; a single action goes straight to review | same core test (quick fix with another title not offered; empty scope gives a notice) |
+| No fake semantic text replacement | No refactoring is done by text rules: an empty answer is a notice | same test; ADR 0041 |
+| Completion insert/replace, resolve, additional edits, auto imports, docs | Insert mode for insert/replace edits; resolve before accepting; additional edits are shifted and checked; documentation in the popup (2.5 task 007) | core `resolved_import_edits_snippets_and_refused_edits` |
+| Linked snippet tab stops | `expand_snippet_fields`: stops in order with `$0` last, linked copies, mirrored placeholders. The core selects the first stop (linked copies as extra selections); Tab and Shift+Tab move between stops, Escape leaves; one undo step | `snippet_fields_are_linked_and_ordered_with_the_final_stop_last`; core snippet test (undo ends the session); Vitest `snippets.test.ts`; real app |
+| Live and surround templates | `[[template]]` settings plus built-in bracket and quote surrounds. Tab after a prefix expands it; *Surround With Template…*; indentation follows the line; refused when the text changed | core `live_and_surround_templates_expand_with_tab_stops_and_undo_as_one_step`; bridge `templates_expand_in_utf16_with_linked_stops_and_refuse_stale_text`; Vitest; real-app screenshots |
+| Language-aware indentation, format on save and range | `[editor]` and `[language.<id>]` `tab_size`, `insert_spaces`, `format_on_save`. Saving waits for formatting but never depends on it | core `format_on_save_range_formatting_and_language_indentation` |
+| Inspections, severity, profiles, suppressions, lint diagnostics | `[inspections]` levels in base rules or a named profile, plus glob suppressions. A rule is `source/code`, `code` or `source`. Lint diagnostics from servers get the same treatment. The Problems menu writes settings, and open editors follow at once | `inspections::tests`; core `inspection_levels_profiles_and_suppressions_follow_the_settings`; Vitest `problems.test.ts` |
+| Reviewable individual and bulk fixes | Quick fix (individual) and Fix All or Remove Unused Imports (bulk) are proposals for review | core tests above |
+| Bounded background scheduling | One request per feature per document; visible-line windows; rest delays (occurrences 250 ms, outline 400 ms); lens resolve one at a time; answers capped | ADR 0041; tests above |
+| Revision, project and service generation, cancellation | Results are keyed by document revision and server generation; typing cancels through tickets | existing ticket tests plus each feature test |
+| No unsupported requests | Capability gates on every new operation | `servers_without_a_capability_are_not_asked` covers every 012 operation |
 
-Still to do in 012: sticky scroll, provider-backed refactors (extract, change signature, safe delete, moves), imports and unused imports, completion snippets with linked tabstops and templates, format on save and format range, indentation settings per language, inspections with severity, profiles and suppressions, bulk fixes, and an allowlist for commands that servers request.
+**Contracts.** `sorite.semantic.advanced`, `sorite.semantic.inspections` and `sorite.semantic.refactor` are now implemented.
 
-### Commands so far (Linux x86_64 VM)
+### Commands run (Linux x86_64 VM)
 
 | Command | Result |
 |---|---|
-| `cargo clippy -p ide-core -p ide-languages --all-targets -D warnings` | clean |
-| `cargo test -p ide-core --test semantics`, `cargo test -p ide-languages --lib` | 12 pass; 97 pass |
-| `src-tauri`: clippy, `cargo test --test language outline`, contract test | clean; pass; pass |
-| `npm run check`, `npm test`, `npm run build` | pass; 1,088 tests |
+| `cargo clippy -p ide-core -p ide-languages --all-targets -D warnings`; `src-tauri` clippy `--all-targets -D warnings` | clean |
+| `cargo test --workspace` (after `99260d7`) | all pass (72 result lines, no failures) |
+| `cargo test -p ide-core --test semantics`; `-p ide-languages`; `-p ide-extensions` | 18 pass; all pass; pass |
+| `src-tauri`: `cargo test --test language --test documents`, contract test | 7 and 15 pass; pass |
+| `npm run check`, `npx vitest run`, `npm run build` | pass; 1,096 tests; pass |
+| Real app (`sorite-web` debug, Xvfb, fake server) | templates with linked stops, surround, sticky scroll: screenshots in the project files |
+
+### Limitations
+
+- Real language servers were not run for the new features; that would be the extended tier's opt-in rust-analyzer test. Behaviour was checked against the fake server.
+- Completion always uses insert mode; replace mode is not offered.
+- Sticky scroll headers are plain text, without syntax colours.
+- Suppressions are settings, not inline comments; inline comments come from the server's quick fixes.
+- Performance was not measured for 012 (advisory). New work is bounded per visible range or per revision, and runs after a rest.
 
 ## Final acceptance
 
