@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-outline"
+description = "Enables the semantic_outline command without any pre-configured scope."
+commands.allow = ["semantic_outline"]
+
+[[permission]]
+identifier = "deny-semantic-outline"
+description = "Denies the semantic_outline command without any pre-configured scope."
+commands.deny = ["semantic_outline"]
