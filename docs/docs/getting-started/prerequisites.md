@@ -13,6 +13,8 @@ You need a Rust toolchain and Node.js for the IDE (the WebView frontend is built
 | Node.js | 22 LTS | Build the WebView frontend in `apps/desktop-web` and the documentation in `docs/`. |
 | rust-analyzer | optional | Semantic features for Rust. Install with `rustup component add rust-analyzer`. |
 
+The language tools Sorite uses at run time (language servers, SDKs, debug adapters) are listed per language in [language setup](../guides/setup-and-capabilities.md). Sorite finds them wherever version managers put them, also when it is started from a desktop launcher; the Development Environment view shows what was found and what is missing.
+
 ## Linux system libraries
 
 The default app needs WebKitGTK 4.1 and GTK 3 to build, and bubblewrap and xdg-dbus-proxy for the web content sandbox, which is on by default:

@@ -14,7 +14,15 @@ The folder is not trusted. Use **Trust this folder**. Semantic features are disa
 
 ## "language server `rust-analyzer` was not found" or it crashes immediately
 
-Install it with `rustup component add rust-analyzer`. A rustup proxy on `PATH` without the component exits at once; the IDE reports the first line of its error output and stops retrying after three crashes. Use **Workspace → Restart Language Servers** after fixing it.
+Install it with `rustup component add rust-analyzer`. A rustup proxy without the component exits at once; the IDE reports the first line of its error output and stops retrying after three crashes. Use **Workspace → Restart Language Servers** after fixing it.
+
+## A tool is "not found" although it works in a terminal
+
+Open the **Development Environment** view. Each project lists the tools it needs and what they resolved to; **Found on this machine** shows every installation discovery found and why one is unusable. If your tool lives somewhere Sorite does not look, use **Override…** on that tool (or `[[toolchains.override]]` in `settings.toml`), or turn on `import_login_shell` under `[toolchains]` to read `PATH` from your login shell once per session (Unix). Sorite no longer uses its own process's `PATH` order for tools: version files and your choices decide, and an override restores any choice.
+
+## A language server needs a runtime that is missing
+
+Pyright needs Node.js and csharp-ls needs the .NET runtime. Sorite resolves them like any other tool and passes them only to that server. Install the runtime (the view offers **Install…** for Node.js and the .NET SDK when their download source is enabled) or set an override; the server then starts without restarting Sorite.
 
 ## A file shows "Syntax: off (file over 1 MiB)"
 
