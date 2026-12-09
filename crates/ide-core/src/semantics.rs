@@ -147,6 +147,33 @@ pub struct Occurrences {
     pub ranges: Vec<(Range<usize>, bool)>,
 }
 
+/// The server's folding ranges for one document revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folds {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub folds: Vec<ide_languages::lsp::semantic::Fold>,
+}
+
+/// One inlay hint at a char offset.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InlayHint {
+    pub offset: usize,
+    pub label: String,
+    pub kind: Option<String>,
+    pub pad_left: bool,
+    pub pad_right: bool,
+}
+
+/// Inlay hints for a char range of one document revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayHints {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub range: Range<usize>,
+    pub hints: Vec<InlayHint>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignatureInfo {
     pub doc: DocumentId,
@@ -275,6 +302,10 @@ pub(crate) struct SemanticState {
     rename: Option<RenameTarget>,
     outline: Option<Outline>,
     occurrences: Option<Occurrences>,
+    folds: Option<Folds>,
+    hints: Option<InlayHints>,
+    /// The char range of the inlay-hint request in flight.
+    hints_asked: Option<Range<usize>>,
     pub(crate) diagnostics: DiagnosticStore,
     /// Finished locations requests made for AI tool calls, by call.
     tool_locations: HashMap<u64, Result<Vec<LocationItem>, String>>,
@@ -1157,6 +1188,82 @@ impl Ide {
         Ok(())
     }
 
+    /// Ask for the server's folding ranges (kept per revision).
+    pub fn request_folds(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.folds(id).is_some()
+            || self
+                .semantic
+                .pending
+                .get(&SemanticOp::FoldingRanges)
+                .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::FoldingRanges, Purpose::Plain)
+    }
+
+    pub fn folds(&self, id: DocumentId) -> Option<&Folds> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .folds
+            .as_ref()
+            .filter(|f| f.doc == id && f.revision == revision)
+    }
+
+    pub fn folds_document(&self) -> Option<DocumentId> {
+        self.semantic.folds.as_ref().map(|f| f.doc)
+    }
+
+    /// Ask for inlay hints in a char range (the visible lines). Hints
+    /// already held for a range covering it are kept.
+    pub fn request_inlay_hints(
+        &mut self,
+        id: DocumentId,
+        range: Range<usize>,
+    ) -> Result<(), String> {
+        if self
+            .inlay_hints(id)
+            .is_some_and(|h| h.range.start <= range.start && range.end <= h.range.end)
+        {
+            return Ok(());
+        }
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let len = doc.text.len_chars();
+        let (start, end) = (
+            range.start.min(len),
+            range.end.min(len).max(range.start.min(len)),
+        );
+        let a = doc.text.char_to_utf16(start);
+        let b = doc.text.char_to_utf16(end);
+        self.send_semantic(
+            id,
+            SemanticRequest::InlayHints {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(a.line, a.character),
+                    lsp_types::Position::new(b.line, b.character),
+                ),
+            },
+            Purpose::Plain,
+        )?;
+        // A newer request supersedes the pending one, so one range is enough.
+        self.semantic.hints_asked = Some(start..end);
+        Ok(())
+    }
+
+    pub fn inlay_hints(&self, id: DocumentId) -> Option<&InlayHints> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .hints
+            .as_ref()
+            .filter(|h| h.doc == id && h.revision == revision)
+    }
+
+    pub fn hints_document(&self) -> Option<DocumentId> {
+        self.semantic.hints.as_ref().map(|h| h.doc)
+    }
+
     /// Occurrences for `id`, if they match the document's revision.
     pub fn occurrences(&self, id: DocumentId) -> Option<&Occurrences> {
         let revision = self.documents.get(&id)?.revision();
@@ -1775,6 +1882,8 @@ impl Ide {
                         | SemanticOp::SignatureHelp
                         | SemanticOp::DocumentSymbols
                         | SemanticOp::DocumentHighlight
+                        | SemanticOp::FoldingRanges
+                        | SemanticOp::InlayHints
                 ) || message != "cancelled"
                 {
                     if matches!(
@@ -1782,6 +1891,8 @@ impl Ide {
                         SemanticOp::Hover
                             | SemanticOp::DocumentSymbols
                             | SemanticOp::DocumentHighlight
+                            | SemanticOp::FoldingRanges
+                            | SemanticOp::InlayHints
                             | SemanticOp::SignatureHelp
                             | SemanticOp::Completion
                             | SemanticOp::CompletionResolve
@@ -2071,6 +2182,38 @@ impl Ide {
                     revision: pending.ticket.revision,
                     offset: pending.ticket.caret.unwrap_or_default(),
                     ranges,
+                });
+            }
+            SemanticResponse::Folds(folds) => {
+                self.semantic.folds = Some(Folds {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    folds,
+                });
+            }
+            SemanticResponse::Hints(list) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let range = self.semantic.hints_asked.take().unwrap_or(0..0);
+                let hints = list
+                    .into_iter()
+                    .filter_map(|h| {
+                        let offset = doc.text.checked_utf16_to_char(to_utf16(h.position))?;
+                        Some(InlayHint {
+                            offset,
+                            label: h.label,
+                            kind: h.kind,
+                            pad_left: h.pad_left,
+                            pad_right: h.pad_right,
+                        })
+                    })
+                    .collect();
+                self.semantic.hints = Some(InlayHints {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    range,
+                    hints,
                 });
             }
             // Routed to `finish_symbols` before any document lookup.

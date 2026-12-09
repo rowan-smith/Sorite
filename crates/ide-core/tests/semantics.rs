@@ -375,6 +375,53 @@ fn outline_and_occurrences_follow_the_document_revision() {
 }
 
 #[test]
+fn folding_ranges_and_inlay_hints_follow_the_revision() {
+    let source = "// é\nfn main() {\n    let x = 1;\n    if x {\n        let y = 2;\n    }\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_folds(main).is_ok()
+    });
+    poll_until(&mut f.ide, "folds", |ide, _| ide.folds(main).is_some());
+    let folds: Vec<(u32, u32)> = f
+        .ide
+        .folds(main)
+        .unwrap()
+        .folds
+        .iter()
+        .map(|f| (f.start_line, f.end_line))
+        .collect();
+    assert_eq!(folds, [(1, 6), (3, 5)]);
+
+    // Hints for lines 0-3 only: one for `x`, placed after the name.
+    let text = f.ide.document(main).unwrap().text.text();
+    let line4 = text
+        .char_indices()
+        .filter(|(_, c)| *c == '\n')
+        .nth(3)
+        .unwrap()
+        .0;
+    let end = text[..line4].chars().count();
+    f.ide.request_inlay_hints(main, 0..end).unwrap();
+    poll_until(&mut f.ide, "hints", |ide, _| {
+        ide.inlay_hints(main).is_some()
+    });
+    let hints = f.ide.inlay_hints(main).unwrap().clone();
+    assert_eq!(hints.hints.len(), 1);
+    let x = text.chars().collect::<Vec<_>>();
+    let at = hints.hints[0].offset;
+    assert_eq!(x[at - 1], 'x', "after the name, in chars (é before it)");
+    assert_eq!(hints.hints[0].label, ": i32");
+    assert_eq!(hints.hints[0].kind.as_deref(), Some("type"));
+    // A covered range is not asked again; an edit makes both stale.
+    f.ide.request_inlay_hints(main, 2..end).unwrap();
+    assert!(f.ide.inlay_hints(main).is_some());
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.folds(main).is_none() && f.ide.inlay_hints(main).is_none());
+}
+
+#[test]
 fn references_formatting_rename_and_code_actions() {
     let main_text = "fn helper() {}   \nfn main() {\n    helper();\n    let bad = ERROR;\n}\n";
     let lib_text = "pub fn other() { helper(); }\n";

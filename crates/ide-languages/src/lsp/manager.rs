@@ -1435,6 +1435,20 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         formatting: Some(Default::default()),
+        document_symbol: Some(lsp_types::DocumentSymbolClientCapabilities {
+            hierarchical_document_symbol_support: Some(true),
+            ..Default::default()
+        }),
+        document_highlight: Some(Default::default()),
+        folding_range: Some(lsp_types::FoldingRangeClientCapabilities {
+            line_folding_only: Some(true),
+            range_limit: Some(super::semantic::MAX_FOLDING_RANGES as u32),
+            ..Default::default()
+        }),
+        inlay_hint: Some(lsp_types::InlayHintClientCapabilities {
+            dynamic_registration: Some(false),
+            resolve_support: None,
+        }),
         rename: Some(RenameClientCapabilities {
             prepare_support: Some(true),
             ..Default::default()
