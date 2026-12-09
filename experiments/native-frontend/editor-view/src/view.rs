@@ -13,6 +13,13 @@ use crate::{Change, Inlay, Intent, LineDeco, Pos, Quad, Rect, Scene, Sel, Source
 /// the pieces in the viewport are read from the document.
 const LONG: usize = 4096;
 const PIECE: usize = 2048;
+/// A border between two pieces is chosen in the `BACK` bytes before its
+/// nominal place (a multiple of `PIECE`), looking `AHEAD` bytes past it.
+const BACK: usize = 256;
+const AHEAD: usize = 64;
+/// The direction of a long line is that of the first strong character in
+/// this many bytes.
+const DIRECTION_SCAN: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -116,6 +123,10 @@ pub struct View {
     rev: u64,
     /// Width and rows of pieces of long lines laid out at this revision.
     dims: HashMap<(usize, usize), (f32, u32)>,
+    /// Chosen borders between the pieces of long lines, and the direction
+    /// of long lines, at this revision.
+    borders: HashMap<(usize, usize), usize>,
+    rtl_lines: HashMap<usize, bool>,
     gutter: f32,
     buf: String,
     deco: LineDeco,
@@ -146,6 +157,8 @@ impl View {
             max_w: 0.0,
             rev: u64::MAX,
             dims: HashMap::new(),
+            borders: HashMap::new(),
+            rtl_lines: HashMap::new(),
             gutter: 0.0,
             buf: String::new(),
             deco: LineDeco::default(),
@@ -158,6 +171,8 @@ impl View {
             self.width = width;
             self.height = height;
             self.dims.clear();
+            self.borders.clear();
+            self.rtl_lines.clear();
         }
     }
 
@@ -166,6 +181,8 @@ impl View {
             self.wrap = wrap;
             self.scroll_x = 0.0;
             self.dims.clear();
+            self.borders.clear();
+            self.rtl_lines.clear();
         }
     }
 
@@ -284,6 +301,8 @@ impl View {
         if rev != self.rev {
             self.rev = rev;
             self.dims.clear();
+            self.borders.clear();
+            self.rtl_lines.clear();
         }
         let lines = src.len_lines().max(1);
         let digits = lines.to_string().len().max(3) as f32;
@@ -291,6 +310,8 @@ impl View {
         if gutter != self.gutter {
             self.gutter = gutter;
             self.dims.clear();
+            self.borders.clear();
+            self.rtl_lines.clear();
         }
         if self.top >= lines {
             self.top = lines - 1;
@@ -311,9 +332,67 @@ impl View {
         if len <= LONG { 1 } else { len.div_ceil(PIECE) }
     }
 
-    fn piece_of(src: &dyn Source, line: usize, byte: usize) -> usize {
+    fn piece_of(&mut self, sh: &mut Shared, src: &dyn Source, line: usize, byte: usize) -> usize {
         let n = Self::pieces(src, line);
-        if n == 1 { 0 } else { (byte / PIECE).min(n - 1) }
+        if n == 1 {
+            return 0;
+        }
+        // A border lies at or shortly before its nominal place.
+        let k = (byte / PIECE).min(n - 1);
+        if k + 1 < n && byte >= self.border(sh, src, line, k + 1) { k + 1 } else { k }
+    }
+
+    /// Whether a long line runs right to left: the direction of its first
+    /// strong character, looked for in a bounded prefix.
+    fn line_rtl(&mut self, src: &dyn Source, line: usize) -> bool {
+        if let Some(&r) = self.rtl_lines.get(&line) {
+            return r;
+        }
+        let end = src.floor_boundary(line, DIRECTION_SCAN.min(src.line_len(line)));
+        let mut text = String::new();
+        src.read(line, 0..end, &mut text);
+        let rtl = text.chars().find_map(|c| strong(c)).unwrap_or(false);
+        self.rtl_lines.insert(line, rtl);
+        rtl
+    }
+
+    /// Start of piece `k` of a long line. Borders are chosen from a bounded
+    /// window of text so that the two sides can be shaped and placed apart:
+    /// never inside a grapheme cluster, where possible not inside a run of
+    /// the opposite direction, and preferably after white space, where no
+    /// ligature or joining form can cross.
+    fn border(&mut self, sh: &mut Shared, src: &dyn Source, line: usize, k: usize) -> usize {
+        let len = src.line_len(line);
+        let n = Self::pieces(src, line);
+        if k == 0 || n == 1 {
+            return 0;
+        }
+        if k >= n {
+            return len;
+        }
+        if let Some(&b) = self.borders.get(&(line, k)) {
+            return b;
+        }
+        let rtl = self.line_rtl(src, line);
+        let nominal = src.floor_boundary(line, k * PIECE);
+        let lo = src.floor_boundary(line, nominal - BACK);
+        let hi = src.floor_boundary(line, (nominal + AHEAD).min(len));
+        let mut text = String::new();
+        src.read(line, lo..hi, &mut text);
+        // Candidates are ranked by what the characters say; the first one
+        // that shaping confirms is taken. Shaping is the judge because a
+        // font decides what a ligature is.
+        let ranked = rank_borders(&text, nominal - lo, rtl);
+        let b = lo
+            + ranked
+                .iter()
+                .take(VERIFY)
+                .copied()
+                .find(|&g| splits_cleanly(sh, &text, g, rtl))
+                .or(ranked.first().copied())
+                .unwrap_or(nominal - lo);
+        self.borders.insert((line, k), b);
+        b
     }
 
     fn lay(&mut self, sh: &mut Shared, src: &dyn Source, line: usize, piece: usize) -> Rc<Laid> {
@@ -322,17 +401,15 @@ impl View {
         let (a, b) = if n == 1 {
             (0, len)
         } else {
-            (
-                src.floor_boundary(line, piece * PIECE),
-                if piece + 1 == n { len } else { src.floor_boundary(line, (piece + 1) * PIECE) },
-            )
+            (self.border(sh, src, line, piece), self.border(sh, src, line, piece + 1))
         };
+        let rtl = n > 1 && self.line_rtl(src, line);
         self.buf.clear();
         src.read(line, a..b, &mut self.buf);
         self.deco.clear();
         src.decorate(line, a..b, &mut self.deco);
         let head = self.sels[0].head;
-        if head.line == line && Self::piece_of(src, line, head.byte) == piece {
+        if head.line == line && self.piece_of(sh, src, line, head.byte) == piece {
             if let Some(p) = &self.preedit {
                 self.deco.inlays.push(Inlay {
                     at: head.byte,
@@ -363,6 +440,11 @@ impl View {
                 underline: false,
             });
         }
+        if n > 1 {
+            // Each piece is laid out on its own; a direction mark gives it
+            // the direction of the whole line.
+            self.deco.inlays.push(direction_mark(a, rtl, sh.colors.fg));
+        }
         self.deco.inlays.sort_by_key(|i| i.at);
         let laid = sh.lay(a, &self.buf, &self.deco, self.wrap_width(sh));
         if n > 1 {
@@ -388,7 +470,7 @@ impl View {
         let len = src.line_len(line);
         let wrap = self.wrap_width(sh);
         let (mut x, mut y) = (0.0, 0.0);
-        (0..n)
+        let mut offs: Vec<(f32, f32, f32, f32)> = (0..n)
             .map(|i| {
                 let (w, rows) = self.dims.get(&(line, i)).copied().unwrap_or_else(|| {
                     let bytes = if i + 1 == n { len - i * PIECE } else { PIECE };
@@ -404,7 +486,16 @@ impl View {
                 }
                 at
             })
-            .collect()
+            .collect();
+        if wrap.is_none() && self.line_rtl(src, line) {
+            // A right-to-left line starts at its right end: the first piece
+            // is the rightmost.
+            let total = x;
+            for o in &mut offs {
+                o.0 = total - o.0 - o.2;
+            }
+        }
+        offs
     }
 
     fn line_height(&mut self, sh: &mut Shared, src: &dyn Source, line: usize) -> f32 {
@@ -416,7 +507,7 @@ impl View {
 
     /// Caret of a position in line coordinates: x, top, height.
     fn caret_xy(&mut self, sh: &mut Shared, src: &dyn Source, pos: Pos, up: bool) -> (f32, f32, f32) {
-        let piece = Self::piece_of(src, pos.line, pos.byte);
+        let piece = self.piece_of(sh, src, pos.line, pos.byte);
         let laid = self.lay(sh, src, pos.line, piece);
         let (x, y, h) = laid.caret(pos.byte.saturating_sub(laid.base), up);
         let (ox, oy) = if Self::pieces(src, pos.line) == 1 {
@@ -435,7 +526,11 @@ impl View {
         } else if self.wrap {
             offs.iter().position(|o| y < o.1 + o.3).unwrap_or(offs.len() - 1)
         } else {
-            offs.iter().position(|o| x < o.0 + o.2).unwrap_or(offs.len() - 1)
+            offs.iter().position(|o| x >= o.0 && x < o.0 + o.2).unwrap_or(if (x < offs[0].0) == (offs[0].0 <= offs[offs.len() - 1].0) {
+                0
+            } else {
+                offs.len() - 1
+            })
         };
         (i, x - offs[i].0, y - offs[i].1)
     }
@@ -449,7 +544,7 @@ impl View {
     }
 
     fn step(&mut self, sh: &mut Shared, src: &dyn Source, pos: Pos, up: bool, forward: bool, word: bool) -> (Pos, bool) {
-        let mut piece = Self::piece_of(src, pos.line, pos.byte);
+        let mut piece = self.piece_of(sh, src, pos.line, pos.byte);
         loop {
             let laid = self.lay(sh, src, pos.line, piece);
             if pos.byte >= laid.base
@@ -947,7 +1042,7 @@ impl View {
                             scene.below.push(Rect { x: x0, y: oy + cy, w: (sh.char_w * 0.6).round(), h: ch, color: colors.selection });
                         }
                     }
-                    if s.head.line == line && Self::piece_of(src, line, s.head.byte) == i {
+                    if s.head.line == line && self.piece_of(sh, src, line, s.head.byte) == i {
                         let (cx, cy, ch) = laid.caret(s.head.byte.saturating_sub(a), s.upstream && self.preedit.is_none());
                         if ox + cx >= clip_l {
                             scene.carets.push(Rect { x: ox + cx, y: oy + cy, w: caret_w, h: ch, color: colors.caret });
@@ -1032,7 +1127,7 @@ impl View {
                 line.char_widths.push(w);
             });
             for (pos, out) in [(sel.anchor, &mut tree.anchor), (sel.head, &mut tree.focus)] {
-                if pos.line == slot.line && Self::piece_of(src, pos.line, pos.byte) == 0 {
+                if pos.line == slot.line && self.piece_of(sh, src, pos.line, pos.byte) == 0 {
                     let disp = laid.to_disp(pos.byte);
                     let mut at = 0;
                     let mut chars = 0;
@@ -1050,4 +1145,92 @@ impl View {
         }
         tree
     }
+}
+
+/// `Some(true)` for a strong right-to-left character, `Some(false)` for a
+/// strong left-to-right one.
+fn strong(c: char) -> Option<bool> {
+    use unicode_bidi::BidiClass::*;
+    match unicode_bidi::bidi_class(c) {
+        L => Some(false),
+        R | AL => Some(true),
+        _ => None,
+    }
+}
+
+fn is_digit(c: char) -> bool {
+    use unicode_bidi::BidiClass::*;
+    matches!(unicode_bidi::bidi_class(c), EN | AN)
+}
+
+/// Characters whose shape can depend on their neighbour: ASCII punctuation
+/// (programming ligatures) and letters outside ASCII that are not
+/// ideographs or syllables (joining and reordering scripts).
+fn shapes_with_neighbour(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
+    let cjk = matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF);
+    !cjk && !c.is_whitespace()
+}
+
+/// How many candidate borders are checked by shaping before the best
+/// ranked one is taken unchecked.
+const VERIFY: usize = 12;
+
+fn direction_mark(at: usize, rtl: bool, color: crate::Rgba) -> Inlay {
+    Inlay { at, text: if rtl { "\u{200F}" } else { "\u{200E}" }.into(), color, caret_before: false, underline: false }
+}
+
+/// Whether laying out the two sides of `at` apart puts the same glyphs in
+/// the same places as laying them out together.
+fn splits_cleanly(sh: &mut Shared, text: &str, at: usize, rtl: bool) -> bool {
+    let mut lay = |part: &str| {
+        let deco = LineDeco { inlays: vec![direction_mark(0, rtl, sh.colors.fg)], ..Default::default() };
+        sh.lay(0, part, &deco, None)
+    };
+    let whole = lay(text);
+    let (left, right) = (lay(&text[..at]), lay(&text[at..]));
+    let key = |g: &crate::layout::PGlyph, dx: f32| ((g.x + dx).round() as i32, g.slot.u, g.slot.v);
+    let mut together: Vec<_> = whole.glyphs.iter().map(|g| key(g, 0.0)).collect();
+    // In a right-to-left line the first part is the right one.
+    let (dl, dr) = if rtl { (right.width, 0.0) } else { (0.0, left.width) };
+    let mut apart: Vec<_> = left.glyphs.iter().map(|g| key(g, dl)).chain(right.glyphs.iter().map(|g| key(g, dr))).collect();
+    together.sort_unstable();
+    apart.sort_unstable();
+    together.len() == apart.len() && together.iter().zip(&apart).all(|(a, b)| (a.0 - b.0).abs() <= 1 && a.1 == b.1 && a.2 == b.2)
+}
+
+/// Places for a border in `text` at or before `nominal`, best first.
+fn rank_borders(text: &str, nominal: usize, rtl: bool) -> Vec<usize> {
+    use unicode_segmentation::UnicodeSegmentation;
+    // The window may begin inside a cluster; its first boundaries are not
+    // trusted.
+    let trust = nominal.min(32);
+    let mut ranked: Vec<(u8, usize)> = Vec::new();
+    for (g, _) in text.grapheme_indices(true) {
+        if g <= trust || g > nominal {
+            continue;
+        }
+        let prev = text[..g].chars().next_back();
+        let next = text[g..].chars().next();
+        let (Some(prev), Some(next)) = (prev, next) else { continue };
+        let before = text[..g].chars().rev().find_map(strong);
+        let level_ok = if rtl {
+            (before != Some(false) && !is_digit(prev) && !is_digit(next)) || strong(next) == Some(true)
+        } else {
+            before != Some(true) || strong(next) == Some(false)
+        };
+        let shaping = if prev.is_whitespace() {
+            2
+        } else if !(shapes_with_neighbour(prev) && shapes_with_neighbour(next)) {
+            1
+        } else {
+            0
+        };
+        ranked.push((u8::from(level_ok) * 4 + shaping, g));
+    }
+    // Best score first; among equals the one nearest the nominal place.
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    ranked.into_iter().map(|r| r.1).collect()
 }
