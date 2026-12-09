@@ -56,7 +56,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
-import { languageBadge, schemaBadge } from "./languageStatus";
+import { generatedBadge, languageBadge, schemaBadge } from "./languageStatus";
 import { canIgnore, explainIgnore, owningRepository, repositorySummary } from "./vcs";
 import { TasksPanel } from "./TasksPanel";
 import { DebugPanel } from "./DebugPanel";
@@ -1806,6 +1806,7 @@ export function App({ transport }: { transport: Transport }) {
   const diskState = active ? disk[active] : undefined;
   const badge = language && language.doc === active ? languageBadge(language.status) : null;
   const schema = language && language.doc === active ? schemaBadge(language.status) : null;
+  const generated = language && language.doc === active ? generatedBadge(language.status) : null;
   const tabMenu = (doc: OpenedDocument): MenuItem[] => [
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
@@ -2520,6 +2521,7 @@ id === "problems" ? (
                 {badge.text}
               </span>
             )}
+            {generated && <span title={generated.title}>{generated.text}</span>}
             {schema &&
               (schema.download ? (
                 <button type="button" className="status-button" title={schema.title} onClick={() => downloadSchema()}>

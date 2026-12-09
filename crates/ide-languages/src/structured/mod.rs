@@ -13,6 +13,8 @@ use std::ops::Range;
 
 pub mod context;
 mod json;
+pub mod lines;
+pub mod lockfile;
 pub mod markdown;
 pub mod schema;
 mod service;
@@ -34,6 +36,9 @@ pub enum Format {
     /// Markdown: headings, links and fences, with YAML or TOML front
     /// matter analysed as structure (see [`markdown`]).
     Markdown,
+    /// A line-oriented format (ignore files, Git attributes and config,
+    /// EditorConfig, Yarn and Gradle lockfiles); see [`lines`].
+    Lines(lines::LineFormat),
 }
 
 impl Format {
@@ -45,7 +50,7 @@ impl Format {
             crate::formats::ids::YAML => Self::Yaml,
             crate::formats::ids::TOML => Self::Toml,
             crate::formats::ids::MARKDOWN => Self::Markdown,
-            _ => return None,
+            other => Self::Lines(lines::LineFormat::for_language(other)?),
         })
     }
 
@@ -57,6 +62,7 @@ impl Format {
             Self::Yaml => "yaml",
             Self::Toml => "toml",
             Self::Markdown => "markdown",
+            Self::Lines(f) => f.source(),
         }
     }
 }
@@ -85,6 +91,25 @@ impl Default for Limits {
             max_scalar: 4096,
             max_aliases: 10_000,
         }
+    }
+}
+
+/// Byte to char offsets of one text (for callers outside this module).
+pub struct CharIndex<'a>(CharOffsets<'a>);
+
+impl std::fmt::Debug for CharIndex<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CharIndex").finish_non_exhaustive()
+    }
+}
+
+impl<'a> CharIndex<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self(CharOffsets::new(text))
+    }
+
+    pub fn char(&self, byte: usize) -> usize {
+        self.0.char(byte)
     }
 }
 
@@ -205,6 +230,8 @@ pub struct Analysis {
     /// The Markdown model ([`Format::Markdown`] only); `nodes` then hold
     /// the front matter.
     pub markdown: Option<Box<markdown::MarkdownDoc>>,
+    /// The entries of a line-oriented format ([`Format::Lines`] only).
+    pub lines: Option<Box<lines::LineDoc>>,
 }
 
 /// One outline entry (LSP symbol kinds).
@@ -231,6 +258,7 @@ pub fn analyze(format: Format, text: &str, limits: Limits) -> Analysis {
         Format::Yaml => yaml::parse(text, limits),
         Format::Toml => toml::parse(text, limits),
         Format::Markdown => markdown::parse(text, limits),
+        Format::Lines(f) => lines::parse(f, text, limits),
     };
     analysis.problems.truncate(limits.max_problems);
     analysis
@@ -309,6 +337,9 @@ impl Analysis {
         if let Some(md) = &self.markdown {
             return md.symbols();
         }
+        if let Some(lines) = &self.lines {
+            return lines.symbols();
+        }
         let mut out = Vec::new();
         let many = self.documents.len() > 1;
         for (d, &root) in self.documents.iter().enumerate() {
@@ -375,6 +406,7 @@ impl Analysis {
             .as_ref()
             .map(|m| m.folds())
             .unwrap_or_default();
+        out.extend(self.lines.iter().flat_map(|l| l.folds()));
         out.extend(self.structure_folds());
         out
     }
