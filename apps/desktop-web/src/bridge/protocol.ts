@@ -119,6 +119,7 @@ export type {
   WireSchemaStatus,
   WireMarkdownPreview,
   WireGenerated,
+  WireEditing,
   WireService,
   QuickOpenReply,
   WireHit,

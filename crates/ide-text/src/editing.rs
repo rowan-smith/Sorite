@@ -2,7 +2,28 @@
 
 use crate::{AppliedChange, Document, DocumentError, Edit, EditGroupHint, Selection};
 
-const INDENT: &str = "    ";
+/// One level of indentation, as Indent and auto-indent insert it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndentUnit {
+    /// This many spaces (1–16).
+    Spaces(u8),
+    Tab,
+}
+
+impl IndentUnit {
+    pub fn text(self) -> String {
+        match self {
+            Self::Spaces(n) => " ".repeat(usize::from(n.clamp(1, 16))),
+            Self::Tab => "\t".into(),
+        }
+    }
+}
+
+impl Default for IndentUnit {
+    fn default() -> Self {
+        Self::Spaces(4)
+    }
+}
 
 /// Opening and closing characters for auto-closing and smart indentation.
 const PAIRS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"')];
@@ -17,6 +38,8 @@ pub struct EditOptions {
     /// partner steps over it, and Backspace inside an empty pair removes
     /// both. With a selection, the opener wraps it.
     pub auto_close: bool,
+    /// What one indentation level inserts (EditorConfig or settings).
+    pub indent_unit: IndentUnit,
 }
 
 impl Default for EditOptions {
@@ -24,6 +47,7 @@ impl Default for EditOptions {
         Self {
             auto_indent: true,
             auto_close: true,
+            indent_unit: IndentUnit::Spaces(4),
         }
     }
 }
@@ -33,6 +57,7 @@ impl EditOptions {
     pub const PLAIN: Self = Self {
         auto_indent: false,
         auto_close: false,
+        indent_unit: IndentUnit::Spaces(4),
     };
 }
 
@@ -104,7 +129,10 @@ impl Document {
                     EditGroupHint::Standalone,
                 )
             }
-            EditCommand::Indent => (Edit::replace(range, INDENT), EditGroupHint::Standalone),
+            EditCommand::Indent => (
+                Edit::replace(range, options.indent_unit.text()),
+                EditGroupHint::Standalone,
+            ),
             EditCommand::Backspace => {
                 if !before.is_empty() {
                     (Edit::delete(range), EditGroupHint::Standalone)
@@ -219,10 +247,11 @@ impl Document {
                     .filter_map(|i| self.char_at(i))
                     .find(|c| !c.is_whitespace())
                     .filter(|c| matches!(c, '(' | '[' | '{'))?;
+                // An existing tab indentation keeps using tabs.
                 let unit = if indent.starts_with('\t') {
-                    "\t"
+                    "\t".to_owned()
                 } else {
-                    INDENT
+                    options.indent_unit.text()
                 };
                 let inner = format!("\n{indent}{unit}");
                 let caret = start + inner.chars().count();

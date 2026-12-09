@@ -65,3 +65,24 @@ export function generatedBadge(s: WireLanguageStatus): LanguageBadge | null {
     problem: false,
   };
 }
+
+/** Status-bar text for indentation, with what EditorConfig applies on
+ * save in the title. `problem` when EditorConfig asks for something
+ * Sorite does not apply. */
+export function editingBadge(s: WireLanguageStatus): LanguageBadge {
+  const e = s.editing;
+  const text = e.indentUnit === "\t" ? `Tabs: ${e.tabSize}` : `Spaces: ${e.indentUnit.length}`;
+  const lines: string[] = [];
+  if (e.editorconfig.length > 0) {
+    lines.push(`EditorConfig: ${e.editorconfig.join(", ")}`);
+    const onSave: string[] = [];
+    if (e.trimTrailingWhitespace) onSave.push("trim trailing whitespace");
+    if (e.insertFinalNewline) onSave.push("insert a final newline");
+    if (e.endOfLine) onSave.push(`write ${e.endOfLine.toUpperCase()} line endings`);
+    if (onSave.length > 0) lines.push(`On save: ${onSave.join(", ")}`);
+  } else {
+    lines.push("From settings (no .editorconfig applies)");
+  }
+  for (const u of e.unsupported) lines.push(`Not applied: ${u}`);
+  return { text, title: lines.join("\n"), problem: e.unsupported.length > 0 };
+}

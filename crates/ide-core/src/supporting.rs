@@ -631,6 +631,7 @@ impl Ide {
         let doc = self.documents.get(&id)?;
         let caret = doc.selection.head.min(doc.text.len_chars());
         let (format, from) = match format {
+            Format::Lines(_) => return self.line_completions(id, caret),
             Format::Markdown => {
                 let markdown = analysis.markdown.as_ref()?;
                 match markdown.front_matter {
@@ -840,6 +841,15 @@ impl Ide {
     pub fn structured_hover(&self, id: DocumentId, offset: usize) -> Option<String> {
         if !self.serves_structure(id) {
             return None;
+        }
+        if let Some(Format::Lines(_)) = self
+            .documents
+            .get(&id)?
+            .structured
+            .as_ref()
+            .map(|s| s.format)
+        {
+            return self.line_hover(id, offset);
         }
         let set = self.loaded_schema(id)?;
         let (_, analysis) = self.current_analysis(id)?;

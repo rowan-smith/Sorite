@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 pub mod context;
+pub mod format;
 mod json;
 pub mod lines;
 pub mod lockfile;
