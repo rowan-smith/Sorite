@@ -4,7 +4,7 @@ title: Frontend feasibility experiment
 
 # Frontend feasibility experiment
 
-Status: specification, approved in principle by the owner on 2026-12-09 with final amendments included below. Stages F and B are complete ([ledger](./frontend-feasibility-ledger.md)). The owner approved Gate 1 on 2026-12-09: Stage C is authorised with the added requirements listed under it, and work stops at Gate 2. This is not approval to migrate. It follows the [frontend architecture review](./frontend-architecture-review.md), which the owner accepted in principle.
+Status: specification, approved in principle by the owner on 2026-12-09 with final amendments included below. Stages F and B are complete ([ledger](./frontend-feasibility-ledger.md)). The owner approved Gate 1 on 2026-12-09: Stage C is authorised with the added requirements listed under it, and work stops at Gate 2. This is not approval to migrate. It follows the [frontend architecture review](./frontend-architecture-review.md), which the owner accepted in principle. Stage C is complete ([Stage C ledger](./frontend-feasibility-stage-c.md)) and waits at Gate 2 for the owner; its recommendation is to keep the WebView workbench and not to request a migration plan at this gate.
 
 :::warning[This is not a migration]
 
