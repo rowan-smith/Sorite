@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use ide_languages::provider::requirements::{ProjectRequirements, REQUIREMENT_FILES, read_project};
+use ide_languages::provider::requirements::{
+    ProjectRequirements, is_requirement_file, read_project,
+};
 use ide_toolchains::requirements::{Requirement, Resolution, resolve, service_environment};
 use ide_toolchains::{Installation, Snapshot};
 
@@ -301,12 +303,9 @@ impl Ide {
             return;
         }
         let relevant = |p: &PathBuf| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                REQUIREMENT_FILES.contains(&n)
-                    || n.ends_with(".csproj")
-                    || n.ends_with(".fsproj")
-                    || n.ends_with(".vbproj")
-            })
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_requirement_file)
         };
         if paths.iter().any(relevant) {
             self.requirements_reread();

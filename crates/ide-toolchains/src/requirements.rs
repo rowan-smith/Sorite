@@ -691,3 +691,5 @@ fn has_prefix(version: &str, prefix: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+pub mod read;

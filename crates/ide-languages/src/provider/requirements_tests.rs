@@ -5,6 +5,7 @@
 use std::fs;
 
 use super::*;
+use ide_toolchains::requirements::Role;
 
 /// (file name, ecosystem, text, tool, constraint description).
 const VALID: &[(&str, &str, &str, &str, &str)] = &[
@@ -416,4 +417,23 @@ fn a_declared_target_architecture_is_kept() {
         "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework><PlatformTarget>AnyCPU</PlatformTarget></PropertyGroup></Project>",
     );
     assert!(any.requirements.iter().all(|r| r.architecture.is_none()));
+}
+
+#[test]
+fn requirement_files_come_from_the_ecosystems_and_the_shared_list() {
+    for name in [
+        "rust-toolchain.toml",
+        "global.json",
+        "App.csproj",
+        "pyproject.toml",
+        ".python-version",
+        ".nvmrc",
+        ".tool-versions",
+        "CMakePresets.json",
+    ] {
+        assert!(is_requirement_file(name), "{name}");
+    }
+    for name in ["Cargo.toml", "main.py", "csproj", "README.md"] {
+        assert!(!is_requirement_file(name), "{name}");
+    }
 }

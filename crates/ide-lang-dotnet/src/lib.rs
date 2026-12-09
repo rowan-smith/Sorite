@@ -12,6 +12,9 @@ use ide_language_api::support::ServerProvider;
 
 mod predict;
 mod providers;
+mod requirements;
+
+pub use requirements::{REQUIREMENT_FILES, read_version_files};
 
 /// Where .NET SDKs, csharp-ls and netcoredbg live (data for the shared
 /// toolchain service).
