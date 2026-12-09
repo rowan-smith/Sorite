@@ -13,6 +13,7 @@ pub mod launch;
 pub mod model;
 pub mod overrides;
 pub mod probe;
+pub mod requirements;
 
 pub use discover::{Limits, Options, Override, discover};
 pub use host::{Host, Registry, RunLimits, RunOutcome, Runner, SupervisedRunner};

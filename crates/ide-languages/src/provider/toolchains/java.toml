@@ -9,6 +9,7 @@ watch = [".java-version", ".sdkmanrc", ".tool-versions"]
 id = "java"
 kind = "runtime"
 executables = ["java"]
+environment = { JAVA_HOME = "{root}" }
 
 [[tool.location]]
 origin = "system"
