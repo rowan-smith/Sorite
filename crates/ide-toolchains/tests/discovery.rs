@@ -34,12 +34,15 @@ fn host(home: &Path, env: &[(&str, &str)]) -> Host {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
     vars.entry("PATH".into()).or_default();
-    Host::new(
+    let mut host = Host::new(
         Os::Linux,
         Some(Arch::X86_64),
         Some(home.to_path_buf()),
         vars,
-    )
+    );
+    // This machine's own `/usr/bin` stays out of the synthetic one.
+    host.system_root = Some(home.join("system-root"));
+    host
 }
 
 const PROBES: &str = r#"
@@ -664,4 +667,42 @@ fn executable_folders_may_contain_wildcards() {
         .map(|i| i.version.clone().unwrap())
         .collect();
     assert_eq!(versions, ["14.40.33807", "14.38.33130"]);
+}
+
+#[test]
+fn package_manager_folders_are_searched_when_path_misses_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let linux = host(&home, &[]);
+    let root = linux.system_root.clone().unwrap();
+    tool(&root.join("home/linuxbrew/.linuxbrew/bin/rustc"));
+    tool(&root.join("usr/bin/rustc"));
+    let snap = run(&linux, &Options::default());
+    let found = snap.of("rustc");
+    assert_eq!(found.len(), 2, "{snap:#?}");
+    assert_eq!(found[0].origin, Origin::PackageManager("homebrew".into()));
+    assert_eq!(found[1].origin, Origin::System);
+    assert_eq!(found[1].root, root.join("usr"));
+
+    // Windows: Scoop's shims forward elsewhere; WinGet's links do not.
+    let local = dir.path().join("Local");
+    write_exe(&home.join("scoop/shims/rustc.exe"), b"MZ");
+    write_exe(&local.join("Microsoft/WinGet/Links/rustc.exe"), b"MZ");
+    let vars = BTreeMap::from([
+        ("Path".to_owned(), String::new()),
+        ("LOCALAPPDATA".to_owned(), local.display().to_string()),
+    ]);
+    let win = Host::new(Os::Windows, Some(Arch::X86_64), Some(home.clone()), vars);
+    let snap = run(&win, &Options::default());
+    let found = snap.of("rustc");
+    let scoop = found
+        .iter()
+        .find(|i| i.origin == Origin::PackageManager("scoop".into()))
+        .expect("scoop shim");
+    assert!(scoop.shim);
+    let winget = found
+        .iter()
+        .find(|i| i.origin == Origin::PackageManager("winget".into()))
+        .expect("winget link");
+    assert!(!winget.shim);
 }

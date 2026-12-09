@@ -11,6 +11,7 @@ pub mod discover;
 pub mod host;
 pub mod launch;
 pub mod model;
+pub mod overrides;
 pub mod probe;
 
 pub use discover::{Limits, Options, Override, discover};
