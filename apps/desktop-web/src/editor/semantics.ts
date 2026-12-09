@@ -11,7 +11,16 @@
 // apply; navigation, location lists and the review of a code
 // action's edit are the workbench's.
 import { type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from "@codemirror/view";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  hoverTooltip,
+  keymap,
+  showTooltip,
+  type Tooltip,
+  WidgetType,
+} from "@codemirror/view";
 import type {
   SemanticReply,
   SemanticState,
@@ -23,6 +32,7 @@ import type {
   WireSignature,
 } from "../bridge/generated/contract";
 import { confirmedMapper } from "./find";
+import { serverFolds, setServerFolds } from "./folding";
 
 /** What the editor needs from the session host. */
 export interface SemanticSource {
@@ -184,6 +194,67 @@ function occurrenceAt(set: DecorationSet, pos: number): boolean {
   });
   return hit;
 }
+
+class HintWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly kind: string | null,
+    readonly padLeft: boolean,
+    readonly padRight: boolean,
+  ) {
+    super();
+  }
+  override eq(other: HintWidget): boolean {
+    return (
+      other.label === this.label && other.kind === this.kind && other.padLeft === this.padLeft && other.padRight === this.padRight
+    );
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = `cm-inlay${this.kind ? ` cm-inlay-${this.kind}` : ""}`;
+    if (this.padLeft) span.classList.add("cm-inlay-pad-left");
+    if (this.padRight) span.classList.add("cm-inlay-pad-right");
+    span.textContent = this.label;
+    span.setAttribute("aria-hidden", "true");
+    return span;
+  }
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+export interface Hint {
+  at: number;
+  label: string;
+  kind: string | null;
+  padLeft: boolean;
+  padRight: boolean;
+}
+
+export const setHints = StateEffect.define<readonly Hint[]>();
+
+/** Inlay hints (types, parameter names) as widgets; mapped through typing. */
+export const hintsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setHints)) {
+        const sorted = [...e.value].sort((a, b) => a.at - b.at);
+        return Decoration.set(
+          sorted.map((h) =>
+            Decoration.widget({ widget: new HintWidget(h.label, h.kind, h.padLeft, h.padRight), side: 1 }).range(h.at),
+          ),
+        );
+      }
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const HINT_DELAY_MS = 150;
+/** Lines asked beyond the viewport, so short scrolls need no request. */
+const HINT_MARGIN_LINES = 60;
 
 const WORD = /[\p{L}\p{N}_$]/u;
 const OCCURRENCE_DELAY_MS = 250;
@@ -366,6 +437,11 @@ export function semantics(
   const outlineListeners = new Set<() => void>();
   let occurrenceTimer: ReturnType<typeof setTimeout> | null = null;
   let lastOccurrences = "[]";
+  // Folding ranges and inlay hints: what was last shown (by revision).
+  let foldsShown: string | null = null;
+  let lastHints = "[]";
+  let hintsCover: { revision: string; from: number; to: number } | null = null;
+  let hintTimer: ReturnType<typeof setTimeout> | null = null;
 
   const apply = (state: SemanticState) => {
     const view = getView();
@@ -401,6 +477,25 @@ export function semantics(
       view.dispatch({ effects: setOccurrences.of(occurrences) });
     }
     if (state.outlineRevision && state.outlineRevision !== outlineShown) fetchOutline(state.outlineRevision);
+    // Folds are lines of the confirmed text: used only when the editor
+    // holds exactly that text (otherwise retried once it is confirmed).
+    if (state.folds && foldsShown !== state.revision) {
+      if (sync.unconfirmed() === 0 && view.state.doc.length === sync.confirmedLen) {
+        foldsShown = state.revision;
+        view.dispatch({ effects: setServerFolds.of(serverFolds(view.state, state.folds)) });
+      } else {
+        stale = true;
+      }
+    }
+    if (state.hintsRange) {
+      hintsCover = { revision: state.revision, from: map(state.hintsRange[0], -1), to: map(state.hintsRange[1], 1) };
+      const hints = state.hints.map((h) => ({ ...h, at: map(h.at, 1) }));
+      const key = JSON.stringify(hints);
+      if (key !== lastHints) {
+        lastHints = key;
+        view.dispatch({ effects: setHints.of(hints) });
+      }
+    }
     const next: Shown = { completion, signature: state.signature, codeActions };
     // Only a real change dispatches: any update cancels a pending hover.
     if (JSON.stringify(next) !== JSON.stringify(view.state.field(semanticField))) {
@@ -471,6 +566,7 @@ export function semantics(
       if (disposed || sync.unconfirmed() > 0) return;
       const revision = sync.confirmedRevision;
       if (revision === outlineShown || revision === outlineAsked) return;
+      void source.semanticRequest(doc, revision, { kind: "folds" }).catch(() => undefined);
       void source
         .semanticRequest(doc, revision, { kind: "outline" })
         .then((reply) => {
@@ -478,6 +574,7 @@ export function semantics(
             outlineAsked = revision;
             outlineRetries = 0;
             refresh(); // already answered for this revision
+            scheduleHints(); // the server is up: the first ask may have failed
           } else if (reply.status === "unavailable" && outlineRetries < 5) {
             outlineRetries++;
             scheduleOutline(2000 * outlineRetries);
@@ -485,6 +582,30 @@ export function semantics(
         })
         .catch(() => undefined);
     }, delay);
+  };
+
+  /** Inlay hints for the visible lines (with a margin), after scrolling or
+   * typing settles; a range already covered at this revision is not asked. */
+  const scheduleHints = () => {
+    if (hintTimer) clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => {
+      hintTimer = null;
+      const view = getView();
+      if (!view || disposed) return;
+      if (sync.unconfirmed() > 0 || view.state.doc.length !== sync.confirmedLen) return;
+      const { doc: text } = view.state;
+      const from = text.line(Math.max(1, text.lineAt(view.viewport.from).number - HINT_MARGIN_LINES)).from;
+      const to = text.line(Math.min(text.lines, text.lineAt(view.viewport.to).number + HINT_MARGIN_LINES)).to;
+      const revision = sync.confirmedRevision;
+      const cover = hintsCover;
+      if (cover && cover.revision === revision && cover.from <= view.viewport.from && view.viewport.to <= cover.to) return;
+      void source
+        .semanticRequest(doc, revision, { kind: "inlayHints", from, to })
+        .then((reply) => {
+          if (reply.status === "requested") refresh();
+        })
+        .catch(() => undefined);
+    }, HINT_DELAY_MS);
   };
 
   /** Occurrences of the word under an empty selection, after the caret rests. */
@@ -616,6 +737,7 @@ export function semantics(
 
   const restWatch = EditorView.updateListener.of((update) => {
     if (update.selectionSet || update.docChanged) scheduleOccurrences();
+    if (update.viewportChanged || update.docChanged) scheduleHints();
   });
 
   const clicks = EditorView.domEventHandlers({
@@ -676,7 +798,7 @@ export function semantics(
   scheduleOutline();
 
   return {
-    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, restWatch],
+    extensions: [keys, semanticField, caretWatch, clicks, hover, outlineField, occurrencesField, hintsField, restWatch],
     refresh,
     request: (req) => void request(req).then((reply) => {
       if (reply?.status === "unavailable") onUnavailable?.(reply.message);
@@ -684,6 +806,7 @@ export function semantics(
     confirmed: () => {
       if (stale) refresh();
       scheduleOutline();
+      scheduleHints();
     },
     onOutline: (listener) => {
       outlineListeners.add(listener);
@@ -693,6 +816,7 @@ export function semantics(
       disposed = true;
       if (outlineTimer) clearTimeout(outlineTimer);
       if (occurrenceTimer) clearTimeout(occurrenceTimer);
+      if (hintTimer) clearTimeout(hintTimer);
       outlineListeners.clear();
       hoverWaiter?.resolve(null);
       hoverWaiter = null;

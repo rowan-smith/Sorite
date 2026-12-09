@@ -1053,7 +1053,7 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, };
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
@@ -1107,13 +1107,38 @@ outlineRevision: string | null,
 /**
  * Occurrences of the symbol last asked about, for this revision.
  */
-occurrences: Array<WireOccurrence>, };
+occurrences: Array<WireOccurrence>, 
+/**
+ * The server's folding ranges for this revision (`None`: not asked,
+ * not ready, or out of date: the editor folds by indentation).
+ */
+folds: Array<WireFold> | null, 
+/**
+ * Inlay hints for this revision, with the UTF-16 range they cover.
+ */
+hintsRange: [number, number] | null, hints: Array<WireInlayHint>, };
 
 export type WireOccurrence = { 
 /**
  * UTF-16 `[from, to)`.
  */
 from: number, to: number, write: boolean, };
+
+export type WireFold = { 
+/**
+ * 0-based lines: `startLine` stays visible, the rest up to `endLine` folds.
+ */
+startLine: number, endLine: number, };
+
+export type WireInlayHint = { 
+/**
+ * UTF-16 offset the hint is drawn at.
+ */
+at: number, label: string, 
+/**
+ * `type`, `parameter` or none.
+ */
+kind: string | null, padLeft: boolean, padRight: boolean, };
 
 export type WireOutlineEntry = { name: string, detail: string | null, 
 /**
@@ -1831,4 +1856,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "61763b10ae594209";
+export const CONTRACT_DIGEST = "a5f8a0ed71c4db8f";

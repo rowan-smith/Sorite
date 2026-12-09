@@ -848,10 +848,48 @@ fn outline_and_occurrences_reach_the_page_in_utf16() {
     let x1 = utf16(main.find("x = 1").unwrap());
     assert_eq!(found, [(x1, true), (at_x, true), (at_x + 4, false)]);
 
-    // Typing makes both out of date.
+    // Folding ranges and inlay hints (UTF-16 after the emoji line).
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::Folds),
+        SemanticReply::Requested
+    );
+    let len = main.encode_utf16().count();
+    assert_eq!(
+        request(
+            &s,
+            &doc,
+            &revision,
+            WireSemanticRequest::InlayHints { from: 0, to: len }
+        ),
+        SemanticReply::Requested
+    );
+    let st = state_until(&s, &doc, "folds and hints", |st| {
+        st.folds.is_some() && !st.hints.is_empty()
+    });
+    let folds: Vec<(u32, u32)> = st
+        .folds
+        .unwrap()
+        .iter()
+        .map(|f| (f.start_line, f.end_line))
+        .collect();
+    assert_eq!(folds, [(1, 3), (4, 7)]);
+    assert_eq!(st.hints_range, Some((0, len)));
+    assert_eq!(st.hints.len(), 1);
+    assert_eq!(st.hints[0].at, utf16(main.find("x = 1").unwrap() + 1));
+    assert_eq!(st.hints[0].label, ": i32");
+    let (d, r) = (doc.clone(), revision.clone());
+    let backwards = owner.call_blocking(g, move |o| {
+        o.semantic_request(&d, &r, &WireSemanticRequest::InlayHints { from: 9, to: 2 })
+    });
+    assert!(backwards.is_err(), "a reversed range is refused");
+
+    // Typing makes all of it out of date.
     let revision = sync(&s, &doc, &revision, vec![typed(0, " ", 1)]);
     let st = state_until(&s, &doc, "cleared", |st| {
-        st.outline_revision.is_none() && st.occurrences.is_empty()
+        st.outline_revision.is_none()
+            && st.occurrences.is_empty()
+            && st.folds.is_none()
+            && st.hints.is_empty()
     });
     assert_eq!(st.revision, revision);
     let d = doc.clone();
