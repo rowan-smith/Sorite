@@ -143,14 +143,16 @@ impl ActionScope {
     }
 }
 
-/// Lens commands the editor runs itself. Every other server command is
-/// shown but never run: servers do not get generic command execution.
-/// Each takes `[uri, position, locations, ...]` (the VS Code convention).
-pub const CLIENT_LENS_COMMANDS: &[&str] = &[
+/// Lens commands the editor runs itself for any server. Every other
+/// server command is shown but never run: servers do not get generic
+/// command execution. Each takes `[uri, position, locations, ...]` (the
+/// VS Code convention). Servers add their own through their provider
+/// ([`ide_languages::provider::LanguageProvider::client_lens_commands`]);
+/// the Java ones move to the Java provider with task 014.
+pub const GENERIC_LENS_COMMANDS: &[&str] = &[
     "editor.action.showReferences",
     "editor.action.goToLocations",
     "editor.action.peekLocations",
-    "rust-analyzer.showReferences",
     "java.show.references",
     "java.show.implementations",
 ];
@@ -1663,7 +1665,10 @@ impl Ide {
             .command
             .as_ref()
             .ok_or("this code lens has no action")?;
-        if !CLIENT_LENS_COMMANDS.contains(&command.command.as_str()) {
+        if !self
+            .client_lens_commands()
+            .contains(&command.command.as_str())
+        {
             return Err(format!(
                 "“{}” asks the language server to run `{}`; server commands are not run",
                 command.title, command.command
@@ -1686,7 +1691,21 @@ impl Ide {
         Ok(())
     }
 
-    fn lens_item(text: &ide_text::Document, lens: &lsp_types::CodeLens) -> Option<LensItem> {
+    /// Lens commands the editor runs itself: the generic ones and every
+    /// registered provider's.
+    pub fn client_lens_commands(&self) -> Vec<&'static str> {
+        let mut commands = GENERIC_LENS_COMMANDS.to_vec();
+        for provider in self.providers.iter() {
+            commands.extend_from_slice(provider.client_lens_commands());
+        }
+        commands
+    }
+
+    fn lens_item(
+        text: &ide_text::Document,
+        lens: &lsp_types::CodeLens,
+        runnable_commands: &[&str],
+    ) -> Option<LensItem> {
         let s = text.checked_utf16_to_char(to_utf16(lens.range.start))?;
         let e = text
             .checked_utf16_to_char(to_utf16(lens.range.end))
@@ -1708,7 +1727,7 @@ impl Ide {
         let runnable = lens
             .command
             .as_ref()
-            .is_some_and(|c| CLIENT_LENS_COMMANDS.contains(&c.command.as_str()));
+            .is_some_and(|c| runnable_commands.contains(&c.command.as_str()));
         Some(LensItem {
             range: s..e.max(s),
             title: title.filter(|t| !t.is_empty()),
@@ -3055,13 +3074,14 @@ impl Ide {
                 });
             }
             SemanticResponse::Lenses(raw) => {
+                let runnable = self.client_lens_commands();
                 let Some(doc) = self.documents.get(&id) else {
                     return;
                 };
                 let mut kept = Vec::new();
                 let mut items = Vec::new();
                 for lens in raw {
-                    if let Some(item) = Self::lens_item(&doc.text, &lens) {
+                    if let Some(item) = Self::lens_item(&doc.text, &lens, &runnable) {
                         items.push(item);
                         kept.push(lens);
                     }
@@ -3079,10 +3099,11 @@ impl Ide {
                 let Purpose::Lens(index) = pending.purpose else {
                     return;
                 };
+                let runnable = self.client_lens_commands();
                 let Some(doc) = self.documents.get(&id) else {
                     return;
                 };
-                let item = Self::lens_item(&doc.text, &lens);
+                let item = Self::lens_item(&doc.text, &lens, &runnable);
                 if let Some(held) = self
                     .semantic
                     .lenses

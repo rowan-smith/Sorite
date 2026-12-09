@@ -357,6 +357,28 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         &[]
     }
 
+    /// Files whose change can change the projects or tasks this provider
+    /// discovers (manifests, lockfiles, solution files). The host watches
+    /// them and runs discovery again when one changes.
+    fn manifest_files(&self) -> &[RootMarker] {
+        &[]
+    }
+
+    /// Commands of this provider's language server that the editor may
+    /// run itself from a code lens. Each must only show locations and take
+    /// `[uri, position, locations, ...]` (the VS Code convention); every
+    /// other server command is shown but never run.
+    fn client_lens_commands(&self) -> &[&'static str] {
+        &[]
+    }
+
+    /// The debug provider can launch one source file of a project as a
+    /// program (an interpreted language), so the host offers the active
+    /// file as a debug target.
+    fn debugs_single_files(&self) -> bool {
+        false
+    }
+
     fn discover_projects(
         &self,
         _snapshot: &WorkspaceSnapshot,

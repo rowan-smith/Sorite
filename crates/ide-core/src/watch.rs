@@ -30,6 +30,7 @@ use super::{Ide, IdeEvent, PendingJob};
 use crate::background::Job;
 use crate::documents::DocumentId;
 use crate::workspace::RootId;
+use ide_languages::provider::RootMarker;
 
 /// Bounds of the watcher. Functional limits, not performance goals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -508,6 +509,7 @@ impl Ide {
         }
         self.watch.status.batches += 1;
         let metadata = self.vcs_metadata_names();
+        let manifest_markers = self.manifest_markers();
         let mut refresh: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();
         let mut docs: HashSet<DocumentId> = HashSet::new();
         let mut rules = false;
@@ -538,7 +540,7 @@ impl Ide {
                 if name == ".editorconfig" || name.ends_with(".schema.json") {
                     self.watch.status.config_version += 1;
                 }
-                manifests |= is_manifest(name);
+                manifests |= is_manifest(name, &manifest_markers);
                 for doc in self.documents.values() {
                     if doc.path == *path {
                         docs.insert(doc.id);
@@ -608,25 +610,31 @@ impl Ide {
     }
 }
 
+/// Manifests of ecosystems that have no provider crate yet (JavaScript,
+/// Go, C and C++); they move to their providers with tasks 014 to 016.
+const OTHER_MANIFESTS: &[RootMarker] = &[
+    RootMarker::File("package.json"),
+    RootMarker::File("go.mod"),
+    RootMarker::File("CMakeLists.txt"),
+    RootMarker::File("Makefile"),
+];
+
+impl Ide {
+    /// Every registered provider's manifest files
+    /// ([`ide_languages::provider::LanguageProvider::manifest_files`]),
+    /// whether or not its language is active yet.
+    fn manifest_markers(&self) -> Vec<RootMarker> {
+        let mut markers: Vec<RootMarker> = OTHER_MANIFESTS.to_vec();
+        for provider in self.providers.iter() {
+            markers.extend_from_slice(provider.manifest_files());
+        }
+        markers
+    }
+}
+
 /// Files whose change can change discovered projects and tasks.
-fn is_manifest(name: &str) -> bool {
-    matches!(
-        name,
-        "Cargo.toml"
-            | "Cargo.lock"
-            | "package.json"
-            | "pyproject.toml"
-            | "setup.py"
-            | "setup.cfg"
-            | "requirements.txt"
-            | "global.json"
-            | "Directory.Build.props"
-            | "go.mod"
-            | "CMakeLists.txt"
-            | "Makefile"
-    ) || [".csproj", ".fsproj", ".vbproj", ".sln", ".slnx"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
+fn is_manifest(name: &str, markers: &[RootMarker]) -> bool {
+    markers.iter().any(|m| m.matches(name))
 }
 
 #[cfg(test)]
@@ -635,11 +643,23 @@ mod tests {
 
     #[test]
     fn manifests_are_recognised() {
-        for name in ["Cargo.toml", "package.json", "App.csproj", "x.sln"] {
-            assert!(is_manifest(name), "{name}");
+        let mut markers = OTHER_MANIFESTS.to_vec();
+        for provider in ide_languages::provider::bundled_providers() {
+            markers.extend_from_slice(provider.manifest_files());
         }
-        for name in ["main.rs", "Cargo.toml.bak", "csproj"] {
-            assert!(!is_manifest(name), "{name}");
+        for name in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "package.json",
+            "App.csproj",
+            "x.sln",
+            "pyproject.toml",
+            "global.json",
+        ] {
+            assert!(is_manifest(name, &markers), "{name}");
+        }
+        for name in ["main.rs", "Cargo.toml.bak", "csproj", ".csproj"] {
+            assert!(!is_manifest(name, &markers), "{name}");
         }
     }
 

@@ -400,8 +400,9 @@ impl Owner {
             .map(|d| d.id.as_u64().to_string())
     }
 
-    /// What can be debugged now: the active Python file of a discovered
-    /// project, and executables of finished builds (as in the egui app).
+    /// What can be debugged now: the active file of a discovered project
+    /// whose debugger runs single source files (Python), and executables
+    /// of finished builds (as in the egui app).
     pub fn debug_targets(&self, doc: Option<&str>) -> Result<Vec<WireTargetOption>, BridgeError> {
         let mut targets = Vec::new();
         let file = match doc {
@@ -411,12 +412,8 @@ impl Owner {
             }
             None => None,
         };
-        if let (Some(path), ProjectsState::Ready(report)) = (file, self.ide.projects())
-            && let Some(project) = report
-                .projects
-                .iter()
-                .filter(|p| path.starts_with(&p.root) && p.language.as_str() == "python")
-                .max_by_key(|p| p.root.components().count())
+        if let Some(path) = file
+            && let Some(project) = self.ide.single_file_debug_project(&path)
         {
             targets.push(WireTargetOption {
                 label: path

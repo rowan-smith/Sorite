@@ -29,6 +29,7 @@ pub fn read_small_file(path: &Path, max_bytes: u64) -> Option<String> {
 pub struct ServerProvider {
     id: ProviderId,
     server: ServerConfig,
+    lens_commands: &'static [&'static str],
 }
 
 impl ServerProvider {
@@ -36,7 +37,15 @@ impl ServerProvider {
         Self {
             id: builtin_id(id),
             server,
+            lens_commands: &[],
         }
+    }
+
+    /// Server lens commands the editor may run itself
+    /// ([`LanguageProvider::client_lens_commands`]).
+    pub fn with_lens_commands(mut self, commands: &'static [&'static str]) -> Self {
+        self.lens_commands = commands;
+        self
     }
 }
 
@@ -46,6 +55,9 @@ impl LanguageProvider for ServerProvider {
     }
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Semantic]
+    }
+    fn client_lens_commands(&self) -> &[&'static str] {
+        self.lens_commands
     }
     fn semantic(&self) -> Result<SemanticConfig, ProviderError> {
         Ok(SemanticConfig {

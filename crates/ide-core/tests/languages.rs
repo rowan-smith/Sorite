@@ -374,6 +374,28 @@ fn project_discovery_is_lazy_mixed_isolated_and_follows_enablement() {
     );
     assert_eq!(ide.services_spawned(), 0, "discovery starts no service");
 
+    // Only a provider that says so offers a single source file as a debug
+    // target (Python); the innermost project wins.
+    let script = f.root.join("py/tool/main.py");
+    assert_eq!(
+        ide.single_file_debug_project(&script)
+            .map(|p| p.root.clone()),
+        Some(f.root.join("py"))
+    );
+    assert!(
+        ide.single_file_debug_project(&f.root.join("src/main.rs"))
+            .is_none()
+    );
+    assert!(
+        ide.single_file_debug_project(&f.root.join("dotnet/Program.cs"))
+            .is_none()
+    );
+    // Lens commands come from the generic list and the providers.
+    let lenses = ide.client_lens_commands();
+    assert!(lenses.contains(&"editor.action.showReferences"));
+    assert!(lenses.contains(&"rust-analyzer.showReferences"));
+    assert!(!lenses.contains(&"rust-analyzer.runSingle"));
+
     // Disabling a language re-runs discovery without its provider.
     ide.set_extension_enabled("axiom.python", false).unwrap();
     assert_eq!(*ide.projects(), ProjectsState::Discovering);

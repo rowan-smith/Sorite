@@ -289,6 +289,12 @@ impl LanguageProvider for CargoProjects {
     fn root_markers(&self) -> &[RootMarker] {
         RUST_MARKERS
     }
+    fn manifest_files(&self) -> &[RootMarker] {
+        &[
+            RootMarker::File("Cargo.toml"),
+            RootMarker::File("Cargo.lock"),
+        ]
+    }
     fn discover_projects(
         &self,
         snapshot: &WorkspaceSnapshot,
