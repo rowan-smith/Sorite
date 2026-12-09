@@ -124,7 +124,18 @@ Licences were read on 2026-12-09. Every other tool stays discover-only until it 
 
 ## Launch environment
 
-By default Sorite probes known locations, which covers most version managers without running a shell. Importing the login-shell environment is proposed as an opt-in: it runs the user's own shell once with a fixed command and a timeout, caches the result, and shows it in diagnostics. Whether it should be on by default is an owner decision.
+Discovery probes known locations, which covers most version managers without running a shell. Importing the login-shell environment is opt-in (`[toolchains] import_login_shell`, Unix): it runs the user's own shell once with a fixed command and a timeout, caches the result, and shows it in diagnostics.
+
+## Consumers as built (013D)
+
+Nothing outside `ide-toolchains` (discovery) and `ide-process` (which builds a child's environment) reads or searches `PATH`; `crates/ide-toolchains/tests/path_lookups.rs` fails on a new lookup and names two exceptions with reasons (the WebKit sandbox preflight, and a task's own command looked up on the `PATH` the service built for it).
+
+- **Providers** receive `ResolvedTools` in `ToolchainRequest` and `DebugConfig`: every usable installation of the language's ecosystems, best first, with the project's resolved choice (version files, selections, overrides) in front. When the discovery snapshot does not cover the ecosystem yet, a quick discovery that only lists folders and reads files (nothing runs) stands in.
+- **Tasks, run and debug launches** get a `TaskEnvironment`: the resolved tools' folders, then the launch environment's `PATH`. The page previews it (`toolchain_environment`) before anything runs.
+- **Language servers.** A server named by its program is resolved by tool id. Its own runtimes (`ServerConfig.runtimes`: `node` for Pyright, `dotnet-runtime` for csharp-ls) are resolved as service requirements, independent of any project's choice; `PATH` and the probe's service variables (`DOTNET_ROOT`) go to that server only. Ecosystem variable prefixes a server needs (`CARGO_`, `RUSTUP_`, `DOTNET_`…) are declared by its ecosystem crate (`ServerConfig.inherit_env`), not listed in `ide-process`. When a newer snapshot changes a failed or crashed server's launch, it starts again without a restart of the IDE.
+- **Git** is found through the Git probes (`ide_vcs::git::command::find_git`), with the user's overrides.
+- **Overrides** come from `[[toolchains.override]]` in `settings.toml` and from the Development Environment view, which keeps its own in the user's `toolchains.toml` so the IDE never rewrites the hand-edited settings file. A path inside an open folder needs that folder's execution permission, checked when it is set and again by discovery.
+- **Migration.** A Python interpreter chosen before the service (the `[[project]]` entries of `toolchains.toml`) becomes the service's per-project selection of `python` once discovery lists it (`LanguageProvider::selection_tool`); one discovery does not list (an environment outside the probes) stays the provider-validated choice it was.
 
 ## Provisioning classes
 
@@ -155,7 +166,7 @@ Each tool in the catalogue has a class. The table below is the first assessment 
 
 ## Interface
 
-One Development Environment view shows, for every project and ecosystem, what is required, what was resolved, where it came from and whether it is healthy, with the same actions everywhere: select, override, install, update, repair, remove, rediscover. Missing or incompatible tools appear as diagnostics that name the tool, the reason and the locations searched.
+One data-driven Development Environment view (`apps/desktop-web/src/workbench/Toolchains.tsx`) shows, for every project and ecosystem, what is required, what was resolved, where it came from and whether it is healthy, with the same actions everywhere: select, override, install, repair, remove, rediscover, and the task environment preview. Missing or incompatible tools appear in the Problems view and as notices with the same text and actions. The egui fallback shows a plain list (Settings → Development Environment), per ADR 0029. User guide: [language setup](../guides/setup-and-capabilities.md).
 
 ## Related
 

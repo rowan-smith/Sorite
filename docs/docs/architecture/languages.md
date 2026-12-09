@@ -137,15 +137,14 @@ enum ProviderKind { Syntax, Semantic }
 - Highlights are queried only for the window around the lines being drawn and reduced to non-overlapping spans of theme-independent classes (`keyword`, `function`, `type`, `string`, …). Themes map classes to colours.
 - Limits protect responsiveness and memory; see [lazy loading and resources](./lazy-loading.md#syntax-analysis-limits).
 
-## Crate layout (planned)
+## Crate layout
 
-:::info Planned, not yet implemented
-Phase 3 task 013D moves the language code into ecosystem crates ([ADR 0042](../adr/0042-ecosystem-language-crates.md), proposed). Until then everything below lives in `ide-languages`.
-:::
+Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):
 
-- `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models.
-- One crate per ecosystem holds its providers: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, and later `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure, never on each other or on the core.
-- `ide-languages` keeps the registry and composes the bundled providers, one Cargo feature per ecosystem.
+- `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models, `ServerConfig`, `ResolvedTools`, and small support helpers. It depends only on `ide-contracts`.
+- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, and later `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
+- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
+- Providers never search `PATH`: the host passes the installations the toolchain service resolved (`ResolvedTools`); see [toolchains](./toolchains.md#consumers-as-built-013d).
 
 All crates are statically linked; there is no dynamic loading of language modules. Lower memory and faster startup still come from lazy activation and bounded caches, not from the split.
 
@@ -153,4 +152,4 @@ All crates are statically linked; there is no dynamic loading of language module
 
 - **Declaratively** (no code): an extension can map file extensions to a new language id and reuse a built-in grammar. See [extensions](./extensions.md).
 - **With a new grammar**: add the grammar crate to `ide-languages`, a `GrammarId` variant and a registry entry. Grammars are C code; review licence and maintenance first.
-- **With providers**: implement the roles in `ide_languages::provider` (after 013D: in a new `ide-lang-*` crate against `ide-language-api`), register them in `bundled_providers`, and name them from a bundled manifest. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.
+- **With providers**: create an `ide-lang-*` crate against `ide-language-api` (its `prelude` has what a provider needs), give it a `probes.toml` for its tools, requirement readers for its version files and the named `ServerConfig` (with the runtimes and variable prefixes the server needs), add it as an optional dependency and feature of `ide-languages`, register it in `bundled_providers` and `PROBE_FILES`, and name the providers from a bundled manifest. Add the crate to `tools/ci/test-tiers.toml` and the test selection. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.
