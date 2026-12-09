@@ -503,6 +503,45 @@ impl Ide {
         config
     }
 
+    /// After a newer toolchain snapshot: a language service that failed or
+    /// crashed (its server or runtime was missing) starts again when its
+    /// launch configuration now resolves differently, so a tool installed
+    /// or found meanwhile is used without restarting the IDE. Running
+    /// services, and services whose configuration is unchanged, are left
+    /// alone.
+    pub(crate) fn retry_failed_services(&mut self) {
+        let failed: Vec<ServiceKey> = self
+            .services
+            .statuses()
+            .into_iter()
+            .filter(|s| {
+                matches!(
+                    s.state,
+                    ide_languages::lsp::ServiceState::Failed { .. }
+                        | ide_languages::lsp::ServiceState::Crashed { .. }
+                )
+            })
+            .map(|s| s.key)
+            .collect();
+        for key in failed {
+            let Some((language, server)) = self
+                .languages
+                .iter()
+                .find(|l| l.server.as_ref().is_some_and(|s| s.id == key.server_id))
+                .map(|l| (l.id.clone(), l.server.clone().expect("checked")))
+            else {
+                continue;
+            };
+            let config = self.server_config_for(&server, &language, &key.root);
+            if let Err(err) = self.services.reconfigure(&key, &config) {
+                self.notices.push(Notice::Warning(format!(
+                    "{} could not start with the newly found tools: {err}",
+                    server.id
+                )));
+            }
+        }
+    }
+
     /// Restart the language service rooted at `project` if its settings
     /// changed; services for other roots and languages are untouched.
     fn reconfigure_services_for(&mut self, project: &ProjectDescriptor) {

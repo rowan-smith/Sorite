@@ -343,14 +343,12 @@ fn server_runtimes_are_resolved_by_the_toolchain_service() {
     bare.system_root = Some(empty);
     options.toolchain_host = Some(bare);
     let ide = Ide::new(options);
-    assert!(
-        ide.server_runtime_environment(&["node".to_owned()])
-            .is_empty()
-    );
-    assert!(
-        ide.server_runtime_environment(&["no-such-tool".to_owned()])
-            .is_empty()
-    );
+    // Only the launch environment's PATH (unset here): no runtime ahead.
+    for runtime in ["node", "no-such-tool"] {
+        let env = ide.server_runtime_environment(&[runtime.to_owned()]);
+        assert_eq!(env, vec![("PATH".to_owned(), String::new())], "{runtime}");
+    }
+    assert!(ide.server_runtime_environment(&[]).is_empty());
 }
 
 /// An interpreter chosen before the toolchain service (a `[[project]]`
