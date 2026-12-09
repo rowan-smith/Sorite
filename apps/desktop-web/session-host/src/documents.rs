@@ -492,7 +492,11 @@ impl Owner {
         if let Some(reply) = self.catch_up(id, base) {
             return Ok(reply);
         }
-        self.ide.save_async(id).map_err(|_| BridgeError::Busy)?;
+        // Format on save (per language) runs first; the save follows the
+        // formatter's answer, whatever it is.
+        self.ide
+            .save_formatted_async(id)
+            .map_err(|_| BridgeError::Busy)?;
         if let Some(txn) = txn {
             self.ide
                 .replica_record_txn(id, txn)

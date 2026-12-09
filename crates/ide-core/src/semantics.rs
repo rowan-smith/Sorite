@@ -58,6 +58,9 @@ enum Purpose {
     Hierarchy(Hierarchy),
     /// Resolve code lens `index` of the held lenses.
     Lens(usize),
+    /// Format on save: apply the edits, then save (also when formatting
+    /// fails or goes stale, so saving never depends on the server).
+    SaveAfter,
 }
 
 /// Lens commands the editor runs itself. Every other server command is
@@ -1775,18 +1778,89 @@ impl Ide {
     // ---- formatting, rename, code actions -------------------------------------
 
     pub fn format_document(&mut self, id: DocumentId) -> Result<(), String> {
-        let insert_spaces = self
-            .documents
-            .get(&id)
-            .is_none_or(|d| !d.text.text().starts_with('\t'));
+        let f = self.formatting_of(id)?;
         self.send_semantic(
             id,
             SemanticRequest::Formatting {
-                tab_size: 4,
-                insert_spaces,
+                tab_size: f.tab_size,
+                insert_spaces: f.insert_spaces,
             },
             Purpose::Plain,
         )
+    }
+
+    /// Indentation and format-on-save for the document's language.
+    pub fn formatting_of(
+        &self,
+        id: DocumentId,
+    ) -> Result<crate::config::LanguageFormatting, String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        Ok(self.settings.formatting_for(doc.language.as_str()))
+    }
+
+    /// Format a char range (the selection) with the server.
+    pub fn format_range(&mut self, id: DocumentId, range: Range<usize>) -> Result<(), String> {
+        let f = self.formatting_of(id)?;
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let len = doc.text.len_chars();
+        if range.start > range.end || range.end > len {
+            return Err("the range is outside the document".into());
+        }
+        let a = doc.text.char_to_utf16(range.start);
+        let b = doc.text.char_to_utf16(range.end);
+        self.send_semantic(
+            id,
+            SemanticRequest::RangeFormatting {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(a.line, a.character),
+                    lsp_types::Position::new(b.line, b.character),
+                ),
+                tab_size: f.tab_size,
+                insert_spaces: f.insert_spaces,
+            },
+            Purpose::Plain,
+        )
+    }
+
+    /// Save, formatting first when format on save is on for the document's
+    /// language and its server can format. The save happens whatever the
+    /// formatter answers (or if it fails).
+    pub fn save_formatted_async(&mut self, id: DocumentId) -> Result<(), crate::background::Busy> {
+        let wants = self.formatting_of(id).is_ok_and(|f| f.format_on_save)
+            && !self.is_saving(id)
+            && self.semantic_target(id, SemanticOp::Formatting).is_ok();
+        if wants
+            && let Ok(f) = self.formatting_of(id)
+            && self
+                .send_semantic(
+                    id,
+                    SemanticRequest::Formatting {
+                        tab_size: f.tab_size,
+                        insert_spaces: f.insert_spaces,
+                    },
+                    Purpose::SaveAfter,
+                )
+                .is_ok()
+        {
+            return Ok(());
+        }
+        self.save_async(id)
+    }
+
+    /// Whether a format-on-save is waiting for the server (then saving).
+    pub fn formatting_before_save(&self, id: DocumentId) -> bool {
+        self.semantic
+            .pending
+            .get(&SemanticOp::Formatting)
+            .is_some_and(|p| p.ticket.document == id && p.purpose == Purpose::SaveAfter)
+    }
+
+    fn save_after_format(&mut self, id: DocumentId, events: &mut Vec<IdeEvent>) {
+        if self.save_async(id).is_err() {
+            events.push(IdeEvent::Notice(Notice::Warning(
+                "The file was formatted but a save is already running".into(),
+            )));
+        }
     }
 
     /// Start renaming the symbol at the caret. With `prepareRename` the
@@ -2166,6 +2240,9 @@ impl Ide {
         }
         if let Some(reason) = stale {
             log::debug!("dropped a {} result: {reason}", op.label());
+            if pending.purpose == Purpose::SaveAfter {
+                self.save_after_format(pending.ticket.document, events);
+            }
             if op == SemanticOp::Completion {
                 self.semantic.completion = None;
             }
@@ -2173,6 +2250,13 @@ impl Ide {
         }
         let response = match result {
             Ok(response) => response,
+            Err(message) if pending.purpose == Purpose::SaveAfter => {
+                events.push(IdeEvent::Notice(Notice::Warning(format!(
+                    "Saved without formatting: {message}"
+                ))));
+                self.save_after_format(pending.ticket.document, events);
+                return;
+            }
             Err(message) if op == SemanticOp::SemanticTokensDelta && message != "cancelled" => {
                 // The server forgot the base (or refused the delta).
                 log::debug!("semantic tokens delta failed: {message}");
@@ -2345,11 +2429,19 @@ impl Ide {
                 }
             }
             SemanticResponse::TextEdits(edits) => {
+                let save_after = pending.purpose == Purpose::SaveAfter;
                 if edits.is_empty() {
-                    events.push(IdeEvent::Notice(Notice::Info("Already formatted".into())));
+                    if !save_after {
+                        events.push(IdeEvent::Notice(Notice::Info("Already formatted".into())));
+                    }
                 } else {
                     let proposal = EditProposal {
-                        title: "Format Document".into(),
+                        title: if op == SemanticOp::RangeFormatting {
+                            "Format Selection"
+                        } else {
+                            "Format Document"
+                        }
+                        .into(),
                         source: ProposalSource::LanguageServer(pending.key.server_id.clone()),
                         explanation: String::new(),
                         evidence: Vec::new(),
@@ -2377,6 +2469,9 @@ impl Ide {
                             "Formatting was not applied: {err}"
                         ))));
                     }
+                }
+                if save_after {
+                    self.save_after_format(id, events);
                 }
             }
             SemanticResponse::PrepareRename(answer) => {

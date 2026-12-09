@@ -39,7 +39,13 @@ struct Fixture {
 const MAIN: &str = "fn helper(a: i32, b: &str) {}\nfn main() {\n    hel\n}\n";
 
 fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
+    fixture_with_settings(args, files, "")
+}
+
+fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("config")).unwrap();
+    fs::write(dir.path().join("config").join("settings.toml"), settings).unwrap();
     let root = dir.path().join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     for (name, text) in files {
@@ -590,6 +596,44 @@ fn code_lenses_resolve_and_only_allowlisted_commands_run() {
     type_text(&mut f.ide, main, " ");
     assert!(f.ide.code_lenses(main).is_none());
     assert!(f.ide.run_code_lens(main, 0).is_err());
+}
+
+#[test]
+fn format_on_save_range_formatting_and_language_indentation() {
+    let source = "fn main() {   \n    let x = 1;   \n}   \n// TAB_SIZE\n";
+    let mut f = fixture_with_settings(
+        &["--semantic"],
+        &[("src/main.rs", source)],
+        "[editor]\nformat_on_save = true\n[language.rust]\ntab_size = 2\ninsert_spaces = false\n",
+    );
+    let main = open(&mut f, "src/main.rs");
+    let path = f.root.join("src/main.rs");
+    // Range formatting touches only the selected lines.
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.format_range(main, 0..5).is_ok()
+    });
+    poll_until(&mut f.ide, "range formatted", |ide, _| {
+        text(ide, main).starts_with("fn main() {\n")
+    });
+    let after_range = text(&f.ide, main);
+    assert!(after_range.contains("let x = 1;   \n"), "{after_range}");
+    // Saving formats the whole file first, with the language's indentation.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    f.ide.save_formatted_async(main).unwrap();
+    assert!(f.ide.formatting_before_save(main));
+    poll_until(&mut f.ide, "saved", |ide, _| {
+        !ide.formatting_before_save(main)
+            && !ide.is_saving(main)
+            && !ide.document(main).unwrap().is_dirty()
+    });
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved,
+        "fn main() {\n    let x = 1;\n}\n// tab=2 spaces=false\n"
+    );
+    // The buffer is what was saved.
+    assert_eq!(text(&f.ide, main), saved);
 }
 
 #[test]

@@ -64,6 +64,8 @@ pub enum WireSemanticRequest {
     Folds,
     /// Inlay hints for UTF-16 `[from, to)` (the visible lines).
     InlayHints { from: usize, to: usize },
+    /// Format UTF-16 `[from, to)` (the selection) with the server.
+    FormatRange { from: usize, to: usize },
     /// Code lenses (resolved a few at a time; they arrive in `lenses`).
     CodeLenses,
     /// Semantic tokens (a delta when the server offers it); fetch them
@@ -361,6 +363,15 @@ impl Owner {
             }
             WireSemanticRequest::Folds => self.ide.request_folds(id),
             WireSemanticRequest::CodeLenses => self.ide.request_code_lenses(id),
+            WireSemanticRequest::FormatRange { from, to } => {
+                let (Some(a), Some(b)) = (
+                    text.checked_utf16_offset_to_char(*from),
+                    text.checked_utf16_offset_to_char(*to),
+                ) else {
+                    return Err(BridgeError::invalid("format range"));
+                };
+                self.ide.format_range(id, a..b)
+            }
             WireSemanticRequest::SemanticTokens => self.ide.request_semantic_tokens(id),
             WireSemanticRequest::InlayHints { from, to } => {
                 let (Some(a), Some(b)) = (

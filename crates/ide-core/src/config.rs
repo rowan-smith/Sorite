@@ -538,6 +538,8 @@ pub struct Settings {
     /// Local history bounds and exclusions (`[history]`); turning it on
     /// is per workspace folder.
     pub history: crate::history::HistorySettings,
+    /// Per-language editor overrides, by language id (at most 64).
+    pub language: BTreeMap<String, LanguageSettings>,
 }
 
 /// Typing conveniences; both default to on.
@@ -557,6 +559,30 @@ pub struct EditorSettings {
     pub indent_guides: bool,
     /// Brackets coloured by nesting depth (WebView editor only, as above).
     pub rainbow_brackets: bool,
+    /// Format with the language server before saving (when it can).
+    pub format_on_save: bool,
+    /// Indentation for formatting, 1–16 columns; per language in
+    /// `[language.<id>]`.
+    pub tab_size: u32,
+    pub insert_spaces: bool,
+}
+
+/// Per-language overrides (`[language.rust]` and so on); unset values use
+/// `[editor]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LanguageSettings {
+    pub tab_size: Option<u32>,
+    pub insert_spaces: Option<bool>,
+    pub format_on_save: Option<bool>,
+}
+
+/// Indentation and formatting for one language, after overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanguageFormatting {
+    pub tab_size: u32,
+    pub insert_spaces: bool,
+    pub format_on_save: bool,
 }
 
 impl Default for EditorSettings {
@@ -568,6 +594,9 @@ impl Default for EditorSettings {
             completion_delay_ms: 150,
             indent_guides: true,
             rainbow_brackets: false,
+            format_on_save: false,
+            tab_size: 4,
+            insert_spaces: true,
         }
     }
 }
@@ -593,11 +622,31 @@ impl Default for Settings {
             keybindings: BTreeMap::new(),
             prediction: crate::prediction::PredictionSettings::default(),
             history: crate::history::HistorySettings::default(),
+            language: BTreeMap::new(),
         }
     }
 }
 
+/// Languages with overrides kept from `settings.toml`.
+pub const MAX_LANGUAGE_SETTINGS: usize = 64;
+
 impl Settings {
+    /// Indentation and formatting for `language` (a language id such as
+    /// `rust`), with its overrides applied and bounds enforced.
+    pub fn formatting_for(&self, language: &str) -> LanguageFormatting {
+        let over = self
+            .language
+            .get(language)
+            .filter(|_| self.language.len() <= MAX_LANGUAGE_SETTINGS)
+            .copied()
+            .unwrap_or_default();
+        LanguageFormatting {
+            tab_size: over.tab_size.unwrap_or(self.editor.tab_size).clamp(1, 16),
+            insert_spaces: over.insert_spaces.unwrap_or(self.editor.insert_spaces),
+            format_on_save: over.format_on_save.unwrap_or(self.editor.format_on_save),
+        }
+    }
+
     /// Load settings; a missing file yields defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {

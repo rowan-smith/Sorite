@@ -95,6 +95,8 @@ pub enum SemanticOp {
     PrepareTypeHierarchy,
     Supertypes,
     Subtypes,
+    /// `textDocument/rangeFormatting`.
+    RangeFormatting,
     /// `textDocument/codeLens`, then `codeLens/resolve` for lenses that
     /// arrive without a command.
     CodeLens,
@@ -115,6 +117,7 @@ impl SemanticOp {
             SemanticOp::Definition => "textDocument/definition",
             SemanticOp::References => "textDocument/references",
             SemanticOp::Formatting => "textDocument/formatting",
+            SemanticOp::RangeFormatting => "textDocument/rangeFormatting",
             SemanticOp::PrepareRename => "textDocument/prepareRename",
             SemanticOp::Rename => "textDocument/rename",
             SemanticOp::CodeActions => "textDocument/codeAction",
@@ -148,6 +151,7 @@ impl SemanticOp {
             SemanticOp::Definition => "go to definition",
             SemanticOp::References => "find references",
             SemanticOp::Formatting => "formatting",
+            SemanticOp::RangeFormatting => "selection formatting",
             SemanticOp::PrepareRename => "rename",
             SemanticOp::Rename => "rename",
             SemanticOp::CodeActions => "code actions",
@@ -194,6 +198,7 @@ impl SemanticOp {
                 .as_ref()
                 .is_some_and(|c| c.resolve_provider == Some(true)),
             SemanticOp::Formatting => one_of(&caps.document_formatting_provider),
+            SemanticOp::RangeFormatting => one_of(&caps.document_range_formatting_provider),
             SemanticOp::Rename => one_of(&caps.rename_provider),
             SemanticOp::PrepareRename => matches!(
                 &caps.rename_provider,
@@ -365,6 +370,11 @@ pub enum SemanticRequest {
         tab_size: u32,
         insert_spaces: bool,
     },
+    RangeFormatting {
+        range: Range,
+        tab_size: u32,
+        insert_spaces: bool,
+    },
     PrepareRename {
         position: Position,
     },
@@ -421,6 +431,7 @@ impl SemanticRequest {
             SemanticRequest::Definition { .. } => SemanticOp::Definition,
             SemanticRequest::References { .. } => SemanticOp::References,
             SemanticRequest::Formatting { .. } => SemanticOp::Formatting,
+            SemanticRequest::RangeFormatting { .. } => SemanticOp::RangeFormatting,
             SemanticRequest::PrepareRename { .. } => SemanticOp::PrepareRename,
             SemanticRequest::Rename { .. } => SemanticOp::Rename,
             SemanticRequest::CodeActions { .. } => SemanticOp::CodeActions,
@@ -519,6 +530,20 @@ impl SemanticRequest {
                 insert_spaces,
             } => serde_json::to_value(DocumentFormattingParams {
                 text_document: document(),
+                options: FormattingOptions {
+                    tab_size: *tab_size,
+                    insert_spaces: *insert_spaces,
+                    ..Default::default()
+                },
+                work_done_progress_params: Default::default(),
+            }),
+            SemanticRequest::RangeFormatting {
+                range,
+                tab_size,
+                insert_spaces,
+            } => serde_json::to_value(lsp_types::DocumentRangeFormattingParams {
+                text_document: document(),
+                range: *range,
                 options: FormattingOptions {
                     tab_size: *tab_size,
                     insert_spaces: *insert_spaces,
@@ -937,7 +962,7 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             locations.truncate(MAX_LOCATIONS);
             SemanticResponse::Locations(locations)
         }
-        SemanticOp::Formatting => {
+        SemanticOp::Formatting | SemanticOp::RangeFormatting => {
             let edits: Vec<TextEdit> =
                 parse::<Option<Vec<TextEdit>>>(op, value)?.unwrap_or_default();
             if edits.len() > MAX_FORMAT_EDITS {
