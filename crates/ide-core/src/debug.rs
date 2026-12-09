@@ -321,21 +321,24 @@ impl Ide {
         };
         // The deepest discovered project containing the program, else the
         // whole folder with the program's language.
-        let (root, language) = match &self.projects {
-            super::ProjectsState::Ready(report) => report
-                .projects
-                .iter()
-                .filter(|p| program.starts_with(&p.root))
-                .max_by_key(|p| p.root.components().count())
-                .map(|p| (p.root.clone(), p.language.clone())),
-            _ => None,
-        }
-        .unwrap_or_else(|| {
-            (
-                authorization.root.clone(),
-                self.languages.detect(&program).id.clone(),
-            )
-        });
+        // The previous report counts while discovery re-runs after a
+        // manifest change (a build writes `Cargo.lock`, for example).
+        let (root, language) = self
+            .current_or_stale_projects()
+            .and_then(|report| {
+                report
+                    .projects
+                    .iter()
+                    .filter(|p| program.starts_with(&p.root))
+                    .max_by_key(|p| p.root.components().count())
+                    .map(|p| (p.root.clone(), p.language.clone()))
+            })
+            .unwrap_or_else(|| {
+                (
+                    authorization.root.clone(),
+                    self.languages.detect(&program).id.clone(),
+                )
+            });
         let extensions = self
             .languages
             .get(&language)

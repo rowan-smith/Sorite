@@ -200,17 +200,22 @@ fn targz(entries: &[TarEntry<'_>]) -> Vec<u8> {
 }
 
 fn tool_archive() -> Vec<u8> {
-    targz(&[
+    let mut entries = vec![
         file("demo-1.2.3/bin/demo", b"#!/bin/sh\necho demo 1.2.3\n"),
         file("demo-1.2.3/lib/data.txt", b"payload"),
-        TarEntry {
+    ];
+    // Symbolic links are refused on Windows (tested in the hostile archive
+    // test), so the healthy fixture has one only where links are unpacked.
+    if cfg!(unix) {
+        entries.push(TarEntry {
             name: b"demo-1.2.3/bin/demo-link",
             kind: tar::EntryType::Symlink,
             mode: 0o777,
             data: b"",
             link: Some("demo"),
-        },
-    ])
+        });
+    }
+    targz(&entries)
 }
 
 fn catalogue_for(entries: &[(&str, &[u8], bool)]) -> Catalogue {
@@ -787,6 +792,18 @@ fn hostile_archives_are_refused() {
         }]);
         let (_d, r) = unpack_bytes(&a, Archive::TarGz, l);
         assert!(refused(&r), "{target}: {r:?}");
+    }
+    // On Windows no symbolic link is unpacked, even a harmless one.
+    #[cfg(not(unix))]
+    {
+        let a = targz(&[TarEntry {
+            name: b"link",
+            kind: tar::EntryType::Symlink,
+            mode: 0o777,
+            data: b"",
+            link: Some("x"),
+        }]);
+        assert!(refused(&unpack_bytes(&a, Archive::TarGz, l).1));
     }
     // Writing through a link: the link is made last and checked.
     let a = targz(&[
