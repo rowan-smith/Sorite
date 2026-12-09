@@ -592,6 +592,11 @@ impl LanguageServiceManager {
             .is_some_and(|caps| op.supported_by(caps))
     }
 
+    /// [`Self::supports`] for an optional service (`None`: never).
+    pub fn supports_opt(&self, key: Option<&ServiceKey>, op: SemanticOp) -> bool {
+        key.is_some_and(|k| self.supports(k, op))
+    }
+
     /// The running server's semantic token legend (type and modifier names).
     pub fn token_legend(&self, key: &ServiceKey) -> Option<(Vec<String>, Vec<String>)> {
         self.services

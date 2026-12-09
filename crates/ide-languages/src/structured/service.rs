@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use ide_text::Rope;
 
-use super::{Analysis, Format, Limits, MAX_ANALYSIS_BYTES, analyze};
+use super::markdown::{LinkBase, lint};
+use super::schema::{SchemaLimits, SchemaProblem, SchemaSet, validate};
+use super::{Analysis, Format, Limits, MAX_ANALYSIS_BYTES, Severity, analyze};
 
 /// One finished analysis.
 #[derive(Debug, Clone)]
@@ -20,11 +22,22 @@ pub struct Analysed {
     pub revision: u64,
     pub format: Format,
     pub analysis: Arc<Analysis>,
+    /// Schema problems (empty without a schema, or when the text has
+    /// syntax errors: a partial tree would give false schema problems).
+    pub schema_problems: Vec<SchemaProblem>,
+}
+
+struct Job {
+    format: Format,
+    revision: u64,
+    rope: Rope,
+    schema: Option<Arc<SchemaSet>>,
+    links: Option<LinkBase>,
 }
 
 #[derive(Default)]
 struct State {
-    pending: HashMap<u64, (Format, u64, Rope)>,
+    pending: HashMap<u64, Job>,
     results: Vec<Analysed>,
     busy: bool,
     stop: bool,
@@ -77,14 +90,30 @@ impl StructuredService {
     }
 
     /// Analyse `snapshot` (revision `revision` of `doc`). Texts over
-    /// [`MAX_ANALYSIS_BYTES`] are refused (returns `false`).
-    pub fn post(&self, doc: u64, format: Format, revision: u64, snapshot: Rope) -> bool {
+    /// [`MAX_ANALYSIS_BYTES`] are refused (returns `false`). `links` lets
+    /// Markdown lint check local link targets (on the worker).
+    pub fn post(
+        &self,
+        doc: u64,
+        format: Format,
+        revision: u64,
+        snapshot: Rope,
+        schema: Option<Arc<SchemaSet>>,
+        links: Option<LinkBase>,
+    ) -> bool {
         if snapshot.len_bytes() > MAX_ANALYSIS_BYTES || self.worker.is_none() {
             return false;
         }
-        lock(&self.shared)
-            .pending
-            .insert(doc, (format, revision, snapshot));
+        lock(&self.shared).pending.insert(
+            doc,
+            Job {
+                format,
+                revision,
+                rope: snapshot,
+                schema,
+                links,
+            },
+        );
         self.shared.work.notify_one();
         true
     }
@@ -132,7 +161,16 @@ impl Drop for StructuredService {
 
 fn worker_loop(shared: &Shared) {
     loop {
-        let (doc, (format, revision, rope)) = {
+        let (
+            doc,
+            Job {
+                format,
+                revision,
+                rope,
+                schema,
+                links,
+            },
+        ) = {
             let mut state = lock(shared);
             loop {
                 if state.stop {
@@ -149,7 +187,24 @@ fn worker_loop(shared: &Shared) {
             }
         };
         let text = rope.to_string();
-        let analysis = Arc::new(analyze(format, &text, shared.limits));
+        let mut analysis = analyze(format, &text, shared.limits);
+        if let Some(md) = &analysis.markdown {
+            let found = lint(md, links.as_ref());
+            analysis.problems.extend(found);
+            analysis.problems.truncate(shared.limits.max_problems);
+        }
+        let analysis = Arc::new(analysis);
+        let schema_problems = match &schema {
+            Some(set)
+                if !analysis
+                    .problems
+                    .iter()
+                    .any(|p| p.severity == Severity::Error) =>
+            {
+                validate(&analysis, set, SchemaLimits::default())
+            }
+            _ => Vec::new(),
+        };
         let mut state = lock(shared);
         state.busy = false;
         // A newer snapshot of the same document makes this one useless.
@@ -160,6 +215,7 @@ fn worker_loop(shared: &Shared) {
                 revision,
                 format,
                 analysis,
+                schema_problems,
             });
             drop(state);
             (shared.waker)();

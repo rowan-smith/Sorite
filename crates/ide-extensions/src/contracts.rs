@@ -217,7 +217,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         title: "Supporting-file formats",
         owner: "ide-core",
         consumers: &["editor", "Problems"],
-        status: planned("Phase 3 task 013"),
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.files.embeddedRegions",
@@ -225,7 +225,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         title: "Embedded language regions",
         owner: "ide-core",
         consumers: &["editor", "language servers"],
-        status: planned("Phase 3 task 013"),
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.files.schema",
@@ -233,7 +233,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         title: "Schema contributions",
         owner: "ide-core",
         consumers: &["supporting-file validation"],
-        status: planned("Phase 3 task 013"),
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.vcs.provider",

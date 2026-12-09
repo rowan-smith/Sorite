@@ -137,8 +137,20 @@ enum ProviderKind { Syntax, Semantic }
 - Highlights are queried only for the window around the lines being drawn and reduced to non-overlapping spans of theme-independent classes (`keyword`, `function`, `type`, `string`, …). Themes map classes to colours.
 - Limits protect responsiveness and memory; see [lazy loading and resources](./lazy-loading.md#syntax-analysis-limits).
 
+## Crate layout (planned)
+
+:::info Planned, not yet implemented
+Phase 3 task 013D moves the language code into ecosystem crates ([ADR 0042](../adr/0042-ecosystem-language-crates.md), proposed). Until then everything below lives in `ide-languages`.
+:::
+
+- `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models.
+- One crate per ecosystem holds its providers: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, and later `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure, never on each other or on the core.
+- `ide-languages` keeps the registry and composes the bundled providers, one Cargo feature per ecosystem.
+
+All crates are statically linked; there is no dynamic loading of language modules. Lower memory and faster startup still come from lazy activation and bounded caches, not from the split.
+
 ## Adding a language
 
 - **Declaratively** (no code): an extension can map file extensions to a new language id and reuse a built-in grammar. See [extensions](./extensions.md).
 - **With a new grammar**: add the grammar crate to `ide-languages`, a `GrammarId` variant and a registry entry. Grammars are C code; review licence and maintenance first.
-- **With providers**: implement the roles in `ide_languages::provider`, register them in `bundled_providers`, and name them from a bundled manifest. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.
+- **With providers**: implement the roles in `ide_languages::provider` (after 013D: in a new `ide-lang-*` crate against `ide-language-api`), register them in `bundled_providers`, and name them from a bundled manifest. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.

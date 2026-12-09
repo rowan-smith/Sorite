@@ -39,6 +39,7 @@ module.exports = {
         'architecture/toolchains',
         'architecture/text',
         'architecture/languages',
+        'architecture/supporting-files',
         'architecture/lsp',
         'architecture/process-supervision',
         'architecture/tasks',

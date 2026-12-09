@@ -495,6 +495,7 @@ pub const CAPABILITIES: &[&str] = &[
     "explorer",
     "fileOps",
     "localHistory",
+    "markdownPreview",
     "versionControl",
     "versionControlDiff",
     "versionControlOperations",

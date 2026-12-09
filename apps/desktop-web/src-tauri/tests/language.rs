@@ -1040,3 +1040,71 @@ fn templates_expand_in_utf16_with_linked_stops_and_refuse_stale_text() {
     assert_eq!(state.selection, (i, i + 1));
     assert_eq!(state.secondary, vec![(linked, linked + 1)]);
 }
+
+#[test]
+fn markdown_preview_is_inert_and_links_open_inside_the_workspace() {
+    let s = session(&[
+        (
+            "README.md",
+            "# Top\n\nSee [guide](guide.md#usage) and [web](https://example.com).\n\n<script>x()</script>\n",
+        ),
+        ("guide.md", "# Guide\n\n## Usage\n"),
+        ("src/main.rs", "fn main() {}\n"),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    let readme = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("README.md", None, r))
+        .unwrap();
+    let doc = readme.doc.clone();
+    let d = doc.clone();
+    let preview = owner
+        .call_blocking(g, move |o| o.markdown_preview(&d))
+        .unwrap()
+        .expect("markdown");
+    assert_eq!(preview.revision, readme.state.revision);
+    assert!(
+        preview
+            .html
+            .contains("<h1 data-src=\"0\" id=\"top\">Top</h1>"),
+        "{}",
+        preview.html
+    );
+    assert!(preview.html.contains("data-href=\"guide.md#usage\""));
+    assert!(!preview.html.contains("<script"));
+    // Not Markdown: no preview.
+    let rust = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let r = rust.doc.clone();
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.markdown_preview(&r))
+            .unwrap()
+            .is_none()
+    );
+    // Web links and paths leaving the workspace are refused.
+    for dest in ["https://example.com", "../../outside.md"] {
+        let d = doc.clone();
+        let err = owner
+            .call_blocking(g, move |o| o.markdown_follow_link(&d, dest))
+            .unwrap_err();
+        assert!(
+            matches!(err, sorite_web::protocol::BridgeError::Refused(_)),
+            "{dest}: {err:?}"
+        );
+    }
+    // A local link opens the file at the heading.
+    let d = doc.clone();
+    owner
+        .call_blocking(g, move |o| o.markdown_follow_link(&d, "guide.md#usage"))
+        .unwrap();
+    let mut target = None;
+    wait_for(&s.events, "navigate", |e| match e {
+        Event::Navigate { doc, line, .. } if *doc != readme.doc => {
+            target = Some(*line);
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(target, Some(2));
+}

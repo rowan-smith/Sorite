@@ -70,7 +70,7 @@ const TEXTS: &[&str] = &[
     "é(|)",
 ];
 
-fn options() -> [(&'static str, EditOptions); 3] {
+fn options() -> [(&'static str, EditOptions); 4] {
     [
         ("default", EditOptions::default()),
         ("plain", EditOptions::PLAIN),
@@ -79,6 +79,14 @@ fn options() -> [(&'static str, EditOptions); 3] {
             EditOptions {
                 auto_indent: false,
                 auto_close: true,
+                ..EditOptions::default()
+            },
+        ),
+        (
+            "tabs",
+            EditOptions {
+                indent_unit: ide_core::text::IndentUnit::Tab,
+                ..EditOptions::default()
             },
         ),
     ]

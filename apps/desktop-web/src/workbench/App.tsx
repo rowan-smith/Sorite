@@ -30,6 +30,7 @@ import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, Wi
 import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { Breadcrumbs, OutlineView } from "./Outline";
 import type { ConvenienceOptions } from "../editor/conveniences";
 import type { DebugMarks } from "../editor/debugView";
@@ -55,7 +56,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { QuickOpen } from "./QuickOpen";
 import { SearchView } from "./SearchView";
 import { Splitter } from "./Splitter";
-import { languageBadge } from "./languageStatus";
+import { editingBadge, generatedBadge, languageBadge, schemaBadge } from "./languageStatus";
 import { canIgnore, explainIgnore, owningRepository, repositorySummary } from "./vcs";
 import { TasksPanel } from "./TasksPanel";
 import { DebugPanel } from "./DebugPanel";
@@ -128,7 +129,9 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
   localCommand("view.outline", "Show Outline"),
+  localCommand("markdown.preview", "Open Markdown Preview", "View", ["editor"]),
   localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
+  localCommand("schema.download", "Download Schema for This File", "File", ["editor"]),
   localCommand("editor.surroundWith", "Surround With Template…", "Edit", ["selection"]),
   localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
   localCommand("view.toggleLeftSideBar", "Toggle Left Side Bar", "View"),
@@ -295,9 +298,11 @@ export function App({ transport }: { transport: Transport }) {
   const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
   // The user's [editor] settings; the editors read them on each key.
   const editorSettings = useRef<WireEditorSettings | null>(null);
+  // The active document's indentation (EditorConfig or settings).
+  const indentUnit = useRef<string | undefined>(undefined);
   const typingSettings = useCallback(() => {
     const e = editorSettings.current;
-    return { autoIndent: e?.autoIndent ?? true, autoClose: e?.autoClose ?? true };
+    return { autoIndent: e?.autoIndent ?? true, autoClose: e?.autoClose ?? true, indentUnit: indentUnit.current };
   }, []);
   const displaySettings = useCallback(() => {
     const e = editorSettings.current;
@@ -337,6 +342,8 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("localHistory");
       case "outline":
         return !!host;
+      case "preview":
+        return !!host?.has("markdownPreview");
       case "ai":
         return !!host?.has("ai");
       case "tasks":
@@ -378,6 +385,17 @@ export function App({ transport }: { transport: Transport }) {
     setNotice(n);
     setOutput((o) => [...o.slice(-(MAX_OUTPUT - 1)), n]);
   }, []);
+  /** Download the active file's schema (the host confirms natively). */
+  const downloadSchema = () => {
+    const doc = activeRef.current;
+    const h = hostRef.current;
+    if (!doc || !h) return;
+    h.schemaDownload(doc)
+      .then((url) => say("info", `Downloading schema ${url}…`))
+      .catch((err) => {
+        if (!(isBridgeError(err) && "detail" in err && String(err.detail).endsWith("cancelled"))) fail("Download schema", err);
+      });
+  };
   const fail = (what: string, err: unknown) =>
     say("error", `${what}: ${isBridgeError(err) && "detail" in err ? String(err.detail) : JSON.stringify(err)}`);
 
@@ -976,6 +994,10 @@ export function App({ transport }: { transport: Transport }) {
             if (sel && !sel.empty) editor.current?.semantic?.request({ kind: "formatRange", from: sel.from, to: sel.to });
           }
         : undefined,
+    "schema.download":
+      active && host?.has("languageStatus") && language?.doc === active && language.status.schema?.downloadable
+        ? () => downloadSchema()
+        : undefined,
     "view.toggleStickyScroll": active
       ? () => {
           const view = editor.current?.view;
@@ -1010,6 +1032,10 @@ export function App({ transport }: { transport: Transport }) {
     "tasks.build": workspace && host?.has("tasks") ? () => void runTaskAction("build") : undefined,
     "tasks.test": workspace && host?.has("tasks") ? () => void runTaskAction("test") : undefined,
     "view.outline": host ? () => changeLayout(showView(layout, "outline")) : undefined,
+    "markdown.preview":
+      active && host?.has("markdownPreview") && language?.doc === active && language.status.language === "markdown"
+        ? () => changeLayout(showView(layout, "preview"))
+        : undefined,
     "view.localHistory": workspace && host?.has("localHistory") ? () => changeLayout(showView(layout, "history")) : undefined,
     "vcs.openChanges": active && host?.has("versionControlDiff") ? () => void openChanges(tabs.find((t) => t.doc === active)?.path ?? "") : undefined,
     "vcs.compareWithRevision": active && host?.has("versionControlDiff") ? () => setPrompt({ kind: "compareRevision", path: tabs.find((t) => t.doc === active)?.path ?? "" }) : undefined,
@@ -1579,7 +1605,7 @@ export function App({ transport }: { transport: Transport }) {
     () => commands.filter((c) => c.core || workbenchCommands[c.id]),
     // workbenchCommands changes with the state it depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [commands, active, tabs.length, workspace, appearance, debugState, merge?.state],
+    [commands, active, tabs.length, workspace, appearance, debugState, merge?.state, language],
   );
   const availableRef = useRef(available);
   availableRef.current = available;
@@ -1781,6 +1807,10 @@ export function App({ transport }: { transport: Transport }) {
   const conflict = shown.conflict;
   const diskState = active ? disk[active] : undefined;
   const badge = language && language.doc === active ? languageBadge(language.status) : null;
+  const schema = language && language.doc === active ? schemaBadge(language.status) : null;
+  const generated = language && language.doc === active ? generatedBadge(language.status) : null;
+  const editing = language && language.doc === active ? editingBadge(language.status) : null;
+  indentUnit.current = language && language.doc === active ? language.status.editing.indentUnit : undefined;
   const tabMenu = (doc: OpenedDocument): MenuItem[] => [
     { label: "Close", run: () => void closeTab(doc.doc, false) },
     {
@@ -1890,6 +1920,9 @@ export function App({ transport }: { transport: Transport }) {
    * rendered: a hidden view draws nothing and subscribes to nothing. */
   const renderView = (id: string): React.ReactNode => {
     if (id === "outline") return <OutlineView handle={editor.current} caret={caret} />;
+    if (id === "preview" && host) {
+      return <MarkdownPreview source={host} doc={active} handle={editor.current} caret={caret} fail={fail} say={say} />;
+    }
     if (id === "explorer" || id === "search" || id === "debug" || id === "history" || id === "ai") {
       return (
 host && id === "ai" && host.has("ai") ? (
@@ -2492,6 +2525,22 @@ id === "problems" ? (
                 {badge.text}
               </span>
             )}
+            {generated && <span title={generated.title}>{generated.text}</span>}
+            {editing && (
+              <span className={editing.problem ? "dirty" : ""} title={editing.title}>
+                {editing.text}
+              </span>
+            )}
+            {schema &&
+              (schema.download ? (
+                <button type="button" className="status-button" title={schema.title} onClick={() => downloadSchema()}>
+                  {schema.text}
+                </button>
+              ) : (
+                <span className={schema.problem ? "dirty" : ""} title={schema.title}>
+                  {schema.text}
+                </span>
+              ))}
             <span className={dirty ? "dirty" : ""}>{dirty ? "Modified" : "Saved"}</span>
             <span title="Core revision">r{shown.core?.revision ?? tab.state.revision}</span>
             <span>{shown.status.kind === "pending" ? `syncing ${shown.status.updates}` : shown.status.kind}</span>

@@ -158,8 +158,8 @@ The owner asked for language-independent toolchain management before the remaini
 - **013A** — Toolchain model, discovery probes for operating-system, package-manager and version-manager locations, overrides, several versions and architectures, launch-environment handling, uniform diagnostics.
 - **013B** — Requirements read statically from ecosystem version files; resolution with an explanation; the runtime of an IDE service kept separate from the project's SDK.
 - **013C** — User-local managed installs from a verified catalogue: consent, checksum and signature checks, staging, progress, cancellation, recovery, offline use, licence review per tool. No system-wide changes, no installer scripts, no workspace-supplied sources.
-- **013D** — One Development Environment view; Rust, .NET, Python, Git and the debug adapters moved onto the service; private discovery removed.
-- **013E** — [Language compatibility](./language-compatibility.md) matrices generated from evidence-linked data; owner checkpoint for the toolchain subsystem.
+- **013D** — One Development Environment view; Rust, .NET, Python, Git and the debug adapters moved onto the service; private discovery removed. Also extracts the provider contract into `ide-language-api` and moves Rust, .NET and Python into ecosystem crates ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), as a move without behaviour change.
+- **013E** — [Language compatibility](./language-compatibility.md) matrices generated from evidence-linked data; owner checkpoint for the toolchain subsystem and the crate boundaries (dependency rules, compatibility, CI, advisory build and runtime comparison).
 
 ### Acceptance evidence
 
@@ -171,6 +171,8 @@ Existing real-tool suites pass with `PATH` reduced to system directories; a .NET
 
 Java standalone, Maven multi-module and Gradle multi-project; JDK discovery/selection/language level, sources/resources/generated files, main classes/targets, dependency navigation. Static discovery first, trusted explicit evaluated build model where needed. Evaluate JDT LS or equivalent, real highlighting/completion/hover/diagnostics/definition/references/format/rename and negotiated advanced features. Maven/Gradle build/run/test, JUnit, structured results, JVM launch/attach plans. Representative Spring Boot recognition/run and available provider intelligence; no full Spring/Jakarta parity. Use contracts for prediction, bytecode/decompile, coverage/packages/profiling in later tasks.
 
+Implemented in its own `ide-lang-java` crate under the dependency rules of [ADR 0042](../adr/0042-ecosystem-language-crates.md).
+
 ### Acceptance evidence
 
 Real Maven and representative Gradle projects; multi-module completion and definition, build/run/test structured errors, missing JDK/trust/cancel, launch plan. Record provider/version/license and deferred integration package IDs; don't claim real debugger until 019.
@@ -181,6 +183,8 @@ Real Maven and representative Gradle projects; multi-module completion and defin
 
 JS/JSX/TS/TSX, package.json, tsconfig/jsconfig references, monorepo workspaces; Node runtime selection, npm/pnpm/Yarn scripts, development servers, imports/module resolution/dependency declarations; TypeScript language service or adapter evaluated; formatting/lint diagnostics, negotiated semantic features. Build/run/test with Jest/Vitest, structured outputs. Node launch/attach and representative browser debug workflow, source maps and generated output. Recognise React/Angular/Vue and representative run/debug using providers; no bespoke full framework engines. Prediction later must respect coercion/getters/proxies/dynamic dispatch/mutation.
 
+Implemented in its own `ide-lang-javascript` crate under the dependency rules of [ADR 0042](../adr/0042-ecosystem-language-crates.md).
+
 ### Acceptance evidence
 
 Real TS monorepo plus representative JS/JSX/TSX; completion and cross-project navigation, build/run/test, npm/pnpm/Yarn invocation fixtures, missing runtime and trust, source-map launch plan; framework workflow acceptance and real debugging 019.
@@ -190,6 +194,8 @@ Real TS monorepo plus representative JS/JSX/TSX; completion and cross-project na
 **Priority:** P1. **Dependencies:** 005, 012, 013.
 
 C/C++ standalone, CMake/presets, Meson, explicit Make targets, compile_commands.json, headers/generated sources, Debug/Release/custom, GCC/Clang/MSVC toolchains, flags/includes/defines/architecture; no fabricated build model. Evaluate clangd, Tree-sitter, real semantics, header/source navigation, macros/templates/preprocessing where supported, clang-format/clang-tidy reviewable fixes, include management. Configure/build/run and GoogleTest/Catch2/CTest, structured compiler errors, GDB/LLDB compatible adapter plans, ASan/UBSan/TSan diagnostics; Conan/vcpkg integration later. Native register/assembly and conservative prediction in later tasks; unknown UB/aliasing/uninitialised memory must stop.
+
+Implemented in its own `ide-lang-cpp` crate under the dependency rules of [ADR 0042](../adr/0042-ecosystem-language-crates.md).
 
 ### Acceptance evidence
 

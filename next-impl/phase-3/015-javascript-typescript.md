@@ -17,3 +17,7 @@ Run relevant locked Rust checks, WebView checks when affected, CI selection/clas
 ## Amendment 2026-12-09
 
 Node runtime selection and package-manager discovery come from the shared toolchain service: probes for nvm, fnm, Volta, asdf and mise, system and package-manager installs; requirement readers for `.nvmrc`, `.node-version`, `package.json` `engines` and `packageManager`. The Node that hosts the TypeScript service is a `service` requirement separate from the project's Node; the project's own `typescript` version is preferred for semantics where present and the choice is shown. No private `PATH` search. Update the JS and TS compatibility data in the same commit.
+
+## Amendment 2026-12-09 (b): own ecosystem crate
+
+Implement JavaScript and TypeScript directly in a new `ide-lang-javascript` crate (proposed ADR 0042, /docs/docs/adr/0042-ecosystem-language-crates.md), not in `ide-languages`. It depends on `ide-language-api` and shared infrastructure only (`ide-toolchains`, `ide-process`, debug and test contracts), never on another `ide-lang-*` crate, `ide-languages`, `ide-core` or UI code; the 013D dependency-rule test must keep passing. Register it in `ide-languages` behind its own default-on Cargo feature, and classify its tests in `tools/ci/test-tiers.toml` and test selection in the same commit. Grammar crates for this ecosystem belong to the ecosystem crate unless the shared syntax service needs them for highlighting before activation; record which. No dynamic loading or plugin ABI.

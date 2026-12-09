@@ -15,6 +15,7 @@ pub mod commands;
 pub mod config;
 pub mod decorations;
 pub mod documents;
+pub mod editorconfig;
 pub mod exclusions;
 mod fsio;
 pub mod inspections;
@@ -42,4 +43,5 @@ pub use session::{
 pub use ide_ai as ai;
 pub use ide_extensions as extensions;
 pub use ide_languages as languages;
+pub use ide_schemas as schemas;
 pub use ide_text as text;
