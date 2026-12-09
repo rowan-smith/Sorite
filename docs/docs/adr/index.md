@@ -57,6 +57,7 @@ No ADR is accepted yet. The MVP implements the proposed decisions so they can be
 | [0038](./0038-shared-history-and-annotations.md) | History and annotations paged by the core for every provider; commit graph lanes supplied by the provider | Proposed |
 | [0039](./0039-shared-conflicts-merge-submodules-worktrees.md) | One shared three-way merge editor for every provider; Git submodules and worktrees stay Git operations | Proposed |
 | [0040](./0040-docked-views-and-workspace-layout.md) | Views in three docks by a page-side model; layout stored by the core per workspace | Proposed |
+| [0041](./0041-advanced-semantic-intelligence.md) | Advanced language features stay server-backed, revision-bound and reviewed | Proposed |
 
 ## Template
 

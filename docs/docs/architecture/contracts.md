@@ -27,7 +27,7 @@ flowchart LR
 | `sorite.decorations` | 1 | core decorations | editor | Implemented (declarative) |
 | `sorite.commands` | 2 | core command registry | palette, menus, keys, toolbar, context menus | Implemented |
 | `sorite.vcs.provider`, `.diff`, `.operations`, `.history`, `.conflicts` | 1 | version control registry | Explorer, status bar, watcher, exclusions, editor, AI | Unsupported until 006–010 ([design](./version-control.md)) |
-| `sorite.semantic.advanced`, `.inspections`, `.refactor` | 1 | `ide-languages` | editor, Problems, review | Unsupported until 012 |
+| `sorite.semantic.advanced`, `.inspections`, `.refactor` | 1 | `ide-languages` | editor, Problems, review | Implemented (012, [ADR 0041](../adr/0041-advanced-semantic-intelligence.md)) |
 | `sorite.files.format`, `.embeddedRegions`, `.schema` | 1 | core | editor, language servers, validation | Unsupported until 013 |
 | `sorite.execution.suggestions` | 1 | `ide-languages` | run profiles | Unsupported until 018 |
 | `sorite.artifacts` | 1 | `ide-languages` | virtual documents | Unsupported until 021 |
