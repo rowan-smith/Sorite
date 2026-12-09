@@ -88,6 +88,27 @@
         "associations": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Glob to schema: a bundled schema id, an https URL, or a path relative to the workspace folder."},
         "enabled": {"type": "boolean", "default": true, "description": "Validate, complete and describe files with their schemas."}
       }
+    },
+    "toolchains": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Toolchain discovery (`[toolchains]`).",
+      "properties": {
+        "import_login_shell": { "type": "boolean", "default": false, "description": "Read PATH from your login shell once per session, to find tools that only shell profiles put on PATH. Off by default." },
+        "override": {
+          "type": "array",
+          "description": "Explicit executables or installation folders, which win over discovered ones.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tool", "path"],
+            "properties": {
+              "tool": { "type": "string", "description": "Tool id, such as `node`, `python` or `rustc`." },
+              "path": { "type": "string", "description": "An executable, or a folder holding it directly or in `bin`." }
+            }
+          }
+        }
+      }
     }
   },
   "definitions": {

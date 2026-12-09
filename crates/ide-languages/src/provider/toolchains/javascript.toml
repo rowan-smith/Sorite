@@ -1,0 +1,148 @@
+# Where JavaScript and TypeScript tools live. Read by ide-toolchains
+# (probe format 1). The language itself arrives in Phase 3 task 015.
+format = 1
+ecosystem = "javascript"
+languages = ["javascript", "typescript"]
+watch = [".nvmrc", ".node-version", ".tool-versions", "package.json"]
+
+[[tool]]
+id = "node"
+kind = "runtime"
+executables = ["node"]
+
+[[tool.location]]
+origin = { version-manager = "nvm" }
+roots = ["$NVM_DIR/versions/node/*", "~/.nvm/versions/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "nvm-windows" }
+roots = ["$NVM_HOME/v*", "$APPDATA/nvm/v*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { version-manager = "fnm" }
+roots = ["$FNM_DIR/node-versions/*/installation", "~/.local/share/fnm/node-versions/*/installation", "~/.fnm/node-versions/*/installation"]
+os = ["linux"]
+
+[[tool.location]]
+origin = { version-manager = "fnm" }
+roots = ["$FNM_DIR/node-versions/*/installation", "~/Library/Application Support/fnm/node-versions/*/installation", "~/.fnm/node-versions/*/installation"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { version-manager = "fnm" }
+roots = ["$FNM_DIR/node-versions/*/installation", "$APPDATA/fnm/node-versions/*/installation"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { version-manager = "volta" }
+roots = ["$VOLTA_HOME/tools/image/node/*", "~/.volta/tools/image/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "volta" }
+roots = ["$VOLTA_HOME/tools/image/node/*", "$LOCALAPPDATA/Volta/tools/image/node/*"]
+bin = "."
+os = ["windows"]
+
+[[tool.location]]
+origin = { version-manager = "asdf" }
+roots = ["$ASDF_DATA_DIR/installs/nodejs/*", "~/.asdf/installs/nodejs/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "mise" }
+roots = ["$MISE_DATA_DIR/installs/node/*", "~/.local/share/mise/installs/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/node", "/opt/homebrew/opt/node@*", "/usr/local/opt/node", "/usr/local/opt/node@*"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/local", "/usr"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/nodejs"]
+bin = "."
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = '(?:versions/node|node-versions|image/node|installs/nodejs|installs/node|nvm)/v?([0-9][0-9.]*)(?:/|$)'
+
+[[tool.version]]
+from = "path"
+pattern = 'node@([0-9][0-9.]*)'
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'v([0-9][^\s]*)'
+
+[[tool]]
+id = "npm"
+kind = "package-manager"
+executables = ["npm"]
+
+[[tool.location]]
+origin = { version-manager = "nvm" }
+roots = ["$NVM_DIR/versions/node/*", "~/.nvm/versions/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "volta" }
+roots = ["$VOLTA_HOME", "~/.volta"]
+shim = true
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/nodejs"]
+bin = "."
+os = ["windows"]
+
+[[tool]]
+id = "pnpm"
+kind = "package-manager"
+executables = ["pnpm"]
+
+[[tool.location]]
+origin = { package-manager = "pnpm" }
+roots = ["$PNPM_HOME", "~/.local/share/pnpm", "~/Library/pnpm"]
+bin = "."
+os = ["linux", "macos"]
+
+[[tool]]
+id = "yarn"
+kind = "package-manager"
+executables = ["yarn"]
+
+[[tool.location]]
+origin = { version-manager = "volta" }
+roots = ["$VOLTA_HOME", "~/.volta"]
+shim = true
+os = ["linux", "macos"]
+
+[[tool]]
+id = "typescript-language-server"
+kind = "language-server"
+executables = ["typescript-language-server"]
+
+[[tool.location]]
+origin = { package-manager = "npm" }
+roots = ["$NPM_CONFIG_PREFIX", "~/.npm-global"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "npm" }
+roots = ["$APPDATA/npm"]
+bin = "."
+os = ["windows"]

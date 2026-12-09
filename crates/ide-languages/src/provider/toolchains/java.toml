@@ -1,0 +1,149 @@
+# Where Java tools live. Read by ide-toolchains (probe format 1). The
+# language itself arrives in Phase 3 task 014.
+format = 1
+ecosystem = "java"
+languages = ["java", "kotlin"]
+watch = [".java-version", ".sdkmanrc", ".tool-versions"]
+
+[[tool]]
+id = "java"
+kind = "runtime"
+executables = ["java"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$JAVA_HOME"]
+
+[[tool.location]]
+origin = { version-manager = "sdkman" }
+roots = ["$SDKMAN_DIR/candidates/java/*", "~/.sdkman/candidates/java/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "jenv" }
+roots = ["~/.jenv/versions/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "asdf" }
+roots = ["$ASDF_DATA_DIR/installs/java/*", "~/.asdf/installs/java/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "mise" }
+roots = ["$MISE_DATA_DIR/installs/java/*", "~/.local/share/mise/installs/java/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/jvm/*", "/usr/java/*", "/opt/java/*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/Library/Java/JavaVirtualMachines/*/Contents/Home", "~/Library/Java/JavaVirtualMachines/*/Contents/Home"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/openjdk*/libexec/openjdk.jdk/Contents/Home", "/usr/local/opt/openjdk*/libexec/openjdk.jdk/Contents/Home"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "java_home" }
+locator = { command = { program = "/usr/libexec/java_home", args = [] } }
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Java/*", "${ProgramFiles}/Eclipse Adoptium/*", "${ProgramFiles}/Microsoft/jdk-*", "${ProgramFiles}/Zulu/*", "${ProgramFiles}/Amazon Corretto/*", "${ProgramFiles}/BellSoft/*"]
+os = ["windows"]
+
+[[tool.location]]
+origin = { vendor = "registry" }
+locator = { registry = { key = 'HKLM\SOFTWARE\JavaSoft\JDK\*', value = "JavaHome" } }
+os = ["windows"]
+
+[[tool.version]]
+from = "file"
+file = "release"
+pattern = 'JAVA_VERSION="([^"]+)"'
+
+[[tool.version]]
+from = "path"
+pattern = '(?:jdk-?|java-|openjdk@?)([0-9][0-9.]*)'
+
+[[tool]]
+id = "javac"
+kind = "compiler"
+executables = ["javac"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$JAVA_HOME"]
+
+[[tool.location]]
+origin = { version-manager = "sdkman" }
+roots = ["$SDKMAN_DIR/candidates/java/*", "~/.sdkman/candidates/java/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/jvm/*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/Library/Java/JavaVirtualMachines/*/Contents/Home", "~/Library/Java/JavaVirtualMachines/*/Contents/Home"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Java/*", "${ProgramFiles}/Eclipse Adoptium/*", "${ProgramFiles}/Microsoft/jdk-*"]
+os = ["windows"]
+
+[[tool.version]]
+from = "file"
+file = "release"
+pattern = 'JAVA_VERSION="([^"]+)"'
+
+[[tool]]
+id = "maven"
+kind = "build-tool"
+executables = ["mvn"]
+
+[[tool.location]]
+origin = { version-manager = "sdkman" }
+roots = ["$SDKMAN_DIR/candidates/maven/*", "~/.sdkman/candidates/maven/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$MAVEN_HOME", "$M2_HOME"]
+
+[[tool.version]]
+from = "path"
+pattern = 'maven/([0-9][0-9.]*)'
+
+[[tool]]
+id = "gradle"
+kind = "build-tool"
+executables = ["gradle"]
+
+[[tool.location]]
+origin = { version-manager = "sdkman" }
+roots = ["$SDKMAN_DIR/candidates/gradle/*", "~/.sdkman/candidates/gradle/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$GRADLE_HOME"]
+
+[[tool.version]]
+from = "path"
+pattern = 'gradle[/-]([0-9][0-9.]*)'
+
+[[tool]]
+id = "jdtls"
+kind = "language-server"
+executables = ["jdtls"]

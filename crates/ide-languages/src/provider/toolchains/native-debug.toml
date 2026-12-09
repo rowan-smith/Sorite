@@ -1,0 +1,57 @@
+# Native debuggers used by Rust, C and C++. Read by ide-toolchains
+# (probe format 1).
+format = 1
+ecosystem = "native-debug"
+languages = ["rust", "c", "cpp"]
+
+[[tool]]
+id = "lldb-dap"
+kind = "debug-adapter"
+executables = ["lldb-dap", "lldb-vscode"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/llvm", "/opt/homebrew/opt/llvm@*", "/usr/local/opt/llvm", "/usr/local/opt/llvm@*"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "xcode-select" }
+roots = ["/Library/Developer/CommandLineTools"]
+bin = "usr/bin"
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "xcode-select" }
+locator = { command = { program = "/usr/bin/xcode-select", args = ["-p"] } }
+bin = "usr/bin"
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/llvm-*", "/usr/lib/llvm/*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/LLVM"]
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = '(?:llvm-|llvm@|llvm/|lldb-dap-)([0-9]+)'
+
+[[tool]]
+id = "gdb"
+kind = "debug-adapter"
+executables = ["gdb"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/gdb", "/usr/local/opt/gdb"]
+os = ["macos"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'GNU gdb[^\n]* ([0-9]+\.[0-9][0-9.]*)'

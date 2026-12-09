@@ -128,6 +128,21 @@ executables = ["clangd"]
 versioned_names = true
 
 [[tool]]
+id = "cl"
+kind = "compiler"
+executables = ["cl"]
+path = false
+
+[[tool.location]]
+origin = { vendor = "vswhere" }
+roots = ["$FAKE_VS"]
+bin = "VC/Tools/MSVC/*/bin/Hostx64/x64"
+
+[[tool.version]]
+from = "path"
+pattern = 'MSVC/([0-9.]+)/'
+
+[[tool]]
 id = "java"
 kind = "runtime"
 executables = ["java"]
@@ -628,4 +643,25 @@ fn precedence_ordering_is_total_and_stable() {
             }
         }
     }
+}
+
+#[test]
+fn executable_folders_may_contain_wildcards() {
+    let dir = tempfile::tempdir().unwrap();
+    let vs = dir.path().join("VS");
+    tool(&vs.join("VC/Tools/MSVC/14.38.33130/bin/Hostx64/x64/cl"));
+    tool(&vs.join("VC/Tools/MSVC/14.40.33807/bin/Hostx64/x64/cl"));
+    let snap = run(
+        &host(
+            &dir.path().join("home"),
+            &[("FAKE_VS", vs.to_str().unwrap())],
+        ),
+        &Options::default(),
+    );
+    let versions: Vec<_> = snap
+        .of("cl")
+        .iter()
+        .map(|i| i.version.clone().unwrap())
+        .collect();
+    assert_eq!(versions, ["14.40.33807", "14.38.33130"]);
 }
