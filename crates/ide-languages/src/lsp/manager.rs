@@ -1439,7 +1439,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             completion_item: Some(CompletionItemCapability {
                 // Snippets are expanded to plain text (a documented subset),
                 // so servers are asked for plain text in the first place.
-                snippet_support: Some(false),
+                snippet_support: Some(true),
                 documentation_format: markup.clone(),
                 deprecated_support: Some(true),
                 insert_replace_support: Some(true),

@@ -219,7 +219,21 @@ fn resolved_import_edits_snippets_and_refused_edits() {
     poll_until(&mut f.ide, "the snippet", |ide, _| {
         text(ide, main).contains("    snippet_call(arg)\n")
     });
+    // The placeholder is selected and the tab stops are offered: `arg`,
+    // then `$0` after the parenthesis.
+    let after = text(&f.ide, main);
+    let doc = f.ide.document(main).unwrap();
+    let arg = doc
+        .text
+        .byte_to_char(after.find("snippet_call(arg)").unwrap() + 13);
+    assert_eq!((doc.selection.anchor, doc.selection.head), (arg, arg + 3));
+    let fields = f.ide.snippet_fields(main).expect("snippet fields");
+    assert_eq!(
+        fields.fields,
+        vec![vec![arg..arg + 3], vec![arg + 4..arg + 4]]
+    );
     f.ide.undo(main);
+    assert!(f.ide.snippet_fields(main).is_none(), "an edit ends them");
 
     // An edit outside the document and an overlapping additional edit are
     // refused; nothing changes.

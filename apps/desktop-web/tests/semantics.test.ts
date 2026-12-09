@@ -34,7 +34,7 @@ function source(states: SemanticState[]) {
   const src: SemanticSource = {
     semanticRequest: async () => ({ status: "requested" }),
     semanticAction: async (_doc, action) => void actions.push(action),
-    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null, lenses: null },
+    semanticState: async () => states.shift() ?? { revision: "1", completion: null, hover: null, signature: null, codeActions: null, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null, lenses: null, snippet: null },
   };
   return { src, actions };
 }
@@ -59,6 +59,7 @@ const completionAt = (revision: string, anchor: number): SemanticState => ({
   hints: [],
   tokensRevision: null,
   lenses: null,
+  snippet: null,
 });
 
 describe("semantic popups", () => {
@@ -118,7 +119,7 @@ describe("semantic popups", () => {
       { title: "Replace ERROR with OK", kind: "quickfix", preferred: true, disabled: null },
       { title: "Other", kind: "quickfix", preferred: false, disabled: null },
     ];
-    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null, lenses: null });
+    const state = (): SemanticState => ({ revision: "2", completion: null, hover: null, signature: null, codeActions: actions, outlineRevision: null, occurrences: [], folds: null, hintsRange: null, hints: [], tokensRevision: null, lenses: null, snippet: null });
     const { src } = source([state(), state(), { ...state(), codeActions: actions.slice(1) }]);
     const binding = semantics(src, sync, () => view as unknown as EditorView);
     binding.refresh();
@@ -170,6 +171,7 @@ describe("outline and occurrences", () => {
     hints: [{ at: 26, label: ": i32", kind: "type", padLeft: false, padRight: false }],
     tokensRevision: null,
     lenses: [{ index: 0, at: 25, title: "2 references", runnable: true }],
+    snippet: null,
   };
 
   it("fetches the outline of the confirmed revision and maps it through typing", async () => {

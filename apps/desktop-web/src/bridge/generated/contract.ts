@@ -1126,7 +1126,13 @@ tokensRevision: string | null,
 /**
  * Code lenses with a title, for this revision (`None`: not ready).
  */
-lenses: Array<WireLens> | null, };
+lenses: Array<WireLens> | null, 
+/**
+ * Tab stops of the snippet a completion just inserted at this
+ * revision, in visiting order (each stop lists every place it
+ * appears, as UTF-16 ranges; the last is the exit).
+ */
+snippet: Array<Array<[number, number]>> | null, };
 
 export type WireOccurrence = { 
 /**
@@ -1883,4 +1889,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "f886f25c51486fb3";
+export const CONTRACT_DIGEST = "52ee1275180bce4d";

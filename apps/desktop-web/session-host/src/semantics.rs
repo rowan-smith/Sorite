@@ -299,6 +299,11 @@ pub struct SemanticState {
     pub tokens_revision: Option<String>,
     /// Code lenses with a title, for this revision (`None`: not ready).
     pub lenses: Option<Vec<WireLens>>,
+    /// Tab stops of the snippet a completion just inserted at this
+    /// revision, in visiting order (each stop lists every place it
+    /// appears, as UTF-16 ranges; the last is the exit).
+    #[cfg_attr(feature = "ts", ts(type = "Array<Array<[number, number]>> | null"))]
+    pub snippet: Option<Vec<Vec<(usize, usize)>>>,
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -645,7 +650,14 @@ impl Owner {
                 })
                 .collect()
         });
+        let snippet = self.ide.snippet_fields(id).map(|f| {
+            f.fields
+                .iter()
+                .map(|stop| stop.iter().map(|r| (at(r.start), at(r.end))).collect())
+                .collect()
+        });
         SemanticState {
+            snippet,
             lenses,
             tokens_revision,
             folds,
@@ -676,6 +688,7 @@ impl Owner {
             self.ide.hints_document(),
             self.ide.tokens_document(),
             self.ide.lenses_document(),
+            self.ide.snippet_document(),
         ];
         let mut any = false;
         for id in docs.into_iter().flatten() {
