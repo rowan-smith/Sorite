@@ -890,11 +890,29 @@ impl View {
         let mut y = -self.top_px;
         let mut line = self.top;
         loop {
-            let offs = self.offsets(sh, src, line);
+            let mut offs = self.offsets(sh, src, line);
+            if offs.len() > 1 {
+                // Laying out a piece replaces its estimated size by the real
+                // one, which moves the pieces after it. Settle before
+                // drawing, so that what is drawn is what a click will hit.
+                for _ in 0..4 {
+                    for (i, o) in offs.iter().enumerate() {
+                        let (ox, oy) = (text_x + o.0, y + o.1);
+                        if oy + o.3 > 0.0 && oy < self.height && ox + o.2 > clip_l && ox < self.width {
+                            self.lay(sh, src, line, i);
+                        }
+                    }
+                    let now = self.offsets(sh, src, line);
+                    let settled = now == offs;
+                    offs = now;
+                    if settled {
+                        break;
+                    }
+                }
+            }
             let h: f32 = if self.wrap { offs.iter().map(|o| o.3).sum() } else { row_h };
             self.slots.push(Slot { line, y, h });
             stats.lines += 1;
-            let len = src.line_len(line);
             if single_caret && self.sels[0].head.line == line {
                 scene.below.push(Rect { x: 0.0, y, w: self.width, h, color: colors.current_line });
             }
@@ -957,7 +975,6 @@ impl View {
                     }
                 }
             }
-            let _ = len;
             // Line number, right-aligned in the gutter.
             let number = (line + 1).to_string();
             self.deco.clear();

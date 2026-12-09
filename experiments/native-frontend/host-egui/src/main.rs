@@ -9,6 +9,7 @@ sorite-native-exp [OPTIONS] [FILE...]
 
 Feasibility experiment: a native editor view on the Sorite core. Not a product.
 
+  --config <DIR>            Configuration directory
   --wrap                    Start with soft wrap on
   --split                   Start with two views of the first file
   --no-blink                Keep the caret solid (to measure the cost of blinking)
@@ -34,6 +35,7 @@ fn main() -> std::process::ExitCode {
                 print!("{HELP}");
                 return std::process::ExitCode::SUCCESS;
             }
+            "--config" => iter.next().map(|d| args.config = Some(d.into())).ok_or("--config needs a directory".to_owned()),
             "--wrap" => Ok(args.wrap = true),
             "--split" => Ok(args.split = true),
             "--no-blink" => Ok(args.blink = false),
