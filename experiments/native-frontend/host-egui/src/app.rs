@@ -349,8 +349,9 @@ impl App {
         }
 
         let wrap = self.wrap;
-        let pane = &mut self.panes[index];
-        let view = pane.views.entry(doc_id).or_insert_with(|| {
+        // The view is taken out of its pane for the frame, so the views of
+        // the other panes can follow an edit of a shared document.
+        let mut view = self.panes[index].views.remove(&doc_id).unwrap_or_else(|| {
             let mut v = View::new();
             doc::pull_selections(&self.ide, doc_id, &mut v);
             v
@@ -358,22 +359,24 @@ impl App {
         view.set_size(size.x, size.y);
         view.set_wrap(wrap);
         let cache = self.decos.entry(doc_id).or_default();
-        let mut edited = false;
         if !actions.is_empty() {
             self.last_input = Instant::now();
         }
+        let mut intents = Vec::new();
         for action in actions {
             let src = CoreSource { ide: &self.ide, id: doc_id, cache };
             let scrolled = matches!(action, Action::Scroll { .. } | Action::Press { .. } | Action::Drag { .. });
-            let intent = view.act(&mut self.shared, &src, action);
-            if let Some(intent) = intent {
-                edited |= doc::apply(&mut self.ide, doc_id, view, intent);
-                let src = CoreSource { ide: &self.ide, id: doc_id, cache };
-                view.reveal(&mut self.shared, &src);
-            } else if !scrolled {
-                let src = CoreSource { ide: &self.ide, id: doc_id, cache };
-                view.reveal(&mut self.shared, &src);
+            match view.act(&mut self.shared, &src, action) {
+                Some(intent) => intents.push(intent),
+                None if scrolled => continue,
+                None => {}
             }
+            for intent in intents.drain(..) {
+                let mut others: Vec<&mut View> = self.panes.iter_mut().filter_map(|p| p.views.get_mut(&doc_id)).collect();
+                doc::apply_shared(&mut self.ide, doc_id, &mut view, intent, &mut others);
+            }
+            let src = CoreSource { ide: &self.ide, id: doc_id, cache };
+            view.reveal(&mut self.shared, &src);
         }
         if let Some(cut) = copy {
             let text = self.ide.document(doc_id).map(|d| {
@@ -385,24 +388,21 @@ impl App {
                 if cut {
                     let src = CoreSource { ide: &self.ide, id: doc_id, cache };
                     if let Some(intent) = view.act(&mut self.shared, &src, Action::Backspace) {
-                        edited |= doc::apply(&mut self.ide, doc_id, view, intent);
+                        let mut others: Vec<&mut View> = self.panes.iter_mut().filter_map(|p| p.views.get_mut(&doc_id)).collect();
+                        doc::apply_shared(&mut self.ide, doc_id, &mut view, intent, &mut others);
                     }
                 }
             }
         }
         let src = CoreSource { ide: &self.ide, id: doc_id, cache };
+        let pane = &mut self.panes[index];
         view.paint(&mut self.shared, &src, &mut pane.scene);
         let caret = view.caret_rect(&mut self.shared, &src);
         let tree = ctx
             .accesskit_node_builder(id, |_| ())
             .map(|()| view.a11y(&mut self.shared, &src));
-        let anchors = view.selections()[0];
-        let _ = anchors;
+        pane.views.insert(doc_id, view);
         self.perf.editor_ms += started.elapsed().as_secs_f64() * 1000.0;
-
-        // Another view of this document keeps its own selections: they
-        // were moved through the edit by the core's replica feed.
-        let _ = edited;
 
         let texture = self.upload_atlas(&ctx);
         let atlas = &self.shared.atlas;

@@ -278,6 +278,22 @@ pub fn rebase_selections(ide: &mut Ide, id: DocumentId, base: u64, mut offsets: 
     view.set_selections(offsets.iter().map(|o| Sel::new(at(o.0), at(o.1))).collect());
 }
 
+/// [`apply`] for a document that other views show too: their selections
+/// are carried through the edit.
+pub fn apply_shared(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent, others: &mut [&mut View]) -> bool {
+    let Some(base) = ide.document(id).map(|d| d.revision().0) else {
+        return false;
+    };
+    let offsets: Vec<_> = others.iter().map(|v| sel_offsets(ide, id, v)).collect();
+    let changed = apply(ide, id, view, intent);
+    if changed {
+        for (other, offsets) in others.iter_mut().zip(offsets) {
+            rebase_selections(ide, id, base, offsets, other);
+        }
+    }
+    changed
+}
+
 /// Apply what the user asked for to the core, as one transaction, and take
 /// the resulting selections back. Returns whether the text changed.
 pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> bool {
