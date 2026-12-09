@@ -27,6 +27,56 @@ struct SelectionsFile {
     /// Per-tool choices (013B): one installation per tool and project.
     #[serde(default)]
     tool: Vec<SavedToolSelection>,
+    /// Overrides set from the Development Environment view (013D): user
+    /// scope like `[[toolchains.override]]` in settings, kept here so the
+    /// IDE never rewrites the hand-edited settings file.
+    #[serde(default, rename = "override")]
+    overrides: Vec<SavedOverride>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedOverride {
+    pub tool: String,
+    pub path: PathBuf,
+}
+
+/// The user-scope overrides: `[[toolchains.override]]` from settings
+/// first (hand-written wins), then those set from the view.
+pub(crate) fn user_overrides(
+    settings: &crate::config::Settings,
+    saved: &[SavedOverride],
+) -> Vec<ide_toolchains::Override> {
+    settings
+        .toolchains
+        .overrides
+        .iter()
+        .map(|o| (o.tool.clone(), o.path.clone()))
+        .chain(saved.iter().map(|o| (o.tool.clone(), o.path.clone())))
+        .map(|(tool, path)| ide_toolchains::Override {
+            tool,
+            scope: ide_toolchains::OverrideScope::User,
+            path,
+        })
+        .collect()
+}
+
+/// Overrides set from the view, kept at most.
+pub(crate) const MAX_SAVED_OVERRIDES: usize = 64;
+
+/// The overrides saved in the same file (errors are reported by [`load`]).
+pub(crate) fn load_overrides(path: &Path) -> Vec<SavedOverride> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    match toml::from_str::<SelectionsFile>(&text) {
+        Ok(file) if file.version == FORMAT_VERSION => file
+            .overrides
+            .into_iter()
+            .filter(|o| o.path.is_absolute() && !o.tool.is_empty())
+            .take(MAX_SAVED_OVERRIDES)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -107,6 +157,7 @@ pub(crate) fn save(
     path: &Path,
     selections: &Selections,
     tools: &ToolSelections,
+    overrides: &[SavedOverride],
 ) -> Result<(), String> {
     let file = SelectionsFile {
         version: FORMAT_VERSION,
@@ -129,6 +180,7 @@ pub(crate) fn save(
                 },
             )
             .collect(),
+        overrides: overrides.to_vec(),
     };
     let text = toml::to_string(&file).map_err(|e| e.to_string())?;
     crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|e| e.to_string())
@@ -223,6 +275,7 @@ impl Ide {
             &self.paths.toolchain_selections(),
             &self.selections,
             &self.tool_selections,
+            &self.saved_overrides,
         ) {
             self.notices.push(Notice::Warning(format!(
                 "The toolchain choice applies now but could not be saved: {err}"
@@ -261,6 +314,78 @@ impl Ide {
                 });
             }
         }
+    }
+
+    /// The user-scope overrides, with where each is kept: `true` for one
+    /// set from the view (it can be cleared there), `false` for one in
+    /// `settings.toml` (edited there).
+    pub fn tool_overrides(&self) -> Vec<(String, PathBuf, bool)> {
+        self.settings
+            .toolchains
+            .overrides
+            .iter()
+            .map(|o| (o.tool.clone(), o.path.clone(), false))
+            .chain(
+                self.saved_overrides
+                    .iter()
+                    .map(|o| (o.tool.clone(), o.path.clone(), true)),
+            )
+            .collect()
+    }
+
+    /// Set (or with `None`, clear) the user's override for `tool`: an
+    /// executable or a folder holding it, used before anything discovery
+    /// finds. Kept in the user's configuration, never the workspace. A
+    /// path inside an open folder needs that folder's permission to run
+    /// programs. Discovery runs again.
+    pub fn set_tool_override(&mut self, tool: &str, path: Option<&Path>) -> Result<(), String> {
+        let known = super::tool_discovery::all_probes()
+            .iter()
+            .any(|p| p.set.tools.iter().any(|t| t.id == tool));
+        if !known {
+            return Err(format!("`{tool}` is not a tool Sorite knows"));
+        }
+        self.saved_overrides.retain(|o| o.tool != tool);
+        if let Some(path) = path {
+            if !path.is_absolute() || path.as_os_str().len() > 4_096 {
+                return Err("an override must be an absolute path".into());
+            }
+            if !path.exists() {
+                return Err(format!("{} does not exist", path.display()));
+            }
+            if self.owner_root(path).is_some()
+                && self
+                    .authorize_in(crate::trust::Permission::WorkspaceExecution, path)
+                    .is_err()
+            {
+                return Err(format!(
+                    "{} is inside a folder that may not run programs; allow it first",
+                    path.display()
+                ));
+            }
+            if self.saved_overrides.len() >= MAX_SAVED_OVERRIDES {
+                return Err(format!(
+                    "at most {MAX_SAVED_OVERRIDES} overrides can be set here"
+                ));
+            }
+            self.saved_overrides.push(SavedOverride {
+                tool: tool.to_owned(),
+                path: path.to_path_buf(),
+            });
+        }
+        if let Err(err) = save(
+            &self.paths.toolchain_selections(),
+            &self.selections,
+            &self.tool_selections,
+            &self.saved_overrides,
+        ) {
+            self.notices.push(Notice::Warning(format!(
+                "The override applies now but could not be saved: {err}"
+            )));
+        }
+        self.toolchains_rediscover();
+        self.toolchains_bump();
+        Ok(())
     }
 
     /// Migrate per-project choices saved before the toolchain service
@@ -329,6 +454,7 @@ impl Ide {
             &self.paths.toolchain_selections(),
             &self.selections,
             &self.tool_selections,
+            &self.saved_overrides,
         ) {
             self.notices.push(Notice::Warning(format!(
                 "Toolchain choices were migrated but could not be saved: {err}"

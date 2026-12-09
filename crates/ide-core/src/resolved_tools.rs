@@ -18,7 +18,7 @@ use ide_languages::LanguageId;
 use ide_languages::provider::{ProjectDescriptor, ResolvedTools};
 use ide_toolchains::discover::ecosystems_for;
 use ide_toolchains::requirements::{Constraint, Requirement, RequirementSource, Role, resolve};
-use ide_toolchains::{Host, Options, Override, OverrideScope, Snapshot};
+use ide_toolchains::{Host, Options, Override, Snapshot};
 
 use super::Ide;
 
@@ -84,17 +84,8 @@ impl Ide {
             ide_toolchains::install::MANAGED_VAR,
             &self.managed_toolchains_root().to_string_lossy(),
         );
-        let overrides: Vec<Override> = self
-            .settings
-            .toolchains
-            .overrides
-            .iter()
-            .map(|o| Override {
-                tool: o.tool.clone(),
-                scope: OverrideScope::User,
-                path: o.path.clone(),
-            })
-            .collect();
+        let overrides: Vec<Override> =
+            super::toolchains::user_overrides(&self.settings, &self.saved_overrides);
         let options = Options {
             overrides: &overrides,
             may_run: &|_| false,
@@ -242,5 +233,24 @@ impl Ide {
             env.insert(0, ("PATH".to_owned(), value.to_string_lossy().into_owned()));
         }
         env
+    }
+}
+
+impl Ide {
+    /// Every tool id the probes describe, with its ecosystem, for setting
+    /// an override (bounded by the bundled probe sets).
+    pub fn known_tools(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = super::tool_discovery::all_probes()
+            .iter()
+            .flat_map(|p| {
+                p.set
+                    .tools
+                    .iter()
+                    .map(|t| (t.id.clone(), p.ecosystem().to_owned()))
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 }

@@ -24,6 +24,8 @@ use crate::protocol::{BridgeError, Event};
 const MAX_WIRE_INSTALLATIONS: usize = 2_000;
 /// Diagnostics returned by one call.
 const MAX_WIRE_DIAGNOSTICS: usize = 500;
+/// Overrides returned by one call.
+const MAX_WIRE_OVERRIDES: usize = 200;
 /// Candidates listed per requirement.
 const MAX_WIRE_CANDIDATES: usize = 20;
 
@@ -98,6 +100,42 @@ pub struct WireToolchains {
     pub cancelled: bool,
     /// Bounds were hit (here or in discovery): not everything is listed.
     pub truncated: bool,
+    /// The user's overrides (settings and those set here).
+    pub overrides: Vec<WireOverride>,
+    /// Tool ids an override can be set for.
+    pub tools: Vec<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireOverride {
+    pub tool: String,
+    pub path: String,
+    /// Set from this view (it can be cleared here); otherwise it is in
+    /// settings.toml.
+    pub from_view: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireToolDir {
+    pub tool: String,
+    pub dir: String,
+}
+
+/// The environment a task or launch of a project gets, before it runs.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireTaskEnvironment {
+    /// Folders of the resolved tools, first on `PATH`.
+    pub tool_dirs: Vec<WireToolDir>,
+    /// The whole `PATH`, in order.
+    pub path: Vec<String>,
+    /// Discovery had not finished: a quick discovery (nothing run) was used.
+    pub quick: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -295,6 +333,69 @@ impl Owner {
             spawned,
             cancelled,
             truncated,
+            overrides: self
+                .ide
+                .tool_overrides()
+                .into_iter()
+                .take(MAX_WIRE_OVERRIDES)
+                .map(|(tool, path, from_view)| WireOverride {
+                    tool,
+                    path: text(&path),
+                    from_view,
+                })
+                .collect(),
+            tools: self.ide.known_tools().into_iter().map(|(t, _)| t).collect(),
+        })
+    }
+
+    /// Set (a path the native picker returned) or clear the user's
+    /// override for `tool`. The page never sends a path.
+    pub fn toolchain_set_override(
+        &mut self,
+        tool: &str,
+        path: Option<&Path>,
+    ) -> Result<(), BridgeError> {
+        if tool.is_empty() || tool.len() > 64 {
+            return Err(BridgeError::invalid("tool"));
+        }
+        self.ide
+            .set_tool_override(tool, path)
+            .map_err(BridgeError::Refused)?;
+        self.report_toolchains_changes();
+        Ok(())
+    }
+
+    /// What a task of `project` (or a custom task) would get, built from
+    /// the resolved installations. Nothing runs.
+    pub fn toolchain_environment(
+        &mut self,
+        project: Option<&str>,
+    ) -> Result<WireTaskEnvironment, BridgeError> {
+        let descriptor = match project {
+            Some(id) => match self.ide.projects() {
+                ProjectsState::Ready(r) => Some(
+                    r.projects
+                        .iter()
+                        .find(|p| p.id == id)
+                        .cloned()
+                        .ok_or_else(|| BridgeError::NotFound("project".into()))?,
+                ),
+                _ => return Err(BridgeError::NotFound("project".into())),
+            },
+            None => None,
+        };
+        let env = self.ide.task_environment(descriptor.as_ref());
+        Ok(WireTaskEnvironment {
+            tool_dirs: env
+                .tool_dirs
+                .iter()
+                .map(|(tool, dir)| WireToolDir {
+                    tool: tool.clone(),
+                    dir: text(dir),
+                })
+                .collect(),
+            path: env.path.iter().map(|p| text(p)).collect(),
+            quick: env.quick,
         })
     }
 

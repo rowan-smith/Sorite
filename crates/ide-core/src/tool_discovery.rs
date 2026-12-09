@@ -226,17 +226,8 @@ impl Ide {
             .iter()
             .filter(|p| self.tools.active.contains(p.ecosystem()))
             .collect();
-        let overrides: Vec<Override> = self
-            .settings
-            .toolchains
-            .overrides
-            .iter()
-            .map(|o| Override {
-                tool: o.tool.clone(),
-                scope: OverrideScope::User,
-                path: o.path.clone(),
-            })
-            .collect();
+        let overrides: Vec<Override> =
+            super::toolchains::user_overrides(&self.settings, &self.saved_overrides);
         // Execution decisions per folder, taken now: the worker never
         // asks the owner.
         let folders: Vec<(PathBuf, bool)> = self

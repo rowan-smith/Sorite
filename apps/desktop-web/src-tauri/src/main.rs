@@ -118,9 +118,11 @@ mod system_dialogs {
                 start,
                 extension,
             } => {
-                let mut dialog = rfd::FileDialog::new()
-                    .set_title(title)
-                    .add_filter("Sorite workspace", &[extension.as_str()]);
+                let mut dialog = rfd::FileDialog::new().set_title(title);
+                // No extension: any file (an executable has none on Unix).
+                if !extension.is_empty() {
+                    dialog = dialog.add_filter("Sorite workspace", &[extension.as_str()]);
+                }
                 if let Some(start) = start {
                     dialog = dialog.set_directory(start);
                 }

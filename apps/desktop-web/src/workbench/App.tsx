@@ -47,6 +47,7 @@ import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMen
 import { FindBar } from "./FindBar";
 import { LocationsView } from "./Locations";
 import { ProblemsView } from "./Problems";
+import { toolProblems, type ToolProblem } from "./toolchainsModel";
 import { ReviewDialog } from "./Review";
 import { type DiffSource, DiffView } from "./DiffView";
 import { matches } from "./keys";
@@ -82,6 +83,8 @@ interface Notice {
   level: string;
   text: string;
   at: number;
+  /** Buttons beside the text (a missing tool: Install, Open). */
+  actions?: { label: string; run(): void }[];
 }
 
 /** What the workbench shows about one document's replica. */
@@ -129,7 +132,7 @@ const LOCAL_COMMANDS: CommandInfo[] = [
   localCommand("workspace.openFile", "Open Workspace…", "Workspace"),
   localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
   localCommand("view.localHistory", "Show Local History"),
-  localCommand("view.toolchains", "Show Toolchains"),
+  localCommand("view.toolchains", "Show Development Environment"),
   localCommand("view.outline", "Show Outline"),
   localCommand("markdown.preview", "Open Markdown Preview", "View", ["editor"]),
   localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
@@ -299,7 +302,37 @@ export function App({ transport }: { transport: Transport }) {
       }),
     [],
   );
+  // Missing or incompatible tools (013D): shown in Problems and, once per
+  // project and tool, as a notice with the same text and actions.
+  const [toolIssues, setToolIssues] = useState<ToolProblem[]>([]);
+  const toolIssuesSeen = useRef(new Set<string>());
   const pendingReveal = useRef<{ path: string; line: number; character: number; codePoints?: boolean } | null>(null);
+  useEffect(() => {
+    if (!host?.has("developmentEnvironment") || !workspace) {
+      setToolIssues([]);
+      return;
+    }
+    let live = true;
+    const managed = host.has("managedToolchains") ? host.toolchainManaged().catch(() => null) : Promise.resolve(null);
+    Promise.all([host.toolchainRequirements(), managed]).then(
+      ([reqs, m]) => {
+        if (!live) return;
+        const issues = toolProblems(reqs.projects, m);
+        setToolIssues(issues);
+        for (const issue of issues) {
+          const key = `${issue.project}\u0000${issue.tool}\u0000${issue.state}`;
+          if (toolIssuesSeen.current.has(key)) continue;
+          toolIssuesSeen.current.add(key);
+          toolNoticeRef.current(issue);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [host, workspace, toolchainsTick, managedTick]);
+  const toolNoticeRef = useRef<(issue: ToolProblem) => void>(() => undefined);
   const [find, setFind] = useState<{ replace: boolean; initial: string; key: number } | null>(null);
   // The user's [editor] settings; the editors read them on each key.
   const editorSettings = useRef<WireEditorSettings | null>(null);
@@ -405,6 +438,31 @@ export function App({ transport }: { transport: Transport }) {
   };
   const fail = (what: string, err: unknown) =>
     say("error", `${what}: ${isBridgeError(err) && "detail" in err ? String(err.detail) : JSON.stringify(err)}`);
+
+  /** The actions for a missing or incompatible tool: the same in the
+   * notice, the Problems view and the Development Environment view. */
+  const toolActions = (issue: ToolProblem): { label: string; run(): void }[] => {
+    const h = hostRef.current;
+    if (!h) return [];
+    const items: { label: string; run(): void }[] = [];
+    if (issue.installable) {
+      items.push({
+        label: `Install ${issue.tool}…`,
+        run: () => void h.toolchainInstall(issue.tool, null, false, false).catch((err: unknown) => fail("Install", err)),
+      });
+    }
+    items.push({
+      label: "Override…",
+      run: () => void h.toolchainOverride(issue.tool, false).catch((err: unknown) => fail("Override", err)),
+    });
+    items.push({ label: "Open Development Environment", run: () => changeLayout(showView(layout, "toolchains")) });
+    return items;
+  };
+  toolNoticeRef.current = (issue) => {
+    const n: Notice = { level: "warning", text: issue.text, at: Date.now(), actions: toolActions(issue) };
+    setNotice(n);
+    setOutput((o) => [...o.slice(-(MAX_OUTPUT - 1)), n]);
+  };
 
   const ui = (doc: string | null): DocUi => (doc ? docUi[doc] ?? EMPTY_UI : EMPTY_UI);
   const patchUi = (doc: string, patch: Partial<DocUi>) =>
@@ -2008,6 +2066,8 @@ host && id === "ai" && host.has("ai") ? (
 id === "problems" ? (
                   <ProblemsView
                     problems={problems}
+                    tools={toolIssues}
+                    toolActions={toolActions}
                     trusted={!!workspace?.trusted}
                     reveal={(path, line, ch) => void reveal(path, line, ch)}
                     menu={(e, path, p) => {
@@ -2218,7 +2278,20 @@ id === "problems" ? (
         </div>
         {notice && (
           <div className={`banner ${notice.level === "error" ? "error" : ""}`} role="status">
-            {notice.text} <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
+            {notice.text}{" "}
+            {notice.actions?.map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                onClick={() => {
+                  setNotice(null);
+                  a.run();
+                }}
+              >
+                {a.label}
+              </button>
+            ))}{" "}
+            <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
           </div>
         )}
         {recoverable.length > 0 && (

@@ -816,7 +816,15 @@ launch: string, shellImport: WireShellImport, millis: bigint, spawned: number, c
 /**
  * Bounds were hit (here or in discovery): not everything is listed.
  */
-truncated: boolean, };
+truncated: boolean, 
+/**
+ * The user's overrides (settings and those set here).
+ */
+overrides: Array<WireOverride>, 
+/**
+ * Tool ids an override can be set for.
+ */
+tools: Array<string>, };
 
 export type WireCandidate = { executable: string, version: string | null, origin: string, };
 
@@ -1803,6 +1811,33 @@ export type SelectToolchainArgs = { generation: string, project: string, index: 
 
 export type ToolchainSelectArgs = { generation: string, project: string, tool: string, index: number | null, executable: string | null, };
 
+export type ToolchainOverrideArgs = { generation: string, tool: string, clear: boolean, };
+
+export type ToolchainEnvironmentArgs = { generation: string, project: string | null, };
+
+export type WireTaskEnvironment = { 
+/**
+ * Folders of the resolved tools, first on `PATH`.
+ */
+toolDirs: Array<WireToolDir>, 
+/**
+ * The whole `PATH`, in order.
+ */
+path: Array<string>, 
+/**
+ * Discovery had not finished: a quick discovery (nothing run) was used.
+ */
+quick: boolean, };
+
+export type WireToolDir = { tool: string, dir: string, };
+
+export type WireOverride = { tool: string, path: string, 
+/**
+ * Set from this view (it can be cleared here); otherwise it is in
+ * settings.toml.
+ */
+fromView: boolean, };
+
 export type ToolchainPlanArgs = { generation: string, tool: string, version: string | null, };
 
 export type ToolchainInstallArgs = { generation: string, tool: string, version: string | null, repair: boolean, remember: boolean, };
@@ -2068,6 +2103,8 @@ export interface Commands {
   toolchain_rediscover: { args: GenerationArgs; reply: null };
   toolchain_requirements: { args: GenerationArgs; reply: WireRequirements };
   toolchain_select: { args: ToolchainSelectArgs; reply: null };
+  toolchain_override: { args: ToolchainOverrideArgs; reply: null };
+  toolchain_environment: { args: ToolchainEnvironmentArgs; reply: WireTaskEnvironment };
   toolchain_managed: { args: GenerationArgs; reply: WireManaged };
   toolchain_plan: { args: ToolchainPlanArgs; reply: WireInstallPlan };
   toolchain_install: { args: ToolchainInstallArgs; reply: bigint };
@@ -2129,4 +2166,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "89a92209256a5f81";
+export const CONTRACT_DIGEST = "f4c562fdd51ac17a";

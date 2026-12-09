@@ -513,6 +513,7 @@ pub const CAPABILITIES: &[&str] = &[
     "versionControlMerge",
     "toolchains",
     "managedToolchains",
+    "developmentEnvironment",
     "fileTransactions",
     "quickOpen",
     "workspaceSymbols",
