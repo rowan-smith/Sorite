@@ -85,6 +85,9 @@ pub struct A11yLine {
     pub char_widths: Vec<f32>,
     pub word_starts: Vec<u8>,
     pub rtl: bool,
+    /// Whether the line is on screen. A line that is not has no character
+    /// positions: it was read, not laid out.
+    pub visible: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1103,6 +1106,72 @@ impl View {
         self.stats = stats;
     }
 
+    /// The text around the caret for assistive technology: the visible
+    /// lines and `margin` lines on either side of the caret, on screen or
+    /// not. Lines off screen are read from the document without being laid
+    /// out, so this costs a bounded read and no shaping. As the caret
+    /// moves (by the user or by an assistive client), the window moves
+    /// with it, so the whole document can be read without ever being held.
+    pub fn a11y_window(&mut self, sh: &mut Shared, src: &dyn Source, margin: usize) -> A11yTree {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut tree = self.a11y(sh, src);
+        let sel = self.sels[0];
+        let row_h = sh.style.row_h;
+        let last = src.len_lines().saturating_sub(1);
+        let (from, to) = (sel.head.line.saturating_sub(margin), (sel.head.line + margin).min(last));
+        let shown: std::collections::HashSet<usize> = tree.lines.iter().map(|l| l.line).collect();
+        let anchor_line = tree.anchor.map(|(i, c)| (tree.lines[i].line, c));
+        let focus_line = tree.focus.map(|(i, c)| (tree.lines[i].line, c));
+        let (mut anchor_off, mut focus_off) = (None, None);
+        for line in from..=to {
+            if shown.contains(&line) || self.folds.iter().any(|r| r.contains(&line)) {
+                continue;
+            }
+            // A bounded read: the first piece of a long line.
+            let end = src.floor_boundary(line, src.line_len(line).min(LONG));
+            let mut text = String::new();
+            src.read(line, 0..end, &mut text);
+            let mut out = A11yLine {
+                line,
+                y: (line as f32 - self.top as f32) * row_h - self.top_px,
+                height: row_h,
+                ..Default::default()
+            };
+            let mut word = true;
+            for (at, g) in text.grapheme_indices(true) {
+                let alnum = g.chars().next().is_some_and(char::is_alphanumeric);
+                if alnum && word {
+                    out.word_starts.push(out.char_lengths.len().min(255) as u8);
+                }
+                word = !alnum;
+                for (pos, slot) in [(sel.anchor, &mut anchor_off), (sel.head, &mut focus_off)] {
+                    if pos.line == line && pos.byte == at {
+                        *slot = Some((line, out.char_lengths.len()));
+                    }
+                }
+                out.char_lengths.push(g.len().min(255) as u8);
+            }
+            for (pos, slot) in [(sel.anchor, &mut anchor_off), (sel.head, &mut focus_off)] {
+                if pos.line == line && slot.is_none() {
+                    *slot = Some((line, out.char_lengths.len()));
+                }
+            }
+            out.text = text;
+            tree.lines.push(out);
+        }
+        tree.lines.sort_by_key(|l| l.line);
+        let index = |at: Option<(usize, usize)>| at.and_then(|(line, c)| tree.lines.iter().position(|l| l.line == line).map(|i| (i, c)));
+        tree.anchor = index(anchor_line.or(anchor_off));
+        tree.focus = index(focus_line.or(focus_off));
+        tree
+    }
+
+    /// Byte position of a character index of a line, as assistive
+    /// technology counts characters (clusters).
+    pub fn a11y_position(line: &A11yLine, character: usize) -> Pos {
+        Pos::new(line.line, line.char_lengths.iter().take(character).map(|l| *l as usize).sum())
+    }
+
     /// The visible text for assistive technology. Long lines expose their
     /// first piece only.
     pub fn a11y(&mut self, sh: &mut Shared, src: &dyn Source) -> A11yTree {
@@ -1116,6 +1185,7 @@ impl View {
                 height: slot.h,
                 text: laid.text.clone(),
                 rtl: laid.is_rtl(),
+                visible: true,
                 ..Default::default()
             };
             laid.clusters(|len, x, w, word| {

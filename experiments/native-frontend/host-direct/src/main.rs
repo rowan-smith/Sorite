@@ -33,10 +33,13 @@ struct Args {
     no_blink: bool,
     perf_typing: Option<usize>,
     perf_startup: bool,
+    /// Show a terminal of the core in this folder in place of an editor.
+    terminal: Option<PathBuf>,
+    perf_flood: bool,
 }
 
 fn args() -> Args {
-    let mut a = Args { files: Vec::new(), config: None, full_redraw: false, blink_forever: false, no_blink: false, perf_typing: None, perf_startup: false };
+    let mut a = Args { files: Vec::new(), config: None, full_redraw: false, blink_forever: false, no_blink: false, perf_typing: None, perf_startup: false, terminal: None, perf_flood: false };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -46,6 +49,8 @@ fn args() -> Args {
             "--no-blink" => a.no_blink = true,
             "--perf-typing" => a.perf_typing = it.next().and_then(|n| n.parse().ok()),
             "--perf-startup" => a.perf_startup = true,
+            "--terminal" => a.terminal = it.next().map(PathBuf::from),
+            "--perf-terminal-flood" => a.perf_flood = true,
             other => a.files.push(PathBuf::from(other)),
         }
     }
@@ -57,8 +62,20 @@ struct Gfx {
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
 }
 
+/// A terminal of the core, drawn by an editor view over its screen.
+struct Term {
+    id: core_bridge::term::TerminalId,
+    view: editor_view::View,
+    scene: editor_view::Scene,
+    screen: Option<core_bridge::term::ScreenSnapshot>,
+    version: u64,
+    /// Flood test: when the command was sent, frames drawn since.
+    flood: Option<(Instant, u64)>,
+}
+
 struct Host {
     args: Args,
+    term: Option<Term>,
     start: Instant,
     proxy: EventLoopProxy<()>,
     session: Option<Session>,
@@ -105,6 +122,37 @@ impl Host {
         let (Some(session), Some(gfx)) = (&mut self.session, &mut self.gfx) else { return ([0.0; 3], 0) };
         let (w, h) = (size.width.max(1), size.height.max(1));
         let t0 = Instant::now();
+        if let Some(term) = &mut self.term {
+            // The terminal's screen is read only when it changed.
+            if let Some(t) = session.ide.terminal(term.id) {
+                let version = t.version();
+                if term.screen.is_none() || version != term.version {
+                    term.screen = Some(t.snapshot());
+                    term.version = version;
+                }
+            }
+            if let Some(screen) = &term.screen {
+                let src = core_bridge::term::TermSource { screen, version: term.version };
+                term.view.set_size(w as f32, h as f32);
+                let (row, column) = (screen.cursor.0 as usize, screen.cursor.1 as usize);
+                let byte = screen.rows.get(row).map_or(0, |r| r.char_indices().nth(column).map_or(r.len(), |c| c.0));
+                term.view.set_selections(vec![editor_view::Sel::caret(editor_view::Pos::new(row, byte))]);
+                term.view.paint(&mut session.shared, &src, &mut term.scene);
+            }
+            let t1 = Instant::now();
+            let caret_on = self.focused && self.caret_on;
+            let damage = self.retained.update(&term.scene, &session.shared.atlas, w, h, caret_on);
+            let pixels = self.retained.last_pixels;
+            let t2 = Instant::now();
+            present(gfx, &self.retained, &damage, false);
+            self.dirty = false;
+            self.frames += 1;
+            if let Some((_, frames)) = &mut term.flood {
+                *frames += 1;
+            }
+            let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
+            return ([ms(t0, t1), ms(t1, t2), ms(t2, Instant::now())], pixels);
+        }
         session.paint(w as f32, h as f32);
         let t1 = Instant::now();
         if self.args.full_redraw {
@@ -232,6 +280,15 @@ impl ApplicationHandler for Host {
         }
         session.activate(0);
         self.retained = Retained::new(Order::Bgrx, session.shared.style.row_h as u32);
+        if let Some(folder) = &self.args.terminal {
+            let rows = (size.height as f32 / session.shared.style.row_h).floor().max(2.0) as u16;
+            let cols = ((size.width as f32 - 80.0) / session.shared.char_w).floor().max(20.0) as u16;
+            let opened = session.ide.open_workspace(folder).map_err(|e| e.to_string()).and_then(|()| session.ide.open_terminal(rows, cols));
+            match opened {
+                Ok(id) => self.term = Some(Term { id, view: editor_view::View::new(), scene: editor_view::Scene::default(), screen: None, version: 0, flood: None }),
+                Err(e) => eprintln!("terminal: {e}"),
+            }
+        }
         self.session = Some(session);
         self.gfx = Some(Gfx { window, surface });
         self.dirty = true;
@@ -239,6 +296,11 @@ impl ApplicationHandler for Host {
 
     fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
         if self.session.as_mut().is_some_and(Session::poll) {
+            self.dirty = true;
+        }
+        if let (Some(term), Some(session)) = (&self.term, &self.session)
+            && session.ide.terminal(term.id).is_some_and(|t| t.version() != term.version)
+        {
             self.dirty = true;
         }
     }
@@ -268,6 +330,31 @@ impl ApplicationHandler for Host {
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::Ime(Ime::Preedit(text, _)) => self.act(Action::Preedit(text)),
             WindowEvent::Ime(Ime::Commit(text)) => self.act(Action::Commit(text)),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && self.term.is_some() => {
+                use core_bridge::term::{key_bytes, TermKey};
+                let (ctrl, shift, alt) = (self.mods.control_key(), self.mods.shift_key(), self.mods.alt_key());
+                let key = match &event.logical_key {
+                    Key::Named(NamedKey::Enter) => Some(TermKey::Enter),
+                    Key::Named(NamedKey::Backspace) => Some(TermKey::Backspace),
+                    Key::Named(NamedKey::Tab) => Some(TermKey::Tab),
+                    Key::Named(NamedKey::Escape) => Some(TermKey::Escape),
+                    Key::Named(NamedKey::ArrowUp) => Some(TermKey::Up),
+                    Key::Named(NamedKey::ArrowDown) => Some(TermKey::Down),
+                    Key::Named(NamedKey::ArrowLeft) => Some(TermKey::Left),
+                    Key::Named(NamedKey::ArrowRight) => Some(TermKey::Right),
+                    Key::Character(c) if ctrl => c.chars().next().map(TermKey::Char),
+                    _ => None,
+                };
+                if let (Some(term), Some(session)) = (&self.term, &self.session)
+                    && let Some(t) = session.ide.terminal(term.id)
+                {
+                    let app = term.screen.as_ref().is_some_and(|s| s.application_cursor);
+                    let bytes = key.and_then(|k| key_bytes(k, ctrl, alt, shift, app)).or_else(|| event.text.as_ref().map(|t| t.as_bytes().to_vec()));
+                    if let Some(bytes) = bytes {
+                        let _ = t.write(&bytes);
+                    }
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let (ctrl, shift, alt) = (self.mods.control_key(), self.mods.shift_key(), self.mods.alt_key());
                 let word = ctrl;
@@ -334,6 +421,28 @@ impl ApplicationHandler for Host {
             self.perf_typing(event_loop, n);
             return;
         }
+        if self.args.perf_flood
+            && let (Some(term), Some(session)) = (&mut self.term, &self.session)
+            && let Some(t) = session.ide.terminal(term.id)
+        {
+            match term.flood {
+                // The shell has drawn its prompt and has been quiet.
+                None if self.start.elapsed() > Duration::from_secs(3) => {
+                    let _ = t.write(b"seq 1 200000; echo flood-$((40+2))\r");
+                    term.flood = Some((Instant::now(), 0));
+                }
+                Some((since, frames)) if term.screen.as_ref().is_some_and(|s| s.rows.iter().any(|r| r.contains("flood-42"))) && !self.dirty => {
+                    let (pss, anon, file) = core_bridge::slice::memory();
+                    println!(
+                        "{{\"metric\":\"terminal_flood\",\"lines\":200000,\"until_shown_ms\":{:.1},\"frames\":{frames},\"own_pss_kib\":{pss},\"own_pss_anon_kib\":{anon},\"own_pss_file_kib\":{file}}}",
+                        since.elapsed().as_secs_f64() * 1000.0
+                    );
+                    event_loop.exit();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.dirty {
             self.frame();
             if self.args.perf_startup && self.frames == 1 {
@@ -393,6 +502,7 @@ fn main() {
     let start = Instant::now();
     let event_loop = EventLoop::<()>::with_user_event().build().expect("event loop");
     let mut host = Host {
+        term: None,
         args: args(),
         start,
         proxy: event_loop.create_proxy(),

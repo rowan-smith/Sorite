@@ -154,3 +154,53 @@ fn two_panes_show_one_document_and_keep_their_own_carets() {
         assert_eq!(e.children().next().unwrap().value().unwrap(), "zz\n");
     }
 }
+
+/// C9: the accessibility tree is a window that follows the caret, so an
+/// assistive client can read lines that are not on screen and move
+/// through the whole document, while the tree stays bounded.
+#[test]
+fn assistive_technology_reaches_text_outside_the_viewport() {
+    use egui::accesskit::{Action, ActionData, ActionRequest, TextSelection, TreeId};
+    let text: String = (0..3000).map(|i| format!("line {i}\n")).collect();
+    let mut h = launch("a11y-window", &text, false);
+    h.run_steps(2);
+    let lines = |h: &Harness<'static, App>| -> Vec<String> {
+        h.get_by_role(Role::MultilineTextInput).accesskit_node().children().map(|r| r.value().unwrap()).collect()
+    };
+    // About 25 lines fit the window. The tree holds 200 more below the
+    // caret, and no more than that.
+    let first = lines(&h);
+    assert!(first.len() > 200 && first.len() < 260, "{} lines", first.len());
+    assert_eq!(first[0], "line 0\n");
+    assert_eq!(first[180], "line 180\n");
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    assert_eq!(editor.line_range_from_index(180).unwrap().text(), "line 180\n");
+
+    // The client puts the caret on a line far below the viewport, again
+    // and again, until the end of the document.
+    let mut target = 190;
+    loop {
+        let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+        let index = lines(&h).iter().position(|l| *l == format!("line {target}\n")).expect("the target line is in the tree");
+        let at = editor.line_range_from_index(index).unwrap().start().to_raw();
+        let request = ActionRequest {
+            action: Action::SetTextSelection,
+            target_tree: TreeId::ROOT,
+            target_node: h.get_by_role(Role::MultilineTextInput).accesskit_node().locate().0,
+            data: Some(ActionData::SetTextSelection(TextSelection { anchor: at, focus: at })),
+        };
+        h.event(egui::Event::AccessKitActionRequest(request));
+        h.run_steps(3);
+        assert_eq!(h.state().view(0).unwrap().selections()[0].head.line, target);
+        let now = lines(&h);
+        assert!(now.len() < 460, "{} lines", now.len());
+        // The caret is where the client put it, in the tree's own terms.
+        let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+        let focus = editor.text_selection_focus().unwrap();
+        assert_eq!(editor.line_range_from_index(focus.to_line_index()).unwrap().text(), format!("line {target}\n"));
+        if target == 2999 {
+            break;
+        }
+        target = (target + 190).min(2999);
+    }
+}
