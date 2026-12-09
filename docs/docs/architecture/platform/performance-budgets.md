@@ -59,6 +59,22 @@ Existing objectives stay as they are. Phase 3A adds budgets for its own overhead
 
 The percentages and sizes in B-2 to B-4 are proposed starting points chosen to be clearly above measurement noise and clearly below anything a user would notice. They are for the owner to confirm or change when PF-001 reports the baseline and its variance.
 
+### Budgets by layer
+
+The owner asked (amendments to ADR 0044) that budgets be stated per layer, so that a regression is attributed to the layer that caused it and a frontend change is not blamed for a language server. Every measurement names its layer.
+
+| Layer | What is counted | Owner of the budget | Budgets that apply |
+|---|---|---|---|
+| **Frontend overhead** | The frontend process with an empty workspace and no document: window, renderer, fonts, accessibility tree, input | Native frontend queue (NF-009 harness; targets in ADR 0044) and the WebView workloads while that frontend ships | Start to usable window, idle memory of the frontend alone, frame time, input latency from event to presented frame |
+| **Core document costs** | `ide-text` and the core for open documents: buffer, undo history, syntax trees, edit application | Phase 3 and this plan | B-1 (keystroke), memory per open document by size, edit and undo time |
+| **Platform overhead** | Registries, access checks, invalidations, proposals, installed inactive extensions | This plan | B-2 to B-8 |
+| **Language services** | Language servers, debug adapters, toolchain discovery and their child processes | Language and toolchain packages | Per-service memory and start time, reported per process and never folded into the frontend or core figure |
+| **Complete workspace** | The whole process tree for a named scenario (the 500-file sample with one language server; a large repository) | Checkpoints | The existing whole-tree objectives above |
+
+**Recording conditions.** Every frame-time, latency or memory result records the display resolution, the scale factor and the refresh rate of the display it was taken on, the renderer in use, and whether the session was headless or virtual. Results taken under a virtual display are labelled as such and are not compared with physical-hardware results. The ledger entry format in PF-001 has fields for these.
+
+**Attribution rule.** A change fails its budget only in the layer it touches. If a whole-workspace figure moves and no layer figure explains it, the investigation is recorded before the change is accepted.
+
 ### Budgets for later tiers (set by their packages)
 
 | Area | Budget is set by | Constraint from this specification |

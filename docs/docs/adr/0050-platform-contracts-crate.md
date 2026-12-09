@@ -1,7 +1,7 @@
 # 0050: One leaf crate for shared platform contract types
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0001](./0001-rust-workspace-boundaries.md), [0033](./0033-capability-and-command-contracts.md) and [0042](./0042-ecosystem-language-crates.md); audit findings A-5, D-3, D-8; specification: [crate architecture](../architecture/platform/crates.md)
 
 ## Context

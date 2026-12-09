@@ -28,9 +28,9 @@ It follows the [Platform Architecture and Extensibility Audit](https://github.co
 
 | Source | Commit | Used for |
 |---|---|---|
-| Phase 3 working branch `claude/project-thread-yyz7ay` | `10455203ac7c22d5a5aa18fde37a1f5245fd585f` (2026-12-09, Phase 3 013A) | Current implementation, queues and ADRs 0001 to 0043 |
+| Phase 3 working branch `claude/project-thread-yyz7ay` | `60f625a1c10c269fdb715904ddb527405d0439fc` (2026-12-09, Phase 3 013A, second commit) | Current implementation, queues and ADRs 0001 to 0043 |
 | Audit pin | `31db36cf45f9bdaf9911dc76a7c47f4102c9c910` | Findings and evidence |
-| Frontend feasibility branch `claude/project-thread-hkfn62` | `927158111a618a3b2505aaccef7ef66b7e70a6b7` | Proposed ADR 0044 (native workbench), read only |
+| Native frontend branch `claude/project-thread-hkfn62` | `ada8ea816cf9307139e5ab8241530e0133540da1` | ADR 0044 as amended and accepted in direction, the migration specification and the NF queue; read only |
 | `main` | `77b2f9398066446c4978b8052d33bad625fdb9dc` | Baseline |
 
 ### What changed since the audit
@@ -39,7 +39,9 @@ It follows the [Platform Architecture and Extensibility Audit](https://github.co
 |---|---|
 | Phase 3 013 closed: `editorconfig.rs` and `linefiles.rs` joined `ide-core` (about 1,100 lines); [ADR 0043](../../adr/0043-supporting-files-in-the-core.md) proposed; the `sorite.files.*` contracts are implemented | Confirms audit finding A-2: features keep landing in the session. No recommendation changes. |
 | Phase 3 013A added `crates/ide-toolchains` (about 2,300 lines). It depends only on `ide-process`, takes ecosystem probes **as data**, and runs discovery against a replaceable `Host` | A good model for a leaf crate. Its `Host` is the first execution-target abstraction in the code and is reused in [remote development](./remote.md). |
-| Proposed ADR 0044 on the feasibility branch: a native egui workbench, a toolkit-free workbench model, and WebViews only in separate preview host processes. Not accepted; [ADR 0029](../../adr/0029-frontend-roles-after-phase-2-5h.md) still stands | Everything here is frontend-neutral. The presentation registry is designed to feed either the WebView page or a workbench model. Custom extension views use an isolated surface, which matches the preview host idea without depending on it. |
+| Phase 3 013A second commit (`60f625a`): ecosystem probe files are data owned by each language provider and by the Git provider; `ide-core/src/tool_discovery.rs` (about 390 lines) activates ecosystems lazily and runs one cancellable worker per generation that produces an immutable snapshot | The probe data follows the registration rule already (providers contribute data, the core holds none). The discovery worker is a good example of the snapshot pattern required of subsystems, and is one more module on the session until [subsystem ownership](./crates.md) applies. |
+| **ADR 0044 accepted in direction by the owner on 2026-12-09, with amendments** (native frontend branch): a native egui workbench, a toolkit-independent workbench model (`ide-workbench`) and editor view (`ide-editor-view`), and WebViews only on demand. The WebView workbench stays the production default, buildable and available, until the owner approves the switch. Migration has not started. | This plan stays frontend-neutral and now names the native workbench as its main consumer. The owner asked that shared crate changes be coordinated with this review: the native frontend queue consumes the decisions here (events, registries, contract types, command handlers, view contributions) and does not pre-empt them. See [ownership and coordination](../../roadmap/phase-3a.md#ownership-and-coordination-with-the-native-frontend-queue). |
+| The owner's amendments to ADR 0044 strengthen remote readiness (environment-aware paths, document identities, revision synchronisation, unsaved changes, asynchronous workspace services, reconnection; the local editor never waits synchronously on a remote operation), require an enforceable security boundary for untrusted extension content on every platform, and ask for performance budgets split by layer | Reflected in [remote development](./remote.md), the [security model](./security-model.md#custom-content-and-preview-surfaces) and [performance budgets](./performance-budgets.md#budgets-by-layer). |
 
 ## The design in one page
 
@@ -95,7 +97,7 @@ Proposed decisions are recorded as ADRs [0050](../../adr/0050-platform-contracts
 - Workspace trust, per-root epochs, authorise then re-check ([ADR 0011](../../adr/0011-trust-decisions-and-permission-epochs.md), Existing).
 - Review before apply for every non-typing change ([ADR 0016](../../adr/0016-shared-edit-transactions.md), Existing).
 - Declarative manifests with strict validation; native dynamic libraries rejected ([ADR 0005](../../adr/0005-extension-execution-model.md), [ADR 0042](../../adr/0042-ecosystem-language-crates.md)).
-- Frontend roles ([ADR 0029](../../adr/0029-frontend-roles-after-phase-2-5h.md), Accepted) until the owner decides on ADR 0044.
+- Frontend direction: the native workbench of ADR 0044 (Accepted in direction, on the native frontend branch). The WebView workbench remains the production default until the owner approves the switch ([ADR 0029](../../adr/0029-frontend-roles-after-phase-2-5h.md), Accepted, superseded in part).
 
 ## What is deliberately not designed
 

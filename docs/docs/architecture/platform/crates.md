@@ -7,11 +7,11 @@ sidebar_label: Crates
 
 :::info[Status]
 
-The current structure is **Existing** at `1045520`. The proposed structure combines [ADR 0042](../../adr/0042-ecosystem-language-crates.md) (Proposed, endorsed in direction by the owner) with proposed ADRs [0050](../../adr/0050-platform-contracts-crate.md) and [0054](../../adr/0054-subsystem-ownership.md).
+The current structure is **Existing** at `60f625a`. The proposed structure combines [ADR 0042](../../adr/0042-ecosystem-language-crates.md) (Proposed, endorsed in direction by the owner) with proposed ADRs [0050](../../adr/0050-platform-contracts-crate.md) and [0054](../../adr/0054-subsystem-ownership.md).
 
 :::
 
-The proposal adds one small crate (`ide-contracts`), applies the ecosystem split already planned in ADR 0042, and fixes ownership inside `ide-core` without splitting it. Nothing is removed.
+The proposal adds one small crate (`ide-contracts`), applies the ecosystem split already planned in ADR 0042, and fixes ownership inside `ide-core` without splitting it. Nothing is removed. The frontend crates of ADR 0044 (accepted in direction on 2026-12-09) are shown where they attach; they belong to the native frontend queue, not to this plan.
 
 ## Current structure
 
@@ -43,9 +43,10 @@ flowchart TD
 ```mermaid
 flowchart TD
   subgraph L4[Frontends and adapters]
-    web[sorite-desktop-web]
+    web[sorite-desktop-web<br/>default until the switch]
     sh[sorite-session-host]
-    egui[sorite-desktop-egui]
+    egui[apps/desktop: native app]
+    wb[ide-workbench + ide-editor-view<br/>native frontend queue]
   end
   subgraph L3[Composition]
     core[ide-core]
@@ -73,7 +74,8 @@ flowchart TD
     proc[ide-process]
   end
   web --> sh --> core
-  egui --> core
+  egui --> wb --> core
+  wb --> con
   core --> lang & schemas & vcs & debug & term & ext & ai & tc
   lang --> rust & net & py & more
   rust & net & py & more --> lapi & tc
@@ -101,7 +103,8 @@ Arrows point down only. A crate may depend on its own layer only where an arrow 
 | `ide-process` gains a dependency on `ide-contracts` | **Dependency change** | For the shared cancellation token, deadline and `ExecutionTarget`. Its ecosystem environment prefixes are removed (audit A-4, S-9). | PF-002, PF-011 |
 | `ide-vcs`, `ide-debug`, `ide-ai`, `ide-extensions`, `ide-toolchains` gain `ide-contracts` | **Dependency change** | Each drops its private cancellation, id validation or version type. `ide-extensions::contracts` keeps the contract table; shared types move down. | PF-002 |
 | `ide-core` stops exposing `lsp_types` in its public types | **Dependency change** (visibility) | The proposal model becomes plain data in `ide-contracts`; LSP conversion stays at the LSP edge (audit D-6). | PF-008 |
-| `axiom-desktop`, `axiom-perf` renamed to `sorite-desktop-egui`, `sorite-perf` | **Rename** | One product namespace before ids become public (audit A-6). Deferred until the owner decides on ADR 0044, because that decision may change what the egui app is. | PF-013 (ids), Open (crates) |
+| `ide-workbench`, `ide-editor-view`, a preview host | **Addition by the native frontend queue** (ADR 0044) | A toolkit-independent workbench model and editor view over the core. They consume the registries, invalidations and contract types defined here; the core never depends on them. | NF-001 onward |
+| `axiom-desktop`, `axiom-perf` renamed | **Rename** | One product namespace before ids become public (audit A-6). `apps/desktop` becomes the native application under ADR 0044, so its rename belongs to the native frontend queue; contribution and tool ids are renamed here. | PF-013 (ids); NF queue (application) |
 | Fake servers (`ide-fake-lsp`, `ide-fake-dap`, `ide-fake-proc`) | **Unchanged** | They stay beside the code they test (ADR 0042). | |
 | No crate is removed | | | |
 
@@ -113,7 +116,7 @@ Arrows point down only. A crate may depend on its own layer only where an arrow 
 | `ide-test`, `ide-packages`, `ide-artifacts`, `ide-profiler` | [ADR 0033](../../adr/0033-capability-and-command-contracts.md): created by the package that first needs them (026, 028, 021, 031). |
 | An extension host or SDK crate | Depends on the execution model, which is Open. |
 | A remote agent crate | Remote development is assessed in P4-039. |
-| A workbench model crate | Proposed by ADR 0044 on the feasibility branch; not part of this plan. |
+| A workbench model crate | `ide-workbench` is created by the native frontend queue (ADR 0044), not by this plan. |
 
 ## `ide-contracts` or `ide-api`?
 
@@ -147,7 +150,8 @@ The name `ide-contracts` is preferred to `ide-api`. "API" suggests the surface a
 | `ide-schemas` | `ide-languages` (or `ide-structured` if extracted), `ide-contracts` | `ide-core` |
 | `ide-core` | all of the above | egui, Tauri, Wry, a WebView, `tokio` |
 | `sorite-session-host` | `ide-core`, `ide-contracts`, leaf crates for wire types | Tauri, a WebView |
-| Frontends | `ide-core`, session host | implementing editing, file or language logic |
+| `ide-workbench`, `ide-editor-view` (native frontend queue) | `ide-core`, `ide-contracts`, `ide-text` | a GUI toolkit in the model; being depended on by `ide-core` |
+| Frontends | `ide-core`, `ide-workbench`, session host | implementing editing, file or language logic |
 
 The metadata test planned in ADR 0042 is extended to this whole table.
 
@@ -239,5 +243,6 @@ Forgetting one of these calls for a new subsystem is a security or leak bug, so 
 - The core exposes commands, queries, proposals and invalidations. It never renders.
 - `sorite-session-host` is an adapter: it validates untrusted input, converts to wire types and forwards events. It stops deriving state: its sixteen fingerprint reporters are replaced by core invalidations (PF-004).
 - AI orchestration moves from the frontends into the core session (PF-015), so each frontend only renders it.
-- View, status and command metadata come from the core's presentation registry, so the WebView page, the egui fallback and a workbench model (if ADR 0044 is accepted) list the same things.
+- View, status and command metadata come from the core's presentation registry. **The core says what exists** (descriptors, availability, origin); **the workbench model says where it is** (docks, tabs, focus, layout), as ADR 0044 defines for `ide-workbench`. The WebView page keeps working from the same registry until the default switch.
+- After the 013E parity freeze the WebView workbench and its session host receive fixes only. Phase 3A changes to them are limited to keeping them building and behaving identically when a core interface changes.
 - The bridge contract digest and generated types stay (Existing, ADR 0033).

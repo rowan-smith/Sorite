@@ -1,7 +1,7 @@
 # 0052: The core emits typed invalidation events
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0014](./0014-revision-safe-async-core.md), [0028](./0028-rendering-runtime-independence.md) and [0029](./0029-frontend-roles-after-phase-2-5h.md); audit findings A-7, D-2, P-2; specification: [shared contracts](../architecture/platform/shared-contracts.md#3-typed-invalidation-events)
 
 ## Context

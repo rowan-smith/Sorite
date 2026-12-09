@@ -1,7 +1,7 @@
 # 0057: Execution targets and boundaries that keep remote development possible
 
 - Status: Proposed. No remote development is implemented or approved by this record.
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0012](./0012-process-supervision.md), [0028](./0028-rendering-runtime-independence.md) and [0030](./0030-multi-root-workspaces.md); specification: [remote development boundaries](../architecture/platform/remote.md); the architecture decision itself belongs to P4-039
 
 ## Context
@@ -18,6 +18,8 @@ WSL, SSH hosts, remote workspaces and development containers put the workspace, 
 - Providers read the workspace through snapshots or the anchored reader and start processes through `ide-process`; they do not do either directly.
 - Trust, grants and secrets belong to the platform host and are passed per call. Model provider calls originate on the user's machine.
 - Manifests declare `runs_on`: ui or workspace.
+- **Remote readiness is required of the contracts now** (owner amendment to ADR 0044, 2026-12-09): resource identity is a target, a root id and a relative path, opaque to frontends; a document identity outlives rename and reconnection; every read and edit names a revision; unsaved changes survive a lost connection; every workspace service is asynchronous; reconnection advances an epoch and produces one resynchronisation per area; and the local editor never waits synchronously on a workspace service. The frontend's side of this boundary is built by the native frontend queue (NF-008) using these shapes.
+- A **test-only target with injected latency, dropped replies and disconnection** verifies the above without building a remote feature.
 - Where authoritative documents live with a remote workspace is **left open** for P4-039.
 
 ## Alternatives considered

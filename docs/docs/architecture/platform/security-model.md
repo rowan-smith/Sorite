@@ -138,6 +138,27 @@ Model output and everything a model reads are untrusted text.
 - Extension interfaces are data rendered by first-party components. Custom content runs in an isolated surface that can only message its own extension.
 - Trust, sharing, AI approvals and extension consent are confirmed outside any web content (Existing invariant: native dialog or core rule).
 
+## Custom content and preview surfaces
+
+"WebView" is not a security boundary by itself. Four different things are easily confused, and each surface must say which one it is.
+
+| Kind | What it is | What it protects | What it does not |
+|---|---|---|---|
+| **In-process WebView control** | A web view embedded in the application process (WKWebView and WebView2 run their content in helper processes; WebKitGTK does too, under its own sandbox when enabled) | The application from a renderer crash; first-party content from the page only as far as the injected interface is narrow | Nothing by configuration alone. A page with a broad bridge has the application's authority. |
+| **Browser subprocess** | The engine's own renderer and network processes | Memory safety faults in the engine; some OS-level restrictions that differ by platform and version | It is the engine's boundary, not Sorite's: Sorite cannot extend or audit it and must not claim it as its own sandbox. |
+| **Isolated preview host** | A separate Sorite-supervised process that owns a web view and talks to the platform host over a narrow, typed, bounded message channel | The platform host's memory and authority from anything the content does through the web view's interface; a crash or hang is contained and the host can be killed | It is fault isolation plus a narrow interface. Without OS restrictions the process still has the user's file and network access if the engine is exploited. |
+| **Enforceable sandbox** | OS-level restriction of a process: no file access outside a grant, no network unless granted, no process creation, applied by the operating system (namespaces and seccomp, App Sandbox, AppContainer or restricted tokens) | The user's files, credentials and network from code that has fully compromised the process | Availability differs by platform; each platform needs its own verification. |
+
+Rules:
+
+1. **First-party trusted content** (Markdown preview of a trusted workspace with scripts disabled, documentation, built-in views) may use an in-process control with no bridge beyond a typed message channel.
+2. **Workspace-controlled content** (a preview of files from an untrusted root) is rendered with scripts and network disabled, or in an isolated preview host. It is never given a command surface.
+3. **Untrusted extension content** (Tier 3 custom views) must run behind an **enforceable** boundary on **every** supported platform: an isolated preview host with OS restrictions, a unique origin per view, no ambient network, no access to other views, and only declared typed messages to its own extension. Where a platform cannot provide an enforceable boundary, Tier 3 content from untrusted extensions is not available on that platform, and the product says so. It is never silently run with a weaker boundary.
+4. **The Wayland fallback** allowed by ADR 0044 (a preview in its own window when embedding is not possible) changes presentation only. The boundary rules above apply unchanged.
+5. Consent, trust, sharing and approval prompts are never drawn by any of these surfaces.
+
+Which mechanism provides the enforceable sandbox on each platform is not chosen here. It is evaluated in PF-003 with the executable runtime (the candidates share mechanisms), built in the native frontend queue (preview host NF-021, extension web panels NF-022), reviewed in NF-025 and hardened in P4H-013. Existing: the WebView workbench carries a pinned Wry sandbox patch on Linux ([ADR 0028](../../adr/0028-rendering-runtime-independence.md)); that is evidence that one platform's mechanism works, not a cross-platform guarantee.
+
 ## Licensing questions for the owner or counsel
 
 :::warning[No licensing commitment is made here]

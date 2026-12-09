@@ -74,6 +74,22 @@ The replica protocol (Existing: incremental changes against a base revision, a b
 | **AI provider calls originate on the user's machine.** | The sharing permission and the outbound policy are enforced where the user is. |
 | **The session-host protocol is transport-independent** ([ADR 0028](../../adr/0028-rendering-runtime-independence.md), Existing). | The frontend link is already not tied to in-process calls. |
 
+## Remote readiness required of every contract
+
+The owner's amendments to [ADR 0044](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-hkfn62/docs/docs/adr/0044-native-workbench-and-editor.md) (native frontend branch) make remote readiness a requirement of the workspace service boundary now, not a later retrofit. The native frontend queue owns that boundary as seen by the frontend (its package NF-008). This specification fixes the shapes that boundary and every provider contract use, so both sides agree.
+
+| Requirement | Shape in the contracts | Status |
+|---|---|---|
+| **Environment-aware resource identity** | `ResourceId` is a target, a root id and a relative path. It is opaque to the frontend, which shows a display string supplied with it. Absolute paths appear only inside the host that owns the files. | Proposed (`ide-contracts`, PF-002). Root ids and relative paths are Existing. |
+| **Document identity independent of location** | `DocumentId` identifies an open document for its lifetime and survives rename, move and reconnection. The resource it is bound to is an attribute that can change. | Existing for local documents (document ids in the core and the bridge). Proposed: the id never encodes a path or a target. |
+| **Revision synchronisation** | Every read names the revision it saw; every edit names its base revision and a transaction id; a mismatch is a typed `Stale` answer with the current revision, never a silent merge. | Existing (replica protocol, tickets). Required of every new contract by invariant I-9. |
+| **Unsaved changes** | Unsaved text is owned by the side that owns the document and is recoverable there. A lost connection never discards it: the document stays open and editable, marked disconnected, and saving is refused with a typed error until the workspace host is back. | Proposed. Which side owns the document is the open question above; both shapes must meet this rule. |
+| **Asynchronous workspace services** | Every workspace service call (files, search, version control, toolchains, language services, tasks, terminals, debugging) is a request with a ticket and a later result or invalidation. None has a synchronous form on a contract. | Existing for most core services (worker and ticket pattern). Required of all by invariants I-1 and I-2. |
+| **Reconnection** | A session with a workspace host has an epoch. After reconnection the epoch advances, results from the old epoch are dropped, and consumers receive one `Resync` invalidation per subsystem and pull again. Long operations report `Interrupted` and are not replayed automatically unless marked idempotent by their transaction id. | Proposed (`Invalidation::Resync`, `ContractError::Disconnected` and `Interrupted` in [interface definitions](./interfaces.md)). Epoch checks are Existing for workspace reload. |
+| **The local editor never waits on a remote operation** | Typing, caret movement, selection, scrolling, rendering and undo of local edits read only local state. Nothing on those paths may block on a workspace service, local or remote. | Existing invariant for the local case; restated as I-1. The latency-injection test below enforces it. |
+
+**How it is tested without a remote implementation.** PF-011 adds a test-only execution target that wraps the local workspace services with injected latency, dropped replies and a forced disconnect. The editing workloads must hold their budgets under it, a disconnected document must keep its unsaved text, and reconnection must produce exactly one resynchronisation per subsystem. No transport, agent binary or remote feature is built.
+
 ## Scenarios
 
 | Scenario | Workspace host is | Notes |

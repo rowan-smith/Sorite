@@ -1,7 +1,7 @@
 # 0058: One plain-data proposal model for text and file changes
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0016](./0016-shared-edit-transactions.md) and [0032](./0032-local-history-and-resource-transactions.md); audit findings D-6, A-5; specification: [shared contracts](../architecture/platform/shared-contracts.md#8-transactional-workspace-modifications)
 
 ## Context

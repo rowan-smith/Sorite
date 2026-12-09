@@ -190,7 +190,7 @@ There is no permission for: reading outside workspace roots, writing files witho
 2. **Composed views.** Sections, toolbars, filters, badges and progress built from the same components. Added as real extensions need them.
 3. **Isolated custom views (Tier 3).** For interfaces the components cannot express. The extension's content runs in its own isolated surface (a separate WebView or process, never the workbench page), with a message channel only to its own extension logic and a strict content policy. It cannot call the session host. It needs `ui.customView`, shows attribution, and exists only while visible.
 
-Tier 3 is specified as a boundary now so that nothing built earlier closes it off. It is implemented after the runtime decision.
+Tier 3 is specified as a boundary now so that nothing built earlier closes it off. Untrusted extension content needs an **enforceable** boundary on every platform, and a WebView control alone is not one: the four kinds of surface and the rules are in the [security model](./security-model.md#custom-content-and-preview-surfaces). With ADR 0044 accepted in direction, the surface is the isolated preview host of the native frontend queue (NF-021, with extension panels in NF-022). Extension-contributed Tier 3 views are enabled only after the runtime decision and the security review.
 
 ## Developer experience
 

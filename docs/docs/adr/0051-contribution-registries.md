@@ -1,7 +1,7 @@
 # 0051: Typed contribution registries with first-party registration
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-09
 - Builds on [0005](./0005-extension-execution-model.md), [0015](./0015-language-provider-contracts.md), [0033](./0033-capability-and-command-contracts.md) and [0034](./0034-provider-neutral-version-control.md); audit findings B-2, B-4, D-1; specification: [shared contracts](../architecture/platform/shared-contracts.md)
 
 ## Context
