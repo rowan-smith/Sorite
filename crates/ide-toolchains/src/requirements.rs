@@ -482,6 +482,23 @@ fn resolve_version(
                 && i.executable != best.executable
         })
         .collect();
+    // An exact version with one installation named for it (rustup's
+    // `toolchains/1.97.0-…` beside `stable-…` at the same version, pyenv's
+    // `versions/3.12.1`, nvm's `v22.0.0`): that one is what the version
+    // file names, so the tie is not a real choice.
+    let mut best = best;
+    if !tied.is_empty()
+        && let Constraint::Exact(version) = &requirement.constraint
+    {
+        let named: Vec<&Installation> = std::iter::once(best)
+            .chain(tied.iter().copied())
+            .filter(|i| named_for(i, version))
+            .collect();
+        if let [only] = named.as_slice() {
+            best = only;
+            tied.clear();
+        }
+    }
     if !tied.is_empty() && !same_install(&tied, best) {
         tied.insert(0, best);
         let explanation = format!(
@@ -612,6 +629,17 @@ fn pick<'a>(constraint: &Constraint, fitting: &[&'a Installation]) -> &'a Instal
 }
 
 /// The same installation reached twice (a link and its target).
+/// Whether a folder of `installation`'s path is named for `version`
+/// (`1.97.0`, `1.97.0-x86_64-…`, `v1.97.0`), not just numbered like it.
+fn named_for(installation: &Installation, version: &str) -> bool {
+    installation.executable.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        let name = name.strip_prefix('v').unwrap_or(&name);
+        name.strip_prefix(version)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    })
+}
+
 fn same_install(tied: &[&Installation], best: &Installation) -> bool {
     tied.iter().all(|i| i.root == best.root)
 }
