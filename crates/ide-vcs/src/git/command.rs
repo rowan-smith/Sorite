@@ -300,9 +300,14 @@ pub fn confirm_filters(
     }
 }
 
-/// Git on `PATH` (absolute entries only).
-pub fn find_git(path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    crate::provider::find_on_path("git", path_var)
+/// Git, found through the shared toolchain service's probes for Git
+/// (overrides, then package-manager and system folders, then `PATH`).
+pub fn find_git(
+    host: &ide_toolchains::Host,
+    overrides: &[ide_toolchains::Override],
+) -> Option<PathBuf> {
+    let probes = ide_toolchains::Probes::parse(super::TOOLCHAIN_PROBES).ok()?;
+    ide_toolchains::find_tool(&probes, "git", host, overrides)
 }
 
 /// How an operation runs Git.

@@ -89,6 +89,7 @@ fn absent_capabilities_are_explicit() {
     ));
     let config = DebugConfig {
         toolchain: None,
+        tools: ResolvedTools::new(),
         name: "run".into(),
         project: None,
         request: DebugRequest::Attach { process_id: 1 },
@@ -341,7 +342,7 @@ fn root_lookup_resolves_a_bare_relative_name() {
 }
 
 #[test]
-fn toolchains_are_found_on_absolute_path_entries_only() {
+fn toolchains_come_only_from_the_resolved_tools() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
@@ -350,47 +351,29 @@ fn toolchains_are_found_on_absolute_path_entries_only() {
     // An SDK next to the host, as installers lay it out.
     fs::create_dir_all(bin.join("sdk/10.0.100")).unwrap();
     fs::write(bin.join("sdk/10.0.100/dotnet.dll"), "").unwrap();
-    let path_var = std::env::join_paths([bin.clone()]).unwrap();
-    assert_eq!(find_on_path("dotnet", Some(&path_var)), Some(exe.clone()));
-    // A relative entry (such as `.` inside a workspace) is never searched,
-    // even when it names the same folder.
-    #[cfg(unix)]
-    {
-        let cwd = std::env::current_dir().unwrap();
-        let mut relative = PathBuf::new();
-        for _ in cwd.components().skip(1) {
-            relative.push("..");
-        }
-        relative.push(bin.strip_prefix("/").unwrap());
-        assert!(
-            relative.join(exe.file_name().unwrap()).is_file(),
-            "same file, relative entry"
-        );
-        let relative = std::env::join_paths([relative]).unwrap();
-        assert_eq!(find_on_path("dotnet", Some(&relative)), None);
-    }
 
     let registry = registry();
     let toolchain = registry
         .get(&ProviderId::parse("axiom.csharp/toolchain").unwrap())
         .unwrap();
-    let request = |path_var| ToolchainRequest {
+    let request = |tools| ToolchainRequest {
         project: None,
-        path_var,
+        tools,
     };
+    let mut tools = ResolvedTools::new();
+    tools.push("dotnet", exe.clone(), "10.0.100, system location");
     assert_eq!(
-        toolchain.discover_toolchain(&request(Some(path_var)), &CancelToken::new()),
+        toolchain.discover_toolchain(&request(tools), &CancelToken::new()),
         Ok(ToolchainStatus::Found {
             name: "dotnet".into(),
             path: exe,
             version: Some("SDK 10.0.100".into())
         })
     );
+    // Nothing resolved: missing, even though `dotnet` is on no list the
+    // provider could search itself.
     let missing = toolchain
-        .discover_toolchain(
-            &request(Some(std::env::join_paths([dir.path()]).unwrap())),
-            &CancelToken::new(),
-        )
+        .discover_toolchain(&request(ResolvedTools::new()), &CancelToken::new())
         .unwrap();
     assert!(
         matches!(missing, ToolchainStatus::Missing { ref guidance, .. } if guidance.contains(".NET SDK"))

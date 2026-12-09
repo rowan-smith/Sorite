@@ -793,6 +793,7 @@ dependencies = [
  "dirs",
  "ide-contracts",
  "ide-process",
+ "ide-toolchains",
  "ignore",
  "log",
  "tempfile",

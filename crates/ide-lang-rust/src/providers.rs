@@ -11,8 +11,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use ide_toolchains::{find_on_path, find_versioned_on_path};
-
 use crate::read_small_toml;
 use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
@@ -384,10 +382,10 @@ impl LanguageProvider for RustToolchain {
             .project
             .as_ref()
             .and_then(|p| selected_toolchain(&p.root));
-        match find_on_path("cargo", request.path_var.as_deref()) {
+        match request.tools.get("cargo") {
             Some(path) => Ok(ToolchainStatus::Found {
                 name: "cargo".into(),
-                path,
+                path: path.to_path_buf(),
                 version: selected.map(|c| format!("{c} (selected by rust-toolchain)")),
             }),
             None => Ok(ToolchainStatus::Missing {
@@ -764,10 +762,6 @@ impl RustDebug {
     }
 }
 
-/// Adapter names tried on `PATH` (newest name first; `lldb-vscode` was
-/// renamed `lldb-dap` in LLVM 18).
-const LLDB_DAP: &[&str] = &["lldb-dap", "lldb-vscode"];
-
 impl LanguageProvider for RustDebug {
     fn id(&self) -> &ProviderId {
         &self.id
@@ -776,14 +770,13 @@ impl LanguageProvider for RustDebug {
         &[ProviderRole::Debug]
     }
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
-        let path_var = std::env::var_os("PATH");
-        let adapter = LLDB_DAP
-            .iter()
-            .find_map(|name| find_on_path(name, path_var.as_deref()))
-            .or_else(|| find_versioned_on_path("lldb-dap", path_var.as_deref()))
+        let adapter = config
+            .tools
+            .get("lldb-dap")
+            .map(Path::to_path_buf)
             .ok_or_else(|| {
                 ProviderError::Failed(
-                    "lldb-dap was not found on PATH. Install LLDB (LLVM 18 or newer) from your system packages or https://releases.llvm.org; Sorite does not download it.".into(),
+                    "lldb-dap was not found. Install LLDB (LLVM 18 or newer) from your system packages or https://releases.llvm.org, or set an override in the Development Environment view; Sorite does not download it.".into(),
                 )
             })?;
         let cwd = match &config.request {
@@ -831,7 +824,7 @@ impl LanguageProvider for RustDebug {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ide_language_api::prelude::SnapshotLimits;
+    use ide_language_api::prelude::{ResolvedTools, SnapshotLimits};
 
     fn write(root: &Path, rel: &str, text: &str) {
         let path = root.join(rel);
@@ -996,7 +989,7 @@ mod tests {
                         toolchain: None,
                         targets: Vec::new(),
                     }),
-                    path_var: Some("".into()),
+                    tools: ResolvedTools::new(),
                 },
                 &CancelToken::new(),
             )
@@ -1116,6 +1109,7 @@ mod tests {
     fn debug_plans_need_a_real_artifact() {
         let plan = RustDebug::new().debug_plan(&DebugConfig {
             toolchain: None,
+            tools: ResolvedTools::new(),
             name: "x".into(),
             project: None,
             request: DebugRequest::Launch {
@@ -1123,7 +1117,7 @@ mod tests {
                 args: Vec::new(),
             },
         });
-        // Either lldb-dap is missing (most machines) or the path is refused.
+        // No adapter was resolved.
         assert!(plan.is_err());
     }
 }

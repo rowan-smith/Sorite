@@ -104,6 +104,30 @@ struct Run<'a> {
     truncated: bool,
 }
 
+/// The installation of `tool` a quick discovery of `probes` finds on
+/// `host`: folders listed and files read, nothing run, overrides first.
+/// For callers that need one program before the full snapshot exists
+/// (Git at startup); the snapshot remains the source of truth.
+pub fn find_tool(
+    probes: &Probes,
+    tool: &str,
+    host: &Host,
+    overrides: &[Override],
+) -> Option<PathBuf> {
+    let options = Options {
+        overrides,
+        may_run: &|_| false,
+        runner: None,
+        ..Options::default()
+    };
+    let snapshot = discover(&[probes], host, &options);
+    snapshot
+        .of(tool)
+        .iter()
+        .find(|i| i.health.usable())
+        .map(|i| i.executable.clone())
+}
+
 /// Discover the tools of `probes` on `host`.
 pub fn discover(probes: &[&Probes], host: &Host, options: &Options<'_>) -> Snapshot {
     let started = Instant::now();

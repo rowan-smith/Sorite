@@ -25,7 +25,7 @@ use ide_languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
     OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput,
     TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
-    ToolchainRequest, ToolchainStatus, find_on_path,
+    ToolchainRequest, ToolchainStatus,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
@@ -707,17 +707,11 @@ impl Ide {
         }
         // A provider task needs its toolchain; say what is missing instead
         // of letting the tool fail with its own message.
-        if let Some(project) = &config.project {
-            let path_var = config
-                .env
-                .iter()
-                .find(|v| v.name == "PATH")
-                .map(|v| OsString::from(&v.value));
-            if let Some(Ok(ToolchainStatus::Missing { guidance, .. })) =
-                self.toolchain_status_with(project, path_var)
-            {
-                return Err(guidance);
-            }
+        if let Some(project) = &config.project
+            && let Some(Ok(ToolchainStatus::Missing { guidance, .. })) =
+                self.toolchain_status(project)
+        {
+            return Err(guidance);
         }
         // Refuse early where the scope is known (the project, or the
         // configured working folder); the launch checks the final one.
@@ -997,7 +991,10 @@ impl Ide {
             };
             lock(&run.inner).state = RunState::Starting;
             let supervisor = self.tasks.supervisor.clone();
-            let path_var = std::env::var_os("PATH");
+            // The explicit environment from resolved installations (shown
+            // by `task_environment` before anything runs).
+            let environment = self.task_environment(provider.as_ref().map(|(_, p)| p));
+            let path_var = environment.path_value();
             let Some(scope) = self.scope_check_for(Permission::WorkspaceExecution, &run.root)
             else {
                 continue;
@@ -1027,14 +1024,6 @@ impl Ide {
     /// version it selects, such as the .NET SDK `global.json` picks) or
     /// missing (with setup guidance). Reads files only; runs nothing.
     pub fn toolchain_status(&self, project: &str) -> Option<Result<ToolchainStatus, String>> {
-        self.toolchain_status_with(project, None)
-    }
-
-    fn toolchain_status_with(
-        &self,
-        project: &str,
-        path_var: Option<OsString>,
-    ) -> Option<Result<ToolchainStatus, String>> {
         let ProjectsState::Ready(report) = &self.projects else {
             return None;
         };
@@ -1046,7 +1035,7 @@ impl Ide {
             .and_then(|id| self.providers.get(id))?;
         let request = ToolchainRequest {
             project: Some(descriptor.clone()),
-            path_var: path_var.or_else(|| std::env::var_os("PATH")),
+            tools: self.resolved_tools(&descriptor.language, Some(descriptor)),
         };
         Some(
             provider
@@ -1103,6 +1092,7 @@ impl Ide {
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
             name: artifact.target.clone(),
             project: Some(project.id.clone()),
             request: DebugRequest::Launch {
@@ -1168,6 +1158,7 @@ impl Ide {
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
             name: program
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -1499,7 +1490,9 @@ fn prepare(
     }
     check_args(args.iter())?;
     // The program: a path (inside the workspace when relative) or a name on
-    // the absolute entries of PATH (the task's own PATH, if it sets one).
+    // the absolute entries of the task's PATH: its own, if it sets one, else
+    // the environment built from resolved installations, which the task
+    // then also gets.
     let program_path = Path::new(&program);
     let resolved = if program_path.is_absolute() {
         program_path
@@ -1511,12 +1504,20 @@ fn prepare(
             .filter(|p| p.is_file())
             .ok_or_else(|| format!("`{program}` is not a file inside the workspace"))?
     } else {
-        let path = env
+        let own = env
             .iter()
             .find(|(name, _)| name == "PATH")
-            .map(|(_, v)| OsString::from(v))
-            .or(path_var);
-        find_on_path(&program, path.as_deref())
+            .map(|(_, v)| OsString::from(v));
+        let path = match own {
+            Some(own) => Some(own),
+            None => {
+                if let Some(value) = path_var.as_ref().and_then(|p| p.to_str()) {
+                    env.push(("PATH".into(), value.to_owned()));
+                }
+                path_var
+            }
+        };
+        ide_toolchains::find_on_path(&program, path.as_deref())
             .ok_or_else(|| format!("`{program}` was not found on PATH"))?
     };
     let owner = Owner {

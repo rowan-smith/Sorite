@@ -269,12 +269,79 @@ pub enum ToolchainStatus {
     },
 }
 
-/// Inputs to toolchain discovery. `path_var` is the `PATH` to search, passed
-/// in so callers control the environment and tests are deterministic.
+/// Installations the host resolved through the shared toolchain service,
+/// by probe tool id (`cargo`, `dotnet`, `python`, `lldb-dap`): the one to
+/// use first, then the other usable ones. Providers never search `PATH`;
+/// a tool absent here was not found, and the host's toolchain view says
+/// where it looked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedTools {
+    tools: BTreeMap<String, Vec<ResolvedTool>>,
+}
+
+/// One usable installation of a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTool {
+    pub path: PathBuf,
+    /// For people: version and where it came from, e.g. `3.12.1, pyenv`.
+    pub label: String,
+}
+
+impl ResolvedTools {
+    /// Most installations kept per tool.
+    pub const MAX_PER_TOOL: usize = 32;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add an installation of `tool` after those already listed (a path
+    /// listed twice is kept once).
+    pub fn push(&mut self, tool: &str, path: PathBuf, label: impl Into<String>) {
+        let list = self.tools.entry(tool.to_owned()).or_default();
+        if list.len() < Self::MAX_PER_TOOL && !list.iter().any(|t| t.path == path) {
+            list.push(ResolvedTool {
+                path,
+                label: label.into(),
+            });
+        }
+    }
+
+    /// Put `path` first for `tool` (the project's resolved choice).
+    pub fn prefer(&mut self, tool: &str, path: PathBuf, label: impl Into<String>) {
+        let list = self.tools.entry(tool.to_owned()).or_default();
+        list.retain(|t| t.path != path);
+        list.insert(
+            0,
+            ResolvedTool {
+                path,
+                label: label.into(),
+            },
+        );
+        list.truncate(Self::MAX_PER_TOOL);
+    }
+
+    /// The installation to use for `tool`.
+    pub fn get(&self, tool: &str) -> Option<&Path> {
+        self.all(tool).first().map(|t| t.path.as_path())
+    }
+
+    /// Every usable installation of `tool`, the one to use first.
+    pub fn all(&self, tool: &str) -> &[ResolvedTool] {
+        self.tools.get(tool).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+}
+
+/// Inputs to toolchain discovery: the project, and the installations the
+/// host resolved for its ecosystem.
 #[derive(Debug, Clone)]
 pub struct ToolchainRequest {
     pub project: Option<ProjectDescriptor>,
-    pub path_var: Option<std::ffi::OsString>,
+    pub tools: ResolvedTools,
 }
 
 /// Semantic service configuration offered by a provider.
@@ -317,6 +384,8 @@ pub struct DebugConfig {
     /// The project's selected toolchain (for example the interpreter that
     /// runs the program and the adapter).
     pub toolchain: Option<PathBuf>,
+    /// Installations resolved by the host (the debug adapter, the runtime).
+    pub tools: ResolvedTools,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,11 +468,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     }
 
     /// Toolchains the user can select for `project`: conventional
-    /// environments and programs on `path_var`. Lists files; runs nothing.
+    /// environments and the installations in `tools`. Lists files; runs
+    /// nothing.
     fn toolchain_candidates(
         &self,
         _project: &ProjectDescriptor,
-        _path_var: Option<&std::ffi::OsStr>,
+        _tools: &ResolvedTools,
     ) -> Vec<ToolchainCandidate> {
         Vec::new()
     }

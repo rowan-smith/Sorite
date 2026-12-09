@@ -100,7 +100,7 @@ fn synthetic(path: &Path, status: &str) {
 
 fn providers(version: ContractVersion) -> Vec<Arc<dyn VcsProvider>> {
     vec![
-        Arc::new(GitProvider::from_path(GlobalExcludes::None)),
+        Arc::new(GitProvider::discovered(GlobalExcludes::None)),
         Arc::new(Synthetic { contract: version }),
     ]
 }
@@ -239,7 +239,9 @@ fn a_newer_contract_is_refused_and_a_provider_can_be_turned_off() {
         &ide_vcs::Cancel::new(),
     );
     assert_eq!(found.repositories.len(), 1);
-    let mut git_only = Registry::new(vec![Arc::new(GitProvider::from_path(GlobalExcludes::None))]);
+    let mut git_only = Registry::new(vec![Arc::new(GitProvider::discovered(
+        GlobalExcludes::None,
+    ))]);
     git_only.apply(found.clone());
     assert!(git_only.repositories().is_empty());
     both.apply(found);

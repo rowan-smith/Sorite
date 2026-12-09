@@ -154,8 +154,9 @@ impl Ide {
             .cloned()
     }
 
-    /// Toolchains the user can pick for a discovered project, found by
-    /// listing files (conventional environments, `PATH`); nothing runs.
+    /// Toolchains the user can pick for a discovered project: conventional
+    /// environments and the toolchain service's installations; nothing
+    /// runs.
     pub fn toolchain_candidates(&self, project: &str) -> Vec<ToolchainCandidate> {
         let Some(descriptor) = self.project_descriptor(project) else {
             return Vec::new();
@@ -164,8 +165,8 @@ impl Ide {
         else {
             return Vec::new();
         };
-        let path_var = std::env::var_os("PATH");
-        provider.toolchain_candidates(descriptor, path_var.as_deref())
+        let tools = self.resolved_tools(&descriptor.language, Some(descriptor));
+        provider.toolchain_candidates(descriptor, &tools)
     }
 
     /// The toolchain the user chose for `project`, if any.
@@ -262,8 +263,9 @@ impl Ide {
         }
     }
 
-    /// `server` with the settings its semantic provider gives for the
-    /// project rooted at `root`, if one is.
+    /// `server` resolved through the toolchain service, with the settings
+    /// its semantic provider gives for the project rooted at `root`, if
+    /// one is.
     pub(crate) fn server_config_for(
         &self,
         server: &ServerConfig,
@@ -271,14 +273,24 @@ impl Ide {
         root: &Path,
     ) -> ServerConfig {
         let mut config = server.clone();
-        let ProjectsState::Ready(report) = &self.projects else {
-            return config;
+        let project = match &self.projects {
+            ProjectsState::Ready(report) => report
+                .projects
+                .iter()
+                .find(|p| &p.language == language && p.root == root),
+            _ => None,
         };
-        let Some(project) = report
-            .projects
-            .iter()
-            .find(|p| &p.language == language && p.root == root)
-        else {
+        // A server named by its program (`rust-analyzer`) is resolved
+        // through the toolchain service; a path given by a profile or test
+        // stays as it is.
+        let bare = config.command.components().count() == 1 && !config.command.is_absolute();
+        if bare
+            && let Some(name) = config.command.file_stem().and_then(|n| n.to_str())
+            && let Some(path) = self.resolved_tools(language, project).get(name)
+        {
+            config.command = path.to_path_buf();
+        }
+        let Some(project) = project else {
             return config;
         };
         if let Some(provider) = self.language_provider(language, ProviderRole::Semantic)

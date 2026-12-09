@@ -66,7 +66,7 @@ fn main() {
         let p = ws.join(format!("d{}", i / 200)).join(format!("f{i}.txt"));
         std::fs::write(p, format!("changed {i}\n")).unwrap();
     }
-    let provider = GitProvider::from_path(GlobalExcludes::None);
+    let provider = GitProvider::discovered(GlobalExcludes::None);
     let repo = ide_vcs::git::probe(&ws).remove(0);
     let ctx = StatusContext {
         supervisor: ide_process::Supervisor::new(),

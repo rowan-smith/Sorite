@@ -45,3 +45,36 @@ pub fn find_versioned_on_path(stem: &str, path_var: Option<&OsStr>) -> Option<Pa
     }
     best.map(|(_, path)| path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_are_found_on_absolute_path_entries_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let exe = bin.join(format!("dotnet{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&exe, "").unwrap();
+        let path_var = std::env::join_paths([bin.clone()]).unwrap();
+        assert_eq!(find_on_path("dotnet", Some(&path_var)), Some(exe.clone()));
+        // A relative entry (such as `.` inside a workspace) is never searched,
+        // even when it names the same folder.
+        #[cfg(unix)]
+        {
+            let cwd = std::env::current_dir().unwrap();
+            let mut relative = PathBuf::new();
+            for _ in cwd.components().skip(1) {
+                relative.push("..");
+            }
+            relative.push(bin.strip_prefix("/").unwrap());
+            assert!(
+                relative.join(exe.file_name().unwrap()).is_file(),
+                "same file, relative entry"
+            );
+            let relative = std::env::join_paths([relative]).unwrap();
+            assert_eq!(find_on_path("dotnet", Some(&relative)), None);
+        }
+    }
+}

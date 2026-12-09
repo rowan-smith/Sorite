@@ -1,5 +1,5 @@
 use super::*;
-use ide_language_api::prelude::SnapshotLimits;
+use ide_language_api::prelude::{ResolvedTools, SnapshotLimits};
 
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
@@ -133,7 +133,8 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
     let good = fake_venv(&root.join(".venv"), &base, "3.13.1");
     // `home` no longer exists.
     fake_venv(&root.join("venv"), &dir.path().join("gone"), "3.12.4");
-    let candidates = PythonToolchain::new().toolchain_candidates(&project(&root, None), None);
+    let candidates =
+        PythonToolchain::new().toolchain_candidates(&project(&root, None), &ResolvedTools::new());
     let labels: Vec<(&str, bool)> = candidates
         .iter()
         .map(|c| (c.label.as_str(), c.problem.is_some()))
@@ -147,18 +148,34 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
     );
     assert_eq!(candidates[0].path, good);
 
-    // Not selected: PATH python, with a hint about the environment.
+    // Not selected: the resolved python, with a hint about the
+    // environment. Resolved interpreters are also candidates.
     let bin = dir.path().join("bin");
+    let exe = bin.join(format!(
+        "{}{}",
+        default_python(),
+        std::env::consts::EXE_SUFFIX
+    ));
     write(
         &bin,
         &format!("{}{}", default_python(), std::env::consts::EXE_SUFFIX),
         "",
     );
+    let mut tools = ResolvedTools::new();
+    tools.push("python", exe.clone(), "3.12.1, system location");
+    let candidates = PythonToolchain::new().toolchain_candidates(&project(&root, None), &tools);
+    let last = candidates.last().unwrap();
+    assert_eq!(last.path, exe);
+    assert!(
+        last.label.ends_with("(3.12.1, system location)"),
+        "{}",
+        last.label
+    );
     let status = PythonToolchain::new()
         .discover_toolchain(
             &ToolchainRequest {
                 project: Some(project(&root, None)),
-                path_var: Some(bin.clone().into_os_string()),
+                tools,
             },
             &CancelToken::new(),
         )
@@ -179,7 +196,7 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
         .discover_toolchain(
             &ToolchainRequest {
                 project: Some(project(&root, Some(good.clone()))),
-                path_var: None,
+                tools: ResolvedTools::new(),
             },
             &CancelToken::new(),
         )
@@ -194,7 +211,7 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
         .discover_toolchain(
             &ToolchainRequest {
                 project: Some(project(&root, Some(good))),
-                path_var: None,
+                tools: ResolvedTools::new(),
             },
             &CancelToken::new(),
         )
@@ -464,6 +481,7 @@ fn debug_plans_need_a_python_file_and_debugpy() {
             args: Vec::new(),
         },
         toolchain: Some(python.clone()),
+        tools: ResolvedTools::new(),
     };
     let debug = PythonDebug::new();
     assert!(

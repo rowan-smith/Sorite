@@ -79,7 +79,7 @@ fn text(info: &ide_vcs::ConflictInfo, role: Role) -> String {
 #[test]
 fn merge_conflicts_are_labelled_merged_and_resolved() {
     let (_t, ws) = diverged();
-    let p = GitProvider::from_path(GlobalExcludes::None);
+    let p = GitProvider::discovered(GlobalExcludes::None);
     assert!(p.offer().has(Capability::Conflicts));
     assert!(!git_try(&ws, &["merge", "topic"]));
     let r = repo(&ws);
@@ -163,7 +163,7 @@ fn merge_conflicts_are_labelled_merged_and_resolved() {
 #[test]
 fn rebase_and_cherry_pick_sides_say_what_they_are() {
     let (_t, ws) = diverged();
-    let p = GitProvider::from_path(GlobalExcludes::None);
+    let p = GitProvider::discovered(GlobalExcludes::None);
     let c = ctx(&ws);
     // Rebase topic onto main: "ours" is main, "theirs" the topic commit.
     git(&ws, &["switch", "-q", "topic"]);

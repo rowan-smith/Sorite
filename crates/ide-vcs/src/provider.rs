@@ -1,6 +1,5 @@
 //! The provider contract (`sorite.vcs.provider`).
 
-use std::ffi::OsString;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -220,19 +219,4 @@ pub trait IgnoreRules: Send + Sync + Debug {
     fn file_changed(&self, path: &Path) -> bool;
     /// Forget everything cached.
     fn invalidate(&self);
-}
-
-/// Find `program` in the absolute entries of a `PATH` value. Relative
-/// entries are ignored so a workspace folder can never supply the program.
-pub fn find_on_path(program: &str, path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(path_var?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(&file))
-        .find(|candidate| candidate.is_file())
-}
-
-/// `PATH` of this process.
-pub fn process_path() -> Option<OsString> {
-    std::env::var_os("PATH")
 }

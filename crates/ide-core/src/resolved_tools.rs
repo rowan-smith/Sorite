@@ -1,0 +1,191 @@
+//! Tools for providers, tasks and launches, resolved only through the
+//! shared toolchain service (Phase 3 task 013D).
+//!
+//! Providers never search `PATH`. The host gives each call the
+//! installations of the language's ecosystems ([`ResolvedTools`]): the
+//! latest discovery snapshot when it covers them, otherwise a quick
+//! discovery of just those ecosystems that reads folders and files and
+//! runs nothing. A project's resolved choice (013B: version files,
+//! selections, overrides) comes first. Tasks get an explicit environment
+//! built from the same installations ([`TaskEnvironment`]), which the
+//! page can show before anything runs.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ide_languages::LanguageId;
+use ide_languages::provider::{ProjectDescriptor, ResolvedTools};
+use ide_toolchains::discover::ecosystems_for;
+use ide_toolchains::requirements::resolve;
+use ide_toolchains::{Host, Options, Override, OverrideScope, Snapshot};
+
+use super::Ide;
+
+/// Most `PATH` entries a task environment adds in front of the launch
+/// environment's.
+pub const MAX_TOOL_DIRS: usize = 32;
+
+/// The environment a task or launch gets, built from resolved
+/// installations: shown before it runs, applied as is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskEnvironment {
+    /// Folders of the resolved tools, in order, then the launch
+    /// environment's `PATH`.
+    pub path: Vec<PathBuf>,
+    /// The folders that came from resolved tools, with the tool id.
+    pub tool_dirs: Vec<(String, PathBuf)>,
+    /// The discovery snapshot was not ready, so a quick discovery that
+    /// runs nothing was used.
+    pub quick: bool,
+}
+
+impl TaskEnvironment {
+    /// The `PATH` value.
+    pub fn path_value(&self) -> Option<std::ffi::OsString> {
+        std::env::join_paths(&self.path).ok()
+    }
+}
+
+impl Ide {
+    /// The ecosystems (probe sets) that serve `language`.
+    fn ecosystems_of(&self, language: &str) -> Vec<String> {
+        ecosystems_for(super::tool_discovery::all_probes(), &[language])
+            .iter()
+            .map(|p| p.ecosystem().to_owned())
+            .collect()
+    }
+
+    /// A snapshot covering `ecosystems`: the discovery service's when it
+    /// covers them all, else a quick one (files only, nothing runs).
+    pub(crate) fn snapshot_for(&self, ecosystems: &[String]) -> (Arc<Snapshot>, bool) {
+        if let Some(snapshot) = self.toolchains() {
+            let active = self.toolchains_active();
+            if ecosystems.iter().all(|e| active.contains(e)) {
+                return (snapshot, false);
+            }
+        }
+        (Arc::new(self.quick_discovery(ecosystems)), true)
+    }
+
+    /// Discovery of `ecosystems` that only lists folders and reads files:
+    /// no version command, no login shell, no registry. Bounded like any
+    /// discovery; used while the full snapshot is not ready.
+    fn quick_discovery(&self, ecosystems: &[String]) -> Snapshot {
+        let probes: Vec<&ide_toolchains::Probes> = super::tool_discovery::all_probes()
+            .iter()
+            .filter(|p| ecosystems.iter().any(|e| e == p.ecosystem()))
+            .collect();
+        if probes.is_empty() {
+            return Snapshot::default();
+        }
+        let mut host = self.tools_host().unwrap_or_else(Host::current);
+        host.set_var(
+            ide_toolchains::install::MANAGED_VAR,
+            &self.managed_toolchains_root().to_string_lossy(),
+        );
+        let overrides: Vec<Override> = self
+            .settings
+            .toolchains
+            .overrides
+            .iter()
+            .map(|o| Override {
+                tool: o.tool.clone(),
+                scope: OverrideScope::User,
+                path: o.path.clone(),
+            })
+            .collect();
+        let options = Options {
+            overrides: &overrides,
+            may_run: &|_| false,
+            runner: None,
+            ..Options::default()
+        };
+        ide_toolchains::discover(&probes, &host, &options)
+    }
+
+    /// The installations a provider call for `language` (and `project`)
+    /// may use: every usable installation of the language's ecosystems,
+    /// best first, with the project's resolved choice in front.
+    pub fn resolved_tools(
+        &self,
+        language: &LanguageId,
+        project: Option<&ProjectDescriptor>,
+    ) -> ResolvedTools {
+        let ecosystems = self.ecosystems_of(language.as_str());
+        let (snapshot, _) = self.snapshot_for(&ecosystems);
+        self.tools_from(&snapshot, project)
+    }
+
+    fn tools_from(
+        &self,
+        snapshot: &Snapshot,
+        project: Option<&ProjectDescriptor>,
+    ) -> ResolvedTools {
+        let mut tools = ResolvedTools::new();
+        for installation in snapshot.installations.iter().filter(|i| i.health.usable()) {
+            let label = match &installation.version {
+                Some(v) => format!("{v}, {}", installation.origin.describe()),
+                None => installation.origin.describe(),
+            };
+            tools.push(&installation.tool, installation.executable.clone(), label);
+        }
+        let Some(project) = project else {
+            return tools;
+        };
+        // The project's own requirements (013B), when they have been read.
+        if let Some(read) = self.requirements_read(&project.id) {
+            for requirement in &read.requirements {
+                let selection = self.tool_selection(project, &requirement.tool);
+                let resolution = resolve(requirement, snapshot, selection.as_deref());
+                if let Some(chosen) = resolution.chosen() {
+                    tools.prefer(
+                        &chosen.tool,
+                        chosen.executable.clone(),
+                        format!("chosen for this project: {}", resolution.explanation),
+                    );
+                }
+            }
+        }
+        tools
+    }
+
+    /// The environment a task of `project` (or a custom task, with
+    /// `None`) gets: the folders of the resolved tools of its ecosystems
+    /// in front of the launch environment's `PATH`. Nothing runs.
+    pub fn task_environment(&self, project: Option<&ProjectDescriptor>) -> TaskEnvironment {
+        let mut env = TaskEnvironment::default();
+        let mut seen = BTreeSet::new();
+        if let Some(project) = project {
+            let ecosystems = self.ecosystems_of(project.language.as_str());
+            let (snapshot, quick) = self.snapshot_for(&ecosystems);
+            env.quick = quick;
+            let tools = self.tools_from(&snapshot, Some(project));
+            let mut ids: Vec<&str> = snapshot
+                .installations
+                .iter()
+                .filter(|i| ecosystems.contains(&i.ecosystem))
+                .map(|i| i.tool.as_str())
+                .collect();
+            ids.dedup();
+            for id in ids {
+                if env.tool_dirs.len() >= MAX_TOOL_DIRS {
+                    break;
+                }
+                let Some(dir) = tools.get(id).and_then(Path::parent) else {
+                    continue;
+                };
+                if seen.insert(dir.to_path_buf()) {
+                    env.tool_dirs.push((id.to_owned(), dir.to_path_buf()));
+                }
+            }
+        }
+        env.path = env.tool_dirs.iter().map(|(_, d)| d.clone()).collect();
+        for dir in &self.launch_environment().path {
+            if seen.insert(dir.clone()) {
+                env.path.push(dir.clone());
+            }
+        }
+        env
+    }
+}

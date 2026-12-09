@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use super::{LanguageProvider, ProviderId, ProviderRole, RootMarker};
 use ide_language_api::support::builtin_id;
-pub use ide_toolchains::{find_on_path, find_versioned_on_path};
 
 /// The providers compiled into this build: the generic workspace-root
 /// markers and each enabled ecosystem crate's providers.

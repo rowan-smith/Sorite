@@ -15,7 +15,7 @@ use ide_vcs::git::{self, GitProvider, GlobalExcludes};
 use ide_vcs::{Change, Limits, Registry, VcsError, VcsProvider};
 
 fn provider() -> Arc<GitProvider> {
-    Arc::new(GitProvider::from_path(GlobalExcludes::None))
+    Arc::new(GitProvider::discovered(GlobalExcludes::None))
 }
 
 fn registry() -> Registry {
@@ -504,7 +504,7 @@ fn filter_discovery_failures_and_late_filters_are_refused() {
     registry.apply(found);
     let repo = registry.owner(&ws).unwrap().clone();
     let c = ctx(&ws);
-    let bin = git::command::find_git(std::env::var_os("PATH").as_deref()).expect("git");
+    let bin = git::command::find_git(&ide_toolchains::Host::current(), &[]).expect("git");
 
     // The filters configured so far (the machine's own, such as Git LFS,
     // or none: Git's silent exit 1 is an empty list).

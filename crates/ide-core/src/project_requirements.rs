@@ -131,6 +131,24 @@ impl Ide {
         }
     }
 
+    /// The requirements read for `project`, if they have been read.
+    pub(crate) fn requirements_read(&self, project: &str) -> Option<&ProjectRequirements> {
+        self.requirements.read.get(project).map(|r| r.as_ref())
+    }
+
+    /// The executable the user chose for `tool` in `project`, if any.
+    pub(crate) fn tool_selection(
+        &self,
+        project: &ide_languages::provider::ProjectDescriptor,
+        tool: &str,
+    ) -> Option<PathBuf> {
+        let workspace = self.owner_root(&project.root)?.root().to_path_buf();
+        let local = super::roots::local_project_id(&project.id).to_owned();
+        self.tool_selections
+            .get(&(workspace, local, tool.to_owned()))
+            .cloned()
+    }
+
     /// Resolve an IDE-side service's own requirement (a language server
     /// that needs a runtime). Independent of every project's choice.
     pub fn resolve_service(&self, requirement: &Requirement) -> Resolution {
