@@ -46,7 +46,7 @@ use sorite_session_host::contract::{
     VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
     VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
     VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
-    VcsRunArgs,
+    VcsRunArgs, ViewArgs, ViewDataArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
@@ -1442,6 +1442,55 @@ async fn cancel_search(host: State<'_, Host>, args: GenerationArgs) -> Result<()
     host.owner
         .call(&generation, move |o| {
             o.cancel_search();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn presentation(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::presentation::WirePresentation, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.presentation()))
+        .await
+}
+
+#[tauri::command]
+async fn view_data_request(
+    host: State<'_, Host>,
+    args: ViewDataArgs,
+) -> Result<sorite_session_host::presentation::WireViewData, BridgeError> {
+    let ViewDataArgs {
+        generation,
+        view,
+        page,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.view_data_request(&view, page.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn view_data(
+    host: State<'_, Host>,
+    args: ViewArgs,
+) -> Result<sorite_session_host::presentation::WireViewData, BridgeError> {
+    let ViewArgs { generation, view } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.view_data(&view)))
+        .await
+}
+
+#[tauri::command]
+async fn view_data_release(host: State<'_, Host>, args: ViewArgs) -> Result<(), BridgeError> {
+    let ViewArgs { generation, view } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.view_data_release(&view);
             Ok(())
         })
         .await
@@ -3537,6 +3586,10 @@ pub fn build<R: Runtime>(
             symbol_results,
             open_symbol,
             history_state,
+            presentation,
+            view_data_request,
+            view_data,
+            view_data_release,
             vcs_state,
             vcs_refresh,
             toolchain_list,

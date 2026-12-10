@@ -188,6 +188,7 @@ impl OwnerHandle {
                     disk_seen: HashMap::new(),
                     language_seen: HashMap::new(),
                     nav: Default::default(),
+                    view_requests: Default::default(),
                     quit: false,
                     shut_down: false,
                     initial_file: None,
@@ -401,6 +402,8 @@ pub struct Owner {
     pub(crate) workbench: WorkbenchState,
     /// Location list and pending review (`navigation`).
     pub(crate) nav: crate::navigation::NavState,
+    /// Declarative views' calls and answers (`presentation`).
+    pub(crate) view_requests: crate::presentation::ViewRequests,
 }
 
 impl std::fmt::Debug for Owner {
@@ -462,6 +465,7 @@ pub const CAPABILITIES: &[&str] = &[
     "permissions",
     "commands",
     "workbenchState",
+    "presentation",
     "find",
     "diagnostics",
     "semantics",
@@ -593,6 +597,7 @@ impl Owner {
         self.report_language_changes();
         self.report_ai_changes();
         self.report_backend_changes();
+        self.report_view_data();
     }
 
     /// Forward what the core said changed (ADR 0052) as the page's
@@ -615,6 +620,7 @@ impl Owner {
         }
         let mut explorer = false;
         for value in values {
+            self.report_presentation_invalidation(&value);
             match value {
                 Invalidation::Tasks => {
                     self.emit(Event::TasksChanged);
@@ -732,6 +738,8 @@ impl Owner {
             | Event::AppearanceChanged
             | Event::ExplorerChanged
             | Event::HistoryChanged
+            | Event::PresentationChanged
+            | Event::ViewDataChanged { .. }
             | Event::VcsChanged
             | Event::ToolchainsChanged
             | Event::ManagedToolchainsChanged

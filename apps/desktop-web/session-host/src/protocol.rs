@@ -82,6 +82,16 @@ pub enum Event {
     /// Local history or the recent file operations changed: re-read what
     /// the history panel shows.
     HistoryChanged,
+    /// The core's list of views, activities or status items changed:
+    /// read `presentation` again.
+    PresentationChanged,
+    /// A declarative view's data: the answer arrived (`stale: false`, read
+    /// `view_data`), or it is out of date (`stale: true`, ask again if the
+    /// view is still shown).
+    ViewDataChanged {
+        view: String,
+        stale: bool,
+    },
     /// Repositories or their status changed: re-read the version control
     /// state (explorer badges follow with `explorerChanged`).
     VcsChanged,

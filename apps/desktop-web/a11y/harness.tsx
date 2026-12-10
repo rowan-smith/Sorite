@@ -19,9 +19,9 @@ const commands = [
 const handlers = {
   hello: () => ({
     protocol: 1,
-    capabilities: ["documents", "syntaxSpans", "commands", "workbenchState", "explorer", "fileOps", "searchFiles", "quickOpen", "debugger", "tasks", "terminal", "ai", "extensions", "permissions", "diagnostics"],
+    capabilities: ["documents", "syntaxSpans", "commands", "workbenchState", "explorer", "fileOps", "searchFiles", "quickOpen", "debugger", "tasks", "terminal", "ai", "extensions", "permissions", "diagnostics", "presentation"],
     generation: "g1",
-    workspace: { name: "ws", trusted: false, sharing: true },
+    workspace: { name: "ws", trusted: false, sharing: true, roots: [{ id: "r1", label: "ws", name: "ws", trusted: false, sharing: true }], definition: null, pending: false },
     notices: [],
     initialFile: "main.rs",
     perfStartup: false,
@@ -38,8 +38,45 @@ const handlers = {
   }),
   list_commands: () =>
     commands.map(([id, title, shortcut]) => ({ ...localCommand(id, title), shortcut })),
+  // PF-010: the built-in views plus a test-only contributed tree.
+  presentation: () => ({
+    views: [
+      ...[
+        ["explorer", "Explorer", "left"],
+        ["search", "Search", "left"],
+        ["debug", "Run and Debug", "left"],
+        ["history", "Local History", "left"],
+        ["outline", "Outline", "left"],
+        ["toolchains", "Development Environment", "left"],
+        ["ai", "AI", "right"],
+        ["preview", "Markdown Preview", "right"],
+        ["problems", "Problems", "bottom"],
+        ["locations", "References", "bottom"],
+        ["tasks", "Tasks", "bottom"],
+        ["terminal", "Terminal", "bottom"],
+        ["output", "Output", "bottom"],
+      ].map(([id, title, dock]) => ({ id, title, icon: id, dock, requiresWorkspace: false, capabilities: [], kind: "builtIn", attribution: "built-in" })),
+      { id: "acme.views/items", title: "Acme Items", icon: "list-tree", dock: "bottom", requiresWorkspace: false, capabilities: [], kind: "tree", attribution: "extension acme.views" },
+    ],
+    activities: [],
+    status: [],
+  }),
+  view_data_request: () => ({
+    state: "ready",
+    page: {
+      rows: [
+        { id: "a", label: "<b>Alpha</b>", cells: [{ kind: "badge", value: "2" }], actions: [], children: [{ id: "a1", label: "One", cells: [], actions: [], children: [] }] },
+        { id: "b", label: "Beta", cells: [], actions: [{ title: "Open", command: "go.quickOpen", args: null }], children: [] },
+      ],
+      next: "2",
+      truncated: true,
+      attribution: "extension acme.views",
+    },
+  }),
+  view_data: () => ({ state: "idle" }),
+  view_data_release: () => null,
   workbench_state: () => ({
-    layout: { sidebarVisible: true, sidebarWidth: 260, panelVisible: true, panelHeight: 180, activity: "explorer" },
+    layout: { sidebarVisible: true, sidebarWidth: 260, panelVisible: true, panelHeight: 180, activity: "explorer", rightVisible: false, rightWidth: 320, rightActivity: "ai", panelActivity: "problems", docks: {}, order: [], zen: false },
     recent: [],
     editor: { autoIndent: true, autoClose: true, autoCompletion: true, completionDelayMs: 100, indentGuides: true, rainbowBrackets: false },
   }),

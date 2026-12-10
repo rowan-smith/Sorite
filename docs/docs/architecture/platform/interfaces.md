@@ -365,39 +365,56 @@ This is the existing `ToolDef`, `ToolHost::start_tool`, `poll_tool` and `cancel_
 
 ## Presentation (in `ide-core`)
 
+As built in PF-010 (`ide-core/src/presentation.rs`), agreed with the native frontend queue (NF-007, NF-011). The registry says what exists; the workbench model says where it is. It holds no layout, focus or visibility.
+
 ```rust
 pub struct ViewDescriptor {
-    pub id: QualifiedId,
-    pub title: String,
-    pub icon: Option<String>,
-    pub default_dock: Dock,
-    /// Contexts in which the view is offered (workspace open, capability present).
-    pub when: Vec<Condition>,
+    pub id: String,                 // built-ins keep their short ids; contributions are "<extension>/<name>"
+    pub title: String,              // plain text, at most MAX_TEXT characters
+    pub icon: Option<String>,       // a name from the host's icon set, never a path
+    pub default_dock: Dock,         // Left | Right | Bottom (floating belongs to the workbench model)
+    pub when: Vec<ViewCondition>,   // Workspace | Capability(id)
     pub content: ViewContent,
+    pub refresh_on: Vec<String>,    // invalidation kinds (REFRESH_KINDS) that make shown data stale
     pub origin: Origin,
 }
 
 pub enum ViewContent {
-    /// Drawn by first-party frontend code, selected by id.
-    BuiltIn,
-    /// A model the frontend renders with host components.
-    Declarative(ViewModelKind),
-    /// An isolated surface owned by one extension. Needs the `ui.customView` permission.
-    Isolated,
+    BuiltIn,                                              // drawn by first-party code, by id
+    Declarative { model: ViewModelKind, source: String }, // a registered query supplies the data
+    Isolated,                                             // refused until an enforceable boundary exists
 }
 
 pub enum ViewModelKind { Tree, Table, List, Form, Text, Markdown }
 
+pub struct ActivityDescriptor { pub id: String, pub title: String, pub views: Vec<String>, pub origin: Origin }
+
 pub struct StatusItemDescriptor {
-    pub id: QualifiedId,
-    pub side: Side,
-    pub priority: i32,
-    pub command: Option<QualifiedId>,
+    pub id: String,
+    pub side: Side,                 // Left | Right
+    pub priority: i32,              // per side, drawn left to right by ascending priority, then id
+    pub command: Option<String>,    // must be registered
+    pub text: StatusText,           // BuiltIn | Capability(query id)
+    pub tooltip: Option<String>,    // plain text
     pub origin: Origin,
 }
+
+pub struct SettingsSectionDescriptor { pub id: String, pub title: String, pub origin: Origin }
 ```
 
-A declarative view's data is pulled through a capability query and refreshed on `Invalidation::Presentation`; it is never pushed as markup.
+`Ide::presentation()` returns the lists: views and activities in registration order, status items in their drawing order. `register_presentation` and `unregister_presentation` mark `Registry { Presentation }`; removal also marks `Presentation`, so shown declarative data is pulled again. A removed id can come back only from the origin that owned it, so an id never names two things. Ids in `RESERVED_IDS` (trust, sharing, AI approval, attribution) are not contributable.
+
+### Declarative data
+
+```rust
+pub enum Cell { Text(String), Number(f64), Badge(String), Icon(String), Path(String), Timestamp(i64) }
+pub struct RowAction { pub title: String, pub command: String, pub args: serde_json::Value }
+pub struct TreeRow { pub id: String, pub label: String, pub cells: Vec<Cell>, pub actions: Vec<RowAction>, pub children: Vec<TreeRow> }
+pub struct TreePage { pub rows: Vec<TreeRow>, pub next: Option<String>, pub truncated: bool, pub attribution: String }
+pub enum ViewData { Pending, Ready(TreePage), Failed(String) }
+```
+
+A shown view calls `Ide::request_view_data(view, page)` (the query runs as the person) and reads `Ide::view_data(view, ticket)`. The core bounds every page before a frontend sees it, with public limits so every renderer marks truncation at the same thresholds: `MAX_DATA_BYTES` 256 KiB, `MAX_ROWS` 500, `MAX_DEPTH` 8, `MAX_CELLS` 8, `MAX_ACTIONS` 4, `MAX_TEXT` 256 characters. Control characters are removed, unknown icons become `unknown`, actions naming unregistered commands are dropped, and `truncated` says something was cut. Data is never pushed as markup; frontends render it as text with the attribution beside it.
 
 ## Subsystems (in `ide-core`)
 

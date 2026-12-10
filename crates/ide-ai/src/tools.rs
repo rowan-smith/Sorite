@@ -177,6 +177,14 @@ pub struct QueryInput {
 #[serde(deny_unknown_fields)]
 pub struct NoInput {}
 
+/// A paged query: an optional cursor from the previous page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageInput {
+    #[serde(default)]
+    pub page: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunTask {
@@ -290,6 +298,22 @@ pub mod validate {
             return Err(invalid("query must be 1 to 200 characters"));
         }
         Ok(input(def, args, format!("\"{}\"", q.query), Vec::new()))
+    }
+
+    /// A paged query (a declarative view's data source): an optional
+    /// cursor of at most 256 characters.
+    pub fn page(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let p: PageInput = typed(args)?;
+        if p.page
+            .as_ref()
+            .is_some_and(|c| c.is_empty() || c.chars().count() > 256)
+        {
+            return Err(invalid("page must be a cursor of 1 to 256 characters"));
+        }
+        let summary = p
+            .page
+            .map_or_else(|| "first page".into(), |c| format!("page {c}"));
+        Ok(input(def, args, summary, Vec::new()))
     }
 
     /// A tool without arguments; `summary` is what the log shows.
