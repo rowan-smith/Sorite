@@ -543,6 +543,9 @@ impl Ide {
             version: doc.lsp_version(),
             mapped: false,
         };
+        if !unchanged {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+        }
         !unchanged
     }
 

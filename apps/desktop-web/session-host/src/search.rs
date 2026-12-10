@@ -3,14 +3,12 @@
 //! egui app. Both answer at once with what the core has and start work if
 //! needed; `searchChanged` says when there is more.
 
-use std::hash::{Hash, Hasher};
-
 use ide_core::search::{SearchLimits, SearchState};
 use serde::Serialize;
 
 use crate::editing::WireQuery;
 use crate::owner::Owner;
-use crate::protocol::{BridgeError, Event};
+use crate::protocol::BridgeError;
 
 /// Quick-open results returned at most.
 pub const MAX_QUICK_OPEN: usize = 200;
@@ -286,15 +284,12 @@ impl Owner {
     }
 
     /// After a poll: `searchChanged` when results or the file list moved.
-    pub(crate) fn report_search_changes(&mut self) {
-        let fingerprint = self.search_fingerprint();
-        if fingerprint != self.search_seen {
-            self.search_seen = fingerprint;
-            self.emit(Event::SearchChanged);
-        }
-    }
-
+    /// What `searchChanged` followed before the core marked search changes
+    /// (PF-004). Kept for the test that no change goes unmarked.
+    #[cfg(test)]
     pub(crate) fn search_fingerprint(&self) -> u64 {
+        use std::hash::Hash as _;
+        use std::hash::Hasher as _;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.ide.file_list_ready().hash(&mut h);
         self.ide.file_list_stale().hash(&mut h);

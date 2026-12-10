@@ -23,6 +23,11 @@ pub use ide_contracts::wire::{ExecutionTarget, Invalidation, RegistryKind};
 
 use crate::Ide;
 
+/// The wire identity of a core document.
+pub fn document(id: crate::documents::DocumentId) -> ide_contracts::wire::DocumentId {
+    ide_contracts::wire::DocumentId(id.as_u64())
+}
+
 /// Distinct pending values before the set collapses into `Resync`.
 pub const CAPACITY: usize = 256;
 
@@ -158,6 +163,7 @@ impl Ide {
     /// Drain what changed since the last call, coalesced, oldest first.
     /// A `Resync` means more changed than the set holds: pull everything.
     pub fn take_invalidations(&mut self) -> Vec<Invalidation> {
+        self.flush_semantics();
         self.invalidations.take()
     }
 
