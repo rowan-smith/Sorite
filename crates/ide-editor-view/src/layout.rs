@@ -35,9 +35,15 @@ impl Style {
         Self {
             font_px,
             row_h: (font_px * 1.45).round(),
-            // Emoji before the generic family: a system's monospace set can hold
-            // a monochrome font that covers emoji.
-            family: "JetBrains Mono, emoji, monospace".into(),
+            // Named monospace fonts of each system first: an emoji font
+            // can cover digits, `#`, `*` and the space (Apple Color Emoji
+            // does), so it must not come before the text font. Emoji before
+            // the generic family: a system's monospace set can hold a
+            // monochrome font that covers emoji. The colour emoji fonts of
+            // Windows and macOS are named too, where the generic `emoji`
+            // finds none.
+            family: "JetBrains Mono, Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, emoji, Segoe UI Emoji, Apple Color Emoji, monospace"
+                .into(),
             tab_width: 4,
         }
     }
