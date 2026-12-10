@@ -90,7 +90,7 @@ fn main() {
                 item,
             });
         }
-        registry.set_extension_commands(&contributions);
+        let _ = registry.set_extension_commands(&contributions);
         let last = format!("bench.e{}/c{}", (n - 1) % 100, n - 1);
         let (p50, p95) = time(|| {
             let _ = std::hint::black_box(registry.get(&last));

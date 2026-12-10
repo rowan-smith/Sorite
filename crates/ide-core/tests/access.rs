@@ -203,11 +203,17 @@ fn confused_deputy_through_first_party_commands() {
 #[test]
 fn a_command_that_runs_tools_needs_a_trusted_folder_for_the_user_too() {
     let mut f = fixture(false, true);
+    // Privileged native commands, and frontend commands whose trusted
+    // folder is a precondition (PF-007: a frontend command is never
+    // privileged itself; what it leads to is checked where it happens).
     let privileged: Vec<String> = f
         .ide
         .commands()
         .iter()
-        .filter(|c| f.ide.command_class(&c.id) == Some(AccessClass::Privileged(Privilege::Process)))
+        .filter(|c| {
+            f.ide.command_class(&c.id) == Some(AccessClass::Privileged(Privilege::Process))
+                || c.meta.permission == ide_core::commands::CommandPermission::Trusted
+        })
         .map(|c| c.id.clone())
         .collect();
     assert!(!privileged.is_empty());

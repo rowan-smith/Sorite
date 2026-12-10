@@ -21,7 +21,7 @@ command app.nextTab Command
 command app.previousTab Command
 command axiom.todo-highlights/insert-todo Command
 command debug.pause Command
-command debug.startOrContinue Privileged(Process)
+command debug.startOrContinue Command
 command debug.stepInto Command
 command debug.stepOut Command
 command debug.stepOver Command
@@ -67,11 +67,11 @@ command language.showOutgoingCalls Command
 command language.showSubtypes Command
 command language.showSupertypes Command
 command search.findInFiles Command
-command tasks.build Privileged(Process)
+command tasks.build Command
 command tasks.configure Command
-command tasks.runTask Privileged(Process)
-command tasks.test Privileged(Process)
-command terminal.new Privileged(Process)
+command tasks.runTask Command
+command tasks.test Command
+command terminal.new Command
 command view.commandPalette Command
 command view.focusEditor Command
 command view.toggleDebug Command

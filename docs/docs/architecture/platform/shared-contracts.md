@@ -54,7 +54,17 @@ A provider contract must follow the **shape rules** so it can be served from out
 | Frontend | Nothing in the core; the frontend handles it (open a dialog, focus a view) | UI-only commands, declared as such |
 | Endpoint | A proxy to an extension or external endpoint | Later |
 
-Dispatch is one path (Existing): the core computes workspace, trust and editor context itself, checks availability and the access class for the caller, then runs the handler. The `match` in `Ide::execute_command` and the second `match` in each frontend go away as subsystems register their handlers. A command is added in one place.
+Dispatch is one path (Existing): the core computes workspace, trust and editor context itself, checks availability and the access class for the caller, then runs the handler. A command is added in one place.
+
+As built (PF-007):
+
+- `CommandRegistry` (`ide-core/src/commands.rs`) holds every command with its handler, origin (`BuiltIn`, `Extension`, `Frontend`) and metadata, indexed by id. It lists built-ins, then extension commands, then frontend-local commands.
+- First-party native handlers are a static table in `ide-core/src/command_handlers.rs`, each entry named for its owning subsystem. Built-ins not in the table are frontend commands. No `match` on a command id is left in the session.
+- Registration rules: an id is registered once, whoever holds it (the error names both origins); an extension may register only declarative handlers, in its own `<extension id>/` namespace; a frontend only frontend handlers, never needing a trusted folder; `Endpoint` is refused (reserved). Removal is by the registering origin only, built-ins stay, and it marks `Registry{Commands}`.
+- A frontend command's access class is always `Command`. A trusted folder stays its precondition; the privileged step it leads to (running a task, opening a terminal, starting a debugger) has its own check.
+- `Ide::register_commands` and `Ide::unregister_command` are the public path. The WebView session host registers its own workbench commands there, so the page no longer appends a second list.
+- Counters per origin (registrations, invocations, denials, failures), bounded to 64 origins plus one shared entry.
+- Each frontend still carries out its own frontend commands (egui and the WebView each implement the ones they show). Typed command arguments are not built yet.
 
 Commands may take typed arguments described by a schema, so AI and extensions can invoke them with validated input.
 

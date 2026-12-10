@@ -121,48 +121,6 @@ function syncObserver(
 const FLUSH_TIMEOUT_MS = 5000;
 /** Key of `tasksChanged` in the workbench's event fan-out. */
 const TASKS = "tasks";
-/** Commands of this workbench that the core's registry does not have
- * (the egui app has no split editor or diff view yet). */
-const LOCAL_COMMANDS: CommandInfo[] = [
-  localCommand("view.splitEditor", "Split Editor", "View", ["editor"]),
-  localCommand("file.compareWithSaved", "Compare with Saved", "File", ["editor"]),
-  localCommand("view.selectTheme", "Select Color Theme"),
-  localCommand("go.workspaceSymbol", "Go to Symbol in Workspace…", "Go", ["workspace"]),
-  localCommand("workspace.addFolder", "Add Folder to Workspace…", "Workspace"),
-  localCommand("workspace.openFile", "Open Workspace…", "Workspace"),
-  localCommand("workspace.saveAs", "Save Workspace As…", "Workspace", ["workspace"]),
-  localCommand("view.localHistory", "Show Local History"),
-  localCommand("view.toolchains", "Show Development Environment"),
-  localCommand("view.outline", "Show Outline"),
-  localCommand("markdown.preview", "Open Markdown Preview", "View", ["editor"]),
-  localCommand("view.toggleStickyScroll", "Toggle Sticky Scroll", "View", ["editor"]),
-  localCommand("schema.download", "Download Schema for This File", "File", ["editor"]),
-  localCommand("editor.surroundWith", "Surround With Template…", "Edit", ["selection"]),
-  localCommand("vcs.refresh", "Refresh Version Control", "Version Control", ["workspace"]),
-  localCommand("view.toggleLeftSideBar", "Toggle Left Side Bar", "View"),
-  localCommand("view.toggleRightSideBar", "Toggle Right Side Bar", "View"),
-  localCommand("view.togglePanel", "Toggle Bottom Panel", "View"),
-  localCommand("view.distractionFree", "Toggle Distraction-Free Mode", "View"),
-  localCommand("view.resetLayout", "Reset Layout", "View"),
-  localCommand("view.reopenClosedEditor", "Reopen Closed Editor", "View"),
-  localCommand("view.togglePinEditor", "Pin or Unpin Editor", "View", ["editor"]),
-  localCommand("editor.duplicateLine", "Duplicate Line", "Edit", ["editor"]),
-  localCommand("editor.moveLineUp", "Move Line Up", "Edit", ["editor"]),
-  localCommand("editor.moveLineDown", "Move Line Down", "Edit", ["editor"]),
-  localCommand("editor.deleteLine", "Delete Line", "Edit", ["editor"]),
-  localCommand("vcs.operations", "Version Control Operations…", "Version Control", ["workspace"]),
-  localCommand("vcs.history", "Show Repository History", "Version Control", ["workspace"]),
-  localCommand("vcs.fileHistory", "Show File History", "Version Control", ["editor"]),
-  localCommand("vcs.annotate", "Toggle Line Annotations (Blame)", "Version Control", ["editor"]),
-  localCommand("vcs.merge", "Open in Merge Editor", "Version Control", ["editor"]),
-  localCommand("vcs.nextConflict", "Go to Next Conflict", "Version Control", ["editor"]),
-  localCommand("vcs.previousConflict", "Go to Previous Conflict", "Version Control", ["editor"]),
-  localCommand("vcs.openChanges", "Open Changes", "Version Control", ["editor"]),
-  localCommand("vcs.compareWithRevision", "Compare with Revision…", "Version Control", ["editor"]),
-  localCommand("vcs.nextChange", "Go to Next Change", "Version Control", ["editor"]),
-  localCommand("vcs.previousChange", "Go to Previous Change", "Version Control", ["editor"]),
-];
-
 /** Notices kept in the Output panel. */
 const MAX_OUTPUT = 200;
 
@@ -716,7 +674,7 @@ export function App({ transport }: { transport: Transport }) {
         setWorkspace(h.hello.workspace);
         for (const n of h.hello.notices) say("warning", n);
         if (h.has("appearance")) void h.appearance().then(showAppearance, () => undefined);
-        if (h.has("commands")) void h.listCommands().then((c) => setCommands([...c, ...LOCAL_COMMANDS]), () => undefined);
+        if (h.has("commands")) void h.listCommands().then((c) => setCommands(c), () => undefined);
         if (h.has("workbenchState")) {
           void h.workbenchState().then(
             (s) => {
@@ -2734,7 +2692,7 @@ id === "problems" ? (
           source={host}
           close={() => setExtensionsOpen(false)}
           changed={() => {
-            void host.listCommands().then((c) => setCommands([...c, ...LOCAL_COMMANDS]), () => undefined);
+            void host.listCommands().then((c) => setCommands(c), () => undefined);
             void host.extensionsState().then((x) => setProfile(x.profile), () => undefined);
           }}
           fail={fail}
