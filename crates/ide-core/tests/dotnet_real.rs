@@ -688,6 +688,7 @@ fn csharp_ls_serves_the_solution() {
 }
 
 /// The SDK feature band of the `dotnet` on PATH (`10.0.115` -> 10).
+#[cfg(unix)]
 fn installed_major() -> u32 {
     let out = std::process::Command::new("dotnet")
         .arg("--version")
@@ -738,6 +739,7 @@ fn ide_with_home(f: &Fixture, home: &std::path::Path) -> Ide {
     ide
 }
 
+#[cfg(unix)]
 fn toolchains_settled(ide: &mut Ide) -> ide_core::project_requirements::RequirementsView {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
