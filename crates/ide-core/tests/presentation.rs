@@ -2,8 +2,9 @@
 //! status lists are the oracle (`fixtures/presentation.txt`; regenerate
 //! with UPDATE_PRESENTATION=1), registration and removal mark
 //! invalidations, a hostile registrant is contained, a declarative view
-//! queries nothing until asked, and a synthetic second registrant's tree
-//! arrives bounded and attributed.
+//! queries nothing until asked, a synthetic second registrant's tree
+//! arrives bounded and attributed, and a contributed view's data is asked
+//! for with its contributor's grants only.
 
 use std::fs;
 use std::path::PathBuf;
@@ -377,7 +378,7 @@ fn a_declarative_tree_is_lazy_paged_bounded_and_attributed() {
     let mut f = fixture();
     f.ide.register_capability(tree_query("acme.items")).unwrap();
     f.ide
-        .register_presentation(tree_view("acme.views/items", "acme.items", acme()))
+        .register_presentation(tree_view("test.items", "acme.items", Origin::BuiltIn))
         .unwrap();
     // Registered but never asked: nothing runs.
     let before = CALLS.with(std::cell::Cell::get);
@@ -387,35 +388,78 @@ fn a_declarative_tree_is_lazy_paged_bounded_and_attributed() {
     }
     assert_eq!(CALLS.with(std::cell::Cell::get), before);
 
-    let ticket = f.ide.request_view_data("acme.views/items", None).unwrap();
-    let page = wait(&mut f.ide, "acme.views/items", ticket).unwrap();
+    let ticket = f.ide.request_view_data("test.items", None).unwrap();
+    let page = wait(&mut f.ide, "test.items", ticket).unwrap();
     assert_eq!(page.rows.len(), 2);
     assert_eq!(page.rows[0].children[0].label, "Child");
     assert_eq!(page.rows[0].cells, vec![Cell::Badge("3".into())]);
     assert_eq!(page.rows[1].actions.len(), 1);
     assert_eq!(page.next.as_deref(), Some("2"));
-    assert!(
-        page.attribution.contains("acme.views"),
-        "{}",
-        page.attribution
-    );
+    assert_eq!(page.attribution, "built-in");
     assert!(!page.truncated);
     // The answered ticket is gone.
     assert!(matches!(
-        f.ide.view_data("acme.views/items", ticket),
+        f.ide.view_data("test.items", ticket),
         ViewData::Failed(_)
     ));
 
-    let ticket = f
-        .ide
-        .request_view_data("acme.views/items", Some("2"))
-        .unwrap();
-    let page = wait(&mut f.ide, "acme.views/items", ticket).unwrap();
+    let ticket = f.ide.request_view_data("test.items", Some("2")).unwrap();
+    let page = wait(&mut f.ide, "test.items", ticket).unwrap();
     assert_eq!(page.rows[0].id, "c");
 
     // Built-in views have no data to ask for; unknown views neither.
     assert!(f.ide.request_view_data("explorer", None).is_err());
     assert!(f.ide.request_view_data("acme.views/none", None).is_err());
+}
+
+/// A contributed view's data is asked for as its contributor, never as the
+/// person looking at it: an extension (which holds no grants yet) cannot
+/// read through a view what the person could, whether the source is its
+/// own query or one of Sorite's.
+#[test]
+fn a_contributed_view_gets_only_its_contributors_grants() {
+    let mut f = fixture();
+    f.ide.register_capability(tree_query("acme.items")).unwrap();
+    f.ide
+        .register_presentation(tree_view("acme.views/own", "acme.items", acme()))
+        .unwrap();
+    f.ide
+        .register_presentation(tree_view(
+            "acme.views/borrowed",
+            "sorite.vcs_status",
+            acme(),
+        ))
+        .unwrap();
+    let before = CALLS.with(std::cell::Cell::get);
+    for view in ["acme.views/own", "acme.views/borrowed"] {
+        let refused = f.ide.request_view_data(view, None).unwrap_err();
+        assert!(
+            refused.contains("extensions have no permissions"),
+            "{view}: {refused}"
+        );
+    }
+    assert_eq!(
+        CALLS.with(std::cell::Cell::get),
+        before,
+        "the handler never ran"
+    );
+    // The same query as the person (a first-party view) is answered, so
+    // the refusal is the contributor's, not the query's.
+    f.ide
+        .register_presentation(tree_view("test.own", "acme.items", Origin::BuiltIn))
+        .unwrap();
+    let ticket = f.ide.request_view_data("test.own", None).unwrap();
+    assert!(wait(&mut f.ide, "test.own", ticket).is_ok());
+    // An adapter's entry runs as the adapter's extension.
+    assert_eq!(
+        ide_core::presentation::contributor_caller(&Origin::External {
+            adapter: ide_contracts::QualifiedId::parse("acme.adapter/bridge").unwrap(),
+            name: "bridge".into(),
+        }),
+        Some(ide_contracts::Caller::Extension(
+            ExtensionId::parse("acme.adapter").unwrap()
+        ))
+    );
 }
 
 fn deep(depth: usize) -> Value {
@@ -431,12 +475,12 @@ fn hostile_view_data_is_contained() {
     let mut f = fixture();
     f.ide.register_capability(tree_query("acme.items")).unwrap();
     f.ide
-        .register_presentation(tree_view("acme.views/items", "acme.items", acme()))
+        .register_presentation(tree_view("test.items", "acme.items", Origin::BuiltIn))
         .unwrap();
     let mut ask = |content: String| {
         ANSWER.with(|a| *a.borrow_mut() = content);
-        let ticket = f.ide.request_view_data("acme.views/items", None).unwrap();
-        let page = wait(&mut f.ide, "acme.views/items", ticket);
+        let ticket = f.ide.request_view_data("test.items", None).unwrap();
+        let page = wait(&mut f.ide, "test.items", ticket);
         ANSWER.with(|a| a.borrow_mut().clear());
         page
     };
