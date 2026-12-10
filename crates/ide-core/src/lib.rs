@@ -12,6 +12,7 @@ mod ai_host;
 pub mod ai_session;
 pub mod ai_tools;
 mod background;
+mod command_handlers;
 pub mod commands;
 pub mod config;
 pub mod decorations;

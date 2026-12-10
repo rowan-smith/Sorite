@@ -66,7 +66,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition,
 ## Order
 
 - **Checkpoint passed 2026-12-10:** Stage A (PF-001 to PF-003) approved at the Phase 3 013E checkpoint, with ADR 0042, ADRs 0055 to 0057 and the owner's pass over ADR statuses.
-- PF-007: Command handler registry (`007-command-handler-registry.md`; depends: PF-005, PF-006; size M; R-01, R-07)
 - PF-008: Unified plain-data proposals (`008-unified-proposals.md`; depends: PF-002, PF-005; size M; R-12)
 - PF-009: Capability registry: queries, tools and context sources (`009-capability-registry.md`; depends: PF-005, PF-006, PF-008; size L; R-01, R-08, R-22)
 - PF-010: Presentation registry and declarative views (`010-presentation-registry.md`; depends: PF-004, PF-007, PF-009; shapes agreed with NF-007; size L; R-01, R-09)

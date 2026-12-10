@@ -4,13 +4,16 @@
 //!
 //! Most built-in commands are carried out by the workbench itself (they act
 //! on its views, dialogs or panels). The core carries out only the ones on
-//! [`CORE_EXECUTABLE`] and extension actions. Trust and sharing are never
+//! [`CORE_EXECUTABLE`] and extension actions. The workbench's own commands
+//! ([`WEB_COMMANDS`]) are registered in the core's registry with the
+//! frontend handler kind (PF-007), so one list drives the palette, keys and
+//! menus. Trust and sharing are never
 //! executable here: they go through `set_workspace_permission`, which needs
 //! the user's native confirmation for a grant.
 
 use ide_core::commands::{
-    CommandContext, CommandHandler, CommandPermission, CommandSource, CommandState, MenuLocation,
-    ids,
+    CommandContext, CommandDescriptor, CommandHandler, CommandPermission, CommandSource,
+    CommandState, MenuLocation, ids,
 };
 use ide_core::keybindings::KeyChord;
 use serde::{Deserialize, Serialize};
@@ -21,6 +24,197 @@ use crate::protocol::BridgeError;
 /// Built-in commands the core may run for the WebView: they do not touch a
 /// replica's text behind its back or change permissions.
 pub const CORE_EXECUTABLE: &[&str] = &[ids::RESTART_SERVERS];
+
+/// The origin name of the WebView workbench's own commands.
+pub const WEB_FRONTEND: &str = "web";
+
+/// Commands of this workbench that the core does not carry out (the egui
+/// app has no split editor or diff view yet): (id, title, category, when).
+pub const WEB_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
+    use CommandContext::{Editor, Selection, Workspace};
+    &[
+        ("view.splitEditor", "Split Editor", "View", &[Editor]),
+        (
+            "file.compareWithSaved",
+            "Compare with Saved",
+            "File",
+            &[Editor],
+        ),
+        ("view.selectTheme", "Select Color Theme", "View", &[]),
+        (
+            "go.workspaceSymbol",
+            "Go to Symbol in Workspace…",
+            "Go",
+            &[Workspace],
+        ),
+        (
+            "workspace.addFolder",
+            "Add Folder to Workspace…",
+            "Workspace",
+            &[],
+        ),
+        ("workspace.openFile", "Open Workspace…", "Workspace", &[]),
+        (
+            "workspace.saveAs",
+            "Save Workspace As…",
+            "Workspace",
+            &[Workspace],
+        ),
+        ("view.localHistory", "Show Local History", "View", &[]),
+        (
+            "view.toolchains",
+            "Show Development Environment",
+            "View",
+            &[],
+        ),
+        ("view.outline", "Show Outline", "View", &[]),
+        (
+            "markdown.preview",
+            "Open Markdown Preview",
+            "View",
+            &[Editor],
+        ),
+        (
+            "view.toggleStickyScroll",
+            "Toggle Sticky Scroll",
+            "View",
+            &[Editor],
+        ),
+        (
+            "schema.download",
+            "Download Schema for This File",
+            "File",
+            &[Editor],
+        ),
+        (
+            "editor.surroundWith",
+            "Surround With Template…",
+            "Edit",
+            &[Selection],
+        ),
+        (
+            "vcs.refresh",
+            "Refresh Version Control",
+            "Version Control",
+            &[Workspace],
+        ),
+        (
+            "view.toggleLeftSideBar",
+            "Toggle Left Side Bar",
+            "View",
+            &[],
+        ),
+        (
+            "view.toggleRightSideBar",
+            "Toggle Right Side Bar",
+            "View",
+            &[],
+        ),
+        ("view.togglePanel", "Toggle Bottom Panel", "View", &[]),
+        (
+            "view.distractionFree",
+            "Toggle Distraction-Free Mode",
+            "View",
+            &[],
+        ),
+        ("view.resetLayout", "Reset Layout", "View", &[]),
+        (
+            "view.reopenClosedEditor",
+            "Reopen Closed Editor",
+            "View",
+            &[],
+        ),
+        (
+            "view.togglePinEditor",
+            "Pin or Unpin Editor",
+            "View",
+            &[Editor],
+        ),
+        ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
+        ("editor.moveLineUp", "Move Line Up", "Edit", &[Editor]),
+        ("editor.moveLineDown", "Move Line Down", "Edit", &[Editor]),
+        ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
+        (
+            "vcs.operations",
+            "Version Control Operations…",
+            "Version Control",
+            &[Workspace],
+        ),
+        (
+            "vcs.history",
+            "Show Repository History",
+            "Version Control",
+            &[Workspace],
+        ),
+        (
+            "vcs.fileHistory",
+            "Show File History",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.annotate",
+            "Toggle Line Annotations (Blame)",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.merge",
+            "Open in Merge Editor",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.nextConflict",
+            "Go to Next Conflict",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.previousConflict",
+            "Go to Previous Conflict",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.openChanges",
+            "Open Changes",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.compareWithRevision",
+            "Compare with Revision…",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.nextChange",
+            "Go to Next Change",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.previousChange",
+            "Go to Previous Change",
+            "Version Control",
+            &[Editor],
+        ),
+    ]
+};
+
+/// Register [`WEB_COMMANDS`] in the core's registry (frontend kind).
+pub fn register_web_commands(ide: &mut ide_core::Ide) {
+    let refused = ide.register_commands(WEB_COMMANDS.iter().map(|(id, title, category, when)| {
+        CommandDescriptor::frontend(WEB_FRONTEND, id, title, category, when)
+    }));
+    // A static table: a refusal is a programming error (a clash with a
+    // built-in); the tests catch it, a release build reports it.
+    debug_assert!(refused.is_empty(), "{refused:?}");
+    for err in refused {
+        eprintln!("sorite: workbench command not registered: {err}");
+    }
+}
 
 /// A key chord: `primary` is Command on macOS and Control elsewhere.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -151,7 +345,7 @@ impl Owner {
                 shortcut: c.shortcut.clone(),
                 extension: match &c.source {
                     CommandSource::Extension(e) => Some(e.clone()),
-                    CommandSource::BuiltIn => None,
+                    CommandSource::BuiltIn | CommandSource::Frontend(_) => None,
                 },
                 core: core_executable(&c.handler, &c.id),
                 description: c.meta.description.clone(),
@@ -221,7 +415,8 @@ impl Owner {
 
 fn core_executable(handler: &CommandHandler, id: &str) -> bool {
     match handler {
-        CommandHandler::Action(_) => true,
-        CommandHandler::BuiltIn => CORE_EXECUTABLE.contains(&id),
+        CommandHandler::Declarative(_) => true,
+        CommandHandler::Native(_) => CORE_EXECUTABLE.contains(&id),
+        CommandHandler::Frontend | CommandHandler::Endpoint => false,
     }
 }

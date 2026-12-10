@@ -566,3 +566,83 @@ Typing does not slow down under latency. The tail is lower with latency because 
 - No transport, agent or remote feature exists. Only the synthetic target can be non-local.
 - Search is not refused per target (see the table). Tasks, terminals, version control and language services run locally for the test target, and a disconnection does not stop them. Their targets arrive with PF-011.
 - A lost save reply may hide a write that happened: the next save then reports a conflict with the file on disk, which is the safe outcome.
+
+## PF-007: Command handler registry
+
+Commit `pf(007)`. Environment as in PF-001 (Linux virtual machine, Rust 1.97.0).
+
+### What was built
+
+- `crates/ide-core/src/commands.rs`: four handler kinds (`Native`, `Declarative`, `Frontend`, `Endpoint`), origins `BuiltIn`, `Extension` and `Frontend`, and a registry indexed by id.
+  - Commands are kept in three groups in listing order: built-ins, extensions, then frontend-local commands.
+  - `register` refuses, with a typed `RegisterError`: a duplicate id (naming both origins); a handler kind its origin may not use; an extension id outside `<extension id>/`; a frontend command that needs a trusted folder; any `Endpoint`.
+  - `unregister` removes a command only for its own origin; built-ins are never removed.
+  - Per-origin counters (registrations, invocations, denials, failures), bounded to 64 origins plus `other`.
+- `crates/ide-core/src/command_handlers.rs`: the static table of the 34 first-party native handlers, each named for its owning subsystem (documents, presentation, trust, semantics, languages).
+- `session.rs`: one `dispatch` behind `execute_command`, `execute_command_as` and `execute_command_in`: look up, check enablement (when the caller reported where it was invoked), check access, invoke.
+  - `register_commands` and `unregister_command` are the public path. They rebuild the keymap and mark `Registry{Commands}`, as reloading extensions now does too.
+  - The `match` on command ids is gone.
+- WebView session host: `WEB_COMMANDS` (the 37 commands the page used to append as `LOCAL_COMMANDS`) is registered with the frontend kind when the session starts. `App.tsx` now lists only what the host sends. `core_executable` maps handler kinds.
+- egui: the palette's origin label knows the frontend origin. egui registers nothing, so its palette is unchanged.
+- `examples/command_dispatch.rs`: the B-6 micro-benchmark.
+
+### Decisions
+
+- **A frontend command is never privileged.** Five built-ins carried out by the frontends need a trusted folder: `tasks.runTask`, `tasks.build`, `tasks.test`, `terminal.new` and `debug.startOrContinue`. Their access class changes from `Privileged(Process)` to `Command`, and the trusted folder stays a precondition of the check.
+  - Nothing is weakened. The user is refused in a restricted folder with the same message as before. An extension is refused as before. An agent is now refused outright, where before it was asked for confirmation.
+  - The privileged step itself (`run_task`, opening a terminal, starting a debugger) is checked where it happens, as before.
+  - The reviewed classification table `access-classes.txt` records the five changes, and the PF-005 test for tool-running commands now selects them by their trusted-folder precondition.
+- **The frontend's local commands are registered from Rust**, by the session host, so that the frontends need no new bridge command and one list drives the palette, keys and menus. A user key binding for one of them is now honoured by the keymap; before, it was reported as an unknown command.
+- **Enablement keeps the existing context set** (`CommandState`): workspace, trust and editor come from the core, while selection and the Explorer target come from the frontend. No arbitrary keys were added.
+- **Lookup is a hash of the id**, not an interned handle. At 10,000 commands it is 0.06 µs, so interning would not be measurable.
+- **Order.** Listing order is built-ins, then extensions, then frontend-local commands, which is the order the page produced before.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Registry with id, metadata, access class, enablement, origin and handler | `commands.rs`; `Ide::command_class` |
+| Four handler kinds; `Endpoint` defined, not implemented | `CommandHandler`; registering an endpoint is refused (`duplicates_shadowing_and_foreign_handler_kinds_are_refused`) |
+| `match` converted; ids and behaviour kept | `tests/commands.rs::the_command_list_is_unchanged`. The snapshot was taken before the change: every id, title, category, icon, default key, context, menu, permission and capability, and what the core does with each command with no folder open and in a restricted folder. It is unchanged after. No `match` on a command id remains in `session.rs` |
+| Frontend-local commands registered; one list for both frontends | `WEB_COMMANDS`; `src-tauri` `workbench_commands_are_registered_in_the_core_registry` (same ids, titles, categories, contexts, palette menu and order as the page's old list); `LOCAL_COMMANDS` removed |
+| Duplicates rejected with both origins; no shadowing of built-ins | `duplicates_shadowing_and_foreign_handler_kinds_are_refused` |
+| Removal marks `Registry{Commands}` | `a_synthetic_registrant_registers_runs_is_denied_and_is_removed` |
+| Synthetic second registrant (fast tier) | Same test: registered, listed, dispatched, denied (agent, extension, agent through a first-party handler, enablement), removed; `commands` in the `test-tiers.toml` fast tier |
+| Originator's restrictions follow for every kind; a frontend command cannot be privileged | `every_handler_kind_dispatches_and_keeps_the_callers_restrictions`; PF-005 `confused_deputy_through_first_party_commands` unchanged and passing |
+| Bounded per-origin counters | `commands::tests::counters_are_bounded_per_origin` |
+| Typing is not a dispatch (I-1) | Editing calls `Ide::edit` directly; no handler is on the typing path |
+| Existing tests pass unchanged | Core, session host, `src-tauri` and Vitest suites. The only edits are the PF-005 access table and test described under Decisions |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-extensions --no-fail-fast` | All passed (new: 4 in `commands`, 1 unit test) |
+| `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` in `session-host` | Clean; 9 passed |
+| `cargo clippy --all-targets -- -D warnings`, `cargo test` in `src-tauri` (Xvfb) | Clean; 25 suites, all passed (1 new test) |
+| `npx tsc --noEmit`; `npx vitest run` in `apps/desktop-web` | Clean; 1,422 passed |
+| `python3 -m unittest discover -s tools/ci`; docs build | OK; success |
+
+### Measurements
+
+`cargo run --release -p ide-core --example command_dispatch`: five rounds of 20,000 calls each, reported as the min to max of the round p50s and p95s. The same example file was built against `3cb3188` (before) in a separate worktree and target directory. Two alternating runs each on the same virtual machine. Advisory only.
+
+| Budget | Layer | Workload | Before p50 (µs) | After p50 (µs) |
+|---|---|---|---|---|
+| B-6 | Platform | Direct call `select_all` (reference) | 0.04 | 0.04 |
+| B-6 | Platform | `execute_command(edit.selectAll)` | 0.77 to 0.78 | 0.70 to 1.04 (second run 0.70 to 0.71) |
+| B-6 | Platform | `execute_command_in(edit.selectAll)` with enablement | 0.94 to 0.95 | 0.89 to 1.40 (second run 0.89 to 0.90) |
+| B-6 | Platform | Lookup, 10 extension commands | 0.12 to 0.16 | 0.06 to 0.08 |
+| B-6 | Platform | Lookup, 1,000 extension commands | 2.85 to 2.86 | 0.06 to 0.07 |
+| B-6 | Platform | Lookup, 10,000 extension commands | 36.6 to 41.2 (p95 up to 70.9) | 0.06 |
+| B-6 | Platform | Registering 10,000 extension commands | 130 to 139 ms | 9.1 to 9.3 ms |
+
+Native dispatch is within noise of the previous direct call. The first run after the change had one slow round. The access check (about 0.5 µs, PF-005) is most of the dispatch cost. The linear lookup that PF-005 recorded is gone.
+
+### Limitations and unverified behaviour
+
+- Each frontend still implements its own frontend commands. egui does not list the WebView's local commands, because it cannot carry them out.
+- Typed command arguments (shared-contracts §2) are not built; no command takes arguments yet.
+- Declarative handlers are still the two manifest actions; command sequences and settings changes arrive with manifest format 4 (PF-013).
+- The WebView was not run by hand. The page change only removes the appended list, which the `src-tauri` test checks is now supplied by the host in the same shape and order.

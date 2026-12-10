@@ -7,9 +7,18 @@
 //! the same commands from one source and run them through one path. The
 //! core checks a command's contexts and permission again when it runs one
 //! ([`CommandRegistry::availability`]).
+//!
+//! Every command also carries its handler (PF-007, ADR 0051): a native
+//! function owned by a subsystem, a declarative manifest action, a
+//! frontend's own implementation, or an endpoint of a future executable
+//! tier (reserved). First-party commands, a frontend's local commands and
+//! extension commands register through the same path; an id is registered
+//! once, so nothing can replace, wrap or observe another origin's command.
 
-use ide_extensions::{ActiveContributions, CommandAction};
-pub use ide_extensions::{CommandContext, MenuLocation};
+use std::collections::{BTreeMap, HashMap};
+
+use ide_extensions::ActiveContributions;
+pub use ide_extensions::{CommandAction, CommandContext, MenuLocation};
 
 /// Built-in command ids. UI-only commands (dialogs, palette) are listed so
 /// they appear in the palette; the UI executes them.
@@ -99,18 +108,147 @@ pub mod ids {
     pub const TOGGLE_DEBUG: &str = "view.toggleDebug";
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Who registered a command.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CommandSource {
+    /// The core's own table.
     BuiltIn,
+    /// An extension manifest (format 3 `[[contributes.commands]]`).
     Extension(String),
+    /// A frontend's own commands (`web` for the WebView workbench): the
+    /// frontend carries them out, the registry lists them.
+    Frontend(String),
 }
+
+impl CommandSource {
+    /// Where the registry lists this origin's commands: built-ins, then
+    /// extensions, then frontend-local commands (the palette's order).
+    fn rank(&self) -> usize {
+        match self {
+            CommandSource::BuiltIn => 0,
+            CommandSource::Extension(_) => 1,
+            CommandSource::Frontend(_) => 2,
+        }
+    }
+
+    /// A stable label for counters and errors.
+    pub fn label(&self) -> String {
+        match self {
+            CommandSource::BuiltIn => "built-in".into(),
+            CommandSource::Extension(id) => format!("extension {id}"),
+            CommandSource::Frontend(name) => format!("frontend {name}"),
+        }
+    }
+}
+
+/// What a native handler is given: the command, the active document and
+/// the caller's context. A handler that runs another command passes
+/// `cx` on, so the originator's restrictions follow (no confused deputy).
+#[derive(Debug)]
+pub struct NativeCall<'a> {
+    pub id: &'a str,
+    pub active: Option<crate::documents::DocumentId>,
+    pub cx: &'a crate::access::CallContext,
+}
+
+/// A native handler: called directly on the owner thread, no isolation.
+pub type NativeFn = fn(&mut crate::Ide, &NativeCall<'_>) -> Result<(), String>;
+
+/// A native handler and the subsystem that owns it.
+#[derive(Clone, Copy)]
+pub struct NativeHandler {
+    /// The owning subsystem, for diagnostics (`documents`, `semantics`).
+    pub owner: &'static str,
+    pub run: NativeFn,
+}
+
+impl std::fmt::Debug for NativeHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Native({})", self.owner)
+    }
+}
+
+impl PartialEq for NativeHandler {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner && std::ptr::fn_addr_eq(self.run, other.run)
+    }
+}
+
+impl Eq for NativeHandler {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandHandler {
-    /// Implemented by the core or the UI, dispatched by id.
-    BuiltIn,
-    /// A declarative extension action, executed by the core.
-    Action(CommandAction),
+    /// A function owned by a core subsystem, called directly.
+    Native(NativeHandler),
+    /// A declarative manifest action (insert text, set the theme), executed
+    /// by the core.
+    Declarative(CommandAction),
+    /// A frontend carries it out (views, dialogs, panels): the core checks
+    /// access and enablement and answers [`crate::CommandOutcome::NotHandledByCore`].
+    /// Never privileged: anything privileged it leads to goes through that
+    /// operation's own check.
+    Frontend,
+    /// Reserved for an executable extension tier (ADR 0051). Defined so
+    /// the shape is fixed; registering one is refused.
+    Endpoint,
+}
+
+impl CommandHandler {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            CommandHandler::Native(_) => "native",
+            CommandHandler::Declarative(_) => "declarative",
+            CommandHandler::Frontend => "frontend",
+            CommandHandler::Endpoint => "endpoint",
+        }
+    }
+}
+
+/// Why a registration was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RegisterError {
+    #[error("command `{id}` from {new} is already registered by {existing}")]
+    Duplicate {
+        id: String,
+        existing: String,
+        new: String,
+    },
+    #[error("{origin} cannot register `{id}` with a {kind} handler")]
+    HandlerNotAllowed {
+        id: String,
+        origin: String,
+        kind: &'static str,
+    },
+    #[error("command id `{id}` is not valid for {origin}: {why}")]
+    InvalidId {
+        id: String,
+        origin: String,
+        why: &'static str,
+    },
+    #[error("frontend command `{id}` cannot need a trusted workspace")]
+    PrivilegedFrontend { id: String },
+}
+
+/// Per-origin counters (saturating).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OriginCounters {
+    pub registrations: u64,
+    pub invocations: u64,
+    pub denials: u64,
+    pub failures: u64,
+}
+
+/// Origins counted one by one; the rest share one entry.
+const MAX_COUNTED_ORIGINS: usize = 64;
+/// The shared entry past [`MAX_COUNTED_ORIGINS`].
+pub const OTHER_ORIGINS: &str = "other";
+
+/// One counter of [`OriginCounters`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Counter {
+    Invocation,
+    Denial,
+    Failure,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +260,32 @@ pub struct CommandDescriptor {
     pub source: CommandSource,
     pub handler: CommandHandler,
     pub meta: CommandMeta,
+}
+
+impl CommandDescriptor {
+    /// A frontend-local command: listed in the palette, carried out by the
+    /// frontend `frontend`.
+    pub fn frontend(
+        frontend: &str,
+        id: &str,
+        title: &str,
+        category: &str,
+        when: &[CommandContext],
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            shortcut: None,
+            source: CommandSource::Frontend(frontend.into()),
+            handler: CommandHandler::Frontend,
+            meta: CommandMeta {
+                category: category.into(),
+                when: when.to_vec(),
+                menus: vec![MenuLocation::Palette],
+                ..CommandMeta::default()
+            },
+        }
+    }
 }
 
 /// What a command needs before it can run.
@@ -372,7 +536,14 @@ fn builtin_meta(id: &str) -> CommandMeta {
 
 #[derive(Debug, Clone, Default)]
 pub struct CommandRegistry {
-    commands: Vec<CommandDescriptor>,
+    /// By origin rank, in listing order: built-ins, extensions,
+    /// frontend-local commands. Registration appends to its group.
+    groups: [Vec<CommandDescriptor>; 3],
+    /// Id to (group, position).
+    index: HashMap<String, (usize, usize)>,
+    /// Keyed by [`CommandSource::label`], at most
+    /// [`MAX_COUNTED_ORIGINS`] + 1 entries.
+    counters: BTreeMap<String, OriginCounters>,
 }
 
 impl CommandRegistry {
@@ -465,19 +636,136 @@ impl CommandRegistry {
             (ids::AI_AGENT, "AI: Toggle Agent"),
             (ids::MANAGE_EXTENSIONS, "Manage Extensions"),
         ];
-        Self {
-            commands: builtins
-                .iter()
-                .map(|(id, title)| CommandDescriptor {
-                    id: (*id).into(),
-                    title: (*title).into(),
-                    shortcut: None,
-                    source: CommandSource::BuiltIn,
-                    handler: CommandHandler::BuiltIn,
-                    meta: builtin_meta(id),
-                })
-                .collect(),
+        let mut registry = Self::default();
+        for (id, title) in builtins {
+            let handler = match crate::command_handlers::native(id) {
+                Some(native) => CommandHandler::Native(native),
+                None => CommandHandler::Frontend,
+            };
+            let result = registry.register(CommandDescriptor {
+                id: (*id).into(),
+                title: (*title).into(),
+                shortcut: None,
+                source: CommandSource::BuiltIn,
+                handler,
+                meta: builtin_meta(id),
+            });
+            debug_assert!(result.is_ok(), "{result:?}");
         }
+        registry
+    }
+
+    /// Register one command. Refused for a duplicate id (whoever holds
+    /// it), a handler its origin may not use, an extension id outside the
+    /// extension's namespace, and a frontend command that needs trust.
+    pub fn register(&mut self, descriptor: CommandDescriptor) -> Result<(), RegisterError> {
+        let origin = descriptor.source.label();
+        let id = descriptor.id.clone();
+        if id.is_empty() || id.len() > 256 || id.chars().any(char::is_whitespace) {
+            return Err(RegisterError::InvalidId {
+                id,
+                origin,
+                why: "ids are 1 to 256 characters without spaces",
+            });
+        }
+        let allowed = match (&descriptor.source, &descriptor.handler) {
+            (_, CommandHandler::Endpoint) => false,
+            (CommandSource::BuiltIn, _) => true,
+            (CommandSource::Extension(_), CommandHandler::Declarative(_)) => true,
+            (CommandSource::Frontend(_), CommandHandler::Frontend) => true,
+            _ => false,
+        };
+        if !allowed {
+            return Err(RegisterError::HandlerNotAllowed {
+                id,
+                origin,
+                kind: descriptor.handler.kind(),
+            });
+        }
+        if let CommandSource::Extension(extension) = &descriptor.source
+            && !id
+                .strip_prefix(extension.as_str())
+                .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+        {
+            return Err(RegisterError::InvalidId {
+                id,
+                origin,
+                why: "an extension's command ids start with `<extension id>/`",
+            });
+        }
+        if matches!(descriptor.source, CommandSource::Frontend(_))
+            && descriptor.meta.permission != CommandPermission::None
+        {
+            return Err(RegisterError::PrivilegedFrontend { id });
+        }
+        if let Some(existing) = self.get(&id) {
+            return Err(RegisterError::Duplicate {
+                existing: existing.source.label(),
+                new: origin,
+                id,
+            });
+        }
+        let group = descriptor.source.rank();
+        self.count_registration(&descriptor.source);
+        self.index.insert(id, (group, self.groups[group].len()));
+        self.groups[group].push(descriptor);
+        Ok(())
+    }
+
+    /// Remove `id` if `origin` registered it. Built-ins are never removed.
+    /// Returns whether something was removed.
+    pub fn unregister(&mut self, id: &str, origin: &CommandSource) -> bool {
+        if *origin == CommandSource::BuiltIn {
+            return false;
+        }
+        let Some(&(group, at)) = self.index.get(id) else {
+            return false;
+        };
+        if self.groups[group][at].source != *origin {
+            return false;
+        }
+        self.index.remove(id);
+        self.groups[group].remove(at);
+        for (i, c) in self.groups[group].iter().enumerate().skip(at) {
+            self.index.insert(c.id.clone(), (group, i));
+        }
+        true
+    }
+
+    fn counters_mut(&mut self, source: &CommandSource) -> &mut OriginCounters {
+        let label = source.label();
+        let key = if self.counters.contains_key(&label) || self.counters.len() < MAX_COUNTED_ORIGINS
+        {
+            label
+        } else {
+            OTHER_ORIGINS.to_owned()
+        };
+        self.counters.entry(key).or_default()
+    }
+
+    fn count_registration(&mut self, source: &CommandSource) {
+        let c = self.counters_mut(source);
+        c.registrations = c.registrations.saturating_add(1);
+    }
+
+    /// Count an invocation, denial or failure of command `id`.
+    pub(crate) fn count(&mut self, id: &str, counter: Counter) {
+        let Some(source) = self.get(id).map(|c| c.source.clone()) else {
+            return;
+        };
+        let c = self.counters_mut(&source);
+        let slot = match counter {
+            Counter::Invocation => &mut c.invocations,
+            Counter::Denial => &mut c.denials,
+            Counter::Failure => &mut c.failures,
+        };
+        *slot = slot.saturating_add(1);
+    }
+
+    /// Counters per origin label ([`CommandSource::label`], or
+    /// [`OTHER_ORIGINS`] past the bound).
+    pub fn counters(&self) -> &BTreeMap<String, OriginCounters> {
+        &self.counters
     }
 
     /// Whether `id` can run in `state`: it exists, every context holds and
@@ -505,8 +793,7 @@ impl CommandRegistry {
 
     /// Default shortcuts of extension commands, for the keymap.
     pub fn extension_defaults(&self) -> Vec<(String, String)> {
-        self.commands
-            .iter()
+        self.iter()
             .filter(|c| matches!(c.source, CommandSource::Extension(_)))
             .filter_map(|c| Some((c.id.clone(), c.meta.default_shortcut.clone()?)))
             .collect()
@@ -514,24 +801,25 @@ impl CommandRegistry {
 
     /// Show the effective shortcuts.
     pub fn apply_keymap(&mut self, keymap: &crate::keybindings::Keymap) {
-        for command in &mut self.commands {
+        for command in self.groups.iter_mut().flatten() {
             command.shortcut = keymap.chord_for(&command.id).map(ToString::to_string);
         }
     }
 
     /// Replace extension commands with those from `contributions`.
-    pub fn set_extension_commands(&mut self, contributions: &ActiveContributions) {
-        self.commands.retain(|c| c.source == CommandSource::BuiltIn);
+    /// Returns the refused registrations (a repeated id keeps the first).
+    pub fn set_extension_commands(
+        &mut self,
+        contributions: &ActiveContributions,
+    ) -> Vec<RegisterError> {
+        let group = CommandSource::Extension(String::new()).rank();
+        for old in std::mem::take(&mut self.groups[group]) {
+            self.index.remove(&old.id);
+        }
+        let mut refused = Vec::new();
         for contributed in &contributions.commands {
             let item = &contributed.item;
             let id = contributed.qualified_id(&item.id);
-            // Ids are validated by the manifest and namespaced by the
-            // extension id, so they cannot collide with built-ins; a
-            // repeated one (two copies of an extension) keeps the first.
-            if self.get(&id).is_some() {
-                log::warn!("command `{id}` is registered twice; keeping the first");
-                continue;
-            }
             let mut when = item.when.clone();
             if matches!(item.action, CommandAction::InsertText(_))
                 && !when.contains(&CommandContext::Editor)
@@ -539,12 +827,12 @@ impl CommandRegistry {
                 // Inserting text needs an editor whatever the manifest says.
                 when.push(CommandContext::Editor);
             }
-            self.commands.push(CommandDescriptor {
+            let descriptor = CommandDescriptor {
                 id,
                 title: item.title.clone(),
                 shortcut: None,
                 source: CommandSource::Extension(contributed.extension_id.clone()),
-                handler: CommandHandler::Action(item.action.clone()),
+                handler: CommandHandler::Declarative(item.action.clone()),
                 meta: CommandMeta {
                     description: item.description.clone(),
                     category: if item.category.is_empty() {
@@ -563,23 +851,36 @@ impl CommandRegistry {
                     permission: CommandPermission::None,
                     capabilities: Vec::new(),
                 },
-            });
+            };
+            // A repeated id (two copies of an extension) keeps the first.
+            if let Err(err) = self.register(descriptor) {
+                log::warn!("{err}");
+                refused.push(err);
+            }
         }
+        refused
     }
 
     pub fn get(&self, id: &str) -> Option<&CommandDescriptor> {
-        self.commands.iter().find(|c| c.id == id)
+        self.index.get(id).map(|&(g, i)| &self.groups[g][i])
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &CommandDescriptor> {
-        self.commands.iter()
+        self.groups.iter().flatten()
+    }
+
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
     }
 
     /// Case-insensitive subsequence match on titles, for the palette.
     pub fn search(&self, query: &str) -> Vec<&CommandDescriptor> {
         let query = query.to_lowercase();
-        self.commands
-            .iter()
+        self.iter()
             .filter(|c| is_subsequence(&query, &c.title.to_lowercase()))
             .collect()
     }
@@ -650,6 +951,29 @@ mod tests {
         registry.set_extension_commands(&ActiveContributions::default());
         assert!(registry.get("ex.one/hi").is_none());
         assert!(registry.get(ids::SAVE).is_some());
+    }
+
+    #[test]
+    fn counters_are_bounded_per_origin() {
+        let mut registry = CommandRegistry::with_builtins();
+        for i in 0..100 {
+            let origin = format!("f{i}");
+            let id = format!("f{i}.c");
+            registry
+                .register(CommandDescriptor::frontend(&origin, &id, "C", "View", &[]))
+                .unwrap();
+            registry.count(&id, Counter::Invocation);
+        }
+        let counters = registry.counters();
+        assert_eq!(counters.len(), MAX_COUNTED_ORIGINS + 1);
+        // 63 frontends counted one by one (built-ins took one slot); the
+        // other 37 share one entry.
+        assert_eq!(counters[OTHER_ORIGINS].registrations, 37);
+        assert_eq!(counters[OTHER_ORIGINS].invocations, 37);
+        assert_eq!(counters["frontend f0"].invocations, 1);
+        assert!(registry.unregister("f0.c", &CommandSource::Frontend("f0".into())));
+        assert!(registry.get("f0.c").is_none());
+        assert_eq!(registry.get("f99.c").unwrap().id, "f99.c");
     }
 
     #[test]
