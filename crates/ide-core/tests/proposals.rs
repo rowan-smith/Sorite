@@ -774,7 +774,9 @@ fn writers_are_enumerated_and_agents_only_propose() {
     files.sort();
     for path in files {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let body = fs::read_to_string(&path).unwrap();
+        // Sources may be checked out with CRLF (Windows); the patterns
+        // below are written with LF.
+        let body = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
         // Unit tests write fixtures; only product code counts.
         let product = body.split("#[cfg(test)]\nmod tests").next().unwrap();
         let writes_disk = disk.iter().any(|p| product.contains(p));
