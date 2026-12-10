@@ -2651,10 +2651,24 @@ impl AxiomApp {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_max_width(420.0);
                         ui.horizontal(|ui| {
-                            ui.add(
+                            let label = ui.add(
                                 egui::Label::new(RichText::new(notice.text()).color(color)).wrap(),
                             );
-                            if ui.small_button("×").clicked() {
+                            // A live region: screen readers announce the
+                            // notice when it appears (errors at once,
+                            // others when the reader is idle).
+                            let live = match notice {
+                                Notice::Error(_) => egui::accesskit::Live::Assertive,
+                                _ => egui::accesskit::Live::Polite,
+                            };
+                            ui.ctx().accesskit_node_builder(label.id, |node| {
+                                node.set_live(live);
+                            });
+                            let close = ui.small_button("×");
+                            ui.ctx().accesskit_node_builder(close.id, |node| {
+                                node.set_label("Dismiss notice");
+                            });
+                            if close.clicked() {
                                 dismiss = Some(index);
                             }
                         });
