@@ -54,6 +54,14 @@ pub struct Host {
     pub paints: u64,
 }
 
+impl Host {
+    /// The scene last built.
+    #[cfg(test)]
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+}
+
 impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Host")
@@ -94,6 +102,11 @@ struct PaneView {
 }
 
 impl ViewState {
+    /// Read syntax colours again: the core published new highlights.
+    pub fn forget_colours(&self) {
+        self.cache.borrow_mut().invalidate();
+    }
+
     /// The view of a pane, if it was shown.
     #[cfg(test)]
     pub fn view(&self, pane: usize) -> Option<&View> {
@@ -169,7 +182,13 @@ struct Extras {
     notes: BTreeMap<u32, (String, bool)>,
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
+    /// The decorations of a line in its byte offsets, sorted by start, for
+    /// this frame only: a long line is decorated piece by piece.
+    lines: RefCell<HashMap<usize, Rc<LineDecos>>>,
 }
+
+/// Byte range in a line, the decoration's kind.
+type LineDecos = Vec<(Range<usize>, DecorationKind)>;
 
 impl Extras {
     fn read(ide: &Ide, id: DocumentId) -> Self {
@@ -183,6 +202,7 @@ impl Extras {
             unreachable: Vec::new(),
             notes: BTreeMap::new(),
             blocks: RefCell::default(),
+            lines: RefCell::default(),
         };
         let Some(doc) = ide.document(id) else {
             return out;
@@ -242,20 +262,31 @@ impl AppSource<'_> {
         decos
     }
 
-    /// Byte range in `line` of a char range of the document, if they meet.
-    fn bytes_in(&self, line: usize, range: &Range<usize>) -> Option<Range<usize>> {
-        let doc = self.core.ide.document(self.core.id)?;
-        let rope = doc.text.rope();
-        let start = rope.line_to_char(line);
-        let len = doc::line_len(&doc.text, line);
-        let lb = rope.line_to_byte(line);
-        let end_char = rope.byte_to_char(lb + len);
-        if range.end < start || range.start > end_char {
-            return None;
+    /// The decorations of `line` in byte offsets of the line.
+    fn line_decorations(&self, line: usize) -> Rc<LineDecos> {
+        if let Some(l) = self.extras.lines.borrow().get(&line) {
+            return l.clone();
         }
-        let a = rope.char_to_byte(range.start.max(start)) - lb;
-        let b = rope.char_to_byte(range.end.min(end_char)) - lb;
-        Some(a..b)
+        let mut out = Vec::new();
+        if let Some(doc) = self.core.ide.document(self.core.id) {
+            let rope = doc.text.rope();
+            let start = rope.line_to_char(line);
+            let len = doc::line_len(&doc.text, line);
+            let lb = rope.line_to_byte(line);
+            let end_char = rope.byte_to_char(lb + len);
+            for d in self.decorations(line).iter() {
+                if d.range.end < start || d.range.start > end_char {
+                    continue;
+                }
+                let a = rope.char_to_byte(d.range.start.max(start)) - lb;
+                let b = rope.char_to_byte(d.range.end.min(end_char)) - lb;
+                out.push((a..b, d.kind));
+            }
+        }
+        out.sort_by_key(|(r, _)| r.start);
+        let out = Rc::new(out);
+        self.extras.lines.borrow_mut().insert(line, out.clone());
+        out
     }
 }
 
@@ -282,21 +313,20 @@ impl Source for AppSource<'_> {
     fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco) {
         self.core.decorate(line, range.clone(), out);
         let theme = &self.extras.theme;
-        for d in self.decorations(line).iter() {
-            let Some(bytes) = self.bytes_in(line, &d.range) else {
-                continue;
-            };
-            if bytes.start >= range.end.max(range.start + 1) || bytes.end < range.start {
+        let decos = self.line_decorations(line);
+        let until = decos.partition_point(|(r, _)| r.start < range.end.max(range.start + 1));
+        for (bytes, kind) in &decos[..until] {
+            if bytes.end < range.start {
                 continue;
             }
-            match d.kind {
+            match *kind {
                 DecorationKind::Background(style) => {
                     let mut fill = rgba(theme.decoration_color(style));
                     if fill[3] == 255 {
                         fill = tint(fill, 0.25);
                     }
                     if bytes.start < bytes.end {
-                        out.backgrounds.push((bytes, fill));
+                        out.backgrounds.push((bytes.clone(), fill));
                     }
                 }
                 DecorationKind::Underline(style) => {
