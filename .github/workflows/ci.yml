@@ -117,7 +117,7 @@ jobs:
       - name: Language ecosystems build one at a time (ADR 0042)
         if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
         run: |
-          for f in "" rust dotnet python java javascript; do
+          for f in "" rust dotnet python java javascript cpp; do
             echo "features: [$f]"
             cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
           done
@@ -192,6 +192,8 @@ jobs:
           npm install --global pyright@1.1.414
       - name: Install pnpm and typescript-language-server
         run: npm install --global pnpm@10.34.10 typescript-language-server@5.3.0 typescript@5.9.3
+      - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
+        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev clangd-18
       - name: Install debug adapters (lldb-dap, netcoredbg)
         run: |
           sudo apt-get install --yes lldb-18
@@ -240,11 +242,14 @@ jobs:
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+      - name: C and C++ vertical slice against GCC, CMake, Meson, Make, GoogleTest and clangd
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
-      - name: Debugging with real adapters (lldb-dap, debugpy, netcoredbg)
+      - name: Debugging with real adapters (lldb-dap for Rust and C++, debugpy, netcoredbg)
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
         env:
