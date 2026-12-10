@@ -18,11 +18,11 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected). Stage A approved 2026-12-10; the four contract rules are in ADR 0051 |
 | PF-004 | Typed invalidation events from the core | Done (remaining reporters listed) |
 | PF-005 | Caller identity and access classification | Done (limits listed) |
-| PF-006 | Subsystem ownership and lifecycle | Pending |
-| PF-006A | Execution-target foundation and remote-readiness test target | Pending |
-| PF-007 | Command handler registry | Pending |
-| PF-008 | Unified plain-data proposals | Pending |
-| PF-009 | Capability registry | Pending |
+| PF-006 | Subsystem ownership and lifecycle | Done (limits listed) |
+| PF-006A | Execution-target foundation and remote-readiness test target | Done (limits listed) |
+| PF-007 | Command handler registry | Done (limits listed) |
+| PF-008 | Unified plain-data proposals | Done (limits listed) |
+| PF-009 | Capability registry | Done (limits listed) |
 | PF-010 | Presentation registry and declarative views | Pending |
 | PF-011 | Provider header, supervised services and execution targets | Pending |
 | PF-012 | One outbound client and one redaction module | Pending |
@@ -719,3 +719,77 @@ None were taken; this package sets no performance budget. Validation is linear i
 - A deletion is never rolled back from disk.
 - The rename and no-clobber guarantees differ by platform (no-clobber renames on Linux only; see the limitations page). Fault injection ran on Linux only.
 - Extensions cannot submit proposals until they have grants (PF-013).
+
+## PF-009: Capability registry
+
+Commit `pf(009)`. Environment as in PF-001 (Linux virtual machine, Rust 1.97.0).
+
+### What was built
+
+- **Descriptor as contract data** (`ide-contracts`, `CapabilityDescriptor`): id and version, contract id, description, output, JSON Schema of the input, access class, cost hints, limits (`Budget`), origin, whether it is offered as a tool, and a context role with a priority.
+- **The registry** (`crates/ide-core/src/capabilities.rs`). Entries in registration order with an index by id. Handlers are the same four kinds as commands; only native handlers run, the other three are refused at registration. Registration also refuses duplicates (naming both origins), bad ids, and inconsistent roles (a context source must be a query and not a tool; an entry that is not a tool must be a query; every entry declares an output bound and a time limit). It is a subsystem (ADR 0054) and marks `Registry{Capabilities}` when it changes.
+- **Three views.** `tools()` is the whole tool list an agent sees; `context_sources()` is what context collection asks, in priority order; `list(filter)` and `Ide::call_capability` serve any caller with access.
+- **The built-in table** (`capability_handlers.rs`): the 11 AI tools with the same ids, descriptions, schemas and limits; 5 shared read-only queries (`sorite.outline`, `sorite.workspace_symbols`, `sorite.vcs_status`, `sorite.vcs_diff`, `sorite.toolchain_snapshot`); the 11 context sources (`sorite.context.*`). Each handler is one function.
+- **One call path.** An agent's call (`ToolSession::start_tool`) and a query (`Ide::call_capability`) both look the entry up, run the access check with the entry's class, apply the caller's limits, then call the handler. Results are cut to the entry's output bound and marked `[truncated]`. Calls have a deadline (the caller's or the entry's, whichever is sooner); cancelling the caller's token ends a call; a result for an older document revision or permission epoch is returned as `Stale`; unregistering an entry ends its calls as unavailable.
+- **Per-caller limits** for background callers (agents and extensions): 4 calls in flight and 120 calls a minute by default, refused with a typed `Limit` error. The person is not limited.
+- **User-first scans.** The scan pool has a second queue for background callers' scans. A worker takes from it only when none of the person's scans is waiting.
+- **Counters** by origin and by caller: calls, denials, failures, time and bytes, bounded to 64 keys plus `other`, for the resource monitor (Phase 3 030).
+- **`ide-ai` declares no tools.** `ToolDef` names its validator; `ToolInput` is the tool id, the validated arguments, a summary and the paths. The agent takes its tools from the host (`AiHost::ai_tools`) and filters them by the run's grants for each turn. Context collection asks only the sources the host registered.
+- **Line endings.** Core test fixtures are checked out with LF on every system (`.gitattributes`), fixing the Windows failures another branch reported for `access-classes.txt` and `commands.txt`.
+
+### Decisions
+
+- **Context requests keep their typed form.** `ContextRequest` is the argument vocabulary the frontends already send; each variant names one registered source (`ContextRequest::source`). Collection asks only registered sources, in their registered priority. Generic arguments for sources contributed by extensions wait for a runtime or adapter (PF-014, PF-015).
+- **Tool validators stay in `ide-ai`.** They are pure functions next to the typed inputs, and the host names one per tool. The list itself is only the registry.
+- **A query cannot propose or act.** Proposal and privileged entries are refused as queries; they are reached only as agent tools, with their review or approval.
+- **The tool list is filtered per turn.** The debugger snapshot is offered only while the run holds the debugger grant. Every call is still checked when made.
+- **Workspace symbols share one slot with Quick Open.** A background query is refused while the person's own search is still arriving, and a search the person starts replaces it (the background call ends as stale).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| No fixed tool list in `ide-ai` or `ide-core`; the list is the registry | `ToolRegistry::new` only; `generated_tool_specifications_are_unchanged` compares `Ide::ai_tools` with `tests/fixtures/tool-specs.json`, dumped from the code before this package |
+| Migrated tools behave the same | `ai_tools`, `agent_scans`, `ai`, `search_scope`, `nested_trust`, `hardening_acceptance`, `multi_root` and the `ide-ai` suites pass. Two test edits: the inputs are built by the validator instead of enum variants, and one agent test now checks the grant-filtered list |
+| Registered shared queries | `queries_answer_through_the_registry`; classes in `access-classes.txt` |
+| Context collection iterates registered sources | `context_comes_from_registered_sources_only` |
+| Access matrix per capability | `access_matrix_follows_the_registered_class` (3 callers × 3 folder states × every entry) and the reviewed `access-classes.txt` |
+| Grants checked per call | `a_tool_unregistered_mid_run_is_refused_per_call`; per-call check in `start_registered` |
+| Limits and flood (I-10) | `a_flood_from_a_background_caller_is_limited_and_the_person_is_not`; `the_persons_scans_run_before_queued_background_scans` (unit test of the scan queue) |
+| Stale results dropped (I-9) | `a_late_result_for_an_older_revision_is_stale` |
+| Cancellation and deadline | `cancelling_or_passing_the_deadline_ends_a_call_mid_way` |
+| Bounded output with a marker | `an_oversized_result_is_cut_and_marked` |
+| Synthetic second registrant, slow and oversized | The `acme.*` entries in `tests/capabilities.rs` |
+| Registration rules | `registration_refuses_duplicates_bad_ids_foreign_handlers_and_bad_roles` |
+| Counters | Asserted in the flood and oversized tests |
+| Tool output framed as untrusted, existing redaction | Unchanged agent path (`frame_output`, `context::redact`); `output_is_framed_as_data` |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-ai -p ide-contracts --no-fail-fast` | 58 suites: 509 passed, 23 ignored, 1 failed: `session::missing_language_server_degrades_gracefully` (a notice count under load). It passed alone and in two more runs of its suite; it does not touch this package's code |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` and `src-tauri` | Clean |
+| `cargo test` in `src-tauri` (Xvfb); `session-host` library tests | 25 suites, 93 tests pass; 9 pass |
+
+### Measurements (B-6, B-7)
+
+`cargo run --release -p ide-core --example capability_dispatch`, 20,000 calls a round, five rounds (min to max of the round medians and 95th percentiles), Linux virtual machine. Advisory only.
+
+| Measure | p50 µs | p95 µs |
+|---|---|---|
+| Direct call: `known_tools` | 3.69 to 3.82 | 3.98 to 5.84 |
+| Registry: `sorite.toolchain_snapshot` (validate, access check, limits, handler, bound, count, poll) | 5.84 to 5.88 | 6.99 to 9.19 |
+| Lookup with 10, 1,000 and 10,000 entries | 0.06 | 0.06 |
+
+The registry call adds about 2 µs over the direct call, which also includes formatting the text the direct call does not. Lookup does not grow with the number of entries. Registering 10,000 entries took 9.5 ms.
+
+### Limitations and unverified behaviour
+
+- Extension and adapter capabilities are not executed (no runtime); only native handlers are registered.
+- The shared queries return text, like the tools. Typed result schemas for first-party callers are not built; features keep calling their `Ide` methods.
+- Context size estimates exist for files and open documents only; collection does not use them yet (budget allocation across sources is PF-015).
+- Calls are polled; there is no push of finished results to callers other than through `Ide::poll`.
+- The per-caller limits are fixed defaults with a setter; there is no setting for them yet.
+- Workspace symbols share one slot with Quick Open (see Decisions).

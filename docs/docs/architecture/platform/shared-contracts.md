@@ -96,6 +96,14 @@ Delivery is bounded per consumer. On overflow a consumer's pending entries colla
 - Each registry can be listed with filters (by contract, origin, class, language, target). The frontend receives the table in `hello` (Existing); AI agents and extensions receive only the entries their caller may use.
 - Providers negotiate what they offer (`CapabilitySet`, `Offer`: Existing). A missing capability is an explicit `Unsupported`, never a silent no-op.
 
+### As built (PF-009)
+
+- `CapabilityRegistry` (`ide-core/src/capabilities.rs`) holds every query, tool and context source with a `CapabilityDescriptor` (`ide-contracts`): id, version, contract, schema, access class, cost hints, limits and origin. Only native handlers run; declarative, frontend and endpoint handlers are refused at registration until a runtime or adapter is approved.
+- The built-in entries are a table in `ide-core/src/capability_handlers.rs`: the 11 AI tools (unchanged ids, schemas and limits), 5 shared queries (outline, workspace symbols, version-control status and diff, resolved tools) and the 11 context sources.
+- Three views of the same entries: the tool list an agent run sees (filtered by its grants each turn), the context sources collection asks in priority order, and `Ide::call_capability` for any caller with access. A proposal or privileged entry is never callable as a query.
+- One call path for every caller: look up, access check with the registered class, the caller's limits, handler. Results are bounded and marked when cut; every call has a deadline and can be cancelled; a result for an older revision or permission epoch is returned as `Stale`.
+- Background callers (agents, extensions) are held to calls in flight and calls per minute, and their scans queue behind the person's (I-10). Counters by origin and caller record calls, denials, failures, time and bytes.
+
 ## 5. Caller identity and access classification
 
 Every registry call carries a **caller**:

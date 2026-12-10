@@ -336,7 +336,13 @@ impl AgentRun {
         let scope = host
             .ai_scope()
             .ok_or_else(|| AiError::Denied("no workspace is open".into()))?;
-        let tools = ToolRegistry::builtin();
+        // The tools come from the host's registry; none are built in here.
+        let tools = ToolRegistry::new(host.ai_tools());
+        if tools.tools().is_empty() {
+            return Err(AiError::NotConfigured(
+                "this host registers no tools for agents".into(),
+            ));
+        }
         let mut listing = String::new();
         for def in tools.tools() {
             listing.push_str(&format!(
@@ -975,7 +981,7 @@ impl AgentRun {
                 role: "user",
                 content: format!("Objective:\n{}\n\nApproved plan:\n{plan}", self.objective),
             }],
-            tools: self.tools.specs(),
+            tools: self.offered(service, now),
             max_output_tokens: self.route.capabilities.output_tokens,
             exchanges: self.exchanges.clone(),
         };
@@ -1055,6 +1061,24 @@ impl AgentRun {
                 self.halt(service, host, state, now);
             }
         }
+    }
+
+    /// The tool list sent with a turn: the registry's tools that the
+    /// run's grants allow now. Each call is still checked when it is made.
+    fn offered(&self, service: &AiService, now: Instant) -> Vec<crate::model::ToolSpec> {
+        let debugger = service.grants().has(
+            &self.scope,
+            &self.route.route,
+            self.route.endpoint.as_str(),
+            Operation::ShareDebuggerState,
+            now,
+        );
+        self.tools
+            .tools()
+            .iter()
+            .filter(|t| t.access != ToolAccess::Debugger || debugger)
+            .map(ToolDef::spec)
+            .collect()
     }
 
     fn begin_call(
@@ -1142,12 +1166,7 @@ impl AgentRun {
                 }
             }
             ToolAccess::Execute => {
-                let ToolInput::RunTask(task) = &input else {
-                    let err = ToolError::new(ToolErrorKind::InvalidInput, "not a task");
-                    refuse(self, flight, err);
-                    return;
-                };
-                match host.plan_execution(task) {
+                match host.plan_execution(&input) {
                     Ok(plan) => {
                         flight.decision = "waiting for your approval".into();
                         self.in_flight = Some(flight);

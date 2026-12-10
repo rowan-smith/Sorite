@@ -17,8 +17,8 @@ use ide_ai::registry::{
 };
 use ide_ai::service::{AiService, SchedulerLimits};
 use ide_ai::tools::{
-    ExecutionPlan, RunTask, ToolError, ToolErrorKind, ToolHost, ToolInput, ToolLimits, ToolOutput,
-    ToolStart,
+    ExecutionPlan, RunTask, ToolAccess, ToolDef, ToolError, ToolErrorKind, ToolHost, ToolInput,
+    ToolLimits, ToolOutput, ToolStart, Validator, limits, validate,
 };
 use ide_ai::{
     AiError, AiProvider, CancelToken, ChatMessage, Count, Endpoint, ModelCapabilities, Pricing,
@@ -188,6 +188,41 @@ impl AiHost for Host {
             _ => Err(HostError::Unavailable("not used".into())),
         }
     }
+    fn ai_tools(&self) -> Vec<ToolDef> {
+        registered_tools()
+    }
+}
+
+/// The tools this fake host registers (the core registers the real ones).
+fn registered_tools() -> Vec<ToolDef> {
+    let def = |id: &str, access: ToolAccess, validate: Validator| ToolDef {
+        id: id.into(),
+        version: 1,
+        description: format!("{id} for tests."),
+        input_schema: serde_json::json!({"type": "object"}),
+        output: "test output.".into(),
+        access,
+        limits: limits(1024, 64 * 1024, 400, 5),
+        validate,
+    };
+    vec![
+        def("axiom.read_range", ToolAccess::Read, validate::read_range),
+        def("axiom.debugger_snapshot", ToolAccess::Debugger, |d, a| {
+            validate::none(d, a, "paused debugger")
+        }),
+        ToolDef {
+            limits: limits(ide_ai::edit::MAX_PLAN_BYTES, 4096, 20, 5),
+            ..def(
+                "axiom.propose_edit",
+                ToolAccess::Propose,
+                validate::propose_edit,
+            )
+        },
+        ToolDef {
+            limits: limits(1024, 32 * 1024, 100, 600),
+            ..def("axiom.run_task", ToolAccess::Execute, validate::run_task)
+        },
+    ]
 }
 
 impl ToolHost for Host {
@@ -199,18 +234,18 @@ impl ToolHost for Host {
         approved: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         self.started.push((call, input.clone(), approved.cloned()));
-        match input {
-            ToolInput::ReadRange(r) => {
+        match input.tool.as_str() {
+            "axiom.read_range" => {
                 if self.resume_on_read {
                     self.debugger = self.debugger.map(|d| d + 1);
                 }
-                Ok(ToolStart::Done(output(&self.file_text, &[&r.path])))
+                Ok(ToolStart::Done(output(&self.file_text, &input.paths())))
             }
-            ToolInput::DebuggerSnapshot => Ok(ToolStart::Done(ToolOutput {
+            "axiom.debugger_snapshot" => Ok(ToolStart::Done(ToolOutput {
                 debugger: self.debugger,
                 ..output("observed: a = 1", &[])
             })),
-            ToolInput::ProposeEdit(_) | ToolInput::RunTask(_) => {
+            "axiom.propose_edit" | "axiom.run_task" => {
                 self.pending.insert(call, None);
                 Ok(ToolStart::Pending)
             }
@@ -224,7 +259,8 @@ impl ToolHost for Host {
         self.pending.remove(&call);
         self.cancelled.push(call);
     }
-    fn plan_execution(&self, task: &RunTask) -> Result<ExecutionPlan, ToolError> {
+    fn plan_execution(&self, input: &ToolInput) -> Result<ExecutionPlan, ToolError> {
+        let task: RunTask = input.typed()?;
         if task.task_id != "cargo#app#test" {
             return Err(ToolError::new(
                 ToolErrorKind::Unavailable,
@@ -371,10 +407,17 @@ fn a_scripted_run_reads_proposes_runs_approved_tests_and_reports_actual_results(
         run.state()
     );
     let requests = model.requests();
+    // The host's registered tools, less the debugger snapshot, which this
+    // run has no grant for (the list is filtered by the run's grants).
+    let offered: Vec<&str> = requests[1].tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
-        requests[1].tools.len(),
-        11,
-        "working requests offer the tools"
+        offered,
+        [
+            "axiom__read_range__v1",
+            "axiom__propose_edit__v1",
+            "axiom__run_task__v1"
+        ],
+        "working requests offer the registered tools the run may use"
     );
     let read_result = &last_results(&requests[2])[0];
     assert!(
@@ -397,10 +440,7 @@ fn a_scripted_run_reads_proposes_runs_approved_tests_and_reports_actual_results(
     };
     assert_eq!(plan.label, "Test app");
     assert!(
-        !host
-            .started
-            .iter()
-            .any(|(_, i, _)| matches!(i, ToolInput::RunTask(_))),
+        !host.started.iter().any(|(_, i, _)| i.is("axiom.run_task")),
         "nothing runs before approval"
     );
 
@@ -524,7 +564,7 @@ fn injected_text_unknown_tools_and_malicious_arguments_gain_nothing() {
     assert!(
         host.started
             .iter()
-            .all(|(_, i, _)| matches!(i, ToolInput::ReadRange(_)))
+            .all(|(_, i, _)| i.is("axiom.read_range"))
     );
     assert!(
         run.audit()
@@ -853,7 +893,7 @@ fn debugger_snapshots_need_their_own_grant_and_go_stale() {
         !host
             .started
             .iter()
-            .any(|(_, i, _)| *i == ToolInput::DebuggerSnapshot)
+            .any(|(_, i, _)| i.is("axiom.debugger_snapshot"))
     );
 
     let route = service.registry().route(Purpose::Agent).unwrap();

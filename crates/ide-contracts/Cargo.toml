@@ -11,9 +11,9 @@ publish.workspace = true
 # A leaf: no workspace dependencies, ever (tests/dependencies.rs).
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true
