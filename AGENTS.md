@@ -10,6 +10,7 @@ Inspect the relevant implementation, requirements and accepted ADRs. Read /docs/
 - Treat total process-tree memory, CPU, startup and input latency as requirements. Prefer incremental computation, bounded caches, cancellation and lazy loading. Never fabricate benchmark or test results.
 - Preserve workspace trust, extension isolation and least privilege. Do not expose secrets or execute untrusted workspace code without consent.
 - Deliver small tested vertical slices; justify dependencies, unsafe code and significant abstractions. Respect AGPL-3.0-or-later and commercial relicensing constraints.
+- Shared subsystems mark core invalidations (`ide_core::invalidations`, ADR 0052) where they change observable state; never add a fingerprint or per-turn comparison to tell a frontend what changed.
 - Distinguish accepted decisions from proposals. Record significant decisions as proposed ADRs and report tests, limitations and unresolved decisions.
 
 ## Documentation (mandatory)
