@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-data-release"
+description = "Enables the view_data_release command without any pre-configured scope."
+commands.allow = ["view_data_release"]
+
+[[permission]]
+identifier = "deny-view-data-release"
+description = "Denies the view_data_release command without any pre-configured scope."
+commands.deny = ["view_data_release"]

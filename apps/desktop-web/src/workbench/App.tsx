@@ -42,7 +42,8 @@ import { CommandPalette } from "./CommandPalette";
 import { enabledIn, invocationOf, listedIn, localCommand, type CommandScene } from "./commandModel";
 import { moveTab, orderTabs, rememberClosed, takeClosed } from "./tabsModel";
 import { copyLineDown, deleteLine, moveLineDown, moveLineUp } from "@codemirror/commands";
-import { activeIn, dockVisible, hideView, isShown, moveView, reorderView, resetLayout, showView, toggleDock, toggleView, viewDef, viewsIn, type Dock } from "./dock";
+import { activeIn, dockVisible, hideView, isShown, moveView, reorderView, resetLayout, setViews, showView, toggleDock, toggleView, viewDef, viewsIn, type Dock } from "./dock";
+import { DeclarativeView, type ViewDataTick } from "./DeclarativeView";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./ContextMenu";
 import { FindBar } from "./FindBar";
 import { LocationsView } from "./Locations";
@@ -164,6 +165,10 @@ export function App({ transport }: { transport: Transport }) {
   const [searchTick, setSearchTick] = useState(0);
   // Moves on historyChanged: the history panel re-reads what it shows.
   const [historyTick, setHistoryTick] = useState(0);
+  // Moves when the core's view list is read (PF-010); views come from it.
+  const [, setPresentationTick] = useState(0);
+  // Per declarative view: moves on `viewDataChanged`.
+  const [viewDataTicks, setViewDataTicks] = useState<Record<string, ViewDataTick>>({});
   // Move on toolchainsChanged / managedToolchainsChanged (Toolchains view).
   const [toolchainsTick, setToolchainsTick] = useState(0);
   const [managedTick, setManagedTick] = useState(0);
@@ -348,8 +353,14 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("tasks");
       case "terminal":
         return !!workspace && !!host?.has("terminal");
-      default:
-        return true;
+      default: {
+        // Only views in the core's list; contributed ones by their own
+        // conditions (built-ins keep the checks above).
+        const def = viewDef(id);
+        if (!def) return false;
+        if (!def.kind || def.kind === "builtIn") return true;
+        return (!def.requiresWorkspace || !!workspace) && (def.capabilities ?? []).every((c) => !!host?.has(c));
+      }
     }
   };
   const viewShown = (id: string) => isShown(layout, id, viewAvailable);
@@ -553,6 +564,20 @@ export function App({ transport }: { transport: Transport }) {
         case "historyChanged":
           setHistoryTick((t) => t + 1);
           break;
+        case "presentationChanged":
+          void hostRef.current?.presentation().then(
+            (p) => {
+              setViews(p.views);
+              setPresentationTick((t) => t + 1);
+            },
+            () => undefined,
+          );
+          break;
+        case "viewDataChanged": {
+          const { view, stale } = event;
+          setViewDataTicks((t) => ({ ...t, [view]: { n: (t[view]?.n ?? 0) + 1, stale } }));
+          break;
+        }
         case "toolchainsChanged":
           setToolchainsTick((t) => t + 1);
           break;
@@ -675,6 +700,15 @@ export function App({ transport }: { transport: Transport }) {
         for (const n of h.hello.notices) say("warning", n);
         if (h.has("appearance")) void h.appearance().then(showAppearance, () => undefined);
         if (h.has("commands")) void h.listCommands().then((c) => setCommands(c), () => undefined);
+        if (h.has("presentation")) {
+          void h.presentation().then(
+            (p) => {
+              setViews(p.views);
+              setPresentationTick((t) => t + 1);
+            },
+            () => undefined,
+          );
+        }
         if (h.has("workbenchState")) {
           void h.workbenchState().then(
             (s) => {
@@ -1949,6 +1983,10 @@ export function App({ transport }: { transport: Transport }) {
   /** A view's contents, wherever it is docked. Only the view a dock shows is
    * rendered: a hidden view draws nothing and subscribes to nothing. */
   const renderView = (id: string): React.ReactNode => {
+    const contributed = viewDef(id);
+    if (contributed?.kind && contributed.kind !== "builtIn") {
+      return host ? <DeclarativeView source={host} view={contributed} tick={viewDataTicks[id]} run={(command) => void runCommand(command)} fail={fail} /> : null;
+    }
     if (id === "outline") return <OutlineView handle={editor.current} caret={caret} />;
     if (id === "toolchains" && host) {
       return <ToolchainsView source={host} tick={toolchainsTick} managedTick={managedTick} fail={fail} />;

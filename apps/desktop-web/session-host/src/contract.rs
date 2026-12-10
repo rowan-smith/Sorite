@@ -759,6 +759,25 @@ pub struct ExtensionToggleArgs {
     pub enabled: bool,
 }
 
+/// A declarative view's data (`view_data_request`).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewDataArgs {
+    pub generation: String,
+    pub view: String,
+    /// The cursor of a later page.
+    pub page: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewArgs {
+    pub generation: String,
+    pub view: String,
+}
+
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

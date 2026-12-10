@@ -138,6 +138,32 @@ fn renaming_keeps_open_documents_and_their_unsaved_changes() {
     assert!(f.root.join("notes.txt").exists());
 }
 
+/// A frontend forgets a document on `DocumentClosed`, whoever closed it:
+/// the person, or the core when its file was deleted.
+#[test]
+fn every_close_marks_document_closed() {
+    use ide_core::invalidations::{Invalidation, document};
+    let f = fixture();
+    let mut ide = ide(&f);
+    let a = ide.open_file(&f.root.join("src/a.rs")).unwrap();
+    let notes = ide.open_file(&f.root.join("notes.txt")).unwrap();
+    settle(&mut ide);
+    ide.take_invalidations();
+    ide.close_document(notes, false).unwrap();
+    assert!(
+        ide.take_invalidations()
+            .contains(&Invalidation::DocumentClosed {
+                doc: document(notes)
+            })
+    );
+    ide.delete_path(&f.root.join("src"), true).unwrap();
+    settle(&mut ide);
+    assert!(
+        ide.take_invalidations()
+            .contains(&Invalidation::DocumentClosed { doc: document(a) })
+    );
+}
+
 #[test]
 fn deleting_asks_about_unsaved_changes_and_closes_documents() {
     let f = fixture();
