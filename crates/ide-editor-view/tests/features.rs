@@ -36,6 +36,16 @@ impl Source for Counting<'_> {
     fn decorate(&self, line: usize, range: std::ops::Range<usize>, out: &mut LineDeco) {
         self.0.decorate(line, range, out);
     }
+    // Whole-line scans (direction, tab columns) borrow the text and copy
+    // nothing; they are not reads. The core's source does the same.
+    fn scan(
+        &self,
+        line: usize,
+        range: std::ops::Range<usize>,
+        f: &mut dyn FnMut(usize, &str) -> bool,
+    ) {
+        self.0.scan(line, range, f);
+    }
 }
 
 #[test]

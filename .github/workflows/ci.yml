@@ -198,6 +198,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/netcoredbg.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
+      - name: Native editor view fuzzing (5 minutes, NF-002)
+        if: ${{ !cancelled() }}
+        env:
+          SORITE_FUZZ_SECONDS: '300'
+        run: cargo test --locked --release -p ide-editor-view --test text_correctness arbitrary_text_never_panics
       - name: Opt-in tests that need real language servers
         run: cargo test --locked -p ide-core --test session -- --ignored
       - name: Rust vertical slice against real Cargo and rust-analyzer

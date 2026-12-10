@@ -143,6 +143,15 @@ fn reads_stay_bounded_with_chosen_borders() {
         ) {
             self.0.decorate(line, range, out);
         }
+        // Whole-line scans borrow the text and copy nothing (see features.rs).
+        fn scan(
+            &self,
+            line: usize,
+            range: std::ops::Range<usize>,
+            f: &mut dyn FnMut(usize, &str) -> bool,
+        ) {
+            self.0.scan(line, range, f);
+        }
     }
     let long = "let value = compute(a -> b, \"שלום\") != other; ".repeat(40_000);
     assert!(long.len() > 1_000_000);

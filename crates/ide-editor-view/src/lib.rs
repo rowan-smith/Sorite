@@ -115,6 +115,25 @@ pub trait Source {
     fn read(&self, line: usize, range: Range<usize>, out: &mut String);
     /// Styling that intersects `range` of the line.
     fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco);
+    /// Visit `range` of the line in order, in pieces, each with its start
+    /// in the line; `f` returns `false` to stop. Used for scans over a whole
+    /// long line (paragraph direction, direction controls, tab columns) that
+    /// copy nothing where the source can lend its text. The default reads
+    /// 16 KiB at a time.
+    fn scan(&self, line: usize, range: Range<usize>, f: &mut dyn FnMut(usize, &str) -> bool) {
+        let mut text = String::new();
+        let mut at = range.start;
+        while at < range.end {
+            let next = self.floor_boundary(line, (at + 16_384).min(range.end));
+            let next = if next <= at { range.end } else { next };
+            text.clear();
+            self.read(line, at..next, &mut text);
+            if !f(at, &text) {
+                return;
+            }
+            at = next;
+        }
+    }
 }
 
 /// One replacement, in positions of the text before the edit.
