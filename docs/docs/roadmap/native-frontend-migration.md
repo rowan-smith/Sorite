@@ -4,7 +4,7 @@ title: Native frontend migration specification
 
 # Native frontend migration specification
 
-Status: **approved with amendments by the owner on 2026-12-10**, together with [ADR 0044](../adr/0044-native-workbench-and-editor.md). The amendments are included below and listed under [Owner decisions](#owner-decisions-2026-12-10). The implementation queue is prepared in `next-impl/native-frontend/`. **Migration has not started and starts only on the owner's instruction.** The WebView workbench remains the production default.
+Status: **approved with amendments by the owner on 2026-12-10**, together with [ADR 0044](../adr/0044-native-workbench-and-editor.md). The amendments are included below and listed under [Owner decisions](#owner-decisions-2026-12-10). The implementation queue is in `next-impl/native-frontend/`. **Foundation packages NF-001 to NF-009 are done, and the queue is stopped at checkpoint A (NF-010) for the owner's review** ([ledger](./native-frontend-validation.md#nf-010-checkpoint-a-foundation-review)). The WebView workbench remains the production default.
 
 This page says how the product would move from the WebView workbench to a native workbench and editor with WebViews on demand: what must exist at the end, in which order it is built, how it is checked, and how the rest of the roadmap changes. The architecture itself is in the ADR and is not repeated here.
 
