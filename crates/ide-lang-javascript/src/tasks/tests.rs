@@ -108,7 +108,10 @@ fn workspace_tasks_use_its_package_manager_and_installed_tools() {
     );
 
     let tsc = root
-        .join("node_modules/typescript/lib/tsc.js")
+        .join("node_modules")
+        .join("typescript")
+        .join("lib")
+        .join("tsc.js")
         .to_string_lossy()
         .into_owned();
     let plan = resolve(project, "tsc:build").unwrap();
@@ -235,7 +238,10 @@ fn npm_without_lock_and_typescript_files_with_and_without_tsx() {
     let plan = resolve(project, "node:run:main.ts").unwrap();
     assert_eq!(
         plan.invocation.args[0],
-        root.join("node_modules/tsx/dist/cli.mjs").to_string_lossy()
+        root.join("node_modules")
+            .join("tsx")
+            .join("dist/cli.mjs")
+            .to_string_lossy()
     );
     assert_eq!(script_action("test:unit"), TaskAction::Test);
     assert_eq!(script_action("typecheck"), TaskAction::Check);
@@ -244,46 +250,54 @@ fn npm_without_lock_and_typescript_files_with_and_without_tsx() {
 
 #[test]
 fn tsc_and_eslint_problems() {
-    let mut parser = JsParser::new("/w".into());
-    parser.cwd = "/w/packages/core".into();
+    // An absolute root on every platform (ESLint prints absolute paths).
+    let w = PathBuf::from(if cfg!(windows) { "C:\\w" } else { "/w" });
+    let core = w.join("packages").join("core");
+    let lint = w.join("lint").join("a.js");
+    let mut parser = JsParser::new(w.clone());
+    parser.cwd = core.clone();
     // As TypeScript 5.9 and ESLint 9 print them.
     let items = parse(
         &mut parser,
-        "src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n\
-         src/a.ts:3:7 - warning TS6133: 'x' is declared but its value is never read.\n\
-         \n\
-         /w/lint/a.js\n\
-         \x20 1:7  error    'unused' is assigned a value but never used  no-unused-vars\n\
-         \x20 2:1  warning  'foo' is not defined                         no-undef\n\
-         \n\
-         \u{2716} 2 problems (1 error, 1 warning)\n",
+        &format!(
+            "src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n\
+             src/a.ts:3:7 - warning TS6133: 'x' is declared but its value is never read.\n\
+             \n\
+             {}\n\
+             \x20 1:7  error    'unused' is assigned a value but never used  no-unused-vars\n\
+             \x20 2:1  warning  'foo' is not defined                         no-undef\n\
+             \n\
+             \u{2716} 2 problems (1 error, 1 warning)\n",
+            lint.display()
+        ),
     );
+    let shown = |p: PathBuf| p.to_string_lossy().into_owned();
     assert_eq!(
         diagnostics(&items),
         [
             (
-                "/w/packages/core/src/bad.ts".into(),
+                shown(core.join("src/bad.ts")),
                 1,
                 Some(14),
                 TaskSeverity::Error,
                 "Type 'string' is not assignable to type 'number'. (TS2322)".into()
             ),
             (
-                "/w/packages/core/src/a.ts".into(),
+                shown(core.join("src/a.ts")),
                 3,
                 Some(7),
                 TaskSeverity::Warning,
                 "'x' is declared but its value is never read. (TS6133)".into()
             ),
             (
-                "/w/lint/a.js".into(),
+                shown(lint.clone()),
                 1,
                 Some(7),
                 TaskSeverity::Error,
                 "'unused' is assigned a value but never used (no-unused-vars)".into()
             ),
             (
-                "/w/lint/a.js".into(),
+                shown(lint),
                 2,
                 Some(1),
                 TaskSeverity::Warning,
@@ -316,7 +330,10 @@ fn uncaught_errors_point_at_the_source_through_source_maps() {
     assert_eq!(
         found,
         [(
-            root.join("src/index.ts").to_string_lossy().into_owned(),
+            root.join("src")
+                .join("index.ts")
+                .to_string_lossy()
+                .into_owned(),
             6,
             Some(9),
             TaskSeverity::Error,

@@ -1416,7 +1416,7 @@ Catalogue entries need the 013C licence review and the owner's maintainer decisi
 
 ### Limitations
 
-- Real tools checked on Linux only; CI runs the real suite on Ubuntu (Temurin 17 and 25, Gradle 8.14.3, JDT LS 1.64.0 pinned by checksum).
+- Real tools checked on Linux only; CI runs the real suite on Ubuntu (Temurin 17 and 25, Gradle 9.2.0, JDT LS 1.64.0 pinned by checksum). Gradle 8.x fails on JDK 25 (`Unsupported class file major version 69`), so CI moved from 8.14.3 to 9.2.0 after the first extended run; the Gradle test also passes locally with 9.2.0. Sorite gives the build the project's JDK as `JAVA_HOME`, so a Gradle older than that JDK fails with Gradle's own message.
 - Spring Boot applications are recognised and get `spring-boot:run`/`bootRun` tasks, but no real Spring Boot application was run (it needs the Spring Boot artefacts from Maven Central).
 - Running one Maven reactor module needs its siblings installed; Gradle runs only main classes the build names.
 - No Java debugger (019), bytecode viewer (023), coverage or packages (027 to 029).
@@ -1491,6 +1491,13 @@ Catalogue entries need the 013C licence review and the owner's maintainer decisi
 - Yarn Plug'n'Play, Bun and Deno projects are not recognised as such.
 - Rename and code actions come from the server and are not exercised by the real tests.
 - Running a TypeScript file without `tsx` needs Node 22.6 or newer (type stripping).
+
+## Fix — extended CI after 015
+
+Extended run 48663683909 (on `phase3(015)`) failed in two jobs; both are fixed in `phase3(fix)` after `phase3(016)`.
+
+- **Windows unit tests (`ide-lang-javascript`).** Four task tests compared paths built with `/` against paths the code builds with the platform separator, and one used `/w` as an absolute ESLint path, which Windows does not treat as absolute. The tests now build expected paths with `Path::join` and use `C:\w` on Windows; the code was right. The new C and C++ tests got the same treatment before their first Windows run.
+- **Real toolchains (`java_real`, Gradle).** Gradle 8.14.3 cannot run on JDK 25 (`Unsupported class file major version 69`), which CI installs last and Sorite gives the build as `JAVA_HOME`. CI now installs Gradle 9.2.0; the test passes locally with it.
 
 ## 016 — C and C++ bundled vertical slice
 

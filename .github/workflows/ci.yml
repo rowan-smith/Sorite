@@ -208,10 +208,10 @@ jobs:
           java-version: |
             17
             25
-      - name: Install Gradle 8.14.3
+      - name: Install Gradle 9.2.0 (8.x cannot run on JDK 25, the default)
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.14.3"
+          gradle-version: "9.2.0"
       - name: Install Eclipse JDT LS 1.64.0 (checksum pinned)
         run: |
           curl -sSfL -o "$RUNNER_TEMP/jdtls.tar.gz" \
