@@ -176,6 +176,8 @@ struct Perf {
     first_ui_done: Option<Duration>,
     reported: bool,
     workload: Option<perf_workloads::Workload>,
+    /// The renderer decision (diagnostics, perf reports).
+    renderer: String,
 }
 
 pub struct AxiomApp {
@@ -237,7 +239,10 @@ impl AxiomApp {
             tabs: Vec::new(),
             active: None,
             views: HashMap::new(),
-            editor: editor_host::Host::default(),
+            editor: editor_host::Host::with(
+                args.presenter.unwrap_or_default(),
+                args.caret.unwrap_or_default(),
+            ),
             split: false,
             explorer: ExplorerState::default(),
             notices: Vec::new(),
@@ -267,6 +272,7 @@ impl AxiomApp {
                 frames: 0,
                 first_ui_done: None,
                 reported: false,
+                renderer: args.renderer_note.clone(),
                 workload: args
                     .perf_workload
                     .as_deref()
@@ -2751,7 +2757,10 @@ impl AxiomApp {
                 .and_then(|d| self.ide.document(d))
                 .map_or(0, |d| d.text.len_lines());
             println!(
-                "{{\"metric\":\"typing\",\"document_lines\":{lines},\"ui_pass\":{},\"frame_cpu\":{},\"syntax_reparse\":{}}}",
+                "{{\"metric\":\"typing\",\"renderer\":{:?},\"presenter\":\"{:?}\",\"surface_bytes\":{},\"document_lines\":{lines},\"ui_pass\":{},\"frame_cpu\":{},\"syntax_reparse\":{}}}",
+                self.perf.renderer,
+                self.editor.presenter(),
+                self.editor.presenter_bytes(),
                 stats(&mut ui_times),
                 stats(&mut cpu),
                 stats(&mut parse)
@@ -2770,7 +2779,8 @@ impl AxiomApp {
                 let presented = self.perf.process_start.elapsed();
                 let memory = process_tree_memory(std::process::id());
                 println!(
-                    "{{\"metric\":\"startup\",\"first_ui_built_ms\":{:.1},\"first_frame_presented_ms\":{:.1},\"rss_kib\":{},\"pss_kib\":{}}}",
+                    "{{\"metric\":\"startup\",\"renderer\":{:?},\"first_ui_built_ms\":{:.1},\"first_frame_presented_ms\":{:.1},\"rss_kib\":{},\"pss_kib\":{}}}",
+                    self.perf.renderer,
                     self.perf.first_ui_done.unwrap_or_default().as_secs_f64() * 1000.0,
                     presented.as_secs_f64() * 1000.0,
                     memory.as_ref().map_or(0, ProcessTreeMemory::total_rss_kib),
@@ -2798,7 +2808,8 @@ impl AxiomApp {
                         );
                     }
                     println!(
-                        "{{\"metric\":\"idle_memory\",\"after_s\":{seconds},\"frames\":{},\"processes\":{},\"rss_kib\":{},\"pss_kib\":{}}}",
+                        "{{\"metric\":\"idle_memory\",\"renderer\":{:?},\"after_s\":{seconds},\"frames\":{},\"processes\":{},\"rss_kib\":{},\"pss_kib\":{}}}",
+                        self.perf.renderer,
                         self.perf.frames,
                         tree.processes.len(),
                         tree.total_rss_kib(),
