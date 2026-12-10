@@ -225,16 +225,20 @@ fn view_and_core_never_diverge() {
                 }
                 // What the view lays out is what the core holds.
                 let tree = view.a11y(&mut rig.shared, &src);
-                for line in &tree.lines {
+                // Assistive technology gets the document's text, tabs
+                // included, run by run.
+                for line in &tree.runs {
                     let mut want = String::new();
-                    src.read(line.line, 0..src.line_len(line.line), &mut want);
-                    if !want.contains('\t') {
-                        assert_eq!(
-                            line.text, want,
-                            "seed {seed} step {step} line {}",
-                            line.line
-                        );
-                    }
+                    src.read(
+                        line.line,
+                        line.start..line.start + line.text.len(),
+                        &mut want,
+                    );
+                    assert_eq!(
+                        line.text, want,
+                        "seed {seed} step {step} line {}",
+                        line.line
+                    );
                     assert_eq!(
                         line.char_lengths.iter().map(|l| *l as usize).sum::<usize>(),
                         line.text.len()

@@ -77,6 +77,8 @@ pub(crate) struct Ins {
     pub at: usize,
     pub len: usize,
     pub caret_before: bool,
+    /// The spaces a tab expands to after its first.
+    pub pad: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -171,16 +173,6 @@ impl Laid {
             shift += i.len;
         }
         disp - shift
-    }
-
-    /// The piece's own display text (inserted text included, context not).
-    pub fn own_text(&self) -> &str {
-        &self.text[self.own.clone()]
-    }
-
-    /// Display byte where the piece's own text starts.
-    pub fn own_start(&self) -> usize {
-        self.own.start
     }
 
     fn clamp(&self, disp: usize) -> usize {
@@ -340,8 +332,33 @@ impl Laid {
         self.to_doc(self.clamp(r.start))..self.to_doc(self.clamp(r.end)).min(self.len)
     }
 
-    /// Characters (clusters) in text order: byte length, x, width, starts a word.
-    pub fn clusters(&self, mut f: impl FnMut(usize, f32, f32, bool)) {
+    pub fn is_rtl(&self) -> bool {
+        self.layout.is_rtl()
+    }
+
+    /// The inserted text a display byte is in, by its anchor (document
+    /// byte relative to the piece); `None` for document text.
+    fn inserted_at(&self, disp: usize) -> Option<(usize, bool)> {
+        let mut shift = 0;
+        for i in &self.ins {
+            let start = i.at + shift;
+            if disp < start {
+                return None;
+            }
+            if disp < start + i.len {
+                return Some((i.at, i.pad));
+            }
+            shift += i.len;
+        }
+        None
+    }
+
+    /// Document clusters in logical order: document byte (relative to the
+    /// piece), x and advance. Inserted text (inlay hints, an inline
+    /// suggestion, a composition) is left out; the padding a tab expands
+    /// to counts as the tab's width.
+    pub fn doc_clusters(&self, mut f: impl FnMut(usize, f32, f32)) {
+        let mut out: Vec<(usize, f32, f32)> = Vec::new();
         let mut c = Cluster::from_byte_index(&self.layout, self.own.start);
         while let Some(cluster) = c {
             let r = cluster.text_range();
@@ -349,19 +366,24 @@ impl Laid {
                 break;
             }
             if !r.is_empty() && r.start >= self.own.start {
-                f(
-                    r.len(),
-                    cluster.visual_offset().unwrap_or(0.0) - self.x0,
-                    cluster.advance(),
-                    cluster.is_word_boundary(),
-                );
+                let x = cluster.visual_offset().unwrap_or(0.0) - self.x0;
+                let w = cluster.advance();
+                match self.inserted_at(r.start) {
+                    None => out.push((self.to_doc(r.start), x, w)),
+                    Some((_, false)) => {}
+                    Some((_, true)) => {
+                        if let Some(last) = out.last_mut() {
+                            let (lo, hi) = (last.1.min(x), (last.1 + last.2).max(x + w));
+                            *last = (last.0, lo, hi - lo);
+                        }
+                    }
+                }
             }
             c = cluster.next_logical();
         }
-    }
-
-    pub fn is_rtl(&self) -> bool {
-        self.layout.is_rtl()
+        for (doc, x, w) in out {
+            f(doc, x, w);
+        }
     }
 }
 
@@ -537,6 +559,7 @@ impl Shared {
                 at: 0,
                 len: text.len(),
                 caret_before: false,
+                pad: false,
             });
         }
         let own_start = text.len();
@@ -555,6 +578,7 @@ impl Shared {
                         at,
                         len: i.text.len(),
                         caret_before: i.caret_before,
+                        pad: false,
                     });
                     colored.push((text.len()..text.len() + i.text.len(), i.color, i.underline));
                     text.push_str(&i.text);
@@ -573,6 +597,7 @@ impl Shared {
                         at,
                         len: pad - 1,
                         caret_before: false,
+                        pad: true,
                     });
                     text.extend(std::iter::repeat_n(' ', pad - 1));
                 }
@@ -588,6 +613,7 @@ impl Shared {
                 at: doc.len(),
                 len: ctx.after.len(),
                 caret_before: true,
+                pad: false,
             });
             text.extend(ctx.after.chars().map(|c| if c == '\t' { ' ' } else { c }));
         }

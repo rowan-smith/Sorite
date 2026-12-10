@@ -82,12 +82,56 @@ fn preedit(text: &str) -> egui::Event {
     })
 }
 
+/// The editor's lines as assistive technology reads them: its text runs
+/// joined, cut after each line break. A line whose end is not in the tree
+/// comes last without a break.
 fn editor_lines(h: &Harness<'static, AxiomApp>) -> Vec<String> {
-    h.get_by_role(Role::MultilineTextInput)
+    let text: String = h
+        .get_by_role(Role::MultilineTextInput)
         .accesskit_node()
         .children()
         .map(|r| r.value().unwrap())
+        .collect();
+    text.split_inclusive('\n').map(str::to_owned).collect()
+}
+
+/// The editor's text runs: (value, characters).
+fn editor_runs(h: &Harness<'static, AxiomApp>) -> Vec<(String, usize)> {
+    h.get_by_role(Role::MultilineTextInput)
+        .accesskit_node()
+        .children()
+        .map(|r| (r.value().unwrap(), r.data().character_lengths().len()))
         .collect()
+}
+
+/// Ask, as an assistive client would, for the caret at character `ch` of
+/// the editor's `line_index`-th line in the tree.
+fn client_caret_at(h: &mut Harness<'static, AxiomApp>, line_index: usize, ch: usize) {
+    use egui::accesskit::{Action, ActionData, ActionRequest, TextSelection, TreeId};
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    let mut at = editor.line_range_from_index(line_index).unwrap().start();
+    for _ in 0..ch {
+        at = at.forward_to_character_end();
+    }
+    let at = at.to_raw();
+    let request = ActionRequest {
+        action: Action::SetTextSelection,
+        target_tree: TreeId::ROOT,
+        target_node: editor.locate().0,
+        data: Some(ActionData::SetTextSelection(TextSelection {
+            anchor: at,
+            focus: at,
+        })),
+    };
+    h.event(egui::Event::AccessKitActionRequest(request));
+}
+
+/// The core's caret as (line, character in line).
+fn core_caret(h: &Harness<'static, AxiomApp>) -> (usize, usize) {
+    let doc = h.state().ide.document(doc_id(h)).unwrap();
+    let at = core_selection(h).1;
+    let line = doc.text.char_to_line(at);
+    (line, at - doc.text.line_to_char(line))
 }
 
 /// The vectors that pin both editors to the core's typing rules, typed
@@ -313,7 +357,9 @@ fn ime_preedit_is_inline_and_only_a_commit_reaches_the_document() {
     h.event(preedit("にほ"));
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()), "ab\n");
-    assert_eq!(editor_lines(&h)[0], "aにほb\n");
+    // Assistive technology reads the document; the composition belongs to
+    // the input method until it is committed.
+    assert_eq!(editor_lines(&h)[0], "ab\n");
     let during = h.output().platform_output.ime.unwrap();
     assert!(
         during.cursor_rect.min.x > before.cursor_rect.min.x + 10.0,
@@ -334,9 +380,12 @@ fn ime_preedit_is_inline_and_only_a_commit_reaches_the_document() {
 #[test]
 fn a_cancelled_composition_leaves_no_trace() {
     let (_dir, mut h) = editor_with("ab\n", "");
+    frames(&mut h, 1);
+    let glyphs = h.state().editor.scene().glyphs.len();
     h.event(preedit("xyz"));
     frames(&mut h, 2);
-    assert!(editor_lines(&h).iter().any(|l| l.contains("xyz")));
+    // Drawn inline, not in the document.
+    assert!(h.state().editor.scene().glyphs.len() >= glyphs + 3);
     h.event(preedit(""));
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()), "ab\n");
@@ -375,9 +424,11 @@ fn the_accessibility_tree_has_lines_caret_and_selection() {
     assert_eq!(sel.text(), "seco");
     let focus = editor.text_selection_focus().unwrap();
     assert_eq!(focus.to_line_index(), 1);
+    // A word ends where the next begins: its trailing space belongs to it
+    // (AccessKit's definition).
     assert_eq!(
         focus.forward_to_word_end().to_global_usv_index(),
-        "first line\nsecond".chars().count()
+        "first line\nsecond ".chars().count()
     );
     let boxes = sel.bounding_boxes();
     assert_eq!(boxes.len(), 1);
@@ -393,57 +444,158 @@ fn the_accessibility_tree_has_lines_caret_and_selection() {
 }
 
 #[test]
-fn assistive_technology_reaches_text_outside_the_viewport() {
-    use egui::accesskit::{Action, ActionData, ActionRequest, TextSelection, TreeId};
-    let text: String = (0..3000).map(|i| format!("line {i}\n")).collect();
+fn a_document_under_the_limit_is_read_whole_and_positions_survive_edits() {
+    let text: String = (0..3000).map(|i| format!("line {i} of text\n")).collect();
+    let (_dir, mut h) = editor_with(&text, "");
+    caret(&mut h, 0);
+    frames(&mut h, 1);
+    // The whole document, through the consumer's text interface.
+    // (The empty line after the last line break is a line too.)
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    assert!(editor.document_range().text() == format!("{text}\n"));
+    assert_eq!(editor_lines(&h).len(), 3001);
+    // A client puts the caret far off screen; the core follows exactly.
+    client_caret_at(&mut h, 2500, 5);
+    frames(&mut h, 2);
+    assert_eq!(core_caret(&h), (2500, 5));
+    // An edit elsewhere on a line leaves other lines' positions valid.
+    caret(&mut h, 3);
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("XY".into()));
+    frames(&mut h, 2);
+    client_caret_at(&mut h, 2999, 4);
+    frames(&mut h, 2);
+    assert_eq!(core_caret(&h), (2999, 4));
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    assert!(
+        editor
+            .document_range()
+            .text()
+            .starts_with("linXYe 0 of text\n")
+    );
+}
+
+#[test]
+fn a_large_document_is_read_end_to_end_through_a_window_that_follows() {
+    let lines = 100_000;
+    let text = (0..lines)
+        .map(|i| format!("row {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let (_dir, mut h) = editor_with(&text, "");
     caret(&mut h, 0);
     frames(&mut h, 1);
     let first = editor_lines(&h);
     assert!(
-        first.len() > 200 && first.len() < 300,
+        first.len() > 200 && first.len() < 500,
         "{} lines",
         first.len()
     );
-    assert_eq!(first[0], "line 0\n");
-    let mut target = 190;
-    loop {
-        let index = editor_lines(&h)
-            .iter()
-            .position(|l| *l == format!("line {target}\n"))
-            .expect("the target line is in the tree");
+    // A position taken from the tree stays valid when the window moves
+    // (here because the core moved the caret) while its line stays in it.
+    let kept = {
         let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
-        let at = editor
-            .line_range_from_index(index)
-            .unwrap()
-            .start()
-            .to_raw();
-        let request = ActionRequest {
+        let mut at = editor.line_range_from_index(150).unwrap().start();
+        for _ in 0..2 {
+            at = at.forward_to_character_end();
+        }
+        (at.to_raw(), editor.locate().0)
+    };
+    let to = h
+        .state()
+        .ide
+        .document(doc_id(&h))
+        .unwrap()
+        .text
+        .line_to_char(300);
+    caret(&mut h, to);
+    frames(&mut h, 2);
+    assert!(
+        !editor_lines(&h)[0].starts_with("row 0\n"),
+        "the window moved"
+    );
+    {
+        use egui::accesskit::{Action, ActionData, ActionRequest, TextSelection, TreeId};
+        h.event(egui::Event::AccessKitActionRequest(ActionRequest {
             action: Action::SetTextSelection,
             target_tree: TreeId::ROOT,
-            target_node: editor.locate().0,
+            target_node: kept.1,
             data: Some(ActionData::SetTextSelection(TextSelection {
-                anchor: at,
-                focus: at,
+                anchor: kept.0,
+                focus: kept.0,
             })),
-        };
-        h.event(egui::Event::AccessKitActionRequest(request));
-        frames(&mut h, 3);
-        // The core's selection of record follows the client.
-        let line = h
-            .state()
-            .ide
-            .document(doc_id(&h))
-            .unwrap()
-            .text
-            .char_to_line(core_selection(&h).1);
-        assert_eq!(line, target);
-        assert!(editor_lines(&h).len() < 500);
-        if target == 2999 {
+        }));
+    }
+    frames(&mut h, 2);
+    assert_eq!(core_caret(&h), (150, 2));
+    // Read the whole document as a client would: the last line in the
+    // tree, then the caret there, and the window moves on.
+    let mut next = 0usize;
+    let mut moves = 0;
+    while next < lines {
+        let tree = editor_lines(&h);
+        let start: usize = tree[0]
+            .trim_start_matches("row ")
+            .trim_end()
+            .parse()
+            .unwrap();
+        assert!(
+            start <= next,
+            "line {next} was skipped (tree starts at {start})"
+        );
+        for (i, l) in tree.iter().enumerate() {
+            assert_eq!(*l, format!("row {}\n", start + i), "tree line {i}");
+        }
+        next = start + tree.len();
+        if next >= lines {
             break;
         }
-        target = (target + 190).min(2999);
+        // The last line of the tree, character 2: valid while the window
+        // moves away from it.
+        client_caret_at(&mut h, tree.len() - 1, 2);
+        frames(&mut h, 2);
+        assert_eq!(core_caret(&h), (next - 1, 2));
+        moves += 1;
+        assert!(moves < 1_000);
     }
+    assert_eq!(next, lines);
+    assert!(editor_lines(&h).len() < 500);
+}
+
+#[test]
+fn a_long_line_is_exposed_completely_in_bounded_runs() {
+    let long: String = (0..12_000).map(|i| format!("w{i:05} ")).collect();
+    assert!(long.len() > 60_000);
+    let (_dir, mut h) = editor_with(&format!("{long}\nnext\n"), "");
+    caret(&mut h, 30_000);
+    frames(&mut h, 1);
+    let runs = editor_runs(&h);
+    assert!(
+        runs.iter().all(|(_, chars)| *chars <= 251),
+        "a run is too long"
+    );
+    assert!(runs.len() > 200, "{} runs", runs.len());
+    assert_eq!(editor_lines(&h)[0], format!("{long}\n"));
+    // A position deep in the line maps back exactly.
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    let at = editor
+        .text_position_from_global_usv_index(50_001)
+        .unwrap()
+        .to_raw();
+    let target = editor.locate().0;
+    let _ = editor;
+    use egui::accesskit::{Action, ActionData, ActionRequest, TextSelection, TreeId};
+    h.event(egui::Event::AccessKitActionRequest(ActionRequest {
+        action: Action::SetTextSelection,
+        target_tree: TreeId::ROOT,
+        target_node: target,
+        data: Some(ActionData::SetTextSelection(TextSelection {
+            anchor: at,
+            focus: at,
+        })),
+    }));
+    frames(&mut h, 2);
+    assert_eq!(core_caret(&h), (0, 50_001));
 }
 
 /// The acceptance sizes of NF-003: a 900 K file and a line of 100,000

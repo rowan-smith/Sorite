@@ -115,10 +115,11 @@ fn folded_lines_are_skipped_by_painting_and_motion() {
     view.paint(&mut sh, &src, &mut scene);
     let tree = view.a11y(&mut sh, &src);
     assert_eq!(
-        tree.lines.iter().map(|l| l.line).collect::<Vec<_>>(),
+        tree.runs.iter().map(|l| l.line).collect::<Vec<_>>(),
         [0, 3, 4]
     );
-    assert!(tree.lines[0].text.starts_with("a {") && tree.lines[0].text.contains('⋯'));
+    // Assistive technology gets document text, not the fold marker.
+    assert_eq!(tree.runs[0].text, "a {");
     view.act(&mut sh, &src, Action::Move(Motion::Down, false));
     assert_eq!(view.selections()[0].head.line, 3);
     view.act(&mut sh, &src, Action::Move(Motion::Up, false));
@@ -131,7 +132,7 @@ fn folded_lines_are_skipped_by_painting_and_motion() {
     assert_eq!(view.selections()[0].head.line, 0);
     view.set_folds(Vec::new());
     view.paint(&mut sh, &src, &mut scene);
-    assert_eq!(view.a11y(&mut sh, &src).lines.len(), 5);
+    assert_eq!(view.a11y(&mut sh, &src).runs.len(), 5);
 }
 
 #[test]
@@ -153,7 +154,8 @@ fn inlay_hints_are_drawn_but_are_not_positions() {
     ));
     let mut scene = Scene::default();
     view.paint(&mut sh, &src, &mut scene);
-    assert_eq!(view.a11y(&mut sh, &src).lines[0].text, "let x: i32 = 1;");
+    // Drawn, but assistive technology reads the document (NF-005).
+    assert_eq!(view.a11y(&mut sh, &src).runs[0].text, "let x = 1;");
     assert!(scene.glyphs.iter().any(|g| g.color == [9, 9, 9, 255]));
     // The hint is crossed in one step and is never entered.
     let mut xs = Vec::new();
@@ -193,7 +195,9 @@ fn inline_completion_is_shown_after_the_caret_and_accepted_as_one_edit() {
     view.set_ghost(Some(" // done\nsecond line".into()));
     let mut scene = Scene::default();
     view.paint(&mut sh, &src, &mut scene);
-    assert_eq!(view.a11y(&mut sh, &src).lines[0].text, "fn a() {} // done");
+    // Shown after the caret; not document text, so not read (NF-005).
+    assert_eq!(view.a11y(&mut sh, &src).runs[0].text, "fn a() {}");
+    assert!(scene.glyphs.len() > "fn a() {}".len());
     // The caret stays before the suggestion.
     let before = scene.carets[0].x;
     view.set_ghost(None);
@@ -405,4 +409,44 @@ fn coloured_spans_draw_each_glyph_once() {
         xs
     };
     assert_eq!(place(&coloured), place(&plain));
+}
+
+#[test]
+fn assistive_technology_gets_document_text_around_inlays_and_tabs() {
+    let (mut src, mut sh, mut view) = setup("\tlet x = 1;\nnext");
+    let mut deco = LineDeco::default();
+    deco.inlays.push(Inlay {
+        at: 5,
+        text: ": i32".into(),
+        color: [128, 128, 128, 255],
+        caret_before: false,
+        underline: false,
+    });
+    src.deco.push((0, deco));
+    view.set_size(600.0, 200.0);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let tree = view.a11y(&mut sh, &src);
+    let run = &tree.runs[0];
+    // Document text only: the tab, no hint.
+    assert_eq!(run.text, "\tlet x = 1;");
+    assert_eq!(run.char_lengths.len(), run.text.chars().count());
+    // Every character is placed, left to right, the tab wider than a
+    // letter and the hint's width before `x`.
+    assert_eq!(run.char_positions.len(), run.char_lengths.len());
+    assert!(run.char_positions.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        run.char_widths[0] > run.char_widths[1] * 2.0,
+        "{:?}",
+        run.char_widths
+    );
+    let gap = run.char_positions[5] - (run.char_positions[4] + run.char_widths[4]);
+    assert!(
+        gap > run.char_widths[1] * 3.0,
+        "the hint (before `x`) is not between: {gap}"
+    );
+    // Positions are document bytes.
+    assert_eq!(View::a11y_position(run, 6), Pos::new(0, 6));
+    // Word starts: the tab is its own word, then `let`, `x`, `=`, `1`, `;`.
+    assert_eq!(run.word_starts, [1, 5, 7, 9, 10]);
 }

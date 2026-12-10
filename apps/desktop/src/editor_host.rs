@@ -23,8 +23,8 @@ use ide_core::documents::DocumentId;
 use ide_core::theme::EditorTheme;
 use ide_core::{Ide, Notice};
 use ide_editor_view::{
-    A11yTree, Action, Colors, Inlay, LineDeco, LineMarks, Mark, MarkShape, Motion, Rgba, Scene,
-    Sel, Shared, Source, Style, View,
+    A11yLimits, A11yTree, Action, Colors, Inlay, LineDeco, LineMarks, Mark, MarkShape, Motion,
+    Rgba, Scene, Sel, Shared, Source, Style, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 
@@ -35,11 +35,14 @@ use crate::style::color;
 const HOVER_DELAY: f32 = 0.5;
 /// Completion rows visible before the list scrolls.
 const COMPLETION_ROWS: f32 = 10.0;
-/// Lines either side of the caret given to assistive technology besides
-/// the visible ones.
-const A11Y_MARGIN: usize = 200;
 /// Lines per block of core decorations fetched at once (per frame).
 const DECO_BLOCK: usize = 64;
+/// The AccessKit id of a text run: its line and the byte it starts at,
+/// so that positions stay valid while the tree changes around them.
+fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
+    editor.with(("run", run.line, run.start))
+}
+
 /// Width of the scroll bar, in points.
 const SCROLLBAR: f32 = 10.0;
 
@@ -722,16 +725,39 @@ pub fn show(
     });
     if let (Some(sel), Some(tree)) = (requests.last(), &state.panes[pane].a11y) {
         let resolve = |p: &egui::accesskit::TextPosition| {
-            tree.lines
+            tree.runs
                 .iter()
-                .find(|l| widget_id.with(("line", l.line)).accesskit_id() == p.node)
-                .map(|l| View::a11y_position(l, p.character_index))
+                .find(|r| run_id(widget_id, r).accesskit_id() == p.node)
+                .map(|r| View::a11y_position(r, p.character_index))
         };
         if let (Some(anchor), Some(head)) = (resolve(&sel.anchor), resolve(&sel.focus)) {
             view.set_selections(vec![Sel::new(anchor, head)]);
             view.reveal(shared, &src!());
             doc::push_selections(ide, id, &view);
         }
+    }
+    // A client asks for a run off screen to be shown (to get its
+    // character rectangles, or to show the user where it reads).
+    let shown: Vec<egui::accesskit::NodeId> = ui.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::ScrollIntoView,
+                    target_node,
+                    ..
+                }) => Some(*target_node),
+                _ => None,
+            })
+            .collect()
+    });
+    if let (Some(node), Some(tree)) = (shown.last(), &state.panes[pane].a11y)
+        && let Some(run) = tree
+            .runs
+            .iter()
+            .find(|r| run_id(widget_id, r).accesskit_id() == *node && !r.visible)
+    {
+        view.scroll_to_line(run.line.saturating_sub(3));
     }
 
     // Input or a focus change restarts the blink (as the WebView's editor).
@@ -799,7 +825,7 @@ pub fn show(
     let caret = view.caret_rect(shared, &src!());
     let tree = ctx
         .accesskit_node_builder(widget_id, |_| ())
-        .map(|()| view.a11y_window(shared, &src!(), A11Y_MARGIN));
+        .map(|()| view.a11y_tree(shared, &src!(), &A11yLimits::default()));
     host.presenter.present(
         &ui.painter_at(rect),
         shared,
@@ -932,12 +958,11 @@ pub fn show(
         ide.clear_hover();
     }
 
-    // Accessibility: the editor node and one text run per line.
+    // Accessibility: the editor node and its text runs.
     if let Some(tree) = &tree {
-        let run_id = |line: usize| widget_id.with(("line", line));
         let position = |end: Option<(usize, usize)>| {
             end.map(|(i, ch)| egui::accesskit::TextPosition {
-                node: run_id(tree.lines[i].line).accesskit_id(),
+                node: run_id(widget_id, &tree.runs[i]).accesskit_id(),
                 character_index: ch,
             })
         };
@@ -963,44 +988,67 @@ pub fn show(
                 node.set_text_selection(s);
             }
         });
-        for line in &tree.lines {
-            let min = to_screen(tree.x, line.y);
-            let line_rect = Rect::from_min_size(
+        let width = rect.max.x - to_screen(tree.x, 0.0).x;
+        for run in &tree.runs {
+            let id = run_id(widget_id, run);
+            let min = to_screen(tree.x, run.y);
+            let run_rect = Rect::from_min_size(
                 Pos2::new(rect.min.x, min.y),
-                Vec2::new(rect.width(), line.height / ppp),
+                Vec2::new(rect.width(), run.height / ppp),
             );
-            ed.interact(line_rect, run_id(line.line), Sense::hover());
-            ctx.accesskit_node_builder(run_id(line.line), |node| {
+            ed.interact(run_rect, id, Sense::hover());
+            ctx.accesskit_node_builder(id, |node| {
                 use egui::accesskit as ak;
                 node.set_role(ak::Role::TextRun);
-                node.set_text_direction(if line.rtl {
+                node.set_text_direction(if run.rtl {
                     ak::TextDirection::RightToLeft
                 } else {
                     ak::TextDirection::LeftToRight
                 });
-                // Every line ends in a line break character, as AccessKit
-                // expects of a multi-line text input.
-                let mut lengths = line.char_lengths.clone();
-                let mut positions: Vec<f32> = line.char_positions.iter().map(|x| x / ppp).collect();
-                let mut widths: Vec<f32> = line.char_widths.iter().map(|w| w / ppp).collect();
-                lengths.push(1);
-                positions.push(
-                    positions.last().copied().unwrap_or(0.0)
-                        + widths.last().copied().unwrap_or(0.0),
-                );
-                widths.push(0.0);
-                node.set_value(format!("{}\n", line.text));
+                let mut lengths = run.char_lengths.clone();
+                let mut value = run.text.clone();
+                let placed = !run.char_positions.is_empty();
+                // Positions run in the text's direction, from the node's
+                // left edge (left to right) or right edge (right to left).
+                let mut positions: Vec<f32> = run
+                    .char_positions
+                    .iter()
+                    .zip(&run.char_widths)
+                    .map(|(x, w)| {
+                        if run.rtl {
+                            width - (x + w) / ppp
+                        } else {
+                            x / ppp
+                        }
+                    })
+                    .collect();
+                let mut widths: Vec<f32> = run.char_widths.iter().map(|w| w / ppp).collect();
+                // The last run of a line ends in its line break, as
+                // AccessKit expects of a multi-line text input.
+                if run.ends_line {
+                    value.push('\n');
+                    lengths.push(1);
+                    let end = if run.rtl {
+                        positions.last().copied().unwrap_or(width)
+                    } else {
+                        positions.last().copied().unwrap_or(0.0)
+                            + widths.last().copied().unwrap_or(0.0)
+                    };
+                    positions.push(end);
+                    widths.push(0.0);
+                }
+                node.set_value(value);
                 node.set_character_lengths(lengths);
-                if line.visible {
+                if placed {
                     node.set_character_positions(positions);
                     node.set_character_widths(widths);
                 }
-                node.set_word_starts(line.word_starts.clone());
+                node.set_word_starts(run.word_starts.clone());
                 node.set_bounds(ak::Rect {
                     x0: f64::from(min.x),
                     y0: f64::from(min.y),
                     x1: f64::from(rect.max.x),
-                    y1: f64::from(min.y + line.height / ppp),
+                    y1: f64::from(min.y + run.height / ppp),
                 });
             });
         }

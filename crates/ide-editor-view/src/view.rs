@@ -103,31 +103,154 @@ pub struct PaintStats {
     pub hits: u64,
 }
 
-/// A visible line for assistive technology: characters are clusters.
+/// A text run for assistive technology: part of one document line, whose
+/// characters are the document's grapheme clusters (a cluster longer than
+/// 255 bytes counts as several characters).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct A11yLine {
     pub line: usize,
+    /// Document byte of the line where the run starts; with `line`, the
+    /// run's identity.
+    pub start: usize,
     pub y: f32,
     pub height: f32,
     pub text: String,
     pub char_lengths: Vec<u8>,
+    /// Left edges and advances in view pixels from the text origin, for
+    /// runs on screen; empty otherwise.
     pub char_positions: Vec<f32>,
     pub char_widths: Vec<f32>,
     pub word_starts: Vec<u8>,
     pub rtl: bool,
-    /// Whether the line is on screen. A line that is not has no character
-    /// positions: it was read, not laid out.
+    /// Whether the line is on screen.
     pub visible: bool,
+    /// The last run of its line: the line break follows it.
+    pub ends_line: bool,
+    /// The whole line is in the tree.
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct A11yTree {
-    pub lines: Vec<A11yLine>,
-    /// Selection ends as (index into `lines`, character index), when the
-    /// end is on a visible line.
+    /// In document order.
+    pub runs: Vec<A11yLine>,
+    /// Selection ends as (index into `runs`, character index), when the
+    /// end is in the tree.
     pub anchor: Option<(usize, usize)>,
     pub focus: Option<(usize, usize)>,
     pub x: f32,
+    /// The whole document is in the tree.
+    pub whole: bool,
+}
+
+/// Characters in a run at most: AccessKit counts word starts in a byte.
+pub const A11Y_RUN_CHARS: usize = 250;
+/// Alignment of the window into a caret line too long to expose whole.
+pub const A11Y_BLOCK: usize = 64 * 1024;
+
+/// How much text assistive technology gets ([`View::a11y_tree`]).
+#[derive(Debug, Clone)]
+pub struct A11yLimits {
+    /// Lines either side of the caret, when the document is not whole.
+    pub margin: usize,
+    /// A document of at most this many lines and `whole_bytes` bytes is
+    /// exposed whole.
+    pub whole_lines: usize,
+    pub whole_bytes: usize,
+    /// The caret's line is exposed whole up to this; beyond, a window of
+    /// this size around the caret.
+    pub caret_line_bytes: usize,
+    /// Other lines of a windowed document: their first bytes.
+    pub line_bytes: usize,
+}
+
+impl Default for A11yLimits {
+    fn default() -> Self {
+        Self {
+            margin: 200,
+            whole_lines: 5_000,
+            whole_bytes: 1024 * 1024,
+            caret_line_bytes: 256 * 1024,
+            line_bytes: 4096,
+        }
+    }
+}
+
+/// Cut `text` (document bytes from `lo` of a line) into runs of at most
+/// [`A11Y_RUN_CHARS`] characters: `f(start byte in the line, run)`.
+fn cut_runs(text: &str, lo: usize, mut f: impl FnMut(usize, &str)) {
+    let mut start = 0;
+    let mut count = 0;
+    for_chars(text, |at, _, _| {
+        if count == A11Y_RUN_CHARS {
+            f(lo + start, &text[start..at]);
+            start = at;
+            count = 0;
+        }
+        count += 1;
+    });
+    if start < text.len() {
+        f(lo + start, &text[start..]);
+    }
+}
+
+/// The characters of `text`: grapheme clusters, a cluster longer than 255
+/// bytes cut at character boundaries. `f(byte, length, starts a word)`.
+fn for_chars(text: &str, mut f: impl FnMut(usize, usize, bool)) {
+    use unicode_segmentation::UnicodeSegmentation;
+    // 0 white space, 1 word, 2 punctuation: a word starts where the class
+    // changes to anything but white space (trailing white space belongs to
+    // the word before it).
+    let class = |g: &str| match g.chars().next() {
+        Some(c) if c.is_whitespace() => 0u8,
+        Some(c) if c.is_alphanumeric() || c == '_' => 1,
+        _ => 2,
+    };
+    let mut prev = 0u8;
+    for (at, g) in text.grapheme_indices(true) {
+        let c = class(g);
+        let word = c != 0 && c != prev;
+        prev = c;
+        if g.len() <= 255 {
+            f(at, g.len(), word);
+            continue;
+        }
+        let mut from = 0;
+        while from < g.len() {
+            let mut to = (from + 255).min(g.len());
+            while !g.is_char_boundary(to) {
+                to -= 1;
+            }
+            f(at + from, to - from, word && from == 0);
+            from = to;
+        }
+    }
+}
+
+/// Character positions of a run from where its line's document bytes are
+/// drawn (sorted by byte; each extends to the next). A run gets positions
+/// only when all of its characters are drawn.
+fn place(run: &mut A11yLine, drawn: &[(usize, f32, f32)], drawn_end: usize) {
+    let mut positions = Vec::with_capacity(run.char_lengths.len());
+    let mut widths = Vec::with_capacity(run.char_lengths.len());
+    let mut at = run.start;
+    for len in &run.char_lengths {
+        let len = *len as usize;
+        let i = drawn.partition_point(|d| d.0 <= at);
+        if i == 0 || at >= drawn_end {
+            return;
+        }
+        let (d, x, w) = drawn[i - 1];
+        let end = drawn.get(i).map_or(drawn_end.max(d + 1), |n| n.0);
+        // A character inside a cluster gets its share of the advance.
+        let span = (end - d).max(1) as f32;
+        let share = (len.min(end.saturating_sub(at)).max(1)) as f32 / span;
+        positions.push(x + w * (at - d) as f32 / span);
+        widths.push(w * share);
+        at += len;
+    }
+    run.char_positions = positions;
+    run.char_widths = widths;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1875,134 +1998,214 @@ impl View {
     }
 
     /// The text around the caret for assistive technology: the visible
-    /// lines and `margin` lines on either side of the caret, on screen or
-    /// not. Lines off screen are read from the document without being laid
-    /// out, so this costs a bounded read and no shaping. As the caret
-    /// moves (by the user or by an assistive client), the window moves
-    /// with it, so the whole document can be read without ever being held.
+    /// lines and `margin` lines on either side of the caret. See
+    /// [`View::a11y_tree`].
     pub fn a11y_window(&mut self, sh: &mut Shared, src: &dyn Source, margin: usize) -> A11yTree {
-        use unicode_segmentation::UnicodeSegmentation;
-        let mut tree = self.a11y(sh, src);
-        let sel = self.sels[0];
-        let row_h = sh.style.row_h;
-        let last = src.len_lines().saturating_sub(1);
-        let (from, to) = (
-            sel.head.line.saturating_sub(margin),
-            (sel.head.line + margin).min(last),
-        );
-        let shown: std::collections::HashSet<usize> = tree.lines.iter().map(|l| l.line).collect();
-        let anchor_line = tree.anchor.map(|(i, c)| (tree.lines[i].line, c));
-        let focus_line = tree.focus.map(|(i, c)| (tree.lines[i].line, c));
-        let (mut anchor_off, mut focus_off) = (None, None);
-        for line in from..=to {
-            if shown.contains(&line) || self.folds.iter().any(|r| r.contains(&line)) {
-                continue;
-            }
-            // A bounded read: the first piece of a long line.
-            let end = src.floor_boundary(line, src.line_len(line).min(self.long));
-            let mut text = String::new();
-            src.read(line, 0..end, &mut text);
-            let mut out = A11yLine {
-                line,
-                y: (line as f32 - self.top as f32) * row_h - self.top_px,
-                height: row_h,
-                ..Default::default()
-            };
-            let mut word = true;
-            for (at, g) in text.grapheme_indices(true) {
-                let alnum = g.chars().next().is_some_and(char::is_alphanumeric);
-                if alnum && word {
-                    out.word_starts.push(out.char_lengths.len().min(255) as u8);
-                }
-                word = !alnum;
-                for (pos, slot) in [(sel.anchor, &mut anchor_off), (sel.head, &mut focus_off)] {
-                    if pos.line == line && pos.byte == at {
-                        *slot = Some((line, out.char_lengths.len()));
-                    }
-                }
-                out.char_lengths.push(g.len().min(255) as u8);
-            }
-            for (pos, slot) in [(sel.anchor, &mut anchor_off), (sel.head, &mut focus_off)] {
-                if pos.line == line && slot.is_none() {
-                    *slot = Some((line, out.char_lengths.len()));
-                }
-            }
-            out.text = text;
-            tree.lines.push(out);
-        }
-        tree.lines.sort_by_key(|l| l.line);
-        let index = |at: Option<(usize, usize)>| {
-            at.and_then(|(line, c)| {
-                tree.lines
-                    .iter()
-                    .position(|l| l.line == line)
-                    .map(|i| (i, c))
-            })
-        };
-        tree.anchor = index(anchor_line.or(anchor_off));
-        tree.focus = index(focus_line.or(focus_off));
-        tree
-    }
-
-    /// Byte position of a character index of a line, as assistive
-    /// technology counts characters (clusters).
-    pub fn a11y_position(line: &A11yLine, character: usize) -> Pos {
-        Pos::new(
-            line.line,
-            line.char_lengths
-                .iter()
-                .take(character)
-                .map(|l| *l as usize)
-                .sum(),
+        self.a11y_tree(
+            sh,
+            src,
+            &A11yLimits {
+                margin,
+                whole_lines: 0,
+                ..A11yLimits::default()
+            },
         )
     }
 
-    /// The visible text for assistive technology. Long lines expose their
-    /// first piece only.
+    /// The visible lines for assistive technology.
     pub fn a11y(&mut self, sh: &mut Shared, src: &dyn Source) -> A11yTree {
+        self.a11y_window(sh, src, 0)
+    }
+
+    /// Document text for assistive technology, as text runs. Positions are
+    /// document-relative: a run is keyed by its line and the byte it starts
+    /// at, and its characters are the document's grapheme clusters, so a
+    /// position means the same document place whether or not the run is on
+    /// screen, laid out, folded or next to inlay hints (which are left out).
+    ///
+    /// * A document of at most `whole_lines` lines and `whole_bytes` bytes
+    ///   is exposed whole. A larger one exposes the visible lines and
+    ///   `margin` lines either side of the caret; as the caret moves (by
+    ///   the user or by an assistive client) the window follows it.
+    /// * Each line is cut into runs of at most [`A11Y_RUN_CHARS`]
+    ///   characters (AccessKit counts word starts in a byte). The caret's
+    ///   line is exposed completely up to `caret_line_bytes`, beyond that
+    ///   in a window of that size around the caret; other lines of a
+    ///   windowed document expose their first `line_bytes`.
+    /// * Runs of lines on screen carry character positions and widths.
+    ///
+    /// Reads are bounded by the limits; nothing is kept between calls.
+    pub fn a11y_tree(
+        &mut self,
+        sh: &mut Shared,
+        src: &dyn Source,
+        limits: &A11yLimits,
+    ) -> A11yTree {
+        let n = src.len_lines();
+        let last = n.saturating_sub(1);
+        let row_h = sh.style.row_h;
+        let sel = self.sels[0];
         let mut tree = A11yTree {
             x: self.gutter + Self::pad(sh) - self.scroll_x,
             ..Default::default()
         };
-        let sel = self.sels[0];
-        for (index, slot) in self.slots.clone().into_iter().enumerate() {
-            let laid = self.lay(sh, src, slot.line, 0);
-            let mut line = A11yLine {
-                line: slot.line,
-                y: slot.y,
-                height: slot.h,
-                text: laid.own_text().to_owned(),
-                rtl: laid.is_rtl(),
-                visible: true,
-                ..Default::default()
-            };
-            laid.clusters(|len, x, w, word| {
-                if word {
-                    line.word_starts
-                        .push(line.char_lengths.len().min(255) as u8);
-                }
-                line.char_lengths.push(len.min(255) as u8);
-                line.char_positions.push(x);
-                line.char_widths.push(w);
-            });
-            for (pos, out) in [(sel.anchor, &mut tree.anchor), (sel.head, &mut tree.focus)] {
-                if pos.line == slot.line && self.piece_of(sh, src, pos.line, pos.byte) == 0 {
-                    let disp = laid.to_disp(pos.byte) - laid.own_start();
-                    let mut at = 0;
-                    let mut chars = 0;
-                    for len in &line.char_lengths {
-                        if at >= disp {
-                            break;
-                        }
-                        at += *len as usize;
-                        chars += 1;
-                    }
-                    *out = Some((index, chars));
+        // Whole, or a window.
+        let mut whole = n <= limits.whole_lines;
+        if whole {
+            let mut bytes = 0usize;
+            for line in 0..n {
+                bytes += src.line_len(line) + 1;
+                if bytes > limits.whole_bytes {
+                    whole = false;
+                    break;
                 }
             }
-            tree.lines.push(line);
         }
+        tree.whole = whole;
+        let slots: Vec<Slot> = self.slots.clone();
+        let mut lines: Vec<usize> = if whole {
+            (0..n).collect()
+        } else {
+            let mut v: Vec<usize> = slots.iter().map(|s| s.line).collect();
+            let (from, to) = (
+                sel.head.line.saturating_sub(limits.margin),
+                (sel.head.line + limits.margin).min(last),
+            );
+            v.extend(from..=to);
+            v.push(sel.anchor.line);
+            v
+        };
+        lines.sort_unstable();
+        lines.dedup();
+        for line in lines {
+            let len = src.line_len(line);
+            let caret_line = line == sel.head.line;
+            let (lo, hi) = if whole || (caret_line && len <= limits.caret_line_bytes) {
+                (0, len)
+            } else if caret_line {
+                let block = A11Y_BLOCK;
+                let lo =
+                    (sel.head.byte.saturating_sub(limits.caret_line_bytes / 2) / block) * block;
+                let lo = src.floor_boundary(line, lo.min(len));
+                (
+                    lo,
+                    src.floor_boundary(line, (lo + limits.caret_line_bytes).min(len)),
+                )
+            } else {
+                (0, src.floor_boundary(line, len.min(limits.line_bytes)))
+            };
+            let slot = slots.iter().find(|s| s.line == line).copied();
+            let (y, height) = match slot {
+                Some(s) => (s.y, s.h),
+                None => ((line as f32 - self.top as f32) * row_h - self.top_px, row_h),
+            };
+            // Where each document byte is drawn, for lines on screen.
+            let mut drawn: Vec<(usize, f32, f32)> = Vec::new();
+            let mut rtl = None;
+            let mut drawn_end = 0;
+            if slot.is_some() {
+                let pieces = if caret_line {
+                    let k = self.piece_of(sh, src, line, sel.head.byte);
+                    if k == 0 { vec![0] } else { vec![0, k] }
+                } else {
+                    vec![0]
+                };
+                for k in pieces {
+                    let start = self.border(sh, src, line, k);
+                    let laid = self.lay(sh, src, line, k);
+                    rtl.get_or_insert(laid.is_rtl());
+                    laid.doc_clusters(|doc, x, w| drawn.push((start + doc, x, w)));
+                }
+                drawn.sort_by_key(|d| d.0);
+                drawn.dedup_by_key(|d| d.0);
+                drawn_end = if self.pieces(src, line) == 1 {
+                    len
+                } else {
+                    drawn.last().map_or(0, |d| d.0)
+                };
+            }
+            let rtl = rtl.unwrap_or_else(|| self.line_rtl(src, line));
+            let mut text = String::new();
+            src.read(line, lo..hi, &mut text);
+            let before = tree.runs.len();
+            cut_runs(&text, lo, |start, run: &str| {
+                let mut out = A11yLine {
+                    line,
+                    start,
+                    y,
+                    height,
+                    rtl,
+                    visible: slot.is_some(),
+                    ..Default::default()
+                };
+                for_chars(run, |_, clen, word| {
+                    if word {
+                        out.word_starts.push(out.char_lengths.len() as u8);
+                    }
+                    out.char_lengths.push(clen as u8);
+                });
+                out.text = run.to_owned();
+                tree.runs.push(out);
+            });
+            if tree.runs.len() == before {
+                // An empty line (or nothing read): one empty run.
+                tree.runs.push(A11yLine {
+                    line,
+                    start: lo,
+                    y,
+                    height,
+                    rtl,
+                    visible: slot.is_some(),
+                    ..Default::default()
+                });
+            }
+            let count = tree.runs.len() - before;
+            for (i, run) in tree.runs[before..].iter_mut().enumerate() {
+                run.ends_line = i + 1 == count && hi == len;
+                run.complete = lo == 0 && hi == len;
+                if !drawn.is_empty() {
+                    place(run, &drawn, drawn_end);
+                }
+            }
+        }
+        // Selection ends.
+        let find = |tree: &A11yTree, pos: Pos| -> Option<(usize, usize)> {
+            let i = tree.runs.iter().position(|r| {
+                r.line == pos.line
+                    && pos.byte >= r.start
+                    && (pos.byte < r.start + r.text.len()
+                        || (pos.byte == r.start + r.text.len() && r.ends_line))
+            })?;
+            let r = &tree.runs[i];
+            let mut at = r.start;
+            let mut chars = 0;
+            for l in &r.char_lengths {
+                if at >= pos.byte {
+                    break;
+                }
+                at += *l as usize;
+                chars += 1;
+            }
+            Some((i, chars))
+        };
+        tree.focus = find(&tree, sel.head);
+        tree.anchor = find(&tree, sel.anchor).or(tree.focus);
         tree
+    }
+
+    /// Document position of a character index of a run, as assistive
+    /// technology counts characters.
+    pub fn a11y_position(run: &A11yLine, character: usize) -> Pos {
+        Pos::new(
+            run.line,
+            run.start
+                + run
+                    .char_lengths
+                    .iter()
+                    .take(character)
+                    .map(|l| *l as usize)
+                    .sum::<usize>(),
+        )
     }
 }
 
