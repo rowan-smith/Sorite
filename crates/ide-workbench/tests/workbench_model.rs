@@ -94,12 +94,14 @@ fn core_changes_reach_shown_views_and_closed_documents_leave_their_tabs() {
     let fx = events::route(ide.take_invalidations(), &mut views);
     assert!(fx.commands, "registry change reaches menus");
     let wire = ide_core::invalidations::document(doc);
-    // Adapter (NF-007 ledger): the core does not mark `DocumentClosed`
-    // yet, so the workbench forgets the tabs of a document it closed
-    // itself. Once the core marks it, the same `forget` runs from the
-    // routed effects and this adapter goes.
-    assert!(fx.closed.is_empty() || fx.closed == [wire], "{fx:?}");
-    tabs.forget(&doc);
+    // The core marks the closed document (PF-010, request NF-R3); its
+    // tabs go from the routed effects.
+    assert_eq!(fx.closed, [wire], "{fx:?}");
+    for closed in &fx.closed {
+        if *closed == wire {
+            tabs.forget(&doc);
+        }
+    }
     assert!(!tabs.is_open(&doc));
     assert_eq!(tabs.groups.len(), 1);
 
