@@ -67,17 +67,17 @@ sequenceDiagram
   A-->>V: selections of record
   H->>V: paint
   V-->>H: Scene
-  H->>H: present (one mesh)
+  H->>H: presenter (mesh or retained surface)
 ```
 
 - **One transaction per intent.** Typing, deleting and pasting with one caret go through the core's own typing rules. Several carets go as one replica update, so undo takes them back in one step.
 - **Selections of record.** The core holds the selections. A move or a click in the view goes to the core at once, so features that read the caret (hover, completion, go to definition, commands) agree with what is on screen. When something else moves them (find, a command, undo), the view takes them back in the next frame and scrolls to the caret.
 - **What the application adds to the text.** Syntax colours from the theme, the core's decorations (tinted ranges and wavy underlines with tooltips), breakpoints and the debugger's position in the gutter, and the debugger's predictions: notes after a line, struck-through code that cannot run, and marks for the next step and a failure. The view draws these from `LineDeco` and `LineMarks` and knows nothing of what they mean.
-- **One presenter call.** `present.rs` turns a scene into one egui mesh over the view's glyph atlas. Changing the renderer (NF-004) changes this file only.
+- **One presenter.** `present.rs` puts each shown pane's scene on the window: by default as one egui mesh over the view's glyph atlas, or through the retained software surface. See [native rendering](./native-rendering.md).
 - **Popups** (completion, signature help, keyboard hover) and the further lines of an inline suggestion are egui overlays placed at points the view reports.
 - **Split.** The tab bar's Split button shows the active document in two panes, each with its own view (scroll position and carets). An edit in one pane carries the other pane's carets through it.
 - **Accessibility and input method.** The editor is one AccessKit text input named "Editor: *file*" with one text run per line. The runs cover the visible lines and 200 lines either side of the caret, and follow the caret when an assistive client moves it. Pre-edit text is shown inline at the caret; only a commit reaches the document.
-- **Bounds and idle cost.** There is no caret blink yet (NF-004 adds a bounded one), so an idle editor draws nothing. Only shown panes build a scene. Core decorations are read per 64-line block and kept for one frame only. Layout and atlas caches are bounded as before.
+- **Bounds and idle cost.** The caret blinks for 10 s after input, and not at all with software rendering ([native rendering](./native-rendering.md#caret)), so an idle editor draws nothing. Only shown panes build a scene. Core decorations are read per 64-line block and kept for one frame only. Layout and atlas caches are bounded as before.
 
 ## What is not yet here
 

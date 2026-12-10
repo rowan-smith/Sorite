@@ -27,9 +27,25 @@ impl std::str::FromStr for Mode {
         match s {
             "blink" => Ok(Self::Blink),
             "steady" => Ok(Self::Steady),
-            other => Err(format!("--caret: expected blink or steady, not {other}")),
+            other => Err(format!(
+                "--caret: expected auto, blink or steady, not {other}"
+            )),
         }
     }
+}
+
+/// The automatic choice (ADR 0045): blink where the window is drawn by a
+/// GPU, steady where it is drawn in software, because a blink repaints the
+/// whole window. On the measured virtual machine (software OpenGL) a blink
+/// cost 0.36 s of CPU per 9 s at 1280 × 800 and about 3 s at 3840 × 2160,
+/// against a budget of 0.05 s per 10 s.
+pub fn auto(software: bool) -> Mode {
+    if software { Mode::Steady } else { Mode::Blink }
+}
+
+/// `auto`, `blink` or `steady`; `None` for auto or anything unknown.
+pub fn parse_setting(value: &str) -> Option<Mode> {
+    value.parse().ok()
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -101,5 +117,8 @@ mod tests {
         }
         assert_eq!("steady".parse(), Ok(Mode::Steady));
         assert!("fast".parse::<Mode>().is_err());
+        assert_eq!(parse_setting("auto"), None);
+        assert_eq!(auto(true), Mode::Steady);
+        assert_eq!(auto(false), Mode::Blink);
     }
 }

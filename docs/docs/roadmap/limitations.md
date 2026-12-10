@@ -30,7 +30,9 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 
 - No line operations, bracket-match highlighting, folding or rectangular selection; find highlights only the current match.
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
-- No soft wrap toggle and no caret blink yet (NF-004).
+- No soft wrap toggle.
+- The caret does not blink when the window is drawn in software (Linux without a GPU device), and elsewhere it blinks only for 10 s after input. Both editors blink for 10 s after input or a focus change; the WebView's also blinks with software rendering. Set `[native] caret = "blink"` or `"steady"` to choose ([native rendering](../architecture/native-rendering.md#caret)).
+- The window renderer is glow (OpenGL) on Linux and wgpu on Windows and macOS, chosen before the window opens. These defaults are not yet measured on hardware ([ADR 0045](../adr/0045-initial-renderer-and-caret.md), proposed).
 - Fonts come from the system (`JetBrains Mono`, then the system monospace font); there is no font family setting.
 
 ### Native workbench in progress

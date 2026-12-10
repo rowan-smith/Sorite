@@ -41,6 +41,8 @@ pub struct Args {
     pub renderer: Option<renderer::Choice>,
     pub presenter: Option<present::Kind>,
     pub caret: Option<caret::Mode>,
+    /// Initial inner window size in points.
+    pub window_size: Option<[f32; 2]>,
     /// What was chosen before the window, and why (diagnostics).
     pub renderer_note: String,
     /// Language servers to use instead of the configured ones (UI tests).
@@ -62,9 +64,11 @@ Options:
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print frame timings, exit (no save)
   --perf-workload <NAME>    Run one benchmark workload in FOLDER (apps/desktop-web/scripts/workloads.py), exit
-  --renderer <R>            Window renderer: auto (default), glow (OpenGL) or wgpu
+  --renderer <R>            Window renderer: auto (default; glow on Linux, wgpu elsewhere), glow or wgpu
   --presenter <P>           Editor presenter: mesh (default) or retained (software surface)
-  --caret <C>               Caret: blink (10 s after input, then steady; default) or steady
+  --caret <C>               Caret: blink (10 s after input, then steady) or steady; by default
+                            steady with software rendering, blink otherwise
+  --window-size <W>x<H>     Initial window size in points (default 1280x800)
   -h, --help                Show this help
   -V, --version             Show the version
 
@@ -100,6 +104,16 @@ fn parse_args() -> Result<Args, String> {
             Some("--presenter") => {
                 let value = iter.next().ok_or("--presenter needs a value")?;
                 args.presenter = Some(value.to_string_lossy().parse()?);
+            }
+            Some("--window-size") => {
+                let value = iter.next().ok_or("--window-size needs a value")?;
+                let size = value
+                    .to_str()
+                    .and_then(|v| v.split_once('x'))
+                    .and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))
+                    .filter(|[w, h]| (320.0..=16384.0).contains(w) && (240.0..=16384.0).contains(h))
+                    .ok_or("--window-size expects WIDTHxHEIGHT, such as 1920x1080")?;
+                args.window_size = Some(size);
             }
             Some("--caret") => {
                 let value = iter.next().ok_or("--caret needs a value")?;
@@ -183,21 +197,43 @@ fn main() -> std::process::ExitCode {
 
     install_panic_hint();
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    // `[native]` in settings.toml, read before the window. A file that does
+    // not parse is reported by the app later; here it means defaults.
+    let paths = args.config.clone().map_or_else(
+        ide_core::config::ConfigPaths::discover,
+        ide_core::config::ConfigPaths::at,
+    );
+    let native = ide_core::config::Settings::load(&paths.settings())
+        .ok()
+        .map(|s| s.native);
     let asked = renderer::Asked {
         cli_renderer: args.renderer,
         env_renderer: env("SORITE_RENDERER"),
-        // `[native] renderer` in settings.toml: pending in the core (NF-R2).
-        settings_renderer: None,
+        settings_renderer: native.as_ref().map(|n| n.renderer.clone()),
         cli_presenter: args.presenter,
         env_presenter: env("SORITE_PRESENTER"),
     };
-    let decision = renderer::decide(&asked, renderer::probe(), renderer::WGPU_BUILT);
+    let window_size = args.window_size.unwrap_or([1280.0, 800.0]);
+    let gpu = renderer::probe();
+    let decision = renderer::decide(
+        &asked,
+        renderer::Platform::current(),
+        gpu,
+        renderer::WGPU_BUILT,
+    );
     if args.caret.is_none() {
-        args.caret = env("SORITE_CARET").and_then(|v| v.parse().ok());
+        let asked = env("SORITE_CARET")
+            .and_then(|v| caret::parse_setting(&v))
+            .or_else(|| native.as_ref().and_then(|n| caret::parse_setting(&n.caret)));
+        args.caret = Some(asked.unwrap_or_else(|| caret::auto(gpu == renderer::Gpu::Absent)));
     }
-    log::info!("{}", decision.reason);
     args.presenter = Some(decision.presenter);
-    args.renderer_note = decision.reason.clone();
+    args.renderer_note = format!(
+        "{}, caret {:?}",
+        decision.reason,
+        args.caret.unwrap_or_default()
+    );
+    log::info!("{}", args.renderer_note);
     // The app is created once, by whichever renderer starts.
     let args = std::rc::Rc::new(std::cell::RefCell::new(Some(args)));
     let created = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -207,7 +243,7 @@ fn main() -> std::process::ExitCode {
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_title("Sorite")
                 .with_app_id("axiom")
-                .with_inner_size([1280.0, 800.0])
+                .with_inner_size(window_size)
                 .with_min_inner_size([480.0, 320.0]),
             renderer: backend.eframe(),
             ..Default::default()

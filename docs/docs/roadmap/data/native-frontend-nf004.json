@@ -1,0 +1,2017 @@
+{
+ "package": "NF-004",
+ "machine": "virtual: cloud container, Ubuntu 24.04.5, Linux 6.18 x86_64, 4 vCPU; no GPU device (/dev/dri absent); Mesa 25.2.8 llvmpipe for OpenGL (glow) and lavapipe for Vulkan (wgpu); Xvfb at 24 bit, scale 1, no refresh rate (virtual framebuffer)",
+ "builds": "release, eframe 0.38; /tmp/axiom-glow (glow only) and /tmp/axiom-wgpu (glow + wgpu) from 95fa398 plus measurement flags",
+ "tool": "tools/native-frontend/measure_renderers.py (xready, xlatency from experiments/native-frontend/xlatency)",
+ "conditions": {
+  "1080": "Xvfb 1920x1080; window 1280x800 for startup, memory, cpu, external; 1920x1080 for frames",
+  "4k": "Xvfb 3840x2160; window 3840x2160 for all metrics"
+ },
+ "note": "advisory, virtual machine only, never a hardware result; one 'no window' error in the 1080 cpu runs (wgpu-mesh run 2), excluded",
+ "runs_1080_startup_memory": [
+  {
+   "candidate": "glow-mesh",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 116.3,
+   "text_shown_ms": 136.0,
+   "capture_period_ms": 0.69
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 117.5,
+   "text_shown_ms": 141.6,
+   "capture_period_ms": 0.703
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 138.7,
+   "text_shown_ms": 165.0,
+   "capture_period_ms": 0.615
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 142.3,
+   "text_shown_ms": 171.6,
+   "capture_period_ms": 0.631
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 134.2,
+   "text_shown_ms": 154.0,
+   "capture_period_ms": 0.701
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 119.7,
+   "text_shown_ms": 144.1,
+   "capture_period_ms": 0.664
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 137.3,
+   "text_shown_ms": 162.0,
+   "capture_period_ms": 0.661
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 143.8,
+   "text_shown_ms": 177.1,
+   "capture_period_ms": 0.703
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 116.5,
+   "text_shown_ms": 137.0,
+   "capture_period_ms": 0.63
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 123.5,
+   "text_shown_ms": 149.5,
+   "capture_period_ms": 0.664
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 144.2,
+   "text_shown_ms": 170.7,
+   "capture_period_ms": 0.722
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 147.1,
+   "text_shown_ms": 178.1,
+   "capture_period_ms": 0.743
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "startup r900k.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 125.7,
+   "text_shown_ms": 292.4,
+   "capture_period_ms": 0.699
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "startup r900k.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 96.4,
+   "text_shown_ms": 310.5,
+   "capture_period_ms": 0.633
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "startup r900k.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 114.9,
+   "text_shown_ms": 337.9,
+   "capture_period_ms": 0.684
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "startup r900k.rs",
+   "run": 1,
+   "metric": "external_startup",
+   "first_pixels_ms": 122.8,
+   "text_shown_ms": 345.8,
+   "capture_period_ms": 0.808
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "startup r900k.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 88.5,
+   "text_shown_ms": 300.2,
+   "capture_period_ms": 0.667
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "startup r900k.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 89.1,
+   "text_shown_ms": 314.2,
+   "capture_period_ms": 0.692
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "startup r900k.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 120.6,
+   "text_shown_ms": 336.5,
+   "capture_period_ms": 0.802
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "startup r900k.rs",
+   "run": 2,
+   "metric": "external_startup",
+   "first_pixels_ms": 114.9,
+   "text_shown_ms": 332.8,
+   "capture_period_ms": 0.788
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "startup r900k.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 91.2,
+   "text_shown_ms": 319.9,
+   "capture_period_ms": 0.703
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "startup r900k.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 88.8,
+   "text_shown_ms": 300.4,
+   "capture_period_ms": 0.619
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "startup r900k.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 130.8,
+   "text_shown_ms": 345.2,
+   "capture_period_ms": 0.775
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "startup r900k.rs",
+   "run": 3,
+   "metric": "external_startup",
+   "first_pixels_ms": 152.9,
+   "text_shown_ms": 299.6,
+   "capture_period_ms": 0.75
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 96681,
+   "anon_kib": 44972,
+   "file_kib": 49709,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 108120,
+   "anon_kib": 54776,
+   "file_kib": 51344,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 138623,
+   "anon_kib": 47856,
+   "file_kib": 73623,
+   "shmem_kib": 17144,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 151868,
+   "anon_kib": 55680,
+   "file_kib": 73584,
+   "shmem_kib": 22604,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 97982,
+   "anon_kib": 45120,
+   "file_kib": 50862,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 107769,
+   "anon_kib": 54772,
+   "file_kib": 50997,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 138939,
+   "anon_kib": 48108,
+   "file_kib": 73687,
+   "shmem_kib": 17144,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 152191,
+   "anon_kib": 55604,
+   "file_kib": 73983,
+   "shmem_kib": 22604,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 98025,
+   "anon_kib": 44952,
+   "file_kib": 51073,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 107732,
+   "anon_kib": 54780,
+   "file_kib": 50952,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 139064,
+   "anon_kib": 48056,
+   "file_kib": 73864,
+   "shmem_kib": 17144,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 151978,
+   "anon_kib": 55748,
+   "file_kib": 73626,
+   "shmem_kib": 22604,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 133767,
+   "anon_kib": 80660,
+   "file_kib": 51107,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 142804,
+   "anon_kib": 89832,
+   "file_kib": 50972,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 174704,
+   "anon_kib": 84504,
+   "file_kib": 73232,
+   "shmem_kib": 16968,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 184373,
+   "anon_kib": 91752,
+   "file_kib": 72541,
+   "shmem_kib": 20080,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 133639,
+   "anon_kib": 80624,
+   "file_kib": 51015,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 142947,
+   "anon_kib": 89808,
+   "file_kib": 51139,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 174698,
+   "anon_kib": 84548,
+   "file_kib": 73182,
+   "shmem_kib": 16968,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 185856,
+   "anon_kib": 92028,
+   "file_kib": 73748,
+   "shmem_kib": 20080,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 133685,
+   "anon_kib": 80700,
+   "file_kib": 50985,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 142299,
+   "anon_kib": 89900,
+   "file_kib": 50399,
+   "shmem_kib": 2000,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 175561,
+   "anon_kib": 84656,
+   "file_kib": 73937,
+   "shmem_kib": 16968,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 185477,
+   "anon_kib": 91768,
+   "file_kib": 73629,
+   "shmem_kib": 20080,
+   "processes": 1
+  }
+ ],
+ "runs_1080": [
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.36,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.35,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.44,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.39,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.36,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.36,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.43,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.42,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.35,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.35,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "error": "no window"
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 0.42,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "external typing r900k.rs",
+   "run": 0,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.148,
+   "median_ms": 10.939,
+   "p95_ms": 13.371,
+   "p99_ms": 15.315,
+   "max_ms": 17.114
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "external typing r900k.rs",
+   "run": 0,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.172,
+   "median_ms": 10.851,
+   "p95_ms": 13.42,
+   "p99_ms": 14.504,
+   "max_ms": 16.742
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "external typing r900k.rs",
+   "run": 0,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.149,
+   "median_ms": 14.22,
+   "p95_ms": 17.798,
+   "p99_ms": 18.604,
+   "max_ms": 26.335
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "external typing r900k.rs",
+   "run": 0,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.147,
+   "median_ms": 14.454,
+   "p95_ms": 18.338,
+   "p99_ms": 19.726,
+   "max_ms": 19.912
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "external typing r900k.rs",
+   "run": 1,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.148,
+   "median_ms": 11.432,
+   "p95_ms": 14.113,
+   "p99_ms": 15.556,
+   "max_ms": 18.882
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "external typing r900k.rs",
+   "run": 1,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.166,
+   "median_ms": 11.013,
+   "p95_ms": 14.663,
+   "p99_ms": 17.868,
+   "max_ms": 17.946
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "external typing r900k.rs",
+   "run": 1,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.144,
+   "median_ms": 14.122,
+   "p95_ms": 16.088,
+   "p99_ms": 17.164,
+   "max_ms": 17.197
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "external typing r900k.rs",
+   "run": 1,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.149,
+   "median_ms": 14.506,
+   "p95_ms": 17.559,
+   "p99_ms": 19.892,
+   "max_ms": 23.825
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "external typing r900k.rs",
+   "run": 2,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.148,
+   "median_ms": 10.582,
+   "p95_ms": 14.671,
+   "p99_ms": 15.436,
+   "max_ms": 16.969
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "external typing r900k.rs",
+   "run": 2,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.156,
+   "median_ms": 12.089,
+   "p95_ms": 15.484,
+   "p99_ms": 17.5,
+   "max_ms": 17.548
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "external typing r900k.rs",
+   "run": 2,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.153,
+   "median_ms": 14.7,
+   "p95_ms": 18.914,
+   "p99_ms": 21.551,
+   "max_ms": 21.86
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "external typing r900k.rs",
+   "run": 2,
+   "metric": "external_presentation",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.171,
+   "median_ms": 13.585,
+   "p95_ms": 18.603,
+   "p99_ms": 20.205,
+   "max_ms": 21.086
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "frames 1920x1080",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.641,
+    "p95_ms": 0.762,
+    "max_ms": 2.824,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.754,
+    "p95_ms": 2.125,
+    "max_ms": 4.055,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "frames 1920x1080",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Retained",
+   "surface_bytes": 12491008,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.818,
+    "p95_ms": 0.946,
+    "max_ms": 8.499,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.731,
+    "p95_ms": 2.025,
+    "max_ms": 10.044,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "frames 1920x1080",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.712,
+    "p95_ms": 0.859,
+    "max_ms": 4.67,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 5.957,
+    "p95_ms": 25.523,
+    "max_ms": 28.744,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "frames 1920x1080",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Retained",
+   "surface_bytes": 12491008,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.916,
+    "p95_ms": 1.676,
+    "max_ms": 19.438,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 6.33,
+    "p95_ms": 25.086,
+    "max_ms": 29.7,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "frames 1920x1080",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.634,
+    "p95_ms": 0.738,
+    "max_ms": 3.707,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.712,
+    "p95_ms": 2.006,
+    "max_ms": 5.573,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "frames 1920x1080",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Retained",
+   "surface_bytes": 12491008,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.805,
+    "p95_ms": 0.971,
+    "max_ms": 36.412,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.72,
+    "p95_ms": 2.167,
+    "max_ms": 38.073,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "frames 1920x1080",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.702,
+    "p95_ms": 0.887,
+    "max_ms": 3.745,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 6.242,
+    "p95_ms": 25.39,
+    "max_ms": 26.782,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "frames 1920x1080",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Retained",
+   "surface_bytes": 12491008,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.885,
+    "p95_ms": 1.061,
+    "max_ms": 8.032,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 6.08,
+    "p95_ms": 9.74,
+    "max_ms": 22.142,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "frames 1920x1080",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.631,
+    "p95_ms": 0.735,
+    "max_ms": 2.632,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.719,
+    "p95_ms": 1.976,
+    "max_ms": 3.804,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "frames 1920x1080",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Retained",
+   "surface_bytes": 12491008,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.811,
+    "p95_ms": 1.041,
+    "max_ms": 8.804,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.71,
+    "p95_ms": 3.106,
+    "max_ms": 10.343,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "frames 1920x1080",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.668,
+    "p95_ms": 0.748,
+    "max_ms": 3.898,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 5.869,
+    "p95_ms": 7.713,
+    "max_ms": 25.644,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "frames 1920x1080",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Retained",
+   "surface_bytes": 12491008,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 0.893,
+    "p95_ms": 1.083,
+    "max_ms": 8.678,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 6.055,
+    "p95_ms": 9.31,
+    "max_ms": 26.097,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  }
+ ],
+ "runs_4k": [
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 125034,
+   "anon_kib": 46216,
+   "file_kib": 62618,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 228124,
+   "anon_kib": 149288,
+   "file_kib": 62636,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 232680,
+   "anon_kib": 50076,
+   "file_kib": 80144,
+   "shmem_kib": 102460,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory small.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 370195,
+   "anon_kib": 128420,
+   "file_kib": 81823,
+   "shmem_kib": 159952,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 125322,
+   "anon_kib": 46324,
+   "file_kib": 62798,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 228601,
+   "anon_kib": 149368,
+   "file_kib": 63033,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 233728,
+   "anon_kib": 50208,
+   "file_kib": 81060,
+   "shmem_kib": 102460,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory small.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 370259,
+   "anon_kib": 130148,
+   "file_kib": 80159,
+   "shmem_kib": 159952,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 125051,
+   "anon_kib": 46276,
+   "file_kib": 62575,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 228174,
+   "anon_kib": 149368,
+   "file_kib": 62606,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 233394,
+   "anon_kib": 50404,
+   "file_kib": 80530,
+   "shmem_kib": 102460,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory small.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 370388,
+   "anon_kib": 130344,
+   "file_kib": 80092,
+   "shmem_kib": 159952,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 162101,
+   "anon_kib": 83008,
+   "file_kib": 62893,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 278163,
+   "anon_kib": 198924,
+   "file_kib": 63039,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 271339,
+   "anon_kib": 87652,
+   "file_kib": 81243,
+   "shmem_kib": 102444,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 0,
+   "metric": "idle_memory",
+   "pss_kib": 416604,
+   "anon_kib": 176068,
+   "file_kib": 80536,
+   "shmem_kib": 160000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 161878,
+   "anon_kib": 83320,
+   "file_kib": 62358,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 278164,
+   "anon_kib": 199024,
+   "file_kib": 62940,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 270574,
+   "anon_kib": 87760,
+   "file_kib": 80370,
+   "shmem_kib": 102444,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 1,
+   "metric": "idle_memory",
+   "pss_kib": 416644,
+   "anon_kib": 176116,
+   "file_kib": 80528,
+   "shmem_kib": 160000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 161979,
+   "anon_kib": 83076,
+   "file_kib": 62703,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 278041,
+   "anon_kib": 198896,
+   "file_kib": 62945,
+   "shmem_kib": 16200,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 270811,
+   "anon_kib": 87656,
+   "file_kib": 80711,
+   "shmem_kib": 102444,
+   "processes": 1
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle memory r900k.rs",
+   "run": 2,
+   "metric": "idle_memory",
+   "pss_kib": 416755,
+   "anon_kib": 175952,
+   "file_kib": 80803,
+   "shmem_kib": 160000,
+   "processes": 1
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.32,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.01,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.6,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.89,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, focused",
+   "run": 0,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 3.06,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.3,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.59,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.72,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.01,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, focused",
+   "run": 1,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 3.04,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.01,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.28,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.57,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 2.76,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, unfocused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "idle cpu, focused",
+   "run": 2,
+   "metric": "idle_cpu",
+   "blinking_cpu_seconds": 3.22,
+   "blinking_window_s": 9,
+   "cpu_seconds": 0.0,
+   "window_s": 10
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "frames 3840x2160",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 1.232,
+    "p95_ms": 1.955,
+    "max_ms": 4.955,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 3.019,
+    "p95_ms": 4.653,
+    "max_ms": 6.832,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "frames 3840x2160",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Retained",
+   "surface_bytes": 57870208,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.401,
+    "p95_ms": 3.426,
+    "max_ms": 33.653,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 3.704,
+    "p95_ms": 5.231,
+    "max_ms": 39.089,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.825,
+    "p95_ms": 11.737,
+    "max_ms": 18.967,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "frames 3840x2160",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.01,
+    "p95_ms": 3.361,
+    "max_ms": 5.31,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 15.396,
+    "p95_ms": 36.043,
+    "max_ms": 103.491,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.929,
+    "p95_ms": 11.995,
+    "max_ms": 16.592,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "frames 3840x2160",
+   "run": 0,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Retained",
+   "surface_bytes": 57870208,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.445,
+    "p95_ms": 3.777,
+    "max_ms": 8.101,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 15.949,
+    "p95_ms": 37.233,
+    "max_ms": 113.619,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.694,
+    "p95_ms": 9.809,
+    "max_ms": 18.745,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "frames 3840x2160",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 1.242,
+    "p95_ms": 1.811,
+    "max_ms": 4.138,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 3.026,
+    "p95_ms": 4.367,
+    "max_ms": 11.006,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "frames 3840x2160",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Retained",
+   "surface_bytes": 57870208,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.399,
+    "p95_ms": 3.141,
+    "max_ms": 34.625,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 3.726,
+    "p95_ms": 4.509,
+    "max_ms": 40.303,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 4.283,
+    "p95_ms": 11.532,
+    "max_ms": 17.134,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "frames 3840x2160",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 1.995,
+    "p95_ms": 3.049,
+    "max_ms": 6.173,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 14.732,
+    "p95_ms": 18.015,
+    "max_ms": 35.281,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.623,
+    "p95_ms": 11.349,
+    "max_ms": 17.31,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "frames 3840x2160",
+   "run": 1,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Retained",
+   "surface_bytes": 57870208,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.447,
+    "p95_ms": 4.004,
+    "max_ms": 6.792,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 15.582,
+    "p95_ms": 19.146,
+    "max_ms": 93.754,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.954,
+    "p95_ms": 11.426,
+    "max_ms": 14.631,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-mesh",
+   "workload": "frames 3840x2160",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 1.224,
+    "p95_ms": 1.653,
+    "max_ms": 4.11,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.982,
+    "p95_ms": 3.716,
+    "max_ms": 6.222,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.0,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "glow-retained",
+   "workload": "frames 3840x2160",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer glow (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: glow]",
+   "presenter": "Retained",
+   "surface_bytes": 57870208,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.281,
+    "p95_ms": 2.889,
+    "max_ms": 31.202,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 3.515,
+    "p95_ms": 4.543,
+    "max_ms": 36.685,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.424,
+    "p95_ms": 9.792,
+    "max_ms": 17.881,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-mesh",
+   "workload": "frames 3840x2160",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter mesh (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 1.987,
+    "p95_ms": 2.885,
+    "max_ms": 5.19,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 14.642,
+    "p95_ms": 17.468,
+    "max_ms": 101.566,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.619,
+    "p95_ms": 10.124,
+    "max_ms": 12.222,
+    "samples": 200
+   }
+  },
+  {
+   "candidate": "wgpu-retained",
+   "workload": "frames 3840x2160",
+   "run": 2,
+   "metric": "typing",
+   "renderer": "renderer wgpu (SORITE_RENDERER), presenter retained (SORITE_PRESENTER) [running: wgpu]",
+   "presenter": "Retained",
+   "surface_bytes": 57870208,
+   "document_lines": 33463,
+   "ui_pass": {
+    "median_ms": 2.406,
+    "p95_ms": 3.567,
+    "max_ms": 6.669,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 15.65,
+    "p95_ms": 37.006,
+    "max_ms": 114.582,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 3.539,
+    "p95_ms": 11.057,
+    "max_ms": 17.371,
+    "samples": 200
+   }
+  }
+ ]
+}

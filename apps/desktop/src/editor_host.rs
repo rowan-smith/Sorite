@@ -734,7 +734,8 @@ pub fn show(
         }
     }
 
-    if has_focus && !actions.is_empty() {
+    // Input or a focus change restarts the blink (as the WebView's editor).
+    if has_focus && (!actions.is_empty() || response.gained_focus()) {
         host.caret.input(Instant::now());
     }
 
