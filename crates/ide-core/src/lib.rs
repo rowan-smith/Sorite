@@ -23,6 +23,7 @@ pub mod inspections;
 pub mod invalidations;
 pub mod keybindings;
 pub mod metrics;
+pub mod pool;
 pub mod profile;
 mod session;
 pub mod theme;

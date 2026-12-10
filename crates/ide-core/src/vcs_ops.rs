@@ -343,9 +343,7 @@ impl Ide {
         let tx = self.vcs.ops.tx.clone();
         let waker = self.vcs.waker.clone();
         let source = source.to_owned();
-        std::thread::Builder::new()
-            .name("vcs-choices".into())
-            .spawn(move || {
+        self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
                 let result = provider.choices(&repo, &source, &request, &ctx);
                 let _ = tx.send(Message::Choices { id, result });
                 waker();
@@ -585,9 +583,7 @@ impl Ide {
         };
         let request = stored.request;
         let target = view.target.clone();
-        std::thread::Builder::new()
-            .name("vcs-operation".into())
-            .spawn(move || {
+        self.vcs.pool.spawn(crate::pool::Lane::VcsWrite, move || {
                 let result = match &repo {
                     Some(r) => provider.run_operation(Target::Repository(r), &request, &ctx),
                     None => provider.run_operation(Target::Folder(&target.path), &request, &ctx),
