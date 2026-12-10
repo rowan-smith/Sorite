@@ -1,6 +1,6 @@
 # Platform Foundations (provisionally Phase 3A): execution queue
 
-**Status: approved by the owner on 2026-12-10; in progress (PF-001 and PF-002 done).** Prepared from the Platform Architecture and Extensibility Audit (/docs/audits/platform/, kept as a dated historical record). ADRs 0050 to 0054 and 0058 are accepted with clarifications. The direction of ADRs 0055 to 0057 is approved and their formal acceptance is decided at the 013E checkpoint. This queue is part of the master order in /next-impl/README.md. **PF-001 begins when the current Phase 3 package reaches a safe integration point** (committed, pushed, tests passing, nothing half-migrated).
+**Status: approved by the owner on 2026-12-10; Stage A (PF-001 to PF-003) done and approved at the 013E checkpoint on 2026-12-10, together with the formal acceptance of ADRs 0055 to 0057; Stage B in progress.** Prepared from the Platform Architecture and Extensibility Audit (/docs/audits/platform/, kept as a dated historical record). ADRs 0050 to 0054 and 0058 are accepted with clarifications. ADRs 0055 to 0057 were formally accepted at the 013E checkpoint without changes. This queue is part of the master order in /next-impl/README.md. **PF-001 begins when the current Phase 3 package reaches a safe integration point** (committed, pushed, tests passing, nothing half-migrated).
 
 No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected by any package here; each needs the owner's separate approval. Marketplace, distribution, signing and revocation are deferred. AI control of the debugger stays excluded.
 
@@ -65,7 +65,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition,
 
 ## Order
 
-- **Checkpoint: Stage A (PF-001 to PF-003 done) is reviewed at the Phase 3 013E checkpoint**, together with ADR 0042 and the owner's pass over ADR statuses. PF-001 and PF-002 must be complete before Phase 3 013D starts; PF-003 before 013E.
+- **Checkpoint passed 2026-12-10:** Stage A (PF-001 to PF-003) approved at the Phase 3 013E checkpoint, with ADR 0042, ADRs 0055 to 0057 and the owner's pass over ADR statuses.
 - PF-004: Typed invalidation events from the core (`004-core-invalidation-events.md`; depends: PF-002; Phase 3 013E; size M; R-02)
 - PF-005: Caller identity and access classification (`005-caller-identity-access-classes.md`; depends: PF-002; size M; R-06)
 - PF-006: Subsystem ownership and lifecycle inside the core (`006-subsystem-ownership.md`; depends: PF-004, PF-005; size L; R-13, R-16, R-23)

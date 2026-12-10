@@ -1,6 +1,6 @@
 # 0040: Views are placed in three docks by a page-side model; the core stores the layout per workspace
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) and [0033](./0033-capability-and-command-contracts.md); Phase 3 task 011
 

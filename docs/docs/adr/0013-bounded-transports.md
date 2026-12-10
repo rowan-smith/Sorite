@@ -1,6 +1,6 @@
 # 0013: Bounded transports for language servers and AI
 
-- Status: Proposed (implemented in Phase 2, task 004; corrected after review)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 004; corrected after review)
 - Date: 2026-12-05
 
 ## Context

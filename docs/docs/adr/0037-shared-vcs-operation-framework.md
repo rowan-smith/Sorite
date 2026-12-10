@@ -1,6 +1,6 @@
 # 0037: Version control operations are provider-declared, planned and enforced by the core; Git operations are argument vectors for the user's Git
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0034](./0034-provider-neutral-version-control.md), [0035](./0035-git-provider-cli-and-read-policy.md) and [0036](./0036-shared-diff-and-git-staging.md); Phase 3 task 008
 

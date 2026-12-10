@@ -29,7 +29,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013B | Project requirement detection and version resolution | Done (limits listed) |
 | 013C | Sorite-managed tool installations with verified acquisition | Done (limits listed; owner decisions open) |
 | 013D | Development-environment settings and migration of existing providers | Done (limits listed) |
-| 013E | Language compatibility matrices and toolchain checkpoint | Done; stopped for the owner's checkpoint review |
+| 013E | Language compatibility matrices and toolchain checkpoint | Done; checkpoint approved by the owner 2026-12-10 |
 | P0 fix | Windows console windows and background launch storms | Fixed; check on Windows hardware open |
 | WSL fix | .NET, C# server and WebView issues found under WSL2/WSLg | Partly fixed; causes confirmed separately from hypotheses; owner details awaited |
 | 014 | Java bundled vertical slice | Pending |
@@ -1317,6 +1317,19 @@ All three are complete with their ledger sections in [Phase 3A validation](./pha
 | 0059, 0060, 0061 | Proposed (implemented in 013A to 013C) | Accept, 0059 with the `4e2f69b` amendment; 0061 with the open source and catalogue decisions |
 
 This is a suggestion for the owner's pass. No status was changed.
+
+### Owner decisions (2026-12-10)
+
+The owner approved the 013E checkpoint and Phase 3A Stage A:
+
+1. ADR 0042, ADRs 0055 to 0057, and every other proposed ADR above are accepted as suggested, with their existing amendments. 0005 is accepted for its declarative part; its runtime part is superseded by 0055. Statuses are updated in each record and in the [ADR index](../adr/index.md).
+2. The corrected precedence of `4e2f69b` is approved (recorded in ADR 0059).
+3. Managed download sources stay opt-in, and the tool catalogue is maintained and reviewed in this repository (recorded in ADR 0061).
+4. The PF-003 contract rules are approved: explicit size limits, no host callbacks or handles across the boundary, bounded streams and typed errors (recorded in ADR 0051).
+5. Outstanding toolchain limitations are tracked in the [backlog](./backlog.md): removing a tool that an active task or debug session uses, vendor signature verification, and validation on physical platforms.
+6. Phase 3A Stage B (PF-004 to PF-010 with PF-006A) is approved to start now, and the native frontend migration runs as a coordinated parallel track that respects the ownership rules (ADR 0044, ADR 0054).
+
+No executable extension runtime, remote transport, external AI protocol or SDK licence is selected by these decisions. Work continues with PF-004 and stops at the Stage B checkpoint after PF-010.
 
 ### Commands run (Linux x86_64 VM, rustc 1.97.0)
 

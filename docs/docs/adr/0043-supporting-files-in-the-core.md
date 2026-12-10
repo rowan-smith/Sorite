@@ -1,6 +1,6 @@
 # 0043: Supporting files are understood in the core, without servers
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0017](./0017-semantic-editor-features.md), [0033](./0033-capability-and-command-contracts.md) and [0041](./0041-advanced-semantic-intelligence.md); Phase 3 task 013
 

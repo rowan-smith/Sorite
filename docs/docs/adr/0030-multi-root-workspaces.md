@@ -1,6 +1,6 @@
 # 0030: Multi-root workspaces with per-root authority
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0007](./0007-workspace-trust.md) and [0011](./0011-trust-decisions-and-permission-epochs.md) (trust decisions and epochs); Phase 3 task 002
 

@@ -1,6 +1,6 @@
 # 0057: Execution targets and boundaries that keep remote development possible
 
-- Status: Proposed. Direction approved by the owner on 2026-12-10 with the requirements recorded at the end; formal acceptance is decided at the Phase 3 013E checkpoint. No remote development is implemented or approved by this record.
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint, with the requirements recorded at the end. No remote transport is selected; that needs separate approval. Before: Proposed. Direction approved by the owner on 2026-12-10 with the requirements recorded at the end; formal acceptance is decided at the Phase 3 013E checkpoint. No remote development is implemented or approved by this record.
 - Date: 2026-12-09
 - Builds on [0012](./0012-process-supervision.md), [0028](./0028-rendering-runtime-independence.md) and [0030](./0030-multi-root-workspaces.md); specification: [remote development boundaries](../architecture/platform/remote.md); the architecture decision itself belongs to P4-039
 

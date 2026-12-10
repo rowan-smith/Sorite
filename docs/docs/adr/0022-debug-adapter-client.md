@@ -1,6 +1,6 @@
 # 0022: A UI-free DAP client crate with suspend generations
 
-- Status: Proposed (implemented in Phase 2, task 015)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 015)
 - Date: 2026-12-05
 
 ## Context

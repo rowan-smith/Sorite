@@ -1,6 +1,6 @@
 # 0056: AI as a platform capability, with interoperability as a requirement
 
-- Status: Proposed. Direction approved by the owner on 2026-12-10; formal acceptance is decided at the Phase 3 013E checkpoint. No external agent or tool protocol is selected.
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. No external AI protocol is selected; that needs separate approval. Before: Proposed. Direction approved by the owner on 2026-12-10; formal acceptance is decided at the Phase 3 013E checkpoint. No external agent or tool protocol is selected.
 - Date: 2026-12-09
 - Builds on [0008](./0008-ai-boundary.md), [0024](./0024-ai-adapters-and-context-engine.md), [0025](./0025-ai-editor-workflows.md), [0026](./0026-ai-tools-and-agent.md), [0051](./0051-contribution-registries.md) and [0053](./0053-caller-identity-and-access-classes.md); audit findings C-2 to C-8; specification: [AI platform](../architecture/platform/ai-platform.md)
 

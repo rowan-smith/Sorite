@@ -1,6 +1,6 @@
 # 0033: Versioned capability contracts and one command path
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0005](./0005-extension-execution-model.md) (declarative extensions) and [0029](./0029-frontend-roles-after-phase-2-5h.md); Phase 3 task 005
 

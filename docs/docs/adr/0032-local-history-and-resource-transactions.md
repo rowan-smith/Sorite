@@ -1,6 +1,6 @@
 # 0032: Local history and checked resource transactions
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0010](./0010-safe-document-persistence.md) (safe saves) and [0031](./0031-shared-watcher-and-ignore-service.md); Phase 3 task 004
 

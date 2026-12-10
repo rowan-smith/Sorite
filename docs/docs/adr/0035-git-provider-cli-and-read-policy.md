@@ -1,6 +1,6 @@
 # 0035: The Git provider runs the user's Git for status, reads everything else in-process, and never lets a read run repository code
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0031](./0031-shared-watcher-and-ignore-service.md) and [0034](./0034-provider-neutral-version-control.md); Phase 3 task 006
 

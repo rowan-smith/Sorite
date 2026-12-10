@@ -1,6 +1,6 @@
 # 0019: Static Cargo discovery, one rust-analyzer per Cargo workspace, artifacts from Cargo
 
-- Status: Proposed (implemented in Phase 2, task 012)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 012)
 - Date: 2026-12-05
 
 ## Context

@@ -1,6 +1,6 @@
 # 0059: One shared toolchain discovery service, probes as data
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint, including the precedence amendment of `4e2f69b` (system folders and `PATH` as one tier, in launch-`PATH` order).
 - Date: 2026-12-09
 - Builds on [0033](./0033-capability-and-command-contracts.md) and [0042](./0042-ecosystem-language-crates.md); Phase 3 task 013A
 
@@ -34,3 +34,7 @@ Every language provider searched `PATH` on its own (`find_on_path` in the Rust, 
 ## Validation
 
 `ide-toolchains` unit and integration tests (synthetic trees, a fake registry, a fake runner, shell import bounds); `ide-languages` `toolchain_probes` (desktop launch: rustup, pyenv, nvm, user dotnet and SDKMAN found, with no process started); `ide-core` `tool_discovery` (laziness, permissions, overrides, version-file rediscovery); `src-tauri` `toolchains` (bridge). Measurements are in the [Phase 3 ledger](../roadmap/phase-3-validation.md).
+
+## Owner decision at the 013E checkpoint (2026-12-10)
+
+Accepted with the precedence correction of `4e2f69b`: system folders and `PATH` are one tier, in launch-`PATH` order, as in a terminal. Version managers, package managers and managed installs still come first.

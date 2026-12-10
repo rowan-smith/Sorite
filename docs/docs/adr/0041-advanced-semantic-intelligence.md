@@ -1,6 +1,6 @@
 # 0041: Advanced language features stay server-backed, revision-bound and reviewed
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0017](./0017-semantic-editor-features.md), [0029](./0029-frontend-roles-after-phase-2-5h.md) and [0033](./0033-capability-and-command-contracts.md); Phase 3 task 012
 

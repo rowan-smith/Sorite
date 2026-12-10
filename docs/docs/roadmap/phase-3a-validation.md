@@ -15,7 +15,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 |---|---|---|
 | PF-001 | Baseline, reconciliation and ledger | Done (limits listed) |
 | PF-002 | The `ide-contracts` crate | Done (limits listed) |
-| PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected) |
+| PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected). Stage A approved 2026-12-10; the four contract rules are in ADR 0051 |
 | PF-004 | Typed invalidation events from the core | Pending |
 | PF-005 | Caller identity and access classification | Pending |
 | PF-006 | Subsystem ownership and lifecycle | Pending |

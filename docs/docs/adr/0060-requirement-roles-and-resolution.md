@@ -1,6 +1,6 @@
 # 0060: Requirement roles and pure resolution
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0059](./0059-shared-toolchain-discovery.md); Phase 3 task 013B
 

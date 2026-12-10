@@ -1,6 +1,6 @@
 # 0020: Static .NET discovery, SDK selection from disk, csharp-ls, TRX results
 
-- Status: Proposed (implemented in Phase 2, task 013)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 013)
 - Date: 2026-12-05
 
 ## Context
