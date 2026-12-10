@@ -165,12 +165,15 @@ pub struct A11yLimits {
 }
 
 impl Default for A11yLimits {
+    /// Sized so that building the description costs a few milliseconds a
+    /// frame while assistive technology is connected (release build, VM:
+    /// 4,999 lines of 48 bytes about 4 ms; the `a11y_cost` example).
     fn default() -> Self {
         Self {
             margin: 200,
             whole_lines: 5_000,
-            whole_bytes: 1024 * 1024,
-            caret_line_bytes: 256 * 1024,
+            whole_bytes: 256 * 1024,
+            caret_line_bytes: 64 * 1024,
             line_bytes: 4096,
         }
     }
@@ -207,6 +210,22 @@ fn for_chars(text: &str, mut f: impl FnMut(usize, usize, bool)) {
         _ => 2,
     };
     let mut prev = 0u8;
+    if text.is_ascii() {
+        // Every ASCII character is a grapheme of its own (line text holds
+        // no line break, so no CR LF pair).
+        for (at, b) in text.bytes().enumerate() {
+            let c = if (b as char).is_whitespace() {
+                0u8
+            } else if b.is_ascii_alphanumeric() || b == b'_' {
+                1
+            } else {
+                2
+            };
+            f(at, 1, c != 0 && c != prev);
+            prev = c;
+        }
+        return;
+    }
     for (at, g) in text.grapheme_indices(true) {
         let c = class(g);
         let word = c != 0 && c != prev;

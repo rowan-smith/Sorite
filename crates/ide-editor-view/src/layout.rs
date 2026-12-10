@@ -358,28 +358,47 @@ impl Laid {
     /// suggestion, a composition) is left out; the padding a tab expands
     /// to counts as the tab's width.
     pub fn doc_clusters(&self, mut f: impl FnMut(usize, f32, f32)) {
-        let mut out: Vec<(usize, f32, f32)> = Vec::new();
-        let mut c = Cluster::from_byte_index(&self.layout, self.own.start);
-        while let Some(cluster) = c {
-            let r = cluster.text_range();
-            if r.start >= self.own.end {
-                break;
+        // Clusters with their x, walked in visual order once (a cluster's
+        // own `visual_offset` walks the line from its start each time,
+        // which is quadratic in the piece's length).
+        let mut placed: Vec<(usize, f32, f32)> = Vec::new();
+        for line in self.layout.lines() {
+            let mut seen = None;
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                // A shaped run split where the style changes lists all its
+                // clusters from its first glyph run.
+                let r = run.run();
+                if seen == Some(r.index()) {
+                    continue;
+                }
+                seen = Some(r.index());
+                let mut pen = run.offset();
+                for cluster in r.visual_clusters() {
+                    let t = cluster.text_range();
+                    let w = cluster.advance();
+                    if !t.is_empty() && t.start >= self.own.start && t.start < self.own.end {
+                        placed.push((t.start, pen - self.x0, w));
+                    }
+                    pen += w;
+                }
             }
-            if !r.is_empty() && r.start >= self.own.start {
-                let x = cluster.visual_offset().unwrap_or(0.0) - self.x0;
-                let w = cluster.advance();
-                match self.inserted_at(r.start) {
-                    None => out.push((self.to_doc(r.start), x, w)),
-                    Some((_, false)) => {}
-                    Some((_, true)) => {
-                        if let Some(last) = out.last_mut() {
-                            let (lo, hi) = (last.1.min(x), (last.1 + last.2).max(x + w));
-                            *last = (last.0, lo, hi - lo);
-                        }
+        }
+        placed.sort_by_key(|p| p.0);
+        let mut out: Vec<(usize, f32, f32)> = Vec::with_capacity(placed.len());
+        for (start, x, w) in placed {
+            match self.inserted_at(start) {
+                None => out.push((self.to_doc(start), x, w)),
+                Some((_, false)) => {}
+                Some((_, true)) => {
+                    if let Some(last) = out.last_mut() {
+                        let (lo, hi) = (last.1.min(x), (last.1 + last.2).max(x + w));
+                        *last = (last.0, lo, hi - lo);
                     }
                 }
             }
-            c = cluster.next_logical();
         }
         for (doc, x, w) in out {
             f(doc, x, w);
