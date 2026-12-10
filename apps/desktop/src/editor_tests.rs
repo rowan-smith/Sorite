@@ -809,3 +809,120 @@ fn several_selections_copy_as_lines_and_paste_one_line_each() {
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()), "1-a\n2-b\n3-c\n");
 }
+
+/// Screen point of character `ch` of line `line` (its left edge plus a
+/// pixel), from the accessibility tree.
+fn char_point(h: &Harness<'static, AxiomApp>, line: usize, ch: usize) -> egui::Pos2 {
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    let run = editor.children().nth(line).unwrap();
+    let b = run.bounding_box().unwrap();
+    let x = run.data().character_positions().unwrap()[ch];
+    egui::pos2(b.x0 as f32 + x + 1.0, ((b.y0 + b.y1) / 2.0) as f32)
+}
+
+fn pointer(
+    h: &mut Harness<'static, AxiomApp>,
+    at: egui::Pos2,
+    pressed: Option<bool>,
+    modifiers: Modifiers,
+) {
+    h.event(egui::Event::PointerMoved(at));
+    if let Some(pressed) = pressed {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        });
+    }
+    h.step();
+}
+
+/// NF-006: selected text dragged with the mouse moves through the core as
+/// one undo step and stays selected; with Ctrl (Option on macOS) it is
+/// copied.
+#[test]
+fn dragging_selected_text_moves_it_in_one_step() {
+    let (_dir, mut h) = editor_with("one two three\n", "");
+    let id = doc_id(&h);
+    h.state_mut()
+        .ide
+        .set_selection(id, Selection { anchor: 4, head: 7 });
+    frames(&mut h, 2);
+    let from = char_point(&h, 0, 5);
+    let to = char_point(&h, 0, 13);
+    pointer(&mut h, from, Some(true), Modifiers::NONE);
+    for i in 1..=8 {
+        let p = from + (to - from) * (i as f32 / 8.0);
+        pointer(&mut h, p, None, Modifiers::NONE);
+    }
+    pointer(&mut h, to, Some(false), Modifiers::NONE);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "one  threetwo\n");
+    let (a, b) = core_selection(&h);
+    assert_eq!(
+        (a.min(b), a.max(b)),
+        (10, 13),
+        "the dropped text is selected"
+    );
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "one two three\n");
+    // Copy: the text stays where it was.
+    h.state_mut()
+        .ide
+        .set_selection(id, Selection { anchor: 4, head: 7 });
+    frames(&mut h, 2);
+    let start = char_point(&h, 0, 0);
+    let copy = if cfg!(target_os = "macos") {
+        Modifiers::ALT
+    } else {
+        Modifiers::CTRL
+    };
+    // Pressed elsewhere than the first drag (else a quick second press
+    // is a double click).
+    let from = char_point(&h, 0, 6);
+    pointer(&mut h, from, Some(true), Modifiers::NONE);
+    for i in 1..=8 {
+        let p = from + (start - from) * (i as f32 / 8.0);
+        pointer(&mut h, p, None, Modifiers::NONE);
+    }
+    h.event(egui::Event::PointerMoved(start));
+    h.event_modifiers(
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: copy,
+        },
+        copy,
+    );
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "twoone two three\n");
+}
+
+/// NF-006: files dropped on the window open in tabs.
+#[test]
+fn files_dropped_on_the_window_open() {
+    let (dir, mut h) = editor_with("one\n", "");
+    let other = dir.path().join("project").join("dropped.txt");
+    fs::write(&other, "dropped\n").unwrap();
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    h.input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(other.clone())));
+    let want = ide_core::workspace::canonicalize(&other).unwrap();
+    wait_until(&mut h, "the dropped file to open", |app| {
+        active_path(app).is_some_and(|p| p == want || p == other)
+    });
+    assert_eq!(active_text(h.state()), "dropped\n");
+}

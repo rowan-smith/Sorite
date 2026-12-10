@@ -450,3 +450,99 @@ fn assistive_technology_gets_document_text_around_inlays_and_tabs() {
     // Word starts: the tab is its own word, then `let`, `x`, `=`, `1`, `;`.
     assert_eq!(run.word_starts, [1, 5, 7, 9, 10]);
 }
+
+/// NF-006: dragging selected text moves it (or copies it), as one edit
+/// that leaves the dropped text selected; a press inside the selection that
+/// does not move places the caret; dropping onto itself changes nothing.
+#[test]
+fn selected_text_is_dragged_and_dropped() {
+    let (src, mut sh, mut view) = setup("one two three\n");
+    view.set_size(600.0, 200.0);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let at = |view: &mut View, sh: &mut Shared, byte: usize| {
+        let (x, y, h) = view.point_of(sh, &src, Pos::new(0, byte)).unwrap();
+        (x + 1.0, y + h / 2.0)
+    };
+    let press = |view: &mut View, sh: &mut Shared, (x, y): (f32, f32)| {
+        view.act(
+            sh,
+            &src,
+            Action::Press {
+                x,
+                y,
+                extend: false,
+                add: false,
+                clicks: 1,
+            },
+        )
+    };
+    // Select "two" (bytes 4..7).
+    view.set_selections(vec![Sel::new(Pos::new(0, 4), Pos::new(0, 7))]);
+    view.paint(&mut sh, &src, &mut scene);
+    // Press inside, release without moving: a caret where pressed.
+    let inside = at(&mut view, &mut sh, 5);
+    assert!(press(&mut view, &mut sh, inside).is_none());
+    assert!(
+        view.act(&mut sh, &src, Action::Release { copy: false })
+            .is_none()
+    );
+    assert_eq!(view.selections(), &[Sel::caret(Pos::new(0, 5))]);
+    // Drag "two" after "three": moved.
+    view.set_selections(vec![Sel::new(Pos::new(0, 4), Pos::new(0, 7))]);
+    view.paint(&mut sh, &src, &mut scene);
+    press(&mut view, &mut sh, inside);
+    let end = at(&mut view, &mut sh, 13);
+    view.act(&mut sh, &src, Action::Drag { x: end.0, y: end.1 });
+    assert_eq!(view.drop_target(), Some(Pos::new(0, 13)));
+    view.paint(&mut sh, &src, &mut scene);
+    assert!(!scene.above.is_empty(), "the drop point is drawn");
+    let Some(Intent::Drop { changes, select }) =
+        view.act(&mut sh, &src, Action::Release { copy: false })
+    else {
+        panic!("a drop");
+    };
+    assert_eq!(changes.len(), 2);
+    assert_eq!(
+        (changes[0].start, changes[0].end, changes[0].text.as_str()),
+        (Pos::new(0, 4), Pos::new(0, 7), "")
+    );
+    assert_eq!(
+        (changes[1].start, changes[1].text.as_str()),
+        (Pos::new(0, 13), "two")
+    );
+    assert_eq!(select, 1);
+    assert_eq!(view.drop_target(), None);
+    // With copy held, the text is inserted only.
+    view.set_selections(vec![Sel::new(Pos::new(0, 4), Pos::new(0, 7))]);
+    press(&mut view, &mut sh, inside);
+    let start = at(&mut view, &mut sh, 0);
+    view.act(
+        &mut sh,
+        &src,
+        Action::Drag {
+            x: start.0 - 1.0,
+            y: start.1,
+        },
+    );
+    let Some(Intent::Drop { changes, select }) =
+        view.act(&mut sh, &src, Action::Release { copy: true })
+    else {
+        panic!("a copy");
+    };
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        (changes[0].start, changes[0].text.as_str()),
+        (Pos::new(0, 0), "two")
+    );
+    assert_eq!(select, 0);
+    // Dropped onto itself: nothing.
+    view.set_selections(vec![Sel::new(Pos::new(0, 4), Pos::new(0, 7))]);
+    press(&mut view, &mut sh, inside);
+    let six = at(&mut view, &mut sh, 6);
+    view.act(&mut sh, &src, Action::Drag { x: six.0, y: six.1 });
+    assert!(
+        view.act(&mut sh, &src, Action::Release { copy: false })
+            .is_none()
+    );
+}

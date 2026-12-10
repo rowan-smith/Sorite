@@ -216,6 +216,12 @@ pub enum Intent {
     /// Several carets: ascending, non-overlapping changes. After the edit
     /// each caret sits at the end of its inserted text.
     Changes(Vec<Change>),
+    /// Dragged text dropped: ascending, non-overlapping changes, then the
+    /// inserted text of `changes[select]` selected.
+    Drop {
+        changes: Vec<Change>,
+        select: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

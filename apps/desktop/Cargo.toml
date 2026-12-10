@@ -28,6 +28,11 @@ rfd.workspace = true
 log.workspace = true
 env_logger.workspace = true
 
+# Linux primary selection (select to copy, middle-click to paste). Already
+# in the tree through eframe's clipboard support; same features.
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false }
+
 [dev-dependencies]
 egui_kittest.workspace = true
 serde_json.workspace = true
