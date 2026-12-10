@@ -5,7 +5,7 @@ sidebar_label: Native frontend validation
 
 # Native frontend validation
 
-:::info[In progress]
+:::info[Stopped at checkpoint A]
 
 Evidence for the [native frontend migration](./native-frontend-migration.md) ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), queue `next-impl/native-frontend`. Approved as a coordinated parallel track beside Phase 3A Stage B on 2026-12-10. The WebView workbench stays the production default until the owner approves the switch (NF-027). A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -19,10 +19,10 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-004 | Rendering: presenters, renderer choice, retained surface, caret | Done (VM-only evidence, ADR 0045 proposed) |
 | NF-005 | Accessibility foundation and document-relative text | Done (screen readers pending, PV-5) |
 | NF-006 | Input: input methods, key maps, clipboard, drag and drop | Done (real input methods pending, PV-6) |
-| NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Done (adapters listed, NF-R3 open) |
+| NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Done (NF-R3 (1) done; toolchain and output events pending PF-011) |
 | NF-008 | Workspace service boundary and remote readiness | Done (exceptions listed) |
 | NF-009 | Test and measurement harness; budget instrumentation | Done (external measurement X11 only, PV-7) |
-| NF-010 | Checkpoint A | Pending |
+| NF-010 | Checkpoint A | Done: stopped for the owner's review |
 | NF-011 to NF-029 | Shell, views, parity, switch, hardening | Pending |
 
 ## Entry format
@@ -769,6 +769,109 @@ PV-7 added (external measurement on Windows, macOS and Wayland). The figures abo
 - The CI kit runs use debug builds and runners: they prove the kit works, and their figures are not comparable with release figures.
 - The kit's WebView path was not exercised in this package.
 
+## NF-010: Checkpoint A (foundation review)
+
+**Stopped for the owner's review.** The foundation is in place and was reviewed: the editor view in the native app, the renderer and caret defaults, the accessibility and input foundations, the workbench model, the service boundary and the harness. The extended CI run found three regressions in the native app, and all three are fixed. No critical correctness, security or data-loss issue is carried forward. What is still unverified is hardware, real screen readers and real input methods, all listed below. None of it blocks this checkpoint by owner decision, and all of it blocks the default switch (NF-027).
+
+### Review against ADR 0044 and the specification
+
+| Rule | Finding | Evidence |
+|---|---|---|
+| Model and editor view are toolkit-free | Holds. `ide-workbench` and `ide-editor-view` name no egui, eframe, winit, wgpu or glow type; their only dependencies are Parley, fontique, swash, the Unicode crates and the core | `grep` over both crates; `Cargo.toml` of each |
+| Views reach files, processes and paths only through the core | Holds, with three listed exceptions (AI view links, NF-020; the experiment slice, NF-011 and NF-012) | `tests/boundary.rs`, `views_reach_files_only_through_the_core` |
+| No unsafe code | Holds in `ide-workbench`, `ide-editor-view` and `apps/desktop` | `grep unsafe` |
+| Every queue, cache and buffer bounded | Holds: layout cache (aged per frame, capacity in pieces), glyph atlas (1024 × 4096 maximum, then cleared), long-line pieces (4 KiB lines, 2 KiB pieces), accessibility windows, tabs (8 groups, 20 closed), focus history (16), loose files (256), primary selection (1 MiB), dropped files (32), retained surfaces (4), diff text (4 MiB) | Constants in the crates; tests in each package section |
+| Editor never waits on a workspace service | Holds | NF-008 `typing_never_waits_on_a_slow_or_lost_workspace` and `boundary_latency` |
+| Hidden views build nothing | Holds | `ViewSet` counters (NF-007); `Host::paints` (NF-003) |
+| Fonts never come from a workspace | Holds: fontique's system collection only | `ide-editor-view/src/layout.rs` |
+| Trust, permissions and confirmations stay in the core | Holds: no NF package added a confirmation or a path around the core's checks | Packages 001 to 009; the boundary check |
+| Shared crates changed only by agreement | Holds: NF-R1 (approved), NF-R3 (agreed, (1) done by Phase 3) | [Requests](#requests-for-shared-crate-changes) |
+
+### Regressions found and fixed at this checkpoint
+
+| Commit | What | Found by | Regression test |
+|---|---|---|---|
+| 06c1f21 | A jump to a location (a task's error) left focus in the panel. Since NF-006, editor shortcuts follow focus, so undo after the jump did nothing. A jump now focuses the editor, as the WebView reveal does | Real-tool acceptance tests (Rust, Python, C#) in extended CI 48551320953 | `a_jump_to_a_location_focuses_the_editor` |
+| cd3356d | The editor's widget id depended on its place in the window. Closing the Problems panel changed it, and the editor lost the keyboard | Python real-tool acceptance in extended CI 48562350261 | `undo_works_after_jumping_from_the_problems_panel` |
+| 7bdd919 | The scene snapshot counted glyphs, which depends on the font (JetBrains Mono draws `//` as one glyph). It failed on macOS and Windows | Extended CI 48562350261 | `the_scene_snapshot_does_not_depend_on_the_font` |
+
+Phase 3's Windows test `writers_are_enumerated_and_agents_only_propose` (CRLF in its scan) was fixed by the Phase 3 queue in 96fe0ae and merged here.
+
+### Security and correctness assessment
+
+- **Trust boundaries.** The native app adds no new entry into the core: commands run through `execute_command_in`, and file access goes through the core. The boundary check keeps it that way in the fast tier.
+- **Untrusted text.** File content reaches the editor view only. Shaping, bidirectional text and long lines are bounded (NF-002), and five minutes of arbitrary-text fuzzing finds no panic: `SORITE_FUZZ_SECONDS=300 cargo test --release -p ide-editor-view --test text_correctness arbitrary_text_never_panics` passed locally in 300 s and in CI.
+- **Clipboard and drops.** Bounded (1 MiB primary selection, 32 dropped files); dropped files open through the core (NF-006).
+- **Open defect (not critical).** NF-002's wrapped mixed-direction rows: in a 300-seed run, 5 generated lines with nested direction controls break one row differently from the unbroken line. This is a display issue with no data effect, and it stays a production requirement.
+
+### CI and cross-platform evidence
+
+| Run | Commit | Result |
+|---|---|---|
+| Extended 48551320953 | af04e00 (NF-006) | Linux, macOS, licences and docs passed. Windows: Phase 3 fixture failures (since fixed). Real toolchains: the focus regression above |
+| Extended 48562350261 | 06c1f21 | Linux, docs, licences, .NET 10 and 11, WebView candidate on three systems passed. macOS and Windows: the snapshot font issue (fixed in 7bdd919), and on Windows the Phase 3 writer scan (fixed in 96fe0ae). Real toolchains: Rust passed; Python failed on the panel focus issue (fixed in cd3356d); C# hover with AI off timed out at `acceptance_tests.rs:1143`, which also failed at a41f6c9 (before NF-006) and is open |
+| Extended with development builds | Checkpoint commit | Dispatched with this commit; results are reported in the thread, and any failure is fixed before NF-011 |
+
+Locally (Ubuntu 24.04 container, rustc 1.97.0, Xvfb), after cd3356d: `cargo test -p axiom-desktop` passed 63 (4 ignored). The real-tool acceptance tests `rust_through_the_desktop_app` (rust-analyzer 1.97.0, lldb-dap 18) and `python_through_the_desktop_app` (pyright 1.1.414, pytest, debugpy) pass. C# was not run here (no .NET SDK or csharp-ls).
+
+Evidence by source: Linux from the container and the CI runner; Windows and macOS from the CI runners only. No physical machine and no Wayland session was used.
+
+### Measurements by scope: native and WebView, same workloads
+
+Virtual machine, 4 vCPU (Xeon 2.1 GHz), 15.7 GiB, Xvfb 1920 × 1080, scale 1, no refresh rate, llvmpipe (Mesa 25.2.8). Release builds of both apps from 7bdd919. The native app ran with glow and the mesh presenter. Command: `kit.py run --native ... --web ... --tools ... --workloads open50,split,multiselect,idle --runs 3 --machine virtual`. Raw file: `data/native-frontend-nf010-kit.json`. Medians of 3 runs unless stated. Advisory.
+
+| Measurement | Boundary | Native | WebView |
+|---|---|---|---|
+| Key to changed pixels, 100 KB Rust (100 keys) | Outside the process (X11) | p50 11.3 ms, p95 14.2 ms | p50 21.7 ms, p95 29.4 ms |
+| First pixels after spawn | Outside the process (X11) | 116 ms (text shown 137 ms) | 159 ms (text not detected by `xready`) |
+| Start-up to ready | Each app's own mark | 152 ms to first frame presented | 415 ms to ready (2,037 ms on the first, cold run) |
+| Idle memory, whole tree, `small.rs` | Process tree (PSS) | 117.9 MiB, 1 process (one run) | 253.5 MiB, 5 processes (app 117.1, web content 114.3, network 21.5, sandbox 0.6) |
+| Memory scopes, native | Process tree | Frontend 117.9 MiB, document text under 1 KiB, no services or other processes | Not split |
+| `open50` per open | Each app's own steps | p50 18.0 ms, p95 21.7 ms; PSS 136.7 MiB at the end | p50 60 ms, p95 86 ms; PSS 388.6 MiB |
+| `split`, typing in both panes | Each app's own steps | p50 10.0 ms, p95 12.5 ms; PSS 156.1 MiB | p50 62 ms, p95 77 ms; PSS 371.6 MiB |
+| `multiselect`, 10 carets | Each app's own steps | p50 19.9 ms, p95 27.0 ms in this paired run; 9.3 to 9.6 ms p50 when run alone | p50 23 ms, p95 32 ms; PSS 350 MiB |
+| `idle`, 10 s window | CPU from `/proc` | 0.14 CPU s over the workload (16 s); PSS 116.5 MiB | 0.13 CPU s; PSS 253.9 MiB |
+
+Reading the figures:
+
+- Key-to-pixels is the only row with the same boundary for both apps. The `steps` rows use each app's own marks: they come from the same workload definitions, but the two apps mark different points.
+- Native `multiselect` doubled in the paired run. Run alone with the same binary, it was 9.3 to 9.6 ms (two runs). The paired figure is kept as measured. The likely cause is the WebView app's processes still settling from the previous step, but this is not proven.
+- Native idle memory is 13 MiB above NF-009's figure (104.5 MiB). The NF-009 commit rebuilt and measured in the same session gives 119 to 120 MiB, against 115 to 116 MiB for the current code. So the rise comes from the VM session, not the code. Figures from different sessions are not compared.
+
+### Renderer and caret decisions (ADR 0045)
+
+**Confirmed, unchanged.** No measurement since NF-004 contradicts the defaults: glow with the mesh presenter on Linux, wgpu on Windows and macOS with a fallback, and a steady caret with software rendering. The paired run's key-to-pixels (p95 14.2 ms) is in line with NF-004 (14.1 ms on the 900 K file). ADR 0045 stays **proposed** for the owner's decision. It is provisional by rule until PV-4 is measured on hardware.
+
+### Screen-reader and input-method protocols
+
+Not run: no tester, physical machine or assistive technology was available. PV-5 and PV-6 stay open. The platform accessibility trees (AT-SPI, UI Automation, AX) and the X11 keyboard check still pass in CI.
+
+### Parity list
+
+Regenerated at the checkpoint commit and compared with the NF-001 list (see [Parity list](#parity-list)). The 013E freeze commit is ac92833. The only addition since NF-001 is Phase 3A Stage B's contributed views (`DeclarativeView.tsx`, PF-010) with their tests, which will be ported in NF-022. `parity_list.py` now also reads the page commands that PF-007 moved into the session host's table.
+
+### Pending verification
+
+No rows cleared. PV-7 was added in NF-009. The rows marked "first run wanted at checkpoint A" (PV-4, PV-5, PV-6) were not run, because no hardware or testers were available.
+
+### Experimental builds
+
+Both frontends' development builds come from the extended run dispatched on the checkpoint commit (jobs **WebView dev build** and **Native dev build**). They are unsigned run artifacts kept for 14 days. The run id is posted in the thread.
+
+### Owner decisions needed
+
+1. **Continue to NF-011** (shell: rails, docks, tabs, splits, status bar, palette, quick open, menus).
+2. **ADR 0045:** accept the initial renderer, presenter and caret defaults as provisional (PV-4 on hardware before NF-027), or ask for changes.
+3. **NF-002's open defect:** agree that it is fixed before checkpoint C (NF-026) rather than now.
+4. **NF-R3 (2) and (3)**, toolchain and output invalidations: they wait for PF-011. Phase 3A Stage B is stopped for review, so the Development Environment and Output views keep pulling when shown until then (needed by NF-016 and NF-023).
+5. **Hardware and testers:** who runs the kit, the screen-reader protocol and the input-method protocol on physical Windows, macOS and Linux (X11 and Wayland) machines, and when. They are required before NF-027 and wanted before checkpoint B.
+6. **C# real-tool hover** (`acceptance_tests.rs:1143`): it has been open since before NF-006, and the cause is not found. Agree that it is investigated in NF-014 (language features), or earlier if it fails again on the checkpoint run.
+
+### Limitations and unverified behaviour
+
+- No new behaviour differences from the WebView workbench at this checkpoint; the [limitations page](./limitations.md#native-workbench-in-progress) is current.
+- All figures come from one VM session with software rendering. Nothing here is a hardware claim.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -800,9 +903,9 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 
 ## Parity list
 
-:::warning[Provisional]
+:::info[Baseline]
 
-Generated by `python3 tools/native-frontend/parity_list.py` from the WebView workbench at the NF-001 commit. It becomes the parity baseline when re-generated at the Phase 3 013E freeze commit and reviewed. Each line is closed in the package that ports its area, by a native test or a recorded manual check.
+Generated by `python3 tools/native-frontend/parity_list.py`. Reviewed at checkpoint A (NF-010) and regenerated at the checkpoint commit. The Phase 3 013E freeze commit is ac92833. Between it and the NF-001 commit (c96c4eb) the WebView workbench received only WSL2 renderer fixes. Since then Phase 3A Stage B added one view, `DeclarativeView.tsx` (contributed views from capability data, PF-010), with its tests. It is platform-foundation work in scope for parity and is ported in NF-022. Each line is closed in the package that ports its area, by a native test or a recorded manual check.
 
 :::
 
@@ -948,6 +1051,7 @@ The areas of the specification's [parity table](./native-frontend-migration.md#f
 | `apps/desktop-web/src/workbench/CommandPalette.tsx` | The command palette: every command the workbench or the core can run now, from the core's registry, filtered as you type (all words must match the title or id, in any order). |
 | `apps/desktop-web/src/workbench/ContextMenu.tsx` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. |
 | `apps/desktop-web/src/workbench/DebugPanel.tsx` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. |
+| `apps/desktop-web/src/workbench/DeclarativeView.tsx` | A contributed view drawn by the page's own components from a capability's data (PF-010). |
 | `apps/desktop-web/src/workbench/DiffView.tsx` | Read-only comparisons, side by side or unified. |
 | `apps/desktop-web/src/workbench/Explorer.tsx` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). |
 | `apps/desktop-web/src/workbench/Extensions.tsx` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). |
@@ -1085,6 +1189,7 @@ The areas of the specification's [parity table](./native-frontend-migration.md#f
 | `apps/desktop-web/tests/blink.test.ts` | 2 |
 | `apps/desktop-web/tests/conveniences.test.ts` | 1 |
 | `apps/desktop-web/tests/debug.test.ts` | 9 |
+| `apps/desktop-web/tests/declarativeTree.test.ts` | 9 |
 | `apps/desktop-web/tests/diff.test.ts` | 6 |
 | `apps/desktop-web/tests/dock.test.ts` | 6 |
 | `apps/desktop-web/tests/explorer.test.ts` | 7 |
@@ -1126,6 +1231,7 @@ The areas of the specification's [parity table](./native-frontend-migration.md#f
 | `apps/desktop-web/src-tauri/tests/ipc_fuzz.rs` | 3 |
 | `apps/desktop-web/src-tauri/tests/language.rs` | 8 |
 | `apps/desktop-web/src-tauri/tests/owner.rs` | 7 |
+| `apps/desktop-web/src-tauri/tests/presentation.rs` | 2 |
 | `apps/desktop-web/src-tauri/tests/roots.rs` | 4 |
 | `apps/desktop-web/src-tauri/tests/search.rs` | 3 |
 | `apps/desktop-web/src-tauri/tests/tasks.rs` | 4 |
@@ -1133,11 +1239,12 @@ The areas of the specification's [parity table](./native-frontend-migration.md#f
 | `apps/desktop-web/src-tauri/tests/toolchains.rs` | 3 |
 | `apps/desktop-web/src-tauri/tests/typing_vectors.rs` | 1 |
 | `apps/desktop-web/src-tauri/tests/vcs.rs` | 7 |
-| `apps/desktop-web/src-tauri/tests/workbench.rs` | 3 |
+| `apps/desktop-web/src-tauri/tests/workbench.rs` | 4 |
 | `apps/desktop-web/src-tauri/src/app.rs` | 1 |
 | `apps/desktop-web/src-tauri/src/contract.rs` | 3 |
 | `apps/desktop-web/src-tauri/src/renderer.rs` | 7 |
 | `apps/desktop-web/src-tauri/src/sandbox.rs` | 3 |
+| `apps/desktop-web/session-host/src/invalidation_tests.rs` | 7 |
 | `apps/desktop-web/session-host/src/search.rs` | 1 |
 | `apps/desktop-web/session-host/src/semantics.rs` | 1 |
 | `apps/desktop-web/scripts/a11y-browser.mjs` | script |

@@ -1,6 +1,6 @@
 # 0045: Initial renderer, editor presenters and caret default for the native application
 
-- Status: **Proposed** (NF-004, 2026-12-10). For the owner's review at checkpoint A (NF-010). Provisional by rule: no physical hardware was available, so every figure behind it comes from a virtual machine with software rendering.
+- Status: **Proposed** (NF-004, 2026-12-10). For the owner's review at checkpoint A (NF-010). Provisional by rule: no physical hardware was available, so every figure behind it comes from a virtual machine with software rendering. Reviewed at checkpoint A (NF-010): confirmed unchanged, awaiting the owner's decision ([ledger](../roadmap/native-frontend-validation.md#renderer-and-caret-decisions-adr-0045)).
 - Date: 2026-12-10
 - Builds on [0044](./0044-native-workbench-and-editor.md) (native workbench, egui first; NF-004 chooses the initial renderer on evidence, wgpu is not irreversible, the retained software surface with damage tracking stays)
 - Evidence: [validation ledger, NF-004](../roadmap/native-frontend-validation.md#nf-004-rendering-presenters-renderer-choice-retained-surface-caret); raw data `docs/docs/roadmap/data/native-frontend-nf004.json`; how it works: [native rendering](../architecture/native-rendering.md)

@@ -43,6 +43,13 @@ def local_commands() -> list[tuple[str, str, str]]:
     for f in sorted(SRC.rglob("*.ts*")):
         for m in pat.finditer(f.read_text(encoding="utf-8")):
             rows.append((m.group(1), m.group(2), m.group(3) or "View"))
+    # Since PF-007 the page's commands are registered with the core as
+    # frontend commands from the session host's table.
+    table = WEB / "session-host/src/commands.rs"
+    if table.exists():
+        tuple_pat = re.compile(r'\(\s*"([a-z]+\.[A-Za-z.]+)",\s*"([^"]+)",\s*"([^"]+)",\s*&\[')
+        for m in tuple_pat.finditer(table.read_text(encoding="utf-8")):
+            rows.append((m.group(1), m.group(2), m.group(3)))
     seen, unique = set(), []
     for r in rows:
         if r[0] not in seen:
