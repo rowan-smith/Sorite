@@ -126,6 +126,9 @@ pub struct ViewState {
     pub scroll_to_caret: bool,
     /// Take keyboard focus on the next frame (Focus Editor).
     pub request_focus: bool,
+    /// The word (start, in characters) a resting pointer last asked hover
+    /// for; cleared when the pointer moves or leaves.
+    pub pointer_hover: Option<usize>,
     /// One view per pane showing the document: scroll position and
     /// selections survive a tab switch.
     panes: Vec<PaneView>,
@@ -1034,8 +1037,21 @@ pub fn show(
                 .filter(|h| h.doc == id && !word.is_empty() && word.contains(&h.offset))
                 .map(|h| h.text.clone());
             let rest = ui.input(|i| i.pointer.time_since_last_movement());
-            if semantic.is_none() && !word.is_empty() && !response.dragged() {
+            if rest < HOVER_DELAY {
+                // The pointer moved: a new rest may ask again.
+                state.pointer_hover = None;
+            }
+            // One request per rest of the pointer on a word, as the WebView
+            // editor asks on pointer movement only: asking every frame
+            // replaced a hover asked from the keyboard (Show Hover) with
+            // the word under a resting pointer.
+            if semantic.is_none()
+                && !word.is_empty()
+                && !response.dragged()
+                && state.pointer_hover != Some(word.start)
+            {
                 if rest >= HOVER_DELAY {
+                    state.pointer_hover = Some(word.start);
                     // Unsupported servers simply have no hover.
                     let _ = ide.request_hover(id, word.start);
                 } else {
@@ -1051,11 +1067,14 @@ pub fn show(
                 response.clone().on_hover_text_at_pointer(text);
             }
         }
-    } else if ide
-        .hover()
-        .is_some_and(|h| h.doc == id && h.offset != head_char)
-    {
-        ide.clear_hover();
+    } else {
+        state.pointer_hover = None;
+        if ide
+            .hover()
+            .is_some_and(|h| h.doc == id && h.offset != head_char)
+        {
+            ide.clear_hover();
+        }
     }
 
     // Accessibility: the editor node and its text runs.
