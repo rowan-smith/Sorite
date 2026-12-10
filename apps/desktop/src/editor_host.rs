@@ -56,6 +56,9 @@ pub struct Host {
     scene: Scene,
     /// Scenes built since start: a hidden editor adds nothing.
     pub paints: u64,
+    /// The widget of the pane that last had keyboard focus: the key map's
+    /// editor context is this widget being focused.
+    pub focused_widget: Option<egui::Id>,
 }
 
 impl Default for Host {
@@ -76,6 +79,7 @@ impl Host {
             caret: crate::caret::Caret::new(caret),
             scene: Scene::default(),
             paints: 0,
+            focused_widget: None,
         }
     }
 
@@ -511,6 +515,7 @@ pub fn show(
     let has_focus = ctx.memory(|m| m.has_focus(widget_id));
     if has_focus {
         state.focused_pane = pane;
+        host.focused_widget = Some(widget_id);
     }
     let main = pane == state.focused_pane;
 

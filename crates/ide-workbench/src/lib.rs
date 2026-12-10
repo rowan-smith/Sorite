@@ -4,6 +4,7 @@
 //! used here, so every candidate host runs the same code.
 
 pub mod doc;
+pub mod keys;
 pub mod session;
 pub mod slice;
 pub mod term;

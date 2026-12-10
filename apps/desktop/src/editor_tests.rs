@@ -643,3 +643,43 @@ fn syntax_colours_arrive_after_opening() {
         app.editor.scene().glyphs.iter().any(|g| g.color == keyword)
     });
 }
+
+/// NF-006: keys go through the key map with the focused widget as the
+/// when-context. Select All in the editor selects the document; in the
+/// find bar's field it is the field's own key, while find keys and the
+/// palette still work there.
+#[test]
+fn shortcuts_follow_the_focused_widget() {
+    let (_dir, mut h) = editor_with("alpha beta\ngamma\n", "");
+    let len = "alpha beta\ngamma\n".chars().count();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    frames(&mut h, 2);
+    let (a, b) = core_selection(&h);
+    assert_eq!((a.min(b), a.max(b)), (0, len), "Select All in the editor");
+    caret(&mut h, 0);
+    frames(&mut h, 2);
+    // Find opens the bar with its field focused.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    frames(&mut h, 3);
+    assert!(h.state().find.open);
+    h.get_by_label("Find").type_text("beta");
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    frames(&mut h, 2);
+    let (a, b) = core_selection(&h);
+    assert!(a.max(b) - a.min(b) < len, "the field kept Select All: {a}..{b}");
+    // Replace still works from the find bar's field.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::H);
+    frames(&mut h, 3);
+    assert!(h.state().find.replace, "Replace from the find field");
+    // The palette opens from a text field.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    frames(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(super::Dialog::Palette(_))));
+    // A dialog owns the keyboard: Save does nothing while it is open.
+    let saves = h.state().ide.document(doc_id(&h)).unwrap().text.text();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    frames(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(super::Dialog::Palette(_))));
+    assert_eq!(h.state().ide.document(doc_id(&h)).unwrap().text.text(), saves);
+}
