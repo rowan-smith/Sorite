@@ -556,6 +556,29 @@ pub struct Settings {
     pub schemas: SchemasSettings,
     /// Toolchain discovery (`[toolchains]`).
     pub toolchains: ToolchainsSettings,
+    /// The native app (`[native]`); the WebView app ignores it.
+    pub native: NativeSettings,
+}
+
+/// `[native]` settings, read by the native app before its first window.
+/// The core gives them no behaviour; the host validates the values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NativeSettings {
+    /// `auto`, `glow` or `wgpu`; the host treats anything else as `auto`
+    /// and says so.
+    pub renderer: String,
+    /// `blink` (for 10 s after input, then steady) or `steady`.
+    pub caret: String,
+}
+
+impl Default for NativeSettings {
+    fn default() -> Self {
+        Self {
+            renderer: "auto".into(),
+            caret: "blink".into(),
+        }
+    }
 }
 
 /// `[toolchains]` settings.
@@ -759,6 +782,7 @@ impl Default for Settings {
             files: FilesSettings::default(),
             schemas: SchemasSettings::default(),
             toolchains: ToolchainsSettings::default(),
+            native: NativeSettings::default(),
         }
     }
 }
@@ -851,6 +875,18 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_settings_default_parse_and_refuse_unknown_keys() {
+        let settings: Settings = toml::from_str("").unwrap();
+        assert_eq!(settings.native, NativeSettings::default());
+        assert_eq!(settings.native.renderer, "auto");
+        let settings: Settings =
+            toml::from_str("[native]\nrenderer = \"wgpu\"\ncaret = \"steady\"\n").unwrap();
+        assert_eq!(settings.native.renderer, "wgpu");
+        assert_eq!(settings.native.caret, "steady");
+        assert!(toml::from_str::<Settings>("[native]\nfps = 60\n").is_err());
+    }
 
     #[test]
     fn workbench_state_round_trips_is_bounded_and_survives_damage() {
