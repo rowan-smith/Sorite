@@ -48,6 +48,9 @@ pub struct FindBar {
     pub fields: QueryFields,
     /// Focus the search field on the next frame.
     pub focus: bool,
+    /// The bar's text fields as drawn last: find and replace keys work
+    /// there (the key map's find-bar context).
+    pub fields_ids: Vec<egui::Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,7 @@ pub fn find_bar(
     status: &Result<usize, String>,
 ) -> Option<FindAction> {
     let mut action = None;
+    bar.fields_ids.clear();
     egui::Frame::new().inner_margin(4).show(ui, |ui| {
         ui.horizontal(|ui| {
             let response = named(
@@ -86,6 +90,7 @@ pub fn find_bar(
                 ),
                 "Find",
             );
+            bar.fields_ids.push(response.id);
             if std::mem::take(&mut bar.focus) {
                 response.request_focus();
             }
@@ -136,7 +141,7 @@ pub fn find_bar(
         });
         if bar.replace {
             ui.horizontal(|ui| {
-                named(
+                let field = named(
                     ui.add(
                         egui::TextEdit::singleline(&mut bar.fields.replacement)
                             .hint_text("Replace with")
@@ -144,6 +149,7 @@ pub fn find_bar(
                     ),
                     "Replace with",
                 );
+                bar.fields_ids.push(field.id);
                 if ui.button("Replace").clicked() {
                     action = Some(FindAction::Replace);
                 }

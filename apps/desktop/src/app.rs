@@ -787,28 +787,64 @@ impl AxiomApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some() {
+        use ide_workbench::keys::{self, Focus, Mods, Platform, Press};
+        // The when-context: who has the keyboard (as drawn last frame).
+        let focused = ctx.memory(|m| m.focused());
+        let focus = if self.dialog.is_some() {
+            Focus::Dialog
+        } else if self.terminal.focused {
+            Focus::Terminal
+        } else if focused.is_some() && focused == self.editor.focused_widget {
+            Focus::Editor
+        } else if focused.is_some_and(|id| self.find.fields_ids.contains(&id)) {
+            Focus::FindBar
+        } else if ctx.text_edit_focused() {
+            Focus::TextField
+        } else {
+            Focus::Other
+        };
+        if focus == Focus::Dialog {
             return; // dialogs own the keyboard
         }
-        // Most modifiers first, so Ctrl+Shift+S is not taken by Ctrl+S.
-        let bindings: Vec<(String, KeyboardShortcut)> = self
-            .ide
-            .keymap()
-            .bindings()
-            .into_iter()
-            .filter_map(|(command, chord)| Some((command.to_owned(), to_shortcut(chord)?)))
-            .collect();
-        for (command, shortcut) in bindings {
-            // A focused terminal gets plain Ctrl+letter (Ctrl+C, Ctrl+R, …).
-            if self.terminal.focused
-                && shortcut.modifiers == Modifiers::COMMAND
-                && shortcut.logical_key.name().len() == 1
-            {
-                continue;
-            }
-            if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
-                self.run_command(&command, ctx);
-            }
+        let platform = Platform::current();
+        let mut commands = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                // Layout-independent, as `KeyboardEvent.code` in the
+                // WebView workbench.
+                let key = physical_key.unwrap_or(*key);
+                let press = Press::new(
+                    key.name(),
+                    // egui's `command` is the platform's primary modifier
+                    // (some sources set only it).
+                    Mods {
+                        ctrl: modifiers.ctrl || (platform == Platform::Other && modifiers.command),
+                        shift: modifiers.shift,
+                        alt: modifiers.alt,
+                        meta: modifiers.mac_cmd || (platform == Platform::Mac && modifiers.command),
+                    },
+                );
+                match keys::route(self.ide.keymap(), &press, focus, platform) {
+                    Some(command) => {
+                        commands.push(command.to_owned());
+                        false
+                    }
+                    None => true,
+                }
+            });
+        });
+        for command in commands {
+            self.run_command(&command, ctx);
         }
     }
 
