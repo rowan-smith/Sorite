@@ -525,3 +525,97 @@ fn rust_analyzer_serves_the_cargo_workspace_with_one_server() {
         navigated == Some(lib) && ide.caret_display(lib) == Some((2, 8))
     });
 }
+
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn features_examples_and_package_facts_from_the_manifest() {
+    let f = fixture();
+    // `calc` gains features (one gating code), a build script, an example
+    // and an inherited edition.
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"calc\", \"app\"]\nresolver = \"2\"\n\n[workspace.package]\nedition = \"2021\"\nrust-version = \"1.70\"\n",
+    );
+    f.write(
+        "calc/Cargo.toml",
+        "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition.workspace = true\nrust-version.workspace = true\n\n[features]\ndefault = [\"double\"]\ndouble = []\nloud = []\n",
+    );
+    f.write(
+        "calc/build.rs",
+        "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n",
+    );
+    f.write(
+        "calc/src/lib.rs",
+        &format!(
+            "{CALC_LIB}
+/// Twice `a`, only with feature `double`.
+#[cfg(feature = \"double\")]
+pub fn double(a: i32) -> i32 {{
+    a * 2
+}}
+
+/// Fails to build on its own: `loud` without `double` uses it.
+#[cfg(feature = \"loud\")]
+pub fn shout(a: i32) -> i32 {{
+    double(a)
+}}
+"
+        ),
+    );
+    f.write(
+        "calc/examples/tour.rs",
+        "fn main() {\n    println!(\"tour={}\", calc::double(calc::add(1, 2)));\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    let ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    let facts = report.projects[0]
+        .targets
+        .iter()
+        .find(|t| t.kind == TargetKind::Package && t.name == "calc")
+        .unwrap_or_else(|| panic!("{:?}", report.projects[0].targets));
+    assert_eq!(
+        facts.frameworks,
+        [
+            "edition 2021",
+            "rust 1.70",
+            "build script",
+            "feature double (default)",
+            "feature loud"
+        ]
+    );
+    assert!(!f.root.join("Cargo.lock").exists(), "nothing was run");
+
+    let (example, state) = run(&mut ide, "example:calc/tour");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, example));
+    assert!(stdout(&ide, example).contains("tour=6"));
+
+    let (all, state) = run(&mut ide, "check:all-features");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, all));
+    let (alone, state) = run(&mut ide, "feature:calc/double");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, alone));
+
+    // `loud` on its own does not build: the error is the feature's.
+    let (loud, state) = run(&mut ide, "feature:calc/loud");
+    assert!(
+        matches!(state, RunState::Exited { success: false, .. }),
+        "{state:?}"
+    );
+    let view = ide.task_run(loud).unwrap();
+    let error = view
+        .problems
+        .iter()
+        .find(|p| p.diagnostic.severity == TaskSeverity::Error)
+        .unwrap_or_else(|| panic!("{:?}", view.problems));
+    assert!(error.diagnostic.message.contains("double"), "{error:?}");
+    assert_eq!(
+        error.location.as_deref(),
+        Some(f.root.join("calc/src/lib.rs").as_path())
+    );
+    // Workspace-wide `--no-default-features` still builds: `app` depends
+    // on `calc` with its default features, so Cargo unifies `double` in.
+    let (none, state) = run(&mut ide, "check:no-default-features");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, none));
+}
