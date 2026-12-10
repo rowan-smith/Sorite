@@ -1,0 +1,398 @@
+//! The shell of the native workbench (NF-011): the per-window state the
+//! frame around the views is drawn from. Docks and their layout (stored
+//! per workspace), editor groups and tabs, recently closed files, focus,
+//! lazily built views and the open picker live here; the host draws them
+//! and forwards input, and keeps none of it.
+//!
+//! The layout commands of the WebView workbench that the core does not
+//! carry out (`view.toggleLeftSideBar`, `view.splitEditor`, ...) are
+//! registered under [`super::commands::FRONTEND`] with the same ids, so
+//! key bindings and menus carry over between the two workbenches.
+
+use std::path::PathBuf;
+
+use ide_core::Ide;
+use ide_core::commands::{CommandContext, CommandDescriptor, RegisterError, ids};
+use ide_core::config::WorkbenchLayout;
+use ide_core::documents::DocumentId;
+use ide_core::presentation::ViewCondition;
+
+use super::commands::FRONTEND;
+use super::focus::{Focus, Region};
+use super::layouts::Layouts;
+use super::palette::Palette;
+use super::tabs::{Groups, remember_closed, take_closed};
+use super::views::{
+    Dock, ViewSet, dock_visible, hide_view, move_view, reorder_view, reset_layout, show_view,
+    toggle_dock, toggle_view,
+};
+
+/// Commands of the native shell the core does not carry out: (id,
+/// title, category, when). The ids are the WebView workbench's.
+pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
+    use CommandContext::{Editor, Workspace};
+    &[
+        ("view.splitEditor", "Split Editor", "View", &[Editor]),
+        (
+            "go.workspaceSymbol",
+            "Go to Symbol in Workspace…",
+            "Go",
+            &[Workspace],
+        ),
+        (
+            "view.toggleLeftSideBar",
+            "Toggle Left Side Bar",
+            "View",
+            &[],
+        ),
+        (
+            "view.toggleRightSideBar",
+            "Toggle Right Side Bar",
+            "View",
+            &[],
+        ),
+        ("view.togglePanel", "Toggle Bottom Panel", "View", &[]),
+        (
+            "view.distractionFree",
+            "Toggle Distraction-Free Mode",
+            "View",
+            &[],
+        ),
+        ("view.resetLayout", "Reset Layout", "View", &[]),
+        (
+            "view.reopenClosedEditor",
+            "Reopen Closed Editor",
+            "View",
+            &[],
+        ),
+        (
+            "view.togglePinEditor",
+            "Pin or Unpin Editor",
+            "View",
+            &[Editor],
+        ),
+        ("view.showOutput", "Show Output", "View", &[]),
+        ("view.showExplorer", "Show Explorer", "View", &[Workspace]),
+    ]
+};
+
+/// Register [`SHELL_COMMANDS`] in the core's registry (frontend kind).
+pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
+    ide.register_commands(SHELL_COMMANDS.iter().map(|(id, title, category, when)| {
+        CommandDescriptor::frontend(FRONTEND, id, title, category, when)
+    }))
+}
+
+/// Whether the core offers view `id` now: it is listed in the
+/// presentation registry and its conditions hold. `capability` answers
+/// for frontend capabilities (`localHistory`, `ai`, ...).
+pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
+    let Some(view) = ide.presentation().view(id) else {
+        return false;
+    };
+    view.when.iter().all(|c| match c {
+        ViewCondition::Workspace => ide.workspace().is_some(),
+        ViewCondition::Capability(name) => capability(name),
+    })
+}
+
+/// What a shell command asks of the host beyond the model's own change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellRun {
+    /// Done in the model; the host only redraws (and saves the layout).
+    Done,
+    /// Open this file again (Reopen Closed Editor).
+    Reopen(PathBuf),
+    /// Show view `id` and give it the keyboard.
+    FocusView(&'static str),
+    /// Open the workspace symbol picker.
+    SymbolPicker,
+    /// Nothing to do (no editor, nothing closed, ...).
+    Nothing,
+    /// Not a shell command: the host carries it out.
+    NotShell,
+}
+
+/// The window's shell state.
+#[derive(Debug)]
+pub struct Shell {
+    pub layouts: Layouts,
+    pub groups: Groups<DocumentId>,
+    /// Recently closed files, most recent last (bounded by
+    /// [`super::tabs::MAX_CLOSED`]).
+    pub closed: Vec<PathBuf>,
+    pub focus: Focus,
+    pub views: ViewSet,
+    /// The open picker (palette, quick open, a chooser), one at a time.
+    pub palette: Option<Palette>,
+    /// Layout changes not yet written (sizes while dragging a splitter
+    /// are written when the drag ends).
+    pub layout_dirty: bool,
+}
+
+impl Shell {
+    pub fn new(layouts: Layouts) -> Self {
+        Self {
+            layouts,
+            groups: Groups::default(),
+            closed: Vec::new(),
+            focus: Focus::default(),
+            views: ViewSet::default(),
+            palette: None,
+            layout_dirty: false,
+        }
+    }
+
+    pub fn layout(&self) -> &WorkbenchLayout {
+        &self.layouts.layout
+    }
+
+    /// Change the layout through `f`; it is written at the next
+    /// [`Shell::save_layout`].
+    pub fn change_layout(&mut self, f: impl FnOnce(&mut WorkbenchLayout)) {
+        let before = self.layouts.layout.clone();
+        f(&mut self.layouts.layout);
+        if self.layouts.layout != before {
+            self.layout_dirty = true;
+            let groups = self.groups.groups.len();
+            self.focus.reconcile(&self.layouts.layout, groups);
+        }
+    }
+
+    /// Write the layout if it changed. Errors are for a notice; the
+    /// layout stays in use.
+    pub fn save_layout(&mut self) -> std::io::Result<bool> {
+        if !self.layout_dirty {
+            return Ok(false);
+        }
+        self.layout_dirty = false;
+        self.layouts.save()
+    }
+
+    /// The active document of the active group.
+    pub fn active(&self) -> Option<DocumentId> {
+        self.groups.active_doc().copied()
+    }
+
+    /// Show `doc` in the active group.
+    pub fn open(&mut self, doc: DocumentId) {
+        self.groups.open(doc);
+        self.focus.focus(Region::Editors(self.groups.active));
+    }
+
+    /// Close the tab of `doc` in `group`, remembering `path` for Reopen
+    /// Closed Editor. Returns whether the document is still open in
+    /// another group (the host closes it in the core only when not).
+    pub fn close_tab(&mut self, group: usize, doc: DocumentId, path: Option<PathBuf>) -> bool {
+        let still_open = self.groups.close(group, &doc);
+        if !still_open && let Some(path) = path {
+            remember_closed(&mut self.closed, path);
+        }
+        self.focus
+            .reconcile(&self.layouts.layout, self.groups.groups.len());
+        still_open
+    }
+
+    /// The core closed `doc`: drop its tabs everywhere.
+    pub fn forget(&mut self, doc: DocumentId) {
+        self.groups.forget(&doc);
+        self.focus
+            .reconcile(&self.layouts.layout, self.groups.groups.len());
+    }
+
+    /// Show view `id`, in its dock.
+    pub fn show_view(&mut self, id: &str) {
+        self.change_layout(|l| show_view(l, id));
+        let dock = super::views::dock_of(self.layout(), id);
+        self.focus.focus(Region::Dock(dock));
+    }
+
+    pub fn toggle_view(&mut self, id: &str, available: &dyn Fn(&str) -> bool) {
+        self.change_layout(|l| toggle_view(l, id, available));
+    }
+
+    pub fn hide_view(&mut self, id: &str) {
+        self.change_layout(|l| hide_view(l, id));
+    }
+
+    pub fn move_view(&mut self, id: &str, dock: Dock) {
+        self.change_layout(|l| move_view(l, id, dock));
+    }
+
+    pub fn reorder_view(&mut self, id: &str, delta: isize, available: &dyn Fn(&str) -> bool) {
+        self.change_layout(|l| {
+            reorder_view(l, id, delta, available);
+        });
+    }
+
+    pub fn dock_visible(&self, dock: Dock) -> bool {
+        dock_visible(self.layout(), dock)
+    }
+
+    /// Carry out a shell command. `available` says which views the
+    /// window can show; `is_open` whether a path is open now.
+    pub fn run(
+        &mut self,
+        id: &str,
+        available: &dyn Fn(&str) -> bool,
+        is_open: &dyn Fn(&PathBuf) -> bool,
+    ) -> ShellRun {
+        let view = |shell: &mut Self, view: &'static str| {
+            if !available(view) {
+                return ShellRun::Nothing;
+            }
+            shell.toggle_view(view, available);
+            ShellRun::Done
+        };
+        match id {
+            "view.toggleLeftSideBar" => self.change_layout(|l| toggle_dock(l, Dock::Left)),
+            "view.toggleRightSideBar" => self.change_layout(|l| toggle_dock(l, Dock::Right)),
+            "view.togglePanel" => self.change_layout(|l| toggle_dock(l, Dock::Bottom)),
+            "view.distractionFree" => self.change_layout(|l| l.zen = !l.zen),
+            "view.resetLayout" => self.change_layout(reset_layout),
+            "view.splitEditor" => {
+                let Some(doc) = self.active() else {
+                    return ShellRun::Nothing;
+                };
+                if !self.groups.split(doc) {
+                    return ShellRun::Nothing;
+                }
+                self.focus.focus(Region::Editors(self.groups.active));
+            }
+            "view.togglePinEditor" => {
+                let Some(doc) = self.active() else {
+                    return ShellRun::Nothing;
+                };
+                let group = self.groups.active;
+                let pinned = self.groups.groups[group].pinned.contains(&doc);
+                self.groups.pin(group, &doc, !pinned);
+            }
+            "view.reopenClosedEditor" => {
+                return match take_closed(&mut self.closed, is_open) {
+                    Some(path) => ShellRun::Reopen(path),
+                    None => ShellRun::Nothing,
+                };
+            }
+            ids::NEXT_TAB => self.groups.cycle(1),
+            ids::PREVIOUS_TAB => self.groups.cycle(-1),
+            ids::TOGGLE_PROBLEMS => return view(self, "problems"),
+            ids::TOGGLE_TASKS => return view(self, "tasks"),
+            ids::TOGGLE_DEBUG => return view(self, "debug"),
+            ids::AI_CHAT => return view(self, "ai"),
+            "view.showOutput" | "view.showExplorer" | ids::FIND_IN_FILES => {
+                let target = match id {
+                    "view.showOutput" => "output",
+                    "view.showExplorer" => "explorer",
+                    _ => "search",
+                };
+                if !available(target) {
+                    return ShellRun::Nothing;
+                }
+                self.show_view(target);
+                return ShellRun::FocusView(target);
+            }
+            "go.workspaceSymbol" => return ShellRun::SymbolPicker,
+            _ => return ShellRun::NotShell,
+        }
+        ShellRun::Done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::views::{dock_of, is_shown};
+
+    fn shell(name: &str) -> (Shell, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("nf-shell-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let layouts = Layouts::load(&dir.join("workbench.toml"), Some(&dir));
+        (Shell::new(layouts), dir)
+    }
+
+    fn all(_: &str) -> bool {
+        true
+    }
+
+    fn none(_: &PathBuf) -> bool {
+        false
+    }
+
+    #[test]
+    fn dock_commands_change_and_store_the_layout() {
+        let (mut s, dir) = shell("docks");
+        assert!(s.dock_visible(Dock::Left));
+        assert_eq!(s.run("view.toggleLeftSideBar", &all, &none), ShellRun::Done);
+        assert!(!s.dock_visible(Dock::Left));
+        s.run("view.togglePanel", &all, &none);
+        assert!(s.dock_visible(Dock::Bottom));
+        s.run("view.distractionFree", &all, &none);
+        assert!(!s.dock_visible(Dock::Bottom), "zen hides every dock");
+        assert!(s.save_layout().unwrap(), "written once");
+        assert!(!s.save_layout().unwrap(), "nothing new to write");
+        s.run("view.resetLayout", &all, &none);
+        assert!(s.dock_visible(Dock::Left));
+        assert!(!s.dock_visible(Dock::Bottom));
+        s.save_layout().unwrap();
+
+        let again = Layouts::load(&dir.join("workbench.toml"), Some(&dir));
+        assert_eq!(again.layout, *s.layout(), "kept per workspace");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn view_commands_toggle_their_view_and_skip_unavailable_ones() {
+        let (mut s, dir) = shell("views");
+        s.run(ids::TOGGLE_PROBLEMS, &all, &none);
+        assert!(is_shown(s.layout(), "problems", &all));
+        s.run(ids::TOGGLE_PROBLEMS, &all, &none);
+        assert!(!is_shown(s.layout(), "problems", &all));
+        let no_ai = |id: &str| id != "ai";
+        assert_eq!(s.run(ids::AI_CHAT, &no_ai, &none), ShellRun::Nothing);
+        assert!(!s.dock_visible(Dock::Right));
+        assert_eq!(
+            s.run(ids::FIND_IN_FILES, &all, &none),
+            ShellRun::FocusView("search")
+        );
+        assert_eq!(s.layout().activity, "search");
+        assert_eq!(s.focus.current(), Region::Dock(Dock::Left));
+        s.move_view("search", Dock::Right);
+        assert_eq!(dock_of(s.layout(), "search"), Dock::Right);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tabs_split_pin_close_and_reopen() {
+        let (mut s, dir) = shell("tabs");
+        let mut ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("config")),
+        ));
+        let a = ide.new_untitled();
+        let b = ide.new_untitled();
+        assert_eq!(s.run("view.splitEditor", &all, &none), ShellRun::Nothing);
+        s.open(a);
+        s.open(b);
+        s.run("view.togglePinEditor", &all, &none);
+        assert_eq!(s.groups.groups[0].tabs, [b, a], "pinned first");
+        s.run("view.splitEditor", &all, &none);
+        assert_eq!(s.groups.groups.len(), 2);
+        assert_eq!(s.focus.current(), Region::Editors(1));
+        assert!(
+            s.close_tab(1, b, Some("b.rs".into())),
+            "still open on the left"
+        );
+        assert!(s.closed.is_empty(), "not closed while open elsewhere");
+        assert!(!s.close_tab(0, b, Some("b.rs".into())));
+        assert_eq!(
+            s.run("view.reopenClosedEditor", &all, &none),
+            ShellRun::Reopen("b.rs".into())
+        );
+        assert_eq!(
+            s.run("view.reopenClosedEditor", &all, &none),
+            ShellRun::Nothing
+        );
+        assert_eq!(s.run("file.save", &all, &none), ShellRun::NotShell);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
