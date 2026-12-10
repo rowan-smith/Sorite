@@ -35,10 +35,11 @@ One row per claim that could not be verified where it should have been. Every ro
 
 | Id | What | Why pending | Evidence so far | Needed | Blocks |
 |---|---|---|---|---|---|
-| PV-1 | The promoted editor view's shaping, bidirectional caret movement and emoji on Windows and macOS system fonts | No physical Windows or macOS machine | Tests pass on Linux (Ubuntu 24.04 container); Windows and macOS CI runners run the same tests in the extended tier | A physical Windows 11 and macOS machine, `cargo test -p ide-editor-view` and a visual check of the `shot` example output | NF-027 |
+| PV-1 | The promoted editor view's shaping, bidirectional caret movement and emoji on Windows and macOS system fonts | No physical Windows or macOS machine | Tests pass on Linux (Ubuntu 24.04 container) and, since a41f6c9, on the Windows and macOS CI runners (extended run 48543393263) | A physical Windows 11 and macOS machine, `cargo test -p ide-editor-view` and a visual check of the `shot` example output | NF-027 |
 | PV-3 | The application's editor with a real input method (IBus, Fcitx, Windows IME, macOS input sources) and a real screen reader (Orca, NVDA, Narrator, VoiceOver) | No physical machine or assistive technology here | Injected IME events and the AccessKit tree in the app's tests (NF-003); window check under Xvfb with the X keyboard | NF-005 and NF-006 scripts on physical machines with the named tools | NF-027 |
 | PV-2 | Everything the feasibility ledgers measured on a virtual machine (memory, start-up, key-to-pixels, idle CPU) | No physical hardware | VM-only figures in [Stage C](./frontend-feasibility-stage-c.md) | The NF-009 harness on physical machines of the three platforms | NF-027 |
 | PV-4 | The renderer defaults (glow on Linux, wgpu on Windows and macOS) and the caret's blink cost with a GPU | No physical hardware; no GPU in the VM | NF-004 measurements with software rendering only; Windows and macOS start-up in CI (runners) | `tools/native-frontend/measure_renderers.py` (or the NF-009 harness) on physical machines of the three platforms at 1080p and 4K | NF-027; reviewed at checkpoint A |
+| PV-5 | Real screen readers with the native editor: NVDA and Narrator (Windows), VoiceOver (macOS), Orca (Linux); whether a moving text window is acceptable for large documents or a platform text provider is needed | No tester, physical machine or screen reader here | Platform trees read by `tools/native-frontend/a11y_tree_check.py` in CI (AT-SPI, UI Automation, AX); AccessKit consumer tests | The [screen-reader protocol](../testing/screen-reader-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 
 ## Requests for shared-crate changes
 
@@ -395,6 +396,86 @@ PV-4 added (renderer defaults and blink cost on hardware; Windows and macOS star
 - The retained presenter is opt-in and costs memory at high resolutions; it does not reduce CPU inside egui.
 - Scale and refresh rate were fixed (1, none). Behaviour at fractional scales is covered by the presenter test, not measured.
 
+## NF-005: Accessibility foundation and document-relative text
+
+Screen readers now get the document's own text at document positions: the whole text of a document up to 5,000 lines and 256 KiB, and a window that follows the caret and the screen beyond that, with long lines in bounded runs. Notices are announced. A script reads the editor through each platform's accessibility interface in CI. How it works: [accessibility model](../architecture/native-frontend.md#accessibility-model).
+
+### Changed files
+
+- `crates/ide-editor-view/src/view.rs`: `A11yTree` (runs, anchor, focus, whether whole), `A11yLine` as a run of one line (line, start byte, text, character lengths, positions, widths, word starts, direction, flags), `A11yLimits`, `View::a11y_tree`; `a11y_window` and `a11y` kept as narrower forms; `a11y_position` for document positions. Characters are grapheme clusters, with an ASCII fast path.
+- `crates/ide-editor-view/src/layout.rs`: inserted text knows whether it is a tab's padding; `Laid::doc_clusters` gives where each document character is drawn, without inlays, ghost text or pre-edit, a tab's padding merged into the tab, in one visual pass.
+- `apps/desktop/src/editor_host.rs`: run nodes keyed by (line, start byte); selection requests resolved through runs; `ScrollIntoView` on an off-screen run scrolls there. `app.rs`: notices are live regions, the dismiss button is named.
+- Tests: `apps/desktop/src/editor_tests.rs` (three new, IME tests now expect document text), `ui_tests.rs` (one new), `ide-editor-view` `tests/features.rs` (inlays, ghost text, folds, tabs), `ide-workbench` `tests/editing.rs` (runs equal the document range, tabs included).
+- `crates/ide-editor-view/examples/a11y_cost.rs` (new), `tools/native-frontend/a11y_tree_check.py` (new), `.github/workflows/ci.yml` (Linux step after the smoke test; Windows and macOS step after the launch).
+- Fix found by the NF-004 extended run (commit 32ef126): two `complex_text` assertions measured distances in multiples of the Latin character width, which depends on the fallback font for Hebrew; they now ask for more than one width and half a width (the asserted behaviour, two separate places, is unchanged), and the Linux job installs the fonts the text tests use. The Windows and macOS builds failed on an unused `Gpu` variant; fixed.
+- Fix found by the first Windows and macOS test runs (commit a41f6c9): without JetBrains Mono the editor took digits and spaces from Apple Color Emoji on macOS and a proportional font on Windows. The font list now names each system's monospace font before the emoji fonts, and the Windows and macOS colour emoji fonts by name ([limitations](./limitations.md)).
+- Docs: [native frontend, accessibility model](../architecture/native-frontend.md#accessibility-model), [screen-reader protocol](../testing/screen-reader-protocol.md) (new), [limitations](./limitations.md#native-workbench-in-progress), this section.
+
+### Decisions
+
+- **The window approach, no platform text provider.** A provider means one adapter of our own per platform beside AccessKit's. It is built only where the manual protocol shows the window is unacceptable (PV-5).
+- **Limits sized by cost.** The whole-document limit was lowered from 1 MiB to 256 KiB and the caret line's window from 256 KiB to 64 KiB, after measuring the description: a 1 MB single-line document cost about 45 ms a frame exposed whole.
+- **Rectangles on request means on screen.** Off-screen runs carry no positions; a client's scroll-into-view request brings the line on screen, where it gets them.
+- **Display-only text is not exposed.** Inlay hints, inline suggestions and pre-edit text are left out so positions stay exact; folded lines stay in.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Positions are document-relative and stable | Run identity is (line, start byte); `a_document_under_the_limit_is_read_whole_and_positions_survive_edits`; the 100,000-line test keeps a position at line 150 across a window move |
+| Whole text under a stated size; a window that follows otherwise | `a_document_under_the_limit_is_read_whole_and_positions_survive_edits` (3,000 lines); `a_large_document_is_read_end_to_end_through_a_window_that_follows` (100,000 lines read to the end through the AccessKit consumer) |
+| Long lines exposed completely, bounded pieces | `a_long_line_is_exposed_completely_in_bounded_runs` (84 KB line, 250-character runs, global index across runs) |
+| Rectangles for any line in the tree, on request | Runs on screen carry positions (features and IME tests); `ScrollIntoView` handled in `editor_host.rs`; platform check reads character extents (AT-SPI) and bounding rectangles (UI Automation) |
+| Exact display-to-document mapping (inlays, folds) | `features.rs`: inlay, ghost text, folds, and `assistive_technology_gets_document_text_around_inlays_and_tabs`; `ide-workbench` `editing` (runs equal the document, tabs included) |
+| Caret, selection, text and focus notifications; live regions | Tree updates per frame (IME and selection tests); `notices_are_announced_to_assistive_technology` |
+| Evaluate a platform text provider | [Architecture page](../architecture/native-frontend.md#a-platform-text-provider): not built; decided by PV-5 |
+| Manual protocol | [Screen-reader protocol](../testing/screen-reader-protocol.md); not run (PV-5) |
+| Platform tree checks in CI on three systems | Pass on Linux (AT-SPI), Windows (UI Automation) and macOS (AX), extended run 48543393263 |
+| Bounded; the view keeps no document text | `A11yLimits`; the description is rebuilt per frame only while a client is connected (`accesskit_node_builder` returns nothing otherwise) and dropped after it |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --all-targets -p ide-editor-view -p ide-workbench -p axiom-desktop -- -D warnings` | Pass |
+| `cargo test -p ide-editor-view -p ide-workbench -p axiom-desktop` | All pass (`axiom` 46 and 4 ignored real-tool tests; 4 new tests here) |
+| `dbus-run-session -- xvfb-run python3 tools/native-frontend/a11y_tree_check.py target/debug/axiom` | Pass locally and in CI (Linux): role `entry`, name "Editor: a11y_probe.rs", 7,389 characters equal to the document |
+| Same script, Windows (UI Automation) and macOS (AX) in the extended tier, runs 48539675169 and 48543393263 | Pass on both runners (run 48543393263, commit a41f6c9): Windows `ControlType.Edit` and macOS `AXTextArea`, 7,389 characters equal to the document, line 350 and rectangles read. The macOS runner grants the AX permission. The first macOS run read `AXValue`, which AccessKit leaves empty; the script now reads `AXStringForRange` as VoiceOver does |
+| `cargo test --workspace` on the Windows and macOS runners, run 48543393263 | macOS: pass. Windows: all native-frontend crates pass; two `ide-core` fixture tests fail on CRLF checkouts (Phase 3 owner told) |
+| `cd docs && npm run build` | Success |
+
+### Measurements
+
+Advisory, **virtual machine only** (4 vCPU, no GPU), release build, medians of 30 calls of `View::a11y_tree` (`a11y_cost` example), window 1200 × 800:
+
+| Document | Runs | Characters | Unchanged | After an edit |
+|---|---|---|---|---|
+| 100 lines (whole) | 100 | 4,509 | 0.15 ms | 0.17 ms |
+| 4,999 lines of ASCII (whole) | 4,999 | 242,760 | 3.0 ms | 3.5 ms |
+| 2,000 mixed-script lines (whole) | 2,000 | 122,699 | 7.5 ms | 7.5 ms |
+| 100,000 lines (window) | 201 | 9,256 | 0.20 ms | 0.22 ms |
+| 200 KB line (whole) | 801 | 200,029 | 1.0 ms | 1.0 ms |
+| 1 MB line (window) | 263 | 65,536 | 0.43 ms | 0.44 ms |
+
+Before the one-pass placement, the 1 MB line cost 42 ms and 100 lines 1.0 ms. The cost of building AccessKit nodes in the host is not separated: a typing run of the application on a 5,000-line file with the accessibility bus enabled showed no difference from one without, but it was not confirmed that the adapter was active during the run.
+
+### Parity lines closed
+
+None of the WebView's parity lines; the accessibility scripts group of the test inventory is now covered by the native script.
+
+### Pending verification
+
+PV-5 added (real screen readers; whether a platform text provider is needed).
+
+### Limitations and unverified behaviour
+
+- No real screen reader has been used (PV-5). The checks read the platform tree, not what is announced.
+- Lines off screen in a windowed document expose only their first 4,096 bytes; runs off screen have no rectangles until scrolled into view.
+- Inlay hints, inline suggestions and pre-edit text are not read.
+- Only piece 0 and the caret's piece of a long visible line carry positions.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -418,7 +499,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Dialogs, owner failure, recovery | `src-tauri/tests/owner.rs`, `src-tauri/src/app.rs`; script `dialog_check.py` | NF-024 |
 | Polyglot acceptance | `src-tauri/tests/acceptance.rs` (real tools, opt-in) | NF-018 (daily editing), NF-026 (parity) |
 | Bridge, transport, page refresh, contract, renderer policy | `protocol`, `transport`, `refresh`; `src-tauri/tests/ipc_fuzz.rs`; `src-tauri/src/contract.rs`, `renderer.rs` | **Not carried over**: the page bridge, its fuzzing, the replica reconciliation and the main-window renderer policy do not exist in the native application (specification, "Not carried over"). Bounded requests and the session-failure behaviour they protect are re-tested where they live in the native app (NF-008, NF-024) |
-| Accessibility scripts | `a11y-browser.mjs`, `a11y_tree_check.py` | NF-005 |
+| Accessibility scripts | `a11y-browser.mjs`, `a11y_tree_check.py` | **NF-005** (`tools/native-frontend/a11y_tree_check.py`: AT-SPI, UI Automation, AX; the WebView-only browser check is not carried over) |
 | Input scripts | `input_check.py`, `keyboard_ime_check.py` | NF-006 |
 | Measurement scripts | `idle_cpu`, `memory_cycles`, `startup_breakdown`, `workloads`, `workloads_table`, `native_bench`, `points`, `compare`, `app_log`, `cleanup_check` | NF-009 |
 | Self-test, compatibility report | `selftest.py`, `compat.py`, `compat-browser.mjs` | NF-009 (harness), NF-027 (verification) |
