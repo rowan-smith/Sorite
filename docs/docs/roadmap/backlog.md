@@ -219,6 +219,9 @@ Items the [Phase 3A plan](./phase-3a.md) deferred, superseded or left for a sepa
 | Language-service memory, persistent semantic intelligence, indexing, background resource coordination, allocation efficiency | Separate investigation, not superseded by Phase 3A | Phase 4 indexing and project-model packages; Phase 4H measurement and efficiency packages |
 | Physical-hardware measurements for the Phase 3A baseline and budgets | Pending verification | Recorded by PF-001 and PF-016; mandatory before the default frontend switch |
 | Dependabot findings in the reference hosts' lockfiles | Open owner decision since Phase 3 001 | Any time |
+| Removing a managed tool that an active task or debug session is using | Tracked (owner, 013E checkpoint) | Toolchain follow-up; today removal is refused only for the running language services |
+| Vendor signature verification for managed downloads (GPG checksum lists, Authenticode) | Tracked (owner, 013E checkpoint) | Pinned hashes are the trust anchor today; catalogue signing waits for release signing |
+| Toolchain behaviour on physical Windows and macOS machines | Pending verification (owner, 013E checkpoint) | Recorded by each checkpoint; never blocks a package |
 
 ## From the frontend feasibility experiment
 

@@ -1,6 +1,6 @@
 # 0061: Managed tool installations: catalogue, verification, consent
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint: download sources stay opt-in (off by default), and the catalogue is maintained and reviewed in the repository.
 - Date: 2026-12-09
 - Builds on [0059](./0059-shared-toolchain-discovery.md) and [0060](./0060-requirement-roles-and-resolution.md); Phase 3 task 013C
 
@@ -31,3 +31,9 @@ Discovery (013A) and resolution (013B) can say that a project needs Node 26 or t
 - **Run vendor install scripts** (`dotnet-install.sh`, `rustup-init`). This would track vendors automatically, but it runs remote code and changes shell profiles. Those tools stay guided.
 - **Use `tar`'s own unpack.** It is well tested, but it allows hard links and writes through links unless configured carefully, and it does not bound expansion. A small reader of our own keeps every rule visible and tested.
 - **Remember consent for every source at once.** Fewer prompts, but the user would never see which host a download comes from.
+
+## Owner decision at the 013E checkpoint (2026-12-10)
+
+- Download sources stay opt-in: off by default, enabled per source by the user.
+- The catalogue is maintained in this repository and changed only through review, like code.
+- Tracked limitations (backlog): removing a tool that an active task or debug session is using; vendor signature verification (only pinned hashes are checked today); validation on physical Windows and macOS machines.

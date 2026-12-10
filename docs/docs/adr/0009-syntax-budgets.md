@@ -1,6 +1,6 @@
 # 0009: Syntax analysis limits and keystroke budget
 
-- Status: Proposed (implemented in the MVP)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in the MVP)
 - Date: 2026-12-05
 
 ## Context

@@ -1,6 +1,6 @@
 # 0005: Declarative extensions now; out-of-process code later
 
-- Status: Proposed (format 1 implemented; runtime proposed only)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint for the declarative part (manifest formats, contributions). The runtime part is superseded by [0055](./0055-extension-platform.md); no executable runtime is selected. Before: Proposed (format 1 implemented; runtime proposed only)
 - Date: 2026-12-05
 
 ## Context

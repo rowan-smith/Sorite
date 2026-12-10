@@ -1,6 +1,6 @@
 # 0025: AI in the editor: previewed requests, strict edit proposals, scoped inline opt-in
 
-- Status: Proposed (implemented in Phase 2, task 018)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 018)
 - Date: 2026-12-06
 
 ## Context

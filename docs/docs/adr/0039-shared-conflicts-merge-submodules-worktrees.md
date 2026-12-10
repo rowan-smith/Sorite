@@ -1,6 +1,6 @@
 # 0039: Conflicts are merged in one shared editor for every provider; Git submodules and worktrees stay Git operations
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0034](./0034-provider-neutral-version-control.md), [0036](./0036-shared-diff-and-git-staging.md), [0037](./0037-shared-vcs-operation-framework.md) and [0038](./0038-shared-history-and-annotations.md); Phase 3 task 010
 

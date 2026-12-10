@@ -1,6 +1,6 @@
 # 0036: Diffs are computed once, in the shared layer; providers supply content; Git staging is a provider action on the previewed content
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0034](./0034-provider-neutral-version-control.md) and [0035](./0035-git-provider-cli-and-read-policy.md); Phase 3 task 007
 

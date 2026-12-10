@@ -1,6 +1,6 @@
 # 0034: Provider-neutral version control with Git as the first provider
 
-- Status: Proposed (direction requested by the owner on 2026-12-09)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (direction requested by the owner on 2026-12-09)
 - Date: 2026-12-09
 - Builds on [0030](./0030-multi-root-workspaces.md), [0031](./0031-shared-watcher-and-ignore-service.md) and [0033](./0033-capability-and-command-contracts.md); Phase 3 tasks 006–010, 036, 037
 

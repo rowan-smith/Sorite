@@ -197,3 +197,7 @@ Each is a mandatory item in the specification's register, with the package that 
 ## Validation
 
 Acceptance of the migration is by the checkpoints and budgets in the [specification](../roadmap/native-frontend-migration.md). Hardware performance and accessibility verification are production acceptance criteria that no checkpoint may waive.
+
+## Owner decision at the 013E checkpoint (2026-12-10)
+
+The owner approved the native frontend migration (NF packages) as a coordinated parallel track beside Phase 3A Stage B, respecting the ownership boundaries in ADR 0054 and the platform plan: shared core crates stay owned by the Phase 3 queue, and the migration consumes their contracts.

@@ -1,6 +1,6 @@
 # 0023: Deterministic predictive debugging per language provider
 
-- Status: Proposed (implemented in Phase 2, task 016)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 016)
 - Date: 2026-12-05
 
 ## Context

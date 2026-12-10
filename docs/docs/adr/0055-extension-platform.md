@@ -1,6 +1,6 @@
 # 0055: Extension platform: tiers, manifest format 4, activation and permissions
 
-- Status: Proposed. Direction approved by the owner on 2026-12-10 with the requirements recorded at the end; formal acceptance is decided at the Phase 3 013E checkpoint. The executable runtime is deliberately not decided here.
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint, with the requirements recorded at the end. No executable extension runtime is selected; that needs separate approval. Before: Proposed. Direction approved by the owner on 2026-12-10 with the requirements recorded at the end; formal acceptance is decided at the Phase 3 013E checkpoint. The executable runtime is deliberately not decided here.
 - Date: 2026-12-09
 - Builds on [0005](./0005-extension-execution-model.md), [0033](./0033-capability-and-command-contracts.md) and [0051](./0051-contribution-registries.md); audit findings B-3, B-5, B-6, B-8, S-3, S-4; specification: [extension platform](../architecture/platform/extension-platform.md)
 

@@ -1,6 +1,6 @@
 # 0008: AI boundary
 
-- Status: Proposed (implemented in the MVP; amended in Phase 2, task 008)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in the MVP; amended in Phase 2, task 008)
 - Date: 2026-12-05
 
 ## Context

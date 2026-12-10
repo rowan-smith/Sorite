@@ -1,6 +1,6 @@
 # 0017: Semantic editor features over checked, negotiated LSP requests
 
-- Status: Proposed (implemented in Phase 2, task 010)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 010)
 - Date: 2026-12-05
 
 ## Context

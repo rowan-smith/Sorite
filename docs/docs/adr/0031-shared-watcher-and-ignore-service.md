@@ -1,6 +1,6 @@
 # 0031: One watcher and one ignore service for every consumer
 
-- Status: Proposed
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint.
 - Date: 2026-12-09
 - Builds on [0030](./0030-multi-root-workspaces.md) (roots); Phase 3 task 003
 

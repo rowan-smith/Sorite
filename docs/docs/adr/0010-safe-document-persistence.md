@@ -1,6 +1,6 @@
 # 0010: Safe document persistence
 
-- Status: Proposed (implemented in Phase 2, task 001; publication protocol amended by hardening task 002)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 001; publication protocol amended by hardening task 002)
 - Date: 2026-12-05
 
 ## Context

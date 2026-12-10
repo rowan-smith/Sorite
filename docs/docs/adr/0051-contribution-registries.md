@@ -42,3 +42,14 @@ The owner accepted this record with the following requirements. They are part of
 - No extension, AI or contributed handler may block typing or rendering. Handlers are never invoked on those paths, and a handler that is not `Native` is always asynchronous with a deadline.
 - A registration records its origin as established by the host that loaded it (ADR 0053). A contributor cannot state its own origin.
 - Tier 1 manifest-declared adapters are approved (ADR 0055); they register through these registries like any other provider.
+
+## Owner decision at the 013E checkpoint (2026-12-10)
+
+The owner approved the four shape-rule additions proposed by the [extension runtime evaluation](../roadmap/extension-runtime-evaluation.md). They apply to every provider contract, first-party or contributed, whatever runtime is chosen later:
+
+- **Explicit size limits.** Every request, response and event declares its maximum size and item counts; oversized data is refused with a typed error, never truncated silently.
+- **No host callbacks or handles across the boundary.** A contract passes owned data only: no closures, references, file descriptors, window or process handles cross it. A provider that needs more asks again with a new request.
+- **Bounded streams.** Streaming results are explicit, with a declared item bound, back-pressure and cancellation; an unbounded push is not a valid contract.
+- **Typed errors.** Failures are data in the contract (`ContractError` and its kinds), not panics, strings to parse or transport failures.
+
+No executable extension runtime is selected by this decision.

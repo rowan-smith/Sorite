@@ -1,6 +1,6 @@
 # 0042: Language ecosystems move into their own crates, statically linked
 
-- Status: Proposed (direction endorsed by the owner on 2026-12-09; confirmed or amended at the 013E checkpoint)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (direction endorsed by the owner on 2026-12-09; confirmed or amended at the 013E checkpoint)
 - Date: 2026-12-09
 - Builds on [0015](./0015-language-provider-contracts.md), [0033](./0033-capability-and-command-contracts.md) and the shared toolchain service (Phase 3 013A to 013C); Phase 3 tasks 013D, 013E and 014 to 017
 
@@ -110,3 +110,7 @@ Dashed crates arrive with 014 to 016. Shared infrastructure is used through expl
 ## Validation
 
 The 013D and 013E sections of the [Phase 3 validation ledger](../roadmap/phase-3-validation.md) record the dependency check, unchanged test results, and build-time, binary-size, startup and memory comparisons.
+
+## Owner decision at the 013E checkpoint (2026-12-10)
+
+Accepted as implemented in 013D: `ide-language-api` plus one statically linked crate per ecosystem, no infrastructure crate extracted, no dynamic loading, no plugin ABI and no runtime unloading.
