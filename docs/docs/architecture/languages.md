@@ -21,7 +21,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 
 Detection looks only at the path, never at contents, and falls back to plain text. Registrations that would steal an existing extension or id are rejected, so an extension cannot silently take over `.rs`.
 
-Built in: plain text and the supporting formats (JSON, YAML, TOML, Markdown, Git files and others). Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text), Python (`py`, `pyi`, `pyw`), Java (`java`), and TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`) and JavaScript (`js`, `mjs`, `cjs`, `jsx`) are bundled extensions, so each can be turned off on its own. (JavaScript and TypeScript were built in until task 015.)
+Built in: plain text and the supporting formats (JSON, YAML, TOML, Markdown, Git files and others). Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text), Python (`py`, `pyi`, `pyw`), Java (`java`), TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`) and JavaScript (`js`, `mjs`, `cjs`, `jsx`), and C (`c`) and C++ (`cpp`, `cc`, `cxx`, `c++`, `h`, `hpp`, `hh`, `hxx`, `ipp`, `ixx`, `cppm`) are bundled extensions, so each can be turned off on its own. (JavaScript and TypeScript were built in until task 015.)
 
 ## Providers
 
@@ -47,7 +47,7 @@ Rules every provider follows:
 
 `PATH` lookups ignore relative entries, so a program inside the workspace is never picked up by accident.
 
-Each document's language server is rooted at the deepest discovered project of its language that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
+Each document's language server is rooted at the deepest discovered project of its language (or of a language with the same project provider, such as a C file in a C++ project) that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
 
 When a file is opened from the command line, the folder to open is the nearest ancestor (at most 8 levels) with a marker from an active project provider or a generic marker (`.git`, `package.json`, `tsconfig.json`, `go.mod`).
 
@@ -155,6 +155,27 @@ Limits: Sorite never installs packages by itself. Yarn Plug'n'Play and Bun are n
 Node.js 22, pnpm 10, TypeScript 5.9.3, Vitest 3.2.4, Jest 30.2.0 and typescript-language-server 5.3.0 on Linux. CI installs pnpm 10.34.10, TypeScript 5.9.3 and typescript-language-server 5.3.0 for the real-toolchain tests.
 :::
 
+## C and C++
+
+CMake, Meson and Make projects, compile databases and loose sources (crate `ide-lang-cpp`). Discovery never runs CMake, Meson, Make or a compiler: build files are read as text, and the exact build model comes only from files a configure wrote.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter C and C++ grammars, in the shared syntax service. `.h` is C++ (one extension for both languages; clangd reads either from the compile database) | Nothing |
+| Projects | A CMake project (a `CMakeLists.txt` that no other listfile adds), a Meson project (a `meson.build` calling `project()`), a folder with a Makefile and C or C++ sources, a folder with only `compile_commands.json`, or loose sources (each with a `main` is runnable). Before a configure, targets come from the listfiles as written: names built from variables, targets inside `if()` and `find_package`/FetchContent dependencies are shown as unresolved. After a configure, targets, artifacts, include folders and defines come from CMake's File API codemodel or Meson's introspection files. Presets (with architecture) and the compile database (files, standards, compilers, generated sources) are shown | Nothing (works before trust) |
+| Compilers | GCC, Clang and MSVC (through `vswhere`), Xcode command line tools, CMake, Ninja, Meson, Make, clangd, clang-format and clang-tidy from the shared probes; LLDB and GDB from the shared native-debug probes. Default: GCC first on Linux, Clang on macOS, MSVC on Windows. A selected compiler is passed to CMake (`CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`, its C++ driver beside it) and Meson (`CC`, `CXX`) | — |
+| Tasks | CMake configure, build, CTest and run for Debug (`build/`), Release (`build-release/`) and ASan (`build-asan/`, AddressSanitizer and UndefinedBehaviorSanitizer), per target, and per configure/build/test preset; Meson set up, compile, test and run; each explicit Make target; compile, compile with sanitizers and run for loose sources (outputs go to the temporary folder). Problems from GCC, Clang and MSVC; sanitizer reports at the first frame in the project; GoogleTest output and CTest or Meson JUnit results with failure locations; executables from the File API or introspection, never guessed | Trust, a compiler, the build tool |
+| Semantic | [clangd](https://clangd.llvm.org) (Apache-2.0 with LLVM exception) with `--clang-tidy`: diagnostics, completion, hover, definition, references, rename, clang-format formatting and code actions (clang-tidy fixes are reviewed like any code action). clangd finds `build/compile_commands.json`, which the Debug configure writes, and keeps its index in `.cache/clangd` | Trust, `clangd` |
+| Debug | lldb-dap first, else GDB 14 or newer through its own DAP interpreter (`gdb -i=dap`), launched on an executable a build reported | lldb-dap or GDB 14+ |
+
+Set up: install a compiler, CMake or Meson (with Ninja) and clangd from your system packages, the Xcode command line tools on macOS, or Visual Studio Build Tools with the C++ workload on Windows. Run the Debug configure once so clangd and discovery get the exact model; a successful configure makes discovery run again.
+
+Limits: Conan and vcpkg come later (028, 029). MSVC builds use CMake's Visual Studio generator; Sorite does not create a Developer Command Prompt environment, so Ninja with `cl` needs one started by the user. Make targets are offered as written; what they build is known only to Make, so they report no artifacts. Native register and assembly views come in 024; prediction for C and C++ is not offered (undefined behaviour, aliasing and uninitialised memory would have to stop it).
+
+:::info Tested versions
+GCC 13.3, Clang 18, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18 and lldb-dap 18 on Linux. The GDB plan, MSVC and macOS paths are unit-tested only.
+:::
+
 ## The capability contract
 
 ```rust
@@ -184,8 +205,8 @@ enum ProviderKind { Syntax, Semantic }
 Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):
 
 - `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models, `ServerConfig`, `ResolvedTools`, and small support helpers. It depends only on `ide-contracts`.
-- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), `ide-lang-javascript` (015), and later `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
-- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, `java`, `javascript`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
+- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), `ide-lang-javascript` (015) and `ide-lang-cpp` (016). They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
+- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, `java`, `javascript`, `cpp`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
 - Providers never search `PATH`: the host passes the installations the toolchain service resolved (`ResolvedTools`); see [toolchains](./toolchains.md#consumers-as-built-013d).
 
 All crates are statically linked; there is no dynamic loading of language modules. Lower memory and faster startup still come from lazy activation and bounded caches, not from the split.

@@ -2,7 +2,7 @@
 //!
 //! The generic workspace-root marker and the list of bundled providers.
 //! Each ecosystem's providers live in its own crate (`ide-lang-rust`,
-//! `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java`, `ide-lang-javascript`, ADR
+//! `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp`, ADR
 //! 0042), compiled in by a
 //! Cargo feature; none of them runs a build tool, interpreter or project
 //! script to discover anything.
@@ -20,7 +20,8 @@ use ide_language_api::support::builtin_id;
         feature = "dotnet",
         feature = "python",
         feature = "java",
-        feature = "javascript"
+        feature = "javascript",
+        feature = "cpp"
     )),
     allow(unused_mut)
 )]
@@ -39,6 +40,8 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     providers.extend(ide_lang_java::providers());
     #[cfg(feature = "javascript")]
     providers.extend(ide_lang_javascript::providers());
+    #[cfg(feature = "cpp")]
+    providers.extend(ide_lang_cpp::providers());
     providers
 }
 

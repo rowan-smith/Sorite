@@ -11,6 +11,7 @@ members = [
     "crates/ide-lang-rust",
     "crates/ide-lang-dotnet",
     "crates/ide-lang-python",
+    "crates/ide-lang-cpp",
     "crates/ide-lang-java",
     "crates/ide-lang-javascript",
     "crates/ide-languages",
@@ -33,6 +34,7 @@ default-members = [
     "crates/ide-lang-rust",
     "crates/ide-lang-dotnet",
     "crates/ide-lang-python",
+    "crates/ide-lang-cpp",
     "crates/ide-lang-java",
     "crates/ide-lang-javascript",
     "crates/ide-languages",
@@ -62,6 +64,7 @@ ide-language-api = { path = "crates/ide-language-api" }
 ide-lang-rust = { path = "crates/ide-lang-rust" }
 ide-lang-dotnet = { path = "crates/ide-lang-dotnet" }
 ide-lang-python = { path = "crates/ide-lang-python" }
+ide-lang-cpp = { path = "crates/ide-lang-cpp" }
 ide-lang-java = { path = "crates/ide-lang-java" }
 ide-lang-javascript = { path = "crates/ide-lang-javascript" }
 ide-text = { path = "crates/ide-text" }
@@ -85,6 +88,8 @@ tree-sitter-javascript = "0.25.0"
 tree-sitter-c-sharp = "0.24.0"
 tree-sitter-python = "0.25.0"
 tree-sitter-java = "0.23.5"
+tree-sitter-c = "0.24.2"
+tree-sitter-cpp = "0.23.4"
 tree-sitter-json = "0.24.8"
 tree-sitter-yaml = "0.7.2"
 tree-sitter-toml-ng = "0.7.0"

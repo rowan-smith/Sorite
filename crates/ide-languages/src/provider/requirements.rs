@@ -19,9 +19,9 @@
 use std::path::Path;
 
 use ide_language_api::prelude::RootMarker;
+use ide_toolchains::requirements::Constraint;
 pub use ide_toolchains::requirements::read::{MAX_FILE_BYTES, ProjectRequirements};
 use ide_toolchains::requirements::read::{Parsed, ProjectReader, project, version_or_prefix};
-use ide_toolchains::requirements::{Constraint, Requirement};
 
 #[cfg(feature = "javascript")]
 pub use ide_lang_javascript::semver_range;
@@ -31,19 +31,17 @@ pub use ide_lang_python::pep440;
 /// Requirements kept per project.
 pub const MAX_REQUIREMENTS: usize = 64;
 
-/// Requirement files of the ecosystems without a crate yet, and the
-/// shared version files.
+/// The shared version files (every ecosystem crate lists its own).
 const OTHER_REQUIREMENT_FILES: &[RootMarker] = &[
     RootMarker::File(".tool-versions"),
     RootMarker::File("mise.toml"),
     RootMarker::File(".mise.toml"),
-    RootMarker::File("CMakePresets.json"),
 ];
 
 /// Whether a change to a file named `name` means the requirements must be
 /// read again.
 pub fn is_requirement_file(name: &str) -> bool {
-    let ecosystems: [&[RootMarker]; 5] = [
+    let ecosystems: [&[RootMarker]; 6] = [
         #[cfg(feature = "rust")]
         ide_lang_rust::REQUIREMENT_FILES,
         #[cfg(not(feature = "rust"))]
@@ -63,6 +61,10 @@ pub fn is_requirement_file(name: &str) -> bool {
         #[cfg(feature = "javascript")]
         ide_lang_javascript::REQUIREMENT_FILES,
         #[cfg(not(feature = "javascript"))]
+        &[],
+        #[cfg(feature = "cpp")]
+        ide_lang_cpp::REQUIREMENT_FILES,
+        #[cfg(not(feature = "cpp"))]
         &[],
     ];
     OTHER_REQUIREMENT_FILES
@@ -119,8 +121,9 @@ pub fn read_project(project: &Path, boundary: &Path, ecosystems: &[&str]) -> Pro
     if has("java") {
         ide_lang_java::read_manifests(&mut reader);
     }
+    #[cfg(feature = "cpp")]
     if has("cpp") {
-        reader.here("CMakePresets.json", cmake_presets);
+        ide_lang_cpp::read_manifests(&mut reader);
     }
     reader.finish(MAX_REQUIREMENTS)
 }
@@ -219,67 +222,14 @@ fn mise(file: &Path, text: &str, wanted: &[&str]) -> Parsed {
 
 // --- C and C++ --------------------------------------------------------------
 
-/// `CMakePresets.json` compiler hints: `CMAKE_C_COMPILER` and
-/// `CMAKE_CXX_COMPILER` name a compiler (only its name is kept: a project
-/// file never chooses what runs); a toolchain file needs CMake to
-/// evaluate.
-fn cmake_presets(file: &Path, text: &str) -> Parsed {
-    let json: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    let presets = json
-        .get("configurePresets")
-        .and_then(|p| p.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    for preset in presets.iter().take(64) {
-        if let Some(toolchain) = preset.get("toolchainFile").and_then(|v| v.as_str()) {
-            out.push(project(
-                "cmake",
-                Constraint::Unresolved("a CMake toolchain file is evaluated by CMake".into()),
-                file,
-                text,
-                toolchain,
-            ));
-        }
-        let vars = preset.get("cacheVariables");
-        for key in ["CMAKE_CXX_COMPILER", "CMAKE_C_COMPILER"] {
-            let value = vars.and_then(|v| v.get(key)).and_then(|v| {
-                v.as_str()
-                    .or_else(|| v.get("value").and_then(|x| x.as_str()))
-            });
-            let Some(value) = value else {
-                continue;
-            };
-            let name = Path::new(value)
-                .file_stem()
-                .and_then(|n| n.to_str())
-                .unwrap_or(value);
-            let tool = match name {
-                n if n.starts_with("clang") => "clang",
-                n if n.starts_with("gcc") || n.starts_with("g++") => "gcc",
-                "cl" => "cl",
-                _ => continue,
-            };
-            // `clang-18` asks for that major.
-            let constraint = name
-                .rsplit_once('-')
-                .and_then(|(_, v)| version_or_prefix(v))
-                .unwrap_or(Constraint::Any);
-            if !out.iter().any(|r: &Requirement| r.tool == tool) {
-                out.push(project(tool, constraint, file, text, value));
-            }
-        }
-    }
-    Ok(out)
-}
-
 // The table covers every ecosystem, so it runs in the default build.
 #[cfg(all(
     test,
     feature = "rust",
     feature = "dotnet",
     feature = "python",
-    feature = "javascript"
+    feature = "javascript",
+    feature = "cpp"
 ))]
 #[path = "requirements_tests.rs"]
 mod tests;

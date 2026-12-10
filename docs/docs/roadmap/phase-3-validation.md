@@ -34,7 +34,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | WSL fix | .NET, C# server and WebView issues found under WSL2/WSLg | Partly fixed; causes confirmed separately from hypotheses; owner details awaited |
 | 014 | Java bundled vertical slice | Done (limits listed) |
 | 015 | JavaScript and TypeScript bundled vertical slice | Done (limits listed) |
-| 016 | C and C++ bundled vertical slice | Pending |
+| 016 | C and C++ bundled vertical slice | Done (limits listed) |
 | 017 | Rust, .NET and Python integration improvements | Pending |
 | 018 | Persistent run/debug profiles and global execution toolbar | Pending |
 | 019 | Advanced shared debugger | Pending |
@@ -1491,6 +1491,79 @@ Catalogue entries need the 013C licence review and the owner's maintainer decisi
 - Yarn Plug'n'Play, Bun and Deno projects are not recognised as such.
 - Rename and code actions come from the server and are not exercised by the real tests.
 - Running a TypeScript file without `tsx` needs Node 22.6 or newer (type stripping).
+
+## 016 — C and C++ bundled vertical slice
+
+**Result:** done (limits listed). C and C++ live in their own crate, `ide-lang-cpp` ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), behind the default-on feature `cpp`, as the bundled extension `axiom.cpp`. CMake, Meson, Make, compile-database and loose-source projects are discovered without running anything; the exact model (targets, artifacts, include folders, defines) comes from CMake's File API and Meson's introspection once a configure wrote them. Compilers come from the shared toolchain service; configure, build, test and run tasks report compiler problems, sanitizer reports and test results; clangd gives the language features; lldb-dap (GDB 14+ as fallback) debugs what a build reported. Design and set-up: [languages, C and C++](../architecture/languages.md#c-and-c).
+
+**Commit:** `phase3(016)`.
+
+### What was built
+
+- **Crate.** `crates/ide-lang-cpp`: `model.rs` (a CMake listfile reader with quoted and bracket arguments and comments, literal `add_subdirectory`, targets, tests and test frameworks; `CMakePresets.json`/`CMakeUserPresets.json`; the File API codemodel reply; Meson build files and `meson-info/intro-targets.json`; explicit Makefile targets; `compile_commands.json` summaries), `providers.rs` (projects, compiler selection, clangd), `tasks.rs` (tasks and the output parser), `debug.rs` (lldb-dap and GDB launch plans), `requirements.rs` (the `CMakePresets.json` reader, moved from `ide-languages`) and `probes.toml` (moved; meson, make and clang-tidy added). Dependencies: `ide-language-api`, `ide-toolchains`, `serde_json`, `roxmltree`, `regex`; the dependency-rule test still passes.
+- **Grammars.** `tree-sitter-c` 0.24.2 and `tree-sitter-cpp` 0.23.4 in `ide-languages` (the syntax service highlights before activation and Markdown fences use them); the C++ query extends the C query, catch-all identifiers last.
+- **Languages.** `c` (`.c`) and `cpp` (`.cpp`, `.cc`, `.cxx`, `.c++`, `.h`, `.hpp`, `.hh`, `.hxx`, `.ipp`, `.ixx`, `.cppm`) from `extensions/cpp-language/extension.toml`, sharing every provider. `.h` is C++.
+- **Discovery.** Build folders (with `CMakeCache.txt` or `meson-info`), `_deps`, `CMakeFiles` and `.cache` are never projects. A Makefile counts only with C or C++ sources beside or below it. Names built from variables, targets inside `if()`, dependencies resolved by CMake, and computed Meson names are reported as unresolved.
+- **Compilers.** GCC, Clang, MSVC in the platform's default order, or the project's selection (validated by name: `gcc*`, `g++*`, `clang*`, `cc`, `c++`, `cl`). A selection goes to CMake as `CMAKE_C_COMPILER`/`CMAKE_CXX_COMPILER` (`gcc-13` gives `g++-13`) and to Meson as `CC`/`CXX`.
+- **Tasks.** CMake configure (writes the File API query, exports the compile database), build, per-target build, CTest (`--output-junit` to a temporary file) and run per configuration (Debug `build/`, Release `build-release/`, ASan `build-asan/`), and per preset; Meson set up, compile, test (its own JUnit log, read only when written by this run) and run; each Makefile target; loose sources compiled (with or without sanitizers) to the temporary folder and run. A build that is not configured says which configure to run. The parser reads GCC/Clang and MSVC problems, `make` directory changes, AddressSanitizer, LeakSanitizer, ThreadSanitizer and UndefinedBehaviorSanitizer reports, and GoogleTest output for direct runs; build artifacts come from the codemodel or introspection files.
+- **Server.** `clangd --background-index --clang-tidy --log=error`.
+
+### Shared changes
+
+- **Language-server root.** A document's server is rooted at the deepest project of its language *or of a language with the same project provider*, so `.c` and `.cpp` files of one project share one clangd (`Ide::service_root`). JavaScript files in a TypeScript project now share that project's server too.
+- **Discovery after a restore.** A provider task with action `Restore` that exits successfully (a CMake configure, `meson setup`, an install) makes discovery run again: what it wrote usually sits in a build folder the watcher does not watch. `TaskState` records it in its own `poll`; the root rediscovers (`start_queued_tasks_if_any`) and marks `Tasks`.
+- No new commands or settings. `TaskState` gained two fields (no `Ide` field).
+
+### Decisions and findings
+
+- **No fabricated build model.** Before a configure, only what the files say literally; after it, only what CMake or Meson wrote. Executables to run or debug are never guessed from file names.
+- **Build folders are fixed per configuration** so clangd finds `build/compile_commands.json` without settings.
+- **GCC reports a missing `;` on the next line**, Clang on the same line; the real test uses an undeclared identifier, which both report on its line.
+- **GDB's DAP needs GDB 14**; older GDBs are reported, not used.
+
+### Provider, version and licence records
+
+| Component | Version tested | Licence | Bundled | Catalogue (013C) |
+|---|---|---|---|---|
+| `tree-sitter-c`, `tree-sitter-cpp` | 0.24.2, 0.23.4 | MIT | yes (crates) | — |
+| clangd | 18.1.3 | Apache-2.0 WITH LLVM-exception | no, user installs | not offered |
+| GCC, Clang, MSVC | 13.3, 18.1.3, — | GPL-3.0 with exceptions, Apache-2.0 WITH LLVM-exception, proprietary | no, discover only | not offered (vendor compilers) |
+| CMake, Ninja, Meson, Make | 3.28.3, 1.11, 1.3.2, 4.3 | BSD-3-Clause, Apache-2.0, Apache-2.0, GPL-3.0 | no | not offered |
+| GoogleTest | 1.14.0 | BSD-3-Clause | no (the project's) | — |
+| lldb-dap, GDB | 18, 15.1 | Apache-2.0 WITH LLVM-exception, GPL-3.0 | no, discover only | not offered |
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Standalone, CMake/presets, Meson, explicit Make, compile_commands.json | `model.rs` tests (`cmake_projects_follow_literal_subdirectories`, `presets_list_visible_presets_with_their_architecture`, `meson_files_name_their_literal_targets`, `makefiles_offer_only_explicit_targets`, `compile_databases_summarise_compilers_and_standards`); `providers/tests.rs` `meson_make_database_and_loose_projects`; real `a_cmake_project_configures_builds_tests_and_runs`, `meson_and_make_projects_build_test_and_run` |
+| Headers and generated sources, flags/includes/defines | compile database summary (generated sources counted), codemodel include and define counts (`codemodel_replies_give_exact_artifacts`); clangd resolves the header through the compile database (real) |
+| Debug/Release/custom, architecture | `cmake_tasks_need_a_configure_and_ask_for_the_codemodel` (ASan configuration, compiler selection), presets with architecture |
+| GCC/Clang/MSVC toolchains | `compilers_are_chosen_from_resolved_tools_only`, `the_cxx_driver_sits_beside_the_c_compiler`; MSVC output in `gcc_clang_and_msvc_problems_are_read` |
+| No fabricated build model | `cmake_projects_are_read_statically_until_configured`, `a_codemodel_replaces_the_static_reading`, `conditional_targets_say_so` |
+| clangd, real semantics, cross-file completion and navigation | real `clangd_reads_the_compile_database_across_files` (diagnostics, completion of the other file's declaration, hover with the header comment, definition into the C source; C and C++ files share one server root) |
+| clang-format/clang-tidy reviewable fixes, include management | clangd formatting, `--clang-tidy` code actions and header insertion through the shared code-action review; not exercised by the real tests |
+| Configure/build/run, GoogleTest/CTest, structured compiler errors | real CMake test (JUnit results with the failure line, a compile error at its line); `googletest_output_becomes_results_for_direct_runs`, `ctest_junit_reports_are_read_and_removed` |
+| GDB/LLDB adapter plans | `lldb_dap_is_preferred_and_gdb_needs_dap_support`, `a_program_that_was_not_built_is_refused`; real `debug_real` `lldb_dap_debugs_a_cmake_built_cpp_program` (breakpoint, local, step, end) |
+| ASan/UBSan/TSan diagnostics | `sanitizer_reports_point_at_the_first_frame_in_the_project`; real `sanitizer_reports_point_at_the_source_line` (heap overflow and signed overflow at their lines) |
+| Missing toolchain and trust | real `untrusted_folders_refuse_tasks_and_a_missing_compiler_is_reported` |
+| Test tiers and selection | `tools/ci/test-tiers.toml` (`cpp_real` opt-in), `test_selection.py`, CI feature loop builds `ide-languages` with `cpp` alone; real-toolchains job installs CMake, Ninja, Meson, GoogleTest and clangd 18 |
+
+### Commands run (Linux x86_64 VM; GCC 13.3, Clang 18.1.3, CMake 3.28.3, Ninja, Meson 1.3.2, GoogleTest 1.14.0, clangd 18.1.3, lldb-dap 18, GDB 15.1)
+
+- `cargo test -p ide-lang-cpp`: 27 pass. `cargo test -p ide-languages --lib`: 98 pass; `--no-default-features --features cpp --lib`: 78 pass.
+- `cargo test -p ide-core --no-fail-fast`: 422 pass, 0 fail, 38 ignored (opt-in).
+- `cargo test -p ide-core --test cpp_real -- --ignored --test-threads=1`: 5 pass in about 10 s. `debug_real` `lldb_dap_debugs_a_cmake_built_cpp_program`: pass. `javascript_real` (3) and `rust_real` (5) re-run after the shared changes: pass.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`; `ide-languages` with no ecosystem and with `cpp` alone: clean. `cargo fmt --all -- --check`: clean. session-host `cargo check --locked`: pass. `python3 -m unittest discover -s tools/ci`: 29 pass; `selection.py check-tiers`: pass. `tools/docs/language_matrix.py --check`: pass. Docs build: pass.
+
+### Limitations
+
+- Real tools checked on Linux only. MSVC (vswhere, `cl` output), Xcode command line tools and Windows/macOS paths are unit-tested only; no physical Windows or macOS run.
+- MSVC with Ninja needs a Developer Command Prompt environment Sorite does not create; CMake's Visual Studio generator finds MSVC itself.
+- The GDB launch plan is unit-tested; only lldb-dap was run.
+- Make targets report no artifacts (only Make knows what they build). Catch2 and doctest are recognised in CMake files; only GoogleTest was run.
+- clang-format, clang-tidy fixes and rename are not exercised by the real tests.
+- Conan and vcpkg (028/029), native register and assembly views (024) and prediction are later or not offered.
 
 ## P0 fix — Windows console windows and background launch storms
 

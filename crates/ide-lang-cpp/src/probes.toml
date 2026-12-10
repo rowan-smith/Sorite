@@ -1,9 +1,10 @@
 # Where C and C++ tools live. Read by ide-toolchains (probe format 1).
-# The language itself arrives in Phase 3 task 016.
+# Owned by the ide-lang-cpp crate (Phase 3 016). LLDB and GDB are in the
+# shared native-debug probes.
 format = 1
 ecosystem = "cpp"
 languages = ["c", "cpp"]
-watch = ["CMakePresets.json", "compile_commands.json", "vcpkg.json"]
+watch = ["CMakePresets.json", "CMakeUserPresets.json", "compile_commands.json", "vcpkg.json"]
 
 [[tool]]
 id = "clang"
@@ -169,3 +170,44 @@ os = ["linux"]
 origin = "system"
 roots = ["${ProgramFiles}/LLVM"]
 os = ["windows"]
+
+[[tool]]
+id = "clang-tidy"
+kind = "formatter-or-linter"
+executables = ["clang-tidy"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/llvm", "/usr/local/opt/llvm"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/llvm-*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/LLVM"]
+os = ["windows"]
+
+[[tool]]
+id = "meson"
+kind = "build-tool"
+executables = ["meson"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = '^([0-9][0-9.]*)'
+
+[[tool]]
+id = "make"
+kind = "build-tool"
+executables = ["make", "gmake"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'GNU Make ([0-9][0-9.]*)'

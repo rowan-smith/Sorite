@@ -546,6 +546,13 @@ pub(crate) struct TaskState {
     /// Build artifacts over all runs, as last announced (the debugger
     /// view offers them as targets).
     artifacts_seen: usize,
+    /// Provider restore runs (a CMake configure, `meson setup`, an
+    /// install) whose success was already turned into a discovery request.
+    restores_seen: Vec<RunId>,
+    /// A provider restore run succeeded since the root last looked: what
+    /// it wrote (often in a build folder nothing watches) can change the
+    /// project model, so discovery runs again.
+    restored: bool,
 }
 
 impl fmt::Debug for TaskState {
@@ -569,6 +576,8 @@ impl TaskState {
             next_custom: 1,
             changed: Arc::new(AtomicBool::new(false)),
             artifacts_seen: 0,
+            restores_seen: Vec::new(),
+            restored: false,
         }
     }
 
@@ -1246,6 +1255,14 @@ impl Ide {
     /// From `poll`, after the subsystem's own poll: start queued runs
     /// (a provider run may need project discovery, which the root owns).
     pub(crate) fn start_queued_tasks_if_any(&mut self) {
+        // A provider's restore (configure, set up, install) succeeded:
+        // discover again (consumers ask again on `Tasks`).
+        if std::mem::take(&mut self.tasks.restored)
+            && matches!(self.projects, ProjectsState::Ready(_))
+        {
+            self.rediscover_projects();
+            self.mark(Invalidation::Tasks);
+        }
         if self.tasks.has_queued() {
             self.start_queued_tasks();
         }
@@ -1311,6 +1328,21 @@ impl Subsystem for TaskState {
             if artifacts != self.artifacts_seen {
                 self.artifacts_seen = artifacts;
                 cx.mark(Invalidation::Debug);
+            }
+            let runs = &self.runs;
+            self.restores_seen
+                .retain(|id| runs.iter().any(|r| r.id == *id));
+            for run in &self.runs {
+                let restored = run.config.action == TaskAction::Restore
+                    && matches!(run.config.command, TaskCommand::Provider { .. })
+                    && matches!(
+                        lock(&run.inner).state,
+                        RunState::Exited { success: true, .. }
+                    );
+                if restored && !self.restores_seen.contains(&run.id) {
+                    self.restores_seen.push(run.id);
+                    self.restored = true;
+                }
             }
         }
     }
