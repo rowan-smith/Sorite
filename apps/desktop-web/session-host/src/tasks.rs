@@ -8,8 +8,7 @@
 //! Output is read incrementally from byte offsets in bounded chunks, so a
 //! chatty task never sends more than the page asks for.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 use ide_core::ProjectsState;
 use ide_core::languages::provider::{
@@ -566,9 +565,12 @@ impl Owner {
         Ok(())
     }
 
-    /// What `tasksChanged` follows: discovery, tasks, runs and output sizes.
+    /// What `tasksChanged` followed before the core marked task changes
+    /// (PF-004); kept for the test that no change goes unmarked.
+    #[cfg(test)]
     pub(crate) fn tasks_fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
+        use std::hash::Hasher as _;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
         self.discovery().hash(&mut h);
         for c in self.ide.task_configs() {
             c.id.0.hash(&mut h);
@@ -580,15 +582,6 @@ impl Owner {
             r.malformed.len().hash(&mut h);
         }
         h.finish()
-    }
-
-    /// After a poll: one `tasksChanged` when anything the panel shows moved.
-    pub(crate) fn report_task_changes(&mut self) {
-        let now = self.tasks_fingerprint();
-        if self.tasks_seen != now {
-            self.tasks_seen = now;
-            self.emit(crate::protocol::Event::TasksChanged);
-        }
     }
 }
 

@@ -8,9 +8,6 @@
 //! Definition, references and code actions are asked for here too; their
 //! results are handled in [`crate::navigation`].
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
 use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::semantics::Hierarchy;
 use serde::{Deserialize, Serialize};
@@ -764,10 +761,12 @@ impl Owner {
         }
     }
 
-    /// A summary of the popups' state, to tell whether `semanticChanged`
-    /// is due.
+    /// A summary of the semantic state the frontend can see. Tests use it
+    /// to check that every change is marked as an invalidation.
+    #[cfg(test)]
     pub(crate) fn semantic_fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
         let docs = [
             self.ide.completion().map(|c| c.doc),
             self.ide.hover().map(|x| x.doc),

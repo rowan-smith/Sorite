@@ -391,6 +391,8 @@ pub struct Session {
     exit_code: Option<i64>,
     debuggee_pid: Option<u32>,
     refused_reverse: Vec<String>,
+    /// Moves whenever `poll` handled something (PF-004).
+    version: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -493,6 +495,7 @@ impl Session {
             exit_code: None,
             debuggee_pid: None,
             refused_reverse: Vec::new(),
+            version: 0,
         };
         let arguments = json!({
             "clientID": "axiom",
@@ -586,6 +589,14 @@ impl Session {
     pub fn refused_requests(&self) -> &[String] {
         &self.refused_reverse
     }
+    /// Moves whenever [`Session::poll`] handled a message, a request
+    /// expired or the state changed: what the debugger view shows may
+    /// differ. Calls that change the session directly are the caller's to
+    /// report.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     pub fn pending_requests(&self) -> usize {
         self.pending.len()
     }
@@ -989,10 +1000,13 @@ impl Session {
     pub fn poll(&mut self, now: Instant) -> Vec<SessionEvent> {
         let mut events = Vec::new();
         let was = self.state.clone();
+        let pending = self.pending.len();
+        let mut handled = false;
         for _ in 0..self.limits.messages_per_poll {
             let Ok(item) = self.connection.incoming.try_recv() else {
                 break;
             };
+            handled = true;
             match item {
                 Incoming::Message(message) => self.handle(message, &mut events),
                 Incoming::Refused { command } => {
@@ -1016,6 +1030,9 @@ impl Session {
             if self.state.is_live() {
                 self.state = SessionState::Ended;
             }
+        }
+        if handled || self.state != was || self.pending.len() != pending || !events.is_empty() {
+            self.version = self.version.wrapping_add(1);
         }
         if self.state != was {
             events.push(SessionEvent::Changed);

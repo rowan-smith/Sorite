@@ -471,6 +471,7 @@ impl Ide {
                 }
                 self.definition = resolved.definition;
                 self.workspace_epoch += 1;
+                self.mark(crate::invalidations::Invalidation::Roots);
                 self.roots_changed();
                 self.scan_recovery();
                 events.push(IdeEvent::Changed);
@@ -511,6 +512,8 @@ impl Ide {
     /// roots is computed again lazily.
     pub(super) fn roots_changed(&mut self) {
         self.roots_generation += 1;
+        self.mark(crate::invalidations::Invalidation::Roots);
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.permission_epoch += 1;
         self.cancel_discovery();
         self.cancel_search();
@@ -577,6 +580,9 @@ impl Ide {
                 doc.diagnostics.clear();
             }
         }
+        if !keys.is_empty() {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+        }
         for key in &keys {
             self.services.stop(key);
         }
@@ -606,6 +612,7 @@ impl Ide {
         if self.roots.is_empty() {
             self.definition = None;
             self.workspace_epoch += 1;
+            self.mark(crate::invalidations::Invalidation::Roots);
         }
         self.roots_changed();
         self.scan_recovery();
@@ -628,6 +635,8 @@ impl Ide {
         let root = self.roots.remove(from);
         self.roots.insert(to, root);
         self.roots_generation += 1;
+        self.mark(crate::invalidations::Invalidation::Roots);
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         // Project ids and the primary root may differ now.
         self.cancel_discovery();
         self.reset_task_configs();
@@ -725,6 +734,7 @@ impl Ide {
                     doc.diagnostics.clear();
                 }
             }
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
             for key in &keys {
                 self.services.stop(key);
             }

@@ -12,6 +12,7 @@
 //! [`OutputParser`] turns lines into diagnostics and test results; nothing
 //! is inferred from the exit code.
 
+use crate::invalidations::Invalidation;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
@@ -390,6 +391,14 @@ struct RunShared {
     parser: Mutex<Box<dyn OutputParser>>,
     limits: TaskLimits,
     waker: Arc<dyn Fn() + Send + Sync>,
+    /// [`TaskState::changed`].
+    changed: Arc<AtomicBool>,
+}
+
+/// A run thread changed what the task panel shows: record it, then wake.
+fn notify(run: &RunShared) {
+    run.changed.store(true, Ordering::Release);
+    (run.waker)();
 }
 
 impl fmt::Debug for RunShared {
@@ -530,6 +539,12 @@ pub(crate) struct TaskState {
     limits: TaskLimits,
     next_run: u64,
     next_custom: u64,
+    /// Set by run threads when a run's state or output moved; the owner
+    /// turns it into an `Invalidation::Tasks` in `tasks_tick`.
+    changed: Arc<AtomicBool>,
+    /// Build artifacts over all runs, as last announced (the debugger
+    /// view offers them as targets).
+    artifacts_seen: usize,
 }
 
 impl fmt::Debug for TaskState {
@@ -551,6 +566,8 @@ impl TaskState {
             limits,
             next_run: 1,
             next_custom: 1,
+            changed: Arc::new(AtomicBool::new(false)),
+            artifacts_seen: 0,
         }
     }
 
@@ -622,6 +639,7 @@ impl Ide {
         self.tasks.next_custom += 1;
         let id = config.id.clone();
         self.tasks.configs.push(config);
+        self.mark(Invalidation::Tasks);
         Ok(id)
     }
 
@@ -641,6 +659,7 @@ impl Ide {
             return Err("a provider task's command cannot be replaced".into());
         }
         *existing = config;
+        self.mark(Invalidation::Tasks);
         Ok(())
     }
 
@@ -652,6 +671,7 @@ impl Ide {
             .position(|c| &c.id == id && c.is_custom())
             .ok_or("only custom commands can be removed")?;
         self.tasks.configs.remove(pos);
+        self.mark(Invalidation::Tasks);
         Ok(())
     }
 
@@ -684,6 +704,7 @@ impl Ide {
             .collect();
         configs.extend(old.into_iter().filter(TaskConfig::is_custom));
         self.tasks.configs = configs;
+        self.mark(Invalidation::Tasks);
     }
 
     // ---- running ----------------------------------------------------------
@@ -762,7 +783,9 @@ impl Ide {
             parser: Mutex::new(Box::new(RawOutput)),
             limits,
             waker: Arc::clone(&self.waker),
+            changed: Arc::clone(&self.tasks.changed),
         });
+        self.mark(Invalidation::Tasks);
         self.tasks.runs.push_back(run);
         self.tasks.queue.push_back(id);
         self.start_queued_tasks();
@@ -824,6 +847,7 @@ impl Ide {
     /// Cancel a run: a queued run is dropped, a running one is asked to stop
     /// and its whole process tree is killed after the grace period.
     pub fn cancel_task(&mut self, run: RunId) {
+        self.mark(Invalidation::Tasks);
         self.tasks.queue.retain(|r| *r != run);
         let Some(shared) = self.tasks.run(run).cloned() else {
             return;
@@ -887,10 +911,12 @@ impl Ide {
     /// Provider task configurations depend on discovery over every root:
     /// drop them until discovery runs again. Custom tasks stay.
     pub(crate) fn reset_task_configs(&mut self) {
+        self.mark(Invalidation::Tasks);
         self.tasks.configs.retain(TaskConfig::is_custom);
     }
 
     fn cancel_runs_where(&mut self, matches: impl Fn(&RunShared) -> bool, reason: &str) {
+        self.mark(Invalidation::Tasks);
         let selected: Vec<RunId> = self
             .tasks
             .runs
@@ -924,10 +950,14 @@ impl Ide {
         self.cancel_all_tasks("the folder was closed");
         self.tasks.configs.clear();
         self.tasks.runs.retain(|r| lock(&r.inner).state.is_active());
+        self.mark(Invalidation::Tasks);
     }
 
     /// Start queued runs while there is capacity. Called from `poll`.
     pub(crate) fn start_queued_tasks(&mut self) {
+        if !self.tasks.queue.is_empty() {
+            self.mark(Invalidation::Tasks);
+        }
         while self.tasks.running() < self.tasks.limits.max_running {
             let Some(id) = self.tasks.queue.pop_front() else {
                 break;
@@ -1288,6 +1318,19 @@ impl Ide {
     /// Start queued runs that now have room. Called from `poll`; finished
     /// runs wake the UI, so no polling is needed.
     pub(crate) fn tasks_tick(&mut self) {
+        if self.tasks.changed.swap(false, Ordering::Acquire) {
+            self.mark(Invalidation::Tasks);
+            let artifacts: usize = self
+                .tasks
+                .runs
+                .iter()
+                .map(|r| lock(&r.inner).artifacts.len())
+                .sum();
+            if artifacts != self.tasks.artifacts_seen {
+                self.tasks.artifacts_seen = artifacts;
+                self.mark(Invalidation::Debug);
+            }
+        }
         if !self.tasks.queue.is_empty() {
             self.start_queued_tasks();
         }
@@ -1546,7 +1589,7 @@ fn finish(run: &RunShared, state: RunState) {
         inner.finished = Some(Instant::now());
         inner.handle = None;
     }
-    (run.waker)();
+    notify(run);
 }
 
 /// Runs on its own thread: prepare, start, read output, wait.
@@ -1618,7 +1661,7 @@ fn launch(
         }
         inner.handle = Some(handle);
     }
-    (run.waker)();
+    notify(run);
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let count = readers.len();
     for (stream, reader) in readers {
@@ -1692,6 +1735,8 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
                 OutputStream::Stderr => inner.stderr.push(chunk),
             }
         }
+        // Totals moved; the wake below is coalesced.
+        run.changed.store(true, Ordering::Release);
         for &b in chunk {
             if b == b'\n' {
                 parse_line(run, stream, &line);
@@ -1703,13 +1748,13 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
         // Coalesce repaints while output floods in.
         if last_wake.elapsed() >= Duration::from_millis(50) {
             last_wake = Instant::now();
-            (run.waker)();
+            notify(run);
         }
     }
     if !line.is_empty() {
         parse_line(run, stream, &line);
     }
-    (run.waker)();
+    notify(run);
 }
 
 fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {

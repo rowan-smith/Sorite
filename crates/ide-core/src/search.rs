@@ -851,6 +851,7 @@ impl Ide {
 
     /// Stop the running search; its partial results are dropped.
     pub fn cancel_search(&mut self) {
+        self.mark(crate::invalidations::Invalidation::Search);
         if let Some(cancel) = self.search.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -898,6 +899,9 @@ impl Ide {
         let len = progress.len();
         let changed = len != self.search.progress_seen;
         self.search.progress_seen = len;
+        if changed {
+            self.mark(crate::invalidations::Invalidation::Search);
+        }
         changed
     }
 
@@ -968,6 +972,7 @@ impl Ide {
 
     /// Forget cached files (a different set of folders).
     pub(super) fn invalidate_file_list(&mut self) {
+        self.mark(crate::invalidations::Invalidation::Search);
         self.search.files = None;
         self.search.files_stale = false;
         self.search.relist = false;
@@ -979,8 +984,9 @@ impl Ide {
     pub(super) fn refresh_file_list(&mut self) {
         if self.search.listing {
             self.search.relist = true;
-        } else if self.search.files.is_some() {
+        } else if self.search.files.is_some() && !self.search.files_stale {
             self.search.files_stale = true;
+            self.mark(crate::invalidations::Invalidation::Search);
         }
     }
 
@@ -1049,6 +1055,7 @@ impl Ide {
             self.search.progress = progress;
             self.search.progress_seen = 0;
             self.search.state = SearchState::Running;
+            self.mark(crate::invalidations::Invalidation::Search);
             self.search.generation += 1;
             self.search.generation
         });
@@ -1077,6 +1084,7 @@ impl Ide {
         }
         match output {
             SearchOutput::Files(files, _) => {
+                self.mark(crate::invalidations::Invalidation::Search);
                 self.search.listing = false;
                 self.search.files = Some(files);
                 self.search.files_stale = std::mem::take(&mut self.search.relist);
@@ -1088,6 +1096,7 @@ impl Ide {
                 self.search.cancel = None;
                 self.search.progress = None;
                 self.search.state = SearchState::Done(results);
+                self.mark(crate::invalidations::Invalidation::Search);
             }
         }
         events.push(IdeEvent::Changed);

@@ -193,11 +193,6 @@ impl Owner {
     /// After a poll: tell the page about tree changes, and about documents
     /// the core moved (rename) or closed (delete).
     pub(crate) fn report_file_changes(&mut self) {
-        let version = self.tree_version();
-        if version != self.tree_seen {
-            self.tree_seen = version;
-            self.emit(Event::ExplorerChanged);
-        }
         let mut closed = Vec::new();
         let mut moved = Vec::new();
         for (id, path) in &mut self.paths {
@@ -226,6 +221,7 @@ impl Owner {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn tree_version(&self) -> u64 {
         // Any tree's change, or a folder added or removed, changes this.
         self.ide

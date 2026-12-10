@@ -63,12 +63,18 @@ Commands may take typed arguments described by a schema, so AI and extensions ca
 The core emits a closed enum of **coarse invalidations**. An event says what changed and for which identity. It never carries content.
 
 - Examples: document revision moved; diagnostics changed for a document; tasks changed; debugger state changed; VCS status changed; extension set changed; a registry changed.
-- A subsystem marks an invalidation at the point where it mutates state. `Ide::poll` returns the coalesced set.
+- A subsystem marks an invalidation at the point where it mutates state (`Ide::mark`, crate-internal). Consumers drain the coalesced set with `Ide::take_invalidations` after an owner turn (Existing since PF-004, `ide-core/src/invalidations.rs`).
 - Consumers pull what they show through queries, which are permission-checked.
 - Delivery is bounded and coalesced per turn (Existing in the session host: 64 events per turn); save results are never dropped.
 - Subscriptions are filtered by caller: a subscriber receives an event only if it could run the matching query.
 
-This vocabulary exists today in `session-host/src/protocol.rs`, derived by fingerprinting. It moves into `ide-contracts` and the core; the session host forwards.
+The vocabulary is `ide_contracts::wire::Invalidation`. Since PF-004 the core marks tasks, terminals, the debugger, search, diagnostics, semantics, version control, local history, roots and the explorer; the session host maps each value to its existing wire event and no longer fingerprints those areas. The reporters that remain, and the package that removes each, are listed in the [Phase 3A ledger](../../roadmap/phase-3a-validation.md#pf-004-typed-invalidation-events-from-the-core).
+
+:::info Rule for new subsystems
+A new subsystem marks invalidations where it changes observable state. It never adds a fingerprint or a version counter that a frontend compares after every job.
+:::
+
+The set holds at most 256 distinct values. Identical values merge, `Document` keeps the latest revision, `VcsDiff` merges its document lists, and an overflow collapses the whole set into one `Resync` for the local target until it is drained. A consumer that pulls everything on `Resync` ends in the same state as one that saw every value (tested).
 
 **Not built:** arbitrary topics, payload events, synchronous listeners, vetoes, or any event on the typing path. Document changes are observed through the bounded change feed (Existing, `replica.rs`), by revision, after the edit has been applied.
 

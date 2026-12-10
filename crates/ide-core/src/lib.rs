@@ -19,6 +19,7 @@ pub mod editorconfig;
 pub mod exclusions;
 mod fsio;
 pub mod inspections;
+pub mod invalidations;
 pub mod keybindings;
 pub mod metrics;
 pub mod profile;

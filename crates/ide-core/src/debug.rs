@@ -28,6 +28,7 @@ use ide_languages::provider::{DebugRequest, LaunchPlan};
 use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
+use crate::invalidations::Invalidation;
 use crate::trust::Permission;
 use ide_text::Utf16Position;
 
@@ -93,6 +94,8 @@ pub(crate) struct DebugState {
     next_id: u64,
     /// The selected frame's position (path, 1-based line).
     position: Option<(PathBuf, u32)>,
+    /// The active session's version as last announced.
+    seen_version: u64,
 }
 
 impl DebugState {
@@ -104,6 +107,7 @@ impl DebugState {
             active: None,
             next_id: 1,
             position: None,
+            seen_version: 0,
         }
     }
 
@@ -236,6 +240,7 @@ impl Ide {
     /// Start debugging with a provider's plan. Needs execution trust; ends
     /// any earlier session.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
+        self.mark(Invalidation::Debug);
         // Authorised by the root that owns the debuggee's folder (the
         // primary root for a folder outside every root).
         let home = self
@@ -415,6 +420,7 @@ impl Ide {
         if !self.is_authorized(&active.authorization) {
             return Err("this folder is no longer trusted".into());
         }
+        self.mark(Invalidation::Debug);
         let active = self.debug.active.as_mut().expect("checked");
         f(&mut active.session).map_err(|e| e.to_string())
     }
@@ -457,6 +463,7 @@ impl Ide {
         self.with_session(|s| s.expand(reference))
     }
     pub fn debug_collapse(&mut self, reference: i64) {
+        self.mark(Invalidation::Debug);
         if let Some(active) = &mut self.debug.active {
             active.session.collapse(reference);
         }
@@ -465,6 +472,7 @@ impl Ide {
         self.with_session(|s| s.add_watch(expression))
     }
     pub fn debug_remove_watch(&mut self, id: u64) {
+        self.mark(Invalidation::Debug);
         if let Some(active) = &mut self.debug.active {
             active.session.remove_watch(id);
         }
@@ -486,6 +494,7 @@ impl Ide {
 
     /// End the session (the program too).
     pub fn debug_stop(&mut self) {
+        self.mark(Invalidation::Debug);
         if let Some(active) = &mut self.debug.active {
             active.session.stop();
         }
@@ -512,6 +521,7 @@ impl Ide {
 
     /// Kill the session at once (trust revoked, folder closed).
     pub(crate) fn debug_kill(&mut self, why: &str) {
+        self.mark(Invalidation::Debug);
         if let Some(active) = &mut self.debug.active
             && active.session.state().is_live()
         {
@@ -577,10 +587,27 @@ impl Ide {
     pub(crate) fn debug_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
         if let Some(active) = &mut self.debug.active {
             let session_events = active.session.poll(now);
+            let version = active.session.version();
+            if version != self.debug.seen_version {
+                self.debug.seen_version = version;
+                self.mark(Invalidation::Debug);
+            }
             self.debug_events(session_events, events);
         }
-        if self.prediction_tick() && !events.contains(&IdeEvent::Changed) {
-            events.push(IdeEvent::Changed);
+        if self.prediction_tick() {
+            self.mark(Invalidation::Debug);
+            if !events.contains(&IdeEvent::Changed) {
+                events.push(IdeEvent::Changed);
+            }
+        }
+    }
+
+    /// A document changed, opened, closed or was saved: the debugger view
+    /// shows whether the stopped source still matches and which document
+    /// shows it.
+    pub(crate) fn debug_document_touched(&mut self) {
+        if self.debug.active.is_some() || self.debug.position.is_some() {
+            self.mark(Invalidation::Debug);
         }
     }
 

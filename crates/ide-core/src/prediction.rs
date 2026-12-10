@@ -248,6 +248,7 @@ impl Ide {
 
     /// Turn prediction on or off for every language without an override.
     pub fn set_prediction_enabled(&mut self, enabled: bool) {
+        self.mark(crate::invalidations::Invalidation::Debug);
         if self.settings.prediction.enabled != enabled {
             self.settings.prediction.enabled = enabled;
             self.persist_settings();
@@ -258,6 +259,7 @@ impl Ide {
     /// Override (or with `None`, follow the global setting) for one
     /// language.
     pub fn set_prediction_for_language(&mut self, language: &LanguageId, enabled: Option<bool>) {
+        self.mark(crate::invalidations::Invalidation::Debug);
         let key = language.as_str().to_owned();
         let changed = match enabled {
             Some(on) => self.settings.prediction.languages.insert(key, on) != Some(on),
