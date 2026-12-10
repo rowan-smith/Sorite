@@ -130,7 +130,10 @@ fn workspace_tasks_use_its_package_manager_and_installed_tools() {
     let plan = resolve(project, "test:apps/web").unwrap();
     assert_eq!(
         plan.invocation.args[0],
-        root.join("apps/web/node_modules/vitest/vitest.mjs")
+        root.join("apps/web")
+            .join("node_modules")
+            .join("vitest")
+            .join("vitest.mjs")
             .to_string_lossy()
     );
     assert!(
@@ -142,7 +145,11 @@ fn workspace_tasks_use_its_package_manager_and_installed_tools() {
     let plan = resolve(project, "test:apps/api").unwrap();
     assert_eq!(
         plan.invocation.args[0],
-        root.join("apps/api/node_modules/jest/bin/jest.js")
+        root.join("apps/api")
+            .join("node_modules")
+            .join("jest")
+            .join("bin")
+            .join("jest.js")
             .to_string_lossy()
     );
     assert!(
