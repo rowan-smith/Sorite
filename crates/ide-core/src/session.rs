@@ -47,6 +47,7 @@ use crate::documents::{
     MAX_MAPPED_EDITS, OpenDocument, OpenError, SaveError, Severity, SyntaxState, read_document,
 };
 use crate::profile::Profile;
+use crate::subsystem::{Cx, Subsystem};
 use crate::theme::{self, Theme, ThemeVariant};
 use crate::trust::{Permission, Resolved, TrustStore};
 use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
@@ -1070,11 +1071,7 @@ impl Ide {
         permission: Permission,
         scope: &Path,
     ) -> Result<Authorization, String> {
-        let authorization = self.authorize_in(permission, scope)?;
-        self.trust
-            .scope_check(&authorization.root, permission)
-            .allows_scope(scope)?;
-        Ok(authorization)
+        self.access_view().scope(permission, scope)
     }
 
     /// Decisions for `permission` around the open workspace, for checks
@@ -2412,7 +2409,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.tasks_tick();
-        self.terminals_tick();
+        self.subsystems_poll();
         self.debug_tick(now, &mut events);
         self.flush_structured();
         self.schema_download_tick(&mut events);
@@ -3652,7 +3649,7 @@ impl Ide {
     pub fn shutdown(&mut self) {
         self.debug.shutdown();
         self.prediction.shutdown();
-        self.close_all_terminals();
+        self.subsystems_shutdown();
         self.shutdown_tasks(Duration::from_secs(2));
         self.services.shutdown_all(Duration::from_secs(2));
     }
@@ -3671,6 +3668,58 @@ impl Ide {
             .filter(|d| d.is_dirty())
             .map(|d| d.path.clone())
             .collect()
+    }
+}
+
+/// Disjoint borrows of the session: a subsystem's [`Cx`] beside the
+/// subsystems themselves (ADR 0054).
+pub(crate) struct Parts<'a> {
+    pub(crate) cx: Cx<'a>,
+    pub(crate) terminals: &'a mut terminals::TerminalState,
+}
+
+impl Ide {
+    pub(crate) fn parts(&mut self) -> Parts<'_> {
+        Parts {
+            cx: Cx::new(
+                crate::access::Access {
+                    roots: &self.roots,
+                    trust: &self.trust,
+                    state: &self.access,
+                },
+                &mut self.invalidations,
+                &self.waker,
+            ),
+            terminals: &mut self.terminals,
+        }
+    }
+
+    /// Every subsystem, in a fixed order. The composition root iterates, so
+    /// a lifecycle step cannot skip one.
+    fn each_subsystem(&mut self, mut step: impl FnMut(&mut dyn Subsystem, &mut Cx<'_>)) {
+        let Parts { mut cx, terminals } = self.parts();
+        let all: [&mut dyn Subsystem; 1] = [terminals];
+        for subsystem in all {
+            step(subsystem, &mut cx);
+        }
+    }
+
+    fn subsystems_poll(&mut self) {
+        self.each_subsystem(|s, cx| s.poll(cx));
+    }
+
+    /// Trust or sharing changed: every subsystem re-checks its work.
+    pub(crate) fn subsystems_permission_changed(&mut self) {
+        self.each_subsystem(|s, cx| s.permission_changed(cx));
+    }
+
+    /// The set of open folders changed (added, removed, closed).
+    pub(crate) fn subsystems_roots_changed(&mut self) {
+        self.each_subsystem(|s, cx| s.roots_changed(cx));
+    }
+
+    fn subsystems_shutdown(&mut self) {
+        self.each_subsystem(|s, _| s.shutdown());
     }
 }
 

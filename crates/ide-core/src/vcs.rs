@@ -668,18 +668,18 @@ impl Ide {
         let waker = self.vcs.waker.clone();
         let generation = self.vcs.generation;
         let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsStatus, move || {
-                let skip = |dir: &Path| {
-                    dir.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| exclusions.is_excluded_name(n))
-                };
-                let discovery = registry.discover(&roots, limits, &skip, &cancel);
-                let _ = tx.send(Message::Discovered {
-                    generation,
-                    discovery,
-                });
-                waker();
+            let skip = |dir: &Path| {
+                dir.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| exclusions.is_excluded_name(n))
+            };
+            let discovery = registry.discover(&roots, limits, &skip, &cancel);
+            let _ = tx.send(Message::Discovered {
+                generation,
+                discovery,
             });
+            waker();
+        });
         if let Err(err) = spawned {
             log::warn!("could not start version control discovery: {err}");
             self.vcs.discovering = None;
@@ -1065,14 +1065,14 @@ impl Ide {
         let generation = self.vcs.generation;
         let thread_key = key.clone();
         let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsStatus, move || {
-                let result = provider.status(&repo, &ctx);
-                let _ = tx.send(Message::Status {
-                    generation,
-                    key: thread_key,
-                    result,
-                });
-                waker();
+            let result = provider.status(&repo, &ctx);
+            let _ = tx.send(Message::Status {
+                generation,
+                key: thread_key,
+                result,
             });
+            waker();
+        });
         match spawned {
             Ok(_) => {
                 self.vcs.counters.status_reads += 1;

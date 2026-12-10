@@ -500,6 +500,7 @@ impl Ide {
         self.mark(crate::invalidations::Invalidation::Roots);
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.permission_epoch += 1;
+        self.subsystems_roots_changed();
         self.cancel_discovery();
         self.cancel_search();
         self.cancel_agent_scans();
@@ -576,7 +577,6 @@ impl Ide {
             &remaining,
             "its folder was removed from the workspace",
         );
-        self.close_terminals_in(&removed);
         if self.debug_root().is_some_and(|r| r == removed) {
             self.debug_kill("its folder was removed from the workspace");
         }
@@ -666,10 +666,10 @@ impl Ide {
         self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
         self.cancel_discovery();
         self.reset_tasks();
-        self.close_all_terminals();
         self.debug_kill(why);
         self.permission_epoch += 1;
         self.roots.clear();
+        self.subsystems_roots_changed();
         self.definition = None;
         self.cancel_search();
         self.cancel_agent_scans();
@@ -725,17 +725,7 @@ impl Ide {
             }
         }
         self.cancel_unauthorized_tasks("trust was revoked");
-        let revoked: Vec<PathBuf> = self
-            .terminal_roots()
-            .into_iter()
-            .filter(|r| {
-                self.authorize_scope(Permission::WorkspaceExecution, r)
-                    .is_err()
-            })
-            .collect();
-        for root in revoked {
-            self.close_terminals_in(&root);
-        }
+        self.subsystems_permission_changed();
         if self.debug_active_unauthorized() {
             self.debug_kill("trust was revoked");
         }

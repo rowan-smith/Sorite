@@ -275,7 +275,84 @@ pub fn reason(error: &ContractError) -> String {
     }
 }
 
+/// The access check over the kernel parts it reads (the open folders, the
+/// trust table, the confirmations and audit log). Borrowing only these lets
+/// a subsystem's context carry the check beside the subsystem's own
+/// mutable state (ADR 0054).
+#[derive(Clone, Copy)]
+pub(crate) struct Access<'a> {
+    pub(crate) roots: &'a [crate::workspace::Workspace],
+    pub(crate) trust: &'a crate::trust::TrustStore,
+    pub(crate) state: &'a AccessState,
+}
+
 impl Ide {
+    pub(crate) fn access_view(&self) -> Access<'_> {
+        Access {
+            roots: self.roots(),
+            trust: &self.trust,
+            state: &self.access,
+        }
+    }
+
+    /// The one access check. See the [module documentation](self).
+    pub fn check(
+        &self,
+        cx: &CallContext,
+        request: Request<'_>,
+    ) -> Result<Authorization, ContractError> {
+        self.access_view().check(cx, request)
+    }
+
+    /// [`Ide::check`] for a step that needs the user's confirmation of
+    /// `operation`. The confirmation must have been minted for this
+    /// operation, the same caller chain and the same root at the current
+    /// epoch; it is consumed whether or not the rest of the check passes.
+    pub fn check_confirmed(
+        &self,
+        cx: &CallContext,
+        request: Request<'_>,
+        operation: &str,
+        confirmation: Option<Confirmation>,
+    ) -> Result<Authorization, ContractError> {
+        self.access_view()
+            .check_confirmed(cx, request, operation, confirmation)
+    }
+
+    /// Whether an earlier authorisation still holds: its root is open at
+    /// the same epoch and still allows what it needed.
+    pub fn is_authorized(&self, authorization: &Authorization) -> bool {
+        self.access_view().is_authorized(authorization)
+    }
+
+    /// Record the user's confirmation of `operation` for `cx` at `path`'s
+    /// root (or the first folder). Only frontend hosts call this, after
+    /// their own native dialog outside any web content; nothing in the
+    /// core does (tested).
+    pub fn confirm_for_user(
+        &mut self,
+        cx: &CallContext,
+        operation: &str,
+        path: Option<&Path>,
+    ) -> Confirmation {
+        self.access_view().confirm_for_user(cx, operation, path)
+    }
+
+    /// Use a named elevation on behalf of `cx`: returns the context to do
+    /// that step in (the request's context with the feature as delegate).
+    /// Recorded in the audit log the first time in a session.
+    pub(crate) fn elevate(&self, cx: &CallContext, elevation: Elevation) -> CallContext {
+        self.access_view().elevate(cx, elevation)
+    }
+
+    /// The session's recent access decisions (denials, commands,
+    /// proposals, privileged steps, elevations), oldest first.
+    pub fn access_audit(&self) -> Vec<AuditEntry> {
+        self.access_view().access_audit()
+    }
+}
+
+impl Access<'_> {
     /// The one access check. See the [module documentation](self).
     pub fn check(
         &self,
@@ -285,7 +362,7 @@ impl Ide {
         self.decide(cx, request, None)
     }
 
-    /// [`Ide::check`] for a step that needs the user's confirmation of
+    /// [`Access::check`] for a step that needs the user's confirmation of
     /// `operation`. The confirmation must have been minted for this
     /// operation, the same caller chain and the same root at the current
     /// epoch; it is consumed whether or not the rest of the check passes.
@@ -316,7 +393,7 @@ impl Ide {
             let target = request
                 .path
                 .and_then(|p| self.owner_root(p))
-                .or_else(|| self.roots().first())
+                .or_else(|| self.roots.first())
                 .map_or_else(|| "-".to_owned(), |r| r.label().to_owned());
             self.audit(AuditEntry {
                 origin: cx.origin().record(),
@@ -401,7 +478,7 @@ impl Ide {
         &self,
         path: Option<&Path>,
         sharing: bool,
-    ) -> Result<Option<&crate::workspace::Workspace>, ContractError> {
+    ) -> Result<Option<&'_ crate::workspace::Workspace>, ContractError> {
         Ok(match path {
             Some(path) => Some(self.owner_root(path).ok_or_else(|| {
                 denied(
@@ -410,15 +487,15 @@ impl Ide {
                 )
             })?),
             None if sharing => self
-                .roots()
+                .roots
                 .iter()
                 .find(|r| {
                     self.trust
                         .resolve(r.root(), Permission::ExternalSharing)
                         .is_granted()
                 })
-                .or_else(|| self.roots().first()),
-            None => self.roots().first(),
+                .or_else(|| self.roots.first()),
+            None => self.roots.first(),
         })
     }
 
@@ -428,7 +505,7 @@ impl Ide {
         let Some(root) = authorization.root() else {
             return authorization.permission.is_none() && !authorization.sharing;
         };
-        self.roots().iter().any(|w| {
+        self.roots.iter().any(|w| {
             w.root() == root
                 && w.epoch() == authorization.epoch
                 && authorization
@@ -444,7 +521,7 @@ impl Ide {
     /// their own native dialog outside any web content; nothing in the
     /// core does (tested).
     pub fn confirm_for_user(
-        &mut self,
+        &self,
         cx: &CallContext,
         operation: &str,
         path: Option<&Path>,
@@ -452,7 +529,7 @@ impl Ide {
         let sharing = cx.chain().any(|c| matches!(c, Caller::Agent { .. }));
         let root = self.decision_root(path, sharing).ok().flatten();
         let (root, epoch) = root.map_or((None, 0), |r| (Some(r.root().to_path_buf()), r.epoch()));
-        let mut state = self.access.lock();
+        let mut state = self.state.lock();
         state.next_confirmation += 1;
         let id = state.next_confirmation;
         if state.confirmations.len() >= MAX_CONFIRMATIONS {
@@ -483,7 +560,7 @@ impl Ide {
             )
         };
         let token = token.ok_or_else(missing)?;
-        let mut state = self.access.lock();
+        let mut state = self.state.lock();
         let index = state
             .confirmations
             .iter()
@@ -512,7 +589,7 @@ impl Ide {
             .find(|e| e.elevation == elevation)
             .expect("every elevation is in the table");
         let first = {
-            let mut state = self.access.lock();
+            let mut state = self.state.lock();
             let first = !state.elevated.contains(&elevation);
             if first {
                 state.elevated.push(elevation);
@@ -533,7 +610,7 @@ impl Ide {
     }
 
     fn audit(&self, entry: AuditEntry) {
-        let mut state = self.access.lock();
+        let mut state = self.state.lock();
         if state.audit.len() >= AUDIT_CAPACITY {
             state.audit.pop_front();
         }
@@ -543,7 +620,32 @@ impl Ide {
     /// The session's recent access decisions (denials, commands,
     /// proposals, privileged steps, elevations), oldest first.
     pub fn access_audit(&self) -> Vec<AuditEntry> {
-        self.access.lock().audit.iter().cloned().collect()
+        self.state.lock().audit.iter().cloned().collect()
+    }
+    /// The root that owns `path`.
+    fn owner_root(&self, path: &Path) -> Option<&crate::workspace::Workspace> {
+        crate::workspace::owner_index(
+            self.roots.iter().map(crate::workspace::Workspace::root),
+            path,
+        )
+        .map(|i| &self.roots[i])
+    }
+
+    /// [`Ide::authorize_scope`]: `permission` at `scope` for the person,
+    /// and the scope decisions below the owning root allow `scope` itself.
+    pub(crate) fn scope(
+        &self,
+        permission: Permission,
+        scope: &Path,
+    ) -> Result<Authorization, String> {
+        let request = Request::new(class_of_permission(permission))
+            .at(scope)
+            .needs(permission);
+        let authorization = self.check(&user(), request).map_err(|e| reason(&e))?;
+        self.trust
+            .scope_check(&authorization.root, permission)
+            .allows_scope(scope)?;
+        Ok(authorization)
     }
 }
 
