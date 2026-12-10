@@ -339,7 +339,10 @@ fn runner_script(dir: &Path, root: &Path, runner: &str) -> Result<String, Provid
 
 /// A package's `bin` script (`./bin/jest.js`) inside its folder.
 fn bin_path(folder: &Path, bin: &str) -> PathBuf {
-    folder.join(bin.trim_start_matches("./"))
+    // One component at a time, so the path uses the platform's separator.
+    bin.split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .fold(folder.to_path_buf(), |path, c| path.join(c))
 }
 
 static REPORTS: AtomicU64 = AtomicU64::new(0);
