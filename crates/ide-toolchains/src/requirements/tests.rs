@@ -16,6 +16,7 @@ fn inst(tool: &str, version: Option<&str>, root: &str, origin: Origin) -> Instal
         health: Health::Ok,
         shim: false,
         path_order: None,
+        host: None,
     }
 }
 
@@ -424,4 +425,84 @@ fn a_tool_for_another_architecture_than_the_target_is_reported() {
     assert!(r.problems[0].contains("targets arm64"), "{:?}", r.problems);
     want.architecture = Some(crate::model::Arch::X86_64);
     assert!(resolve(&want, &snap, None).problems.is_empty());
+}
+
+/// Regression (Ubuntu under WSL): `/usr/bin/dotnet` (a link into
+/// `/usr/lib/dotnet`) runs SDK 10.0.115, but a newer SDK under another
+/// `dotnet` that is not on `PATH` (`~/.dotnet/sdk/10.0.400`) was picked,
+/// and tasks then ran that other `dotnet`. Only the installations of the
+/// host that would run count; the others are reported.
+#[cfg(unix)]
+#[test]
+fn sdks_count_only_for_the_host_that_runs() {
+    let dir = std::env::temp_dir().join(format!("sorite-host-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let system = dir.join("usr/lib/dotnet");
+    let user = dir.join("home/.dotnet");
+    let bin = dir.join("usr/bin");
+    for d in [&system, &user, &bin] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(system.join("dotnet"), "").unwrap();
+    std::fs::write(user.join("dotnet"), "").unwrap();
+    std::os::unix::fs::symlink(system.join("dotnet"), bin.join("dotnet")).unwrap();
+
+    let host = |exe: PathBuf, order: Option<u32>| Installation {
+        tool: "dotnet".into(),
+        version: None,
+        executable: exe.clone(),
+        root: exe.parent().unwrap().to_path_buf(),
+        path_order: order,
+        origin: Origin::System,
+        ..inst("dotnet", None, "/", Origin::System)
+    };
+    let sdk = |root: &Path, v: &str| Installation {
+        tool: "dotnet-sdk".into(),
+        version: Some(v.into()),
+        root: root.join("sdk").join(v),
+        executable: root.join("dotnet"),
+        host: Some("dotnet".into()),
+        origin: Origin::System,
+        ..inst("dotnet-sdk", Some(v), "/", Origin::System)
+    };
+    let snap = snapshot(vec![
+        host(bin.join("dotnet"), Some(0)),
+        host(user.join("dotnet"), None),
+        sdk(&system, "10.0.115"),
+        sdk(&user, "10.0.400"),
+    ]);
+    let r = resolve(
+        &req(
+            "dotnet-sdk",
+            Constraint::Range(vec![vec![Comparator::new(Op::Ge, "10.0.100")]]),
+        ),
+        &snap,
+        None,
+    );
+    let chosen = r.chosen().expect("the system SDK");
+    assert_eq!(chosen.version.as_deref(), Some("10.0.115"), "{r:?}");
+    assert!(
+        r.explanation.contains("of the dotnet that runs"),
+        "{}",
+        r.explanation
+    );
+    assert!(
+        r.problems
+            .iter()
+            .any(|p| p.contains("10.0.400") && p.contains("is not used")),
+        "{:?}",
+        r.problems
+    );
+
+    // Nothing the running host owns fits: no SDK of another host is used.
+    let r = resolve(
+        &req(
+            "dotnet-sdk",
+            Constraint::Range(vec![vec![Comparator::new(Op::Ge, "10.0.300")]]),
+        ),
+        &snap,
+        None,
+    );
+    assert!(r.chosen().is_none(), "{r:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

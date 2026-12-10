@@ -1239,3 +1239,45 @@ fn a_late_answer_from_a_replaced_server_is_never_delivered() {
     );
     manager.shutdown_all(Duration::from_secs(2));
 }
+
+/// Regression (csharp-ls 0.29 on a .NET 10 machine): a server that exits
+/// before the handshake finishes fails at once with the cause from its
+/// stderr, instead of being restarted into the same failure.
+#[cfg(unix)]
+#[test]
+fn a_server_exiting_before_it_starts_fails_once_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut config = fake_server(&[]);
+    config.command = PathBuf::from("/bin/sh");
+    config.args = vec![
+        "-c".into(),
+        "echo 'You must install or update .NET to run this application.' >&2; \
+         echo \"Framework: 'Microsoft.NETCore.App', version '11.0.0' (x64)\" >&2; \
+         echo 'Learn more:' >&2; exit 150"
+            .into(),
+    ];
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("x\n");
+    let u = uri(root, "a.cs");
+    manager
+        .open_document(&key(root), &config, u.clone(), "csharp", 0, || doc.text())
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        ManagerEvent::StateChanged {
+            state: ServiceState::Crashed { message },
+            ..
+        } => panic!("restarted as a crash: {message}"),
+        _ => None,
+    });
+    assert!(message.contains("exit code 150"), "{message}");
+    assert!(message.contains("version '11.0.0'"), "{message}");
+    assert!(!message.contains("Learn more"), "{message}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(manager.poll(Instant::now()).is_empty(), "not restarted");
+    assert_eq!(manager.spawn_count(), 1);
+}

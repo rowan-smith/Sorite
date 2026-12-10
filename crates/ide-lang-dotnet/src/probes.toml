@@ -44,6 +44,12 @@ kind = "sdk"
 executables = ["dotnet"]
 path = false
 environment = { DOTNET_ROOT = "{bin}" }
+# An SDK folder is used only by the `dotnet` beside it, and only the
+# `dotnet` that runs (first on PATH, an override) matters.
+host = "dotnet"
+# `dotnet --version` in a project folder prints the SDK the host picks
+# there (nested global.json, DOTNET_ROOT, roll-forward): the authority.
+effective_version = ["--version"]
 
 [[tool.location]]
 origin = "managed"
@@ -84,6 +90,7 @@ kind = "runtime"
 executables = ["dotnet"]
 path = false
 environment = { DOTNET_ROOT = "{bin}" }
+host = "dotnet"
 
 [[tool.location]]
 origin = "managed"

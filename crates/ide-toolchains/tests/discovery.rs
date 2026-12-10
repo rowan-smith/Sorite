@@ -644,6 +644,7 @@ fn precedence_ordering_is_total_and_stable() {
                 health: Health::Ok,
                 shim: false,
                 path_order: (next(3) > 0).then(|| next(5) as u32),
+                host: None,
             })
             .collect();
         let mut sorted = items.clone();

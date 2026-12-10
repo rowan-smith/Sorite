@@ -284,6 +284,27 @@ fn is_idle(service: &Service) -> bool {
             .is_none_or(|c| c.pending_count() == 0)
 }
 
+/// The meaningful start of a server's stderr: up to eight non-empty lines,
+/// at most 700 bytes, joined with `; `.
+fn stderr_cause(stderr: &str) -> String {
+    let mut out = String::new();
+    for line in stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("Learn more") && !l.starts_with("https://"))
+        .take(8)
+    {
+        if out.len() + line.len() > 700 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str("; ");
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 /// Uptime after which a crash no longer counts towards `max_restarts`.
 const STABLE_RUN: Duration = Duration::from_secs(120);
 
@@ -1182,14 +1203,29 @@ impl LanguageServiceManager {
                 Some(error) => format!("language server connection closed: {error}"),
                 None => format!("language server exited unexpectedly ({status})"),
             };
-            // The first meaningful stderr line usually names the cause
-            // (e.g. a missing toolchain component or a panic message).
-            if let Some(first) = stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+            // The first meaningful stderr lines name the cause (a missing
+            // toolchain component, a panic, the .NET host's "Framework:
+            // 'Microsoft.NETCore.App', version '11.0.0'" and what it found).
+            let cause = stderr_cause(&stderr);
+            if !cause.is_empty() {
                 message.push_str(": ");
-                message.push_str(first);
+                message.push_str(&cause);
             }
             log::warn!("{message}\n{stderr}");
-            if service.restarts <= policy.max_restarts && !service.documents.is_empty() {
+            // Exiting before the handshake finished is a launch problem
+            // (wrong runtime, bad arguments), not a crash: restarting
+            // would fail the same way. It is retried when the toolchains
+            // change or on request.
+            let never_started = service.state == ServiceState::Starting;
+            if never_started {
+                message.push_str(
+                    " (it exited before it finished starting; not restarted automatically)",
+                );
+            }
+            if !never_started
+                && service.restarts <= policy.max_restarts
+                && !service.documents.is_empty()
+            {
                 service.restart_at =
                     Some(Instant::now() + policy.restart_backoff * service.restarts);
                 ServiceState::Crashed { message }
