@@ -26,18 +26,18 @@ A "Verified" cell lists the platforms it was checked on, and whether that was a 
 
 | Dimension | Rust | C# and .NET | Python | Java | JavaScript and TypeScript | C and C++ |
 |---|---|---|---|---|---|---|
-| Syntax and grammar | Verified | Verified | Verified | Planned (014) | Partial | Planned (016) |
-| Language versions | Partial | Partial | Partial | Planned (014) | Planned (015) | Planned (016) |
-| SDK and compiler versions | Verified | Verified | Verified | Planned (014) | Planned (015) | Planned (016) |
-| Target frameworks and runtimes | Partial | Partial | Partial | Planned (014) | Planned (015) | Planned (016) |
-| Project and build systems | Partial | Partial | Partial | Planned (014, P4-009) | Planned (015, P4-009) | Planned (016, P4-009) |
-| Semantic capabilities | Verified | Verified | Verified | Planned (014) | Planned (015) | Planned (016) |
-| Refactoring and inspections | Implemented | Implemented | Implemented | Planned (014) | Planned (015) | Planned (016) |
-| Debugging and testing | Verified | Verified | Verified | Planned (019, 026) | Planned (019, 026) | Planned (019, 026) |
+| Syntax and grammar | Verified | Verified | Verified | Verified | Partial | Planned (016) |
+| Language versions | Partial | Partial | Partial | Partial | Planned (015) | Planned (016) |
+| SDK and compiler versions | Verified | Verified | Verified | Verified | Planned (015) | Planned (016) |
+| Target frameworks and runtimes | Partial | Partial | Partial | Partial | Planned (015) | Planned (016) |
+| Project and build systems | Partial | Partial | Partial | Verified | Planned (015, P4-009) | Planned (016, P4-009) |
+| Semantic capabilities | Verified | Verified | Verified | Verified | Planned (015) | Planned (016) |
+| Refactoring and inspections | Implemented | Implemented | Implemented | Implemented | Planned (015) | Planned (016) |
+| Debugging and testing | Verified | Verified | Verified | Partial | Planned (019, 026) | Planned (019, 026) |
 | Profiling and coverage | Planned (027, 033) | Planned (027, 032) | Planned (027, 033) | Planned (027, 032) | Planned (027, 033) | Planned (027, 033) |
 | Package management | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) |
-| Framework intelligence | Planned (P4-022) | Planned (P4-020) | Planned (P4-022) | Planned (P4-021) | Planned (P4-021) | Planned (P4-022) |
-| OS and architecture limits | Partial | Partial | Partial | Planned (014) | Planned (015) | Planned (016) |
+| Framework intelligence | Planned (P4-022) | Planned (P4-020) | Planned (P4-022) | Partial | Planned (P4-021) | Planned (P4-022) |
+| OS and architecture limits | Partial | Partial | Partial | Partial | Planned (015) | Planned (016) |
 | Toolchain discovery and provisioning class | Verified | Verified | Verified | Implemented | Implemented | Implemented |
 
 Provisioning class: Rust guided; C# and .NET managed; Python guided; Java discover-only; JavaScript and TypeScript managed; C and C++ guided.
@@ -102,19 +102,19 @@ Delivered by package 014.
 
 | Dimension | Status | What holds | Evidence |
 |---|---|---|---|
-| Syntax and grammar | Planned (014) | Tree-sitter grammar. | — |
-| Language versions | Planned (014) | Language levels per project. | — |
-| SDK and compiler versions | Planned (014) | SDK or compiler selection per project. | — |
-| Target frameworks and runtimes | Planned (014) | Targets and runtimes per project. | — |
-| Project and build systems | Planned (014, P4-009) | Project and build system import. | — |
-| Semantic capabilities | Planned (014) | Language service. | — |
-| Refactoring and inspections | Planned (014) | Server refactorings and inspections. | — |
-| Debugging and testing | Planned (019, 026) | Debugging and test results. | — |
+| Syntax and grammar | Verified | Tree-sitter Java highlighting from the bundled grammar (tree-sitter-java 0.23.5, in the shared syntax service). Platforms: Linux x86_64 (CI runner), macOS arm64 (CI runner), Windows x64 (CI runner). | `crates/ide-languages/src/syntax.rs` `highlights_java` |
+| Language versions | Partial | Compiler release, Maven toolchains, Gradle language version, .java-version and .sdkmanrc read; JDT LS compiles with the project's JDK. A release set by a property, a profile or a computed Gradle value is reported as unresolved, not evaluated. | `crates/ide-lang-java/src/providers/tests.rs` `jdtls_compiles_the_project_with_its_own_jdk_not_the_servers`; `crates/ide-lang-java/src/model.rs` `a_pom_with_a_doctype_or_property_release_is_not_guessed` |
+| SDK and compiler versions | Verified | JDKs found by the shared probes and chosen per project; a JRE is refused; tasks get JAVA_HOME for the JDK the project resolved. Platforms: Linux x86_64 (container, OpenJDK 21 and 25). | `crates/ide-core/tests/java_real.rs` `loose_sources_run_with_the_projects_jdk_cancel_and_need_trust`; `crates/ide-core/tests/java_real.rs` `a_jre_is_refused_and_a_vanished_jdk_is_reported_missing`; `crates/ide-lang-java/src/providers/tests.rs` `a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused` |
+| Target frameworks and runtimes | Partial | Modules, main classes, Spring Boot applications and test sources are targets; one JDK per project. No test matrix across JDKs. | `crates/ide-lang-java/src/providers/tests.rs` `a_maven_reactor_is_one_project_with_its_modules_mains_and_tests` |
+| Project and build systems | Verified | Maven reactors, Gradle builds and loose sources found statically; compile, test, package, run and bootRun tasks, wrappers preferred. Running one module of a Maven reactor needs its sibling modules installed (mvn install); Gradle runs only classes the build names. Platforms: Linux x86_64 (container, Maven 3.9.11, Gradle 8.14.3). | `crates/ide-core/tests/java_real.rs` `a_maven_reactor_builds_tests_and_reports_problems`; `crates/ide-core/tests/java_real.rs` `a_gradle_build_runs_its_application_and_reports_test_failures`; `crates/ide-core/tests/java_real.rs` `running_one_reactor_module_explains_the_missing_sibling_install`; `crates/ide-lang-java/src/providers/tests.rs` `a_gradle_build_follows_its_settings_and_application_plugin` |
+| Semantic capabilities | Verified | JDT LS 1.64.0: diagnostics, completion, hover, definition, references, formatting and rename across modules. Its Java 25 runtime is a service requirement resolved apart from the project's JDK. Platforms: Linux x86_64 (container). | `crates/ide-core/tests/java_real.rs` `jdt_ls_understands_the_reactor_across_modules`; `crates/ide-lang-java/src/lib.rs` `jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace` |
+| Refactoring and inspections | Implemented | Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings. JDT's rename leaves out files with syntax errors. | `crates/ide-core/tests/java_real.rs` `jdt_ls_understands_the_reactor_across_modules` |
+| Debugging and testing | Partial | JUnit results from Surefire and Gradle reports with failure locations; JVM launch and loopback-only attach plans. No Java debugger until 019. | `crates/ide-core/tests/java_real.rs` `a_maven_reactor_builds_tests_and_reports_problems`; `crates/ide-lang-java/src/tasks/tests.rs` `fresh_junit_reports_become_results_with_project_locations`; `crates/ide-lang-java/tests/jvm_real.rs` `a_launch_plan_runs_and_a_debug_launch_listens_on_loopback` |
 | Profiling and coverage | Planned (027, 032) | Coverage (027) and profiling. | — |
 | Package management | Planned (028, 029) | Package views and updates. | — |
-| Framework intelligence | Planned (P4-021) | Framework-aware navigation and inspections. | — |
-| OS and architecture limits | Planned (014) | Platform limits recorded with the package. | — |
-| Toolchain discovery and provisioning class | Implemented | SDKMAN, jenv, asdf, mise, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read. No JDK distribution is chosen for managed installs. | `crates/ide-toolchains/tests/discovery.rs` `version_managers_are_found_with_path_reduced_to_system_folders`; `crates/ide-toolchains/tests/discovery.rs` `vendor_locators_use_the_registry_and_fixed_programs`; [phase 3 validation](phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment); [phase 3 validation](phase-3-validation.md#013b--project-requirement-detection-and-version-resolution) |
+| Framework intelligence | Partial | Spring Boot applications recognised (parent, starters, plugin, @SpringBootApplication) and run with spring-boot:run or bootRun; no Spring or Jakarta model. | `crates/ide-lang-java/src/providers/tests.rs` `a_maven_reactor_is_one_project_with_its_modules_mains_and_tests` |
+| OS and architecture limits | Partial | Real JDK, Maven, Gradle and JDT LS checked on Linux x86_64 only; fixture suites run on macOS and Windows CI runners. | [phase 3 validation](phase-3-validation.md#014--java-bundled-vertical-slice) |
+| Toolchain discovery and provisioning class | Implemented | SDKMAN, jenv, asdf, mise, /usr/lib/jvm, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read. No JDK distribution is chosen for managed installs. | `crates/ide-toolchains/tests/discovery.rs` `version_managers_are_found_with_path_reduced_to_system_folders`; `crates/ide-toolchains/tests/discovery.rs` `vendor_locators_use_the_registry_and_fixed_programs`; [phase 3 validation](phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment); [phase 3 validation](phase-3-validation.md#013b--project-requirement-detection-and-version-resolution); [phase 3 validation](phase-3-validation.md#014--java-bundled-vertical-slice) |
 
 ## JavaScript and TypeScript
 
