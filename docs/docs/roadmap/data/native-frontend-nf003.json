@@ -1,0 +1,4531 @@
+{
+ "package": "NF-003",
+ "machine": "virtual: cloud container, Ubuntu 24.04.5, Linux 6.18 x86_64, Xvfb 1920x1080x24, scale 1, Mesa llvmpipe 25.2.8 (software GL), eframe 0.38 glow",
+ "note": "advisory; base = 7070d59 (old egui editor widget), new = 84afa95 (editor view); release builds; workloads by apps/desktop-web/scripts/workloads.py --runs 3",
+ "workloads_base": [
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 2255,
+   "steps": {
+    "open": {
+     "median_ms": 21.444,
+     "p95_ms": 25.013,
+     "p99_ms": null,
+     "max_ms": 28.131,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 113.1,
+     "cpu_s": 0.27,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8456.204939006
+    },
+    "end": {
+     "pss_mib": 133.4,
+     "cpu_s": 3.12,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8457.787792219
+    }
+   },
+   "pss_mib_peak": 133.4,
+   "cpu_s": 2.85,
+   "pss_mib_end": 133.4,
+   "pss_mib_start": 113.1,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 2115,
+   "steps": {
+    "open": {
+     "median_ms": 19.851,
+     "p95_ms": 23.749,
+     "p99_ms": null,
+     "max_ms": 26.952,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.2,
+     "cpu_s": 0.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8458.522703908
+    },
+    "end": {
+     "pss_mib": 130.8,
+     "cpu_s": 2.83,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8460.049517633
+    }
+   },
+   "pss_mib_peak": 130.8,
+   "cpu_s": 2.69,
+   "pss_mib_end": 130.8,
+   "pss_mib_start": 110.2,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 2060,
+   "steps": {
+    "open": {
+     "median_ms": 18.958,
+     "p95_ms": 22.441,
+     "p99_ms": null,
+     "max_ms": 29.626,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.2,
+     "cpu_s": 0.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8460.766686509
+    },
+    "end": {
+     "pss_mib": 130.9,
+     "cpu_s": 2.68,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8462.244047265
+    }
+   },
+   "pss_mib_peak": 130.9,
+   "cpu_s": 2.54,
+   "pss_mib_end": 130.9,
+   "pss_mib_start": 110.2,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open100",
+   "ok": true,
+   "error": null,
+   "total_ms": 3100,
+   "steps": {
+    "open": {
+     "median_ms": 19.731,
+     "p95_ms": 23.443,
+     "p99_ms": 26.711,
+     "max_ms": 28.359,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.4,
+     "cpu_s": 0.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8462.961399487
+    },
+    "end": {
+     "pss_mib": 147.6,
+     "cpu_s": 5.24,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8465.477427215
+    }
+   },
+   "pss_mib_peak": 147.6,
+   "cpu_s": 5.1,
+   "pss_mib_end": 147.6,
+   "pss_mib_start": 110.4,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open100",
+   "ok": true,
+   "error": null,
+   "total_ms": 3035,
+   "steps": {
+    "open": {
+     "median_ms": 19.125,
+     "p95_ms": 23.29,
+     "p99_ms": 24.002,
+     "max_ms": 27.96,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.3,
+     "cpu_s": 0.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8466.203706063
+    },
+    "end": {
+     "pss_mib": 147.4,
+     "cpu_s": 5.18,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8468.654958007
+    }
+   },
+   "pss_mib_peak": 147.4,
+   "cpu_s": 5.04,
+   "pss_mib_end": 147.4,
+   "pss_mib_start": 110.3,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open100",
+   "ok": true,
+   "error": null,
+   "total_ms": 3022,
+   "steps": {
+    "open": {
+     "median_ms": 19.058,
+     "p95_ms": 22.67,
+     "p99_ms": 23.715,
+     "max_ms": 30.597,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.1,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8469.369999254
+    },
+    "end": {
+     "pss_mib": 147.3,
+     "cpu_s": 5.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8471.810801105
+    }
+   },
+   "pss_mib_peak": 147.3,
+   "cpu_s": 5.01,
+   "pss_mib_end": 147.3,
+   "pss_mib_start": 110.1,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2952,
+   "steps": {
+    "switch": {
+     "median_ms": 8.771,
+     "p95_ms": 11.139,
+     "p99_ms": 13.322,
+     "max_ms": 13.323,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 130.8,
+     "cpu_s": 2.57,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8473.479634858
+    },
+    "end": {
+     "pss_mib": 130.8,
+     "cpu_s": 5.52,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8474.903921983
+    }
+   },
+   "pss_mib_peak": 131.7,
+   "cpu_s": 2.95,
+   "pss_mib_end": 130.8,
+   "pss_mib_start": 130.8,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2930,
+   "steps": {
+    "switch": {
+     "median_ms": 8.209,
+     "p95_ms": 10.85,
+     "p99_ms": 13.555,
+     "max_ms": 16.699,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 130.8,
+     "cpu_s": 2.59,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8476.579298598
+    },
+    "end": {
+     "pss_mib": 130.9,
+     "cpu_s": 5.47,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8477.966867305
+    }
+   },
+   "pss_mib_peak": 130.9,
+   "cpu_s": 2.88,
+   "pss_mib_end": 130.9,
+   "pss_mib_start": 130.8,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2992,
+   "steps": {
+    "switch": {
+     "median_ms": 8.583,
+     "p95_ms": 11.017,
+     "p99_ms": 13.317,
+     "max_ms": 13.7,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 130.7,
+     "cpu_s": 2.57,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8479.658219769
+    },
+    "end": {
+     "pss_mib": 130.8,
+     "cpu_s": 5.49,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8481.075557396
+    }
+   },
+   "pss_mib_peak": 130.8,
+   "cpu_s": 2.92,
+   "pss_mib_end": 130.8,
+   "pss_mib_start": 130.7,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabsrandom",
+   "ok": true,
+   "error": null,
+   "total_ms": 2888,
+   "steps": {
+    "switch": {
+     "median_ms": 8.151,
+     "p95_ms": 10.227,
+     "p99_ms": 10.621,
+     "max_ms": 10.767,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 130.8,
+     "cpu_s": 2.57,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8482.734849348
+    },
+    "end": {
+     "pss_mib": 130.8,
+     "cpu_s": 5.41,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8484.090602035
+    }
+   },
+   "pss_mib_peak": 130.8,
+   "cpu_s": 2.84,
+   "pss_mib_end": 130.8,
+   "pss_mib_start": 130.8,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabsrandom",
+   "ok": true,
+   "error": null,
+   "total_ms": 2889,
+   "steps": {
+    "switch": {
+     "median_ms": 8.271,
+     "p95_ms": 10.259,
+     "p99_ms": 10.536,
+     "max_ms": 10.974,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 130.9,
+     "cpu_s": 2.59,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8485.742751464
+    },
+    "end": {
+     "pss_mib": 130.9,
+     "cpu_s": 5.47,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8487.10946186
+    }
+   },
+   "pss_mib_peak": 130.9,
+   "cpu_s": 2.88,
+   "pss_mib_end": 130.9,
+   "pss_mib_start": 130.9,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabsrandom",
+   "ok": true,
+   "error": null,
+   "total_ms": 2919,
+   "steps": {
+    "switch": {
+     "median_ms": 8.398,
+     "p95_ms": 10.383,
+     "p99_ms": 12.222,
+     "max_ms": 12.925,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 130.7,
+     "cpu_s": 2.58,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8488.774762517
+    },
+    "end": {
+     "pss_mib": 130.8,
+     "cpu_s": 5.46,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8490.16133043
+    }
+   },
+   "pss_mib_peak": 130.8,
+   "cpu_s": 2.88,
+   "pss_mib_end": 130.8,
+   "pss_mib_start": 130.7,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "cycles",
+   "ok": true,
+   "error": null,
+   "total_ms": 2421,
+   "steps": {
+    "close": {
+     "median_ms": 7.498,
+     "p95_ms": 9.632,
+     "p99_ms": null,
+     "max_ms": 11.685,
+     "samples": 30
+    },
+    "open": {
+     "median_ms": 17.964,
+     "p95_ms": 22.754,
+     "p99_ms": null,
+     "max_ms": 23.107,
+     "samples": 30
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 114.5,
+     "cpu_s": 0.19,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8490.904210196
+    },
+    "after_10": {
+     "pss_mib": 120.8,
+     "cpu_s": 1.5,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8491.703645845
+    },
+    "end": {
+     "pss_mib": 120.9,
+     "cpu_s": 3.54,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8492.71407045
+    }
+   },
+   "pss_mib_peak": 120.9,
+   "cpu_s": 3.35,
+   "pss_mib_end": 120.9,
+   "pss_mib_start": 114.5,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "cycles",
+   "ok": true,
+   "error": null,
+   "total_ms": 2415,
+   "steps": {
+    "close": {
+     "median_ms": 7.199,
+     "p95_ms": 9.24,
+     "p99_ms": null,
+     "max_ms": 9.744,
+     "samples": 30
+    },
+    "open": {
+     "median_ms": 18.331,
+     "p95_ms": 21.815,
+     "p99_ms": null,
+     "max_ms": 22.528,
+     "samples": 30
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 114.5,
+     "cpu_s": 0.21,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8493.43985378
+    },
+    "after_10": {
+     "pss_mib": 120.7,
+     "cpu_s": 1.51,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8494.208829956
+    },
+    "end": {
+     "pss_mib": 120.7,
+     "cpu_s": 3.56,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8495.237554944
+    }
+   },
+   "pss_mib_peak": 120.7,
+   "cpu_s": 3.35,
+   "pss_mib_end": 120.7,
+   "pss_mib_start": 114.5,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "cycles",
+   "ok": true,
+   "error": null,
+   "total_ms": 2409,
+   "steps": {
+    "close": {
+     "median_ms": 7.248,
+     "p95_ms": 9.746,
+     "p99_ms": null,
+     "max_ms": 10.996,
+     "samples": 30
+    },
+    "open": {
+     "median_ms": 18.104,
+     "p95_ms": 21.09,
+     "p99_ms": null,
+     "max_ms": 22.191,
+     "samples": 30
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 113.7,
+     "cpu_s": 0.2,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8495.976292634
+    },
+    "after_10": {
+     "pss_mib": 120.2,
+     "cpu_s": 1.51,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8496.752630122
+    },
+    "end": {
+     "pss_mib": 120.2,
+     "cpu_s": 3.51,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8497.771491585
+    }
+   },
+   "pss_mib_peak": 120.2,
+   "cpu_s": 3.31,
+   "pss_mib_end": 120.2,
+   "pss_mib_start": 113.7,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "workspace",
+   "ok": true,
+   "error": null,
+   "total_ms": 1822,
+   "steps": {
+    "open_after_switch": {
+     "median_ms": 13.432,
+     "p95_ms": 18.124,
+     "p99_ms": null,
+     "max_ms": 18.124,
+     "samples": 10
+    },
+    "switch": {
+     "median_ms": 5.11,
+     "p95_ms": 7.049,
+     "p99_ms": null,
+     "max_ms": 7.049,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 114.3,
+     "cpu_s": 0.19,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8498.495370149
+    },
+    "after_2": {
+     "pss_mib": 115.6,
+     "cpu_s": 0.87,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8499.053279745
+    },
+    "end": {
+     "pss_mib": 115.6,
+     "cpu_s": 1.85,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8499.705837177
+    }
+   },
+   "pss_mib_peak": 115.6,
+   "cpu_s": 1.66,
+   "pss_mib_end": 115.6,
+   "pss_mib_start": 114.3,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "workspace",
+   "ok": true,
+   "error": null,
+   "total_ms": 1821,
+   "steps": {
+    "open_after_switch": {
+     "median_ms": 12.612,
+     "p95_ms": 18.24,
+     "p99_ms": null,
+     "max_ms": 18.24,
+     "samples": 10
+    },
+    "switch": {
+     "median_ms": 5.662,
+     "p95_ms": 7.17,
+     "p99_ms": null,
+     "max_ms": 7.17,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 114.3,
+     "cpu_s": 0.21,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8500.448495623
+    },
+    "after_2": {
+     "pss_mib": 115.6,
+     "cpu_s": 0.85,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8500.997596498
+    },
+    "end": {
+     "pss_mib": 115.6,
+     "cpu_s": 1.84,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8501.648462527
+    }
+   },
+   "pss_mib_peak": 115.6,
+   "cpu_s": 1.63,
+   "pss_mib_end": 115.6,
+   "pss_mib_start": 114.3,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "workspace",
+   "ok": true,
+   "error": null,
+   "total_ms": 1829,
+   "steps": {
+    "open_after_switch": {
+     "median_ms": 12.979,
+     "p95_ms": 19.008,
+     "p99_ms": null,
+     "max_ms": 19.008,
+     "samples": 10
+    },
+    "switch": {
+     "median_ms": 6.089,
+     "p95_ms": 9.734,
+     "p99_ms": null,
+     "max_ms": 9.734,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 114.6,
+     "cpu_s": 0.2,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8502.397357691
+    },
+    "after_2": {
+     "pss_mib": 115.8,
+     "cpu_s": 0.87,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8502.949420333
+    },
+    "end": {
+     "pss_mib": 115.8,
+     "cpu_s": 1.85,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8503.610810127
+    }
+   },
+   "pss_mib_peak": 115.8,
+   "cpu_s": 1.65,
+   "pss_mib_end": 115.8,
+   "pss_mib_start": 114.6,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2076,
+   "steps": {
+    "open": {
+     "median_ms": 39.654,
+     "p95_ms": 39.654,
+     "p99_ms": null,
+     "max_ms": 39.654,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 9.151,
+     "p95_ms": 12.151,
+     "p99_ms": 14.997,
+     "max_ms": 16.182,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 117.4,
+     "cpu_s": 0.19,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8504.344307673
+    },
+    "end": {
+     "pss_mib": 151.4,
+     "cpu_s": 3.29,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8505.793729656
+    }
+   },
+   "pss_mib_peak": 151.4,
+   "cpu_s": 3.1,
+   "pss_mib_end": 151.4,
+   "pss_mib_start": 117.4,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2050,
+   "steps": {
+    "open": {
+     "median_ms": 39.679,
+     "p95_ms": 39.679,
+     "p99_ms": null,
+     "max_ms": 39.679,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.738,
+     "p95_ms": 11.772,
+     "p99_ms": 13.438,
+     "max_ms": 13.651,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 117.0,
+     "cpu_s": 0.25,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8506.599955836
+    },
+    "end": {
+     "pss_mib": 151.0,
+     "cpu_s": 3.3,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8508.023373511
+    }
+   },
+   "pss_mib_peak": 151.0,
+   "cpu_s": 3.05,
+   "pss_mib_end": 151.0,
+   "pss_mib_start": 117.0,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2025,
+   "steps": {
+    "open": {
+     "median_ms": 40.041,
+     "p95_ms": 40.041,
+     "p99_ms": null,
+     "max_ms": 40.041,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.967,
+     "p95_ms": 10.575,
+     "p99_ms": 12.213,
+     "max_ms": 12.303,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 117.3,
+     "cpu_s": 0.22,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8508.814599884
+    },
+    "end": {
+     "pss_mib": 151.2,
+     "cpu_s": 3.24,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8510.218883331
+    }
+   },
+   "pss_mib_peak": 151.2,
+   "cpu_s": 3.02,
+   "pss_mib_end": 151.2,
+   "pss_mib_start": 117.3,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1675,
+   "steps": {
+    "open": {
+     "median_ms": 51.781,
+     "p95_ms": 51.781,
+     "p99_ms": null,
+     "max_ms": 51.781,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 12.043,
+     "p95_ms": 12.043,
+     "p99_ms": null,
+     "max_ms": 12.043,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 9.832,
+     "p95_ms": 12.311,
+     "p99_ms": null,
+     "max_ms": 13.296,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.4,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8510.949085923
+    },
+    "end": {
+     "pss_mib": 135.8,
+     "cpu_s": 1.76,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8512.037842491
+    }
+   },
+   "pss_mib_peak": 135.8,
+   "cpu_s": 1.63,
+   "pss_mib_end": 135.8,
+   "pss_mib_start": 110.4,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1676,
+   "steps": {
+    "open": {
+     "median_ms": 58.958,
+     "p95_ms": 58.958,
+     "p99_ms": null,
+     "max_ms": 58.958,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 9.967,
+     "p95_ms": 9.967,
+     "p99_ms": null,
+     "max_ms": 9.967,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 9.619,
+     "p95_ms": 12.62,
+     "p99_ms": null,
+     "max_ms": 14.012,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.2,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8512.744901927
+    },
+    "end": {
+     "pss_mib": 135.5,
+     "cpu_s": 1.76,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8513.836361804
+    }
+   },
+   "pss_mib_peak": 145.4,
+   "cpu_s": 1.63,
+   "pss_mib_end": 135.5,
+   "pss_mib_start": 110.2,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1664,
+   "steps": {
+    "open": {
+     "median_ms": 54.037,
+     "p95_ms": 54.037,
+     "p99_ms": null,
+     "max_ms": 54.037,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 10.065,
+     "p95_ms": 10.065,
+     "p99_ms": null,
+     "max_ms": 10.065,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 9.743,
+     "p95_ms": 12.632,
+     "p99_ms": null,
+     "max_ms": 13.98,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 108.6,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8514.555663579
+    },
+    "end": {
+     "pss_mib": 134.2,
+     "cpu_s": 1.77,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8515.638820134
+    }
+   },
+   "pss_mib_peak": 134.2,
+   "cpu_s": 1.64,
+   "pss_mib_end": 134.2,
+   "pss_mib_start": 108.6,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1495,
+   "steps": {
+    "open": {
+     "median_ms": 17.801,
+     "p95_ms": 17.801,
+     "p99_ms": null,
+     "max_ms": 17.801,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 9.005,
+     "p95_ms": 9.005,
+     "p99_ms": null,
+     "max_ms": 9.005,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 7.268,
+     "p95_ms": 8.944,
+     "p99_ms": null,
+     "max_ms": 9.144,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.2,
+     "cpu_s": 0.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8516.357165344
+    },
+    "end": {
+     "pss_mib": 119.7,
+     "cpu_s": 1.28,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8517.270933614
+    }
+   },
+   "pss_mib_peak": 119.7,
+   "cpu_s": 1.14,
+   "pss_mib_end": 119.7,
+   "pss_mib_start": 110.2,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1502,
+   "steps": {
+    "open": {
+     "median_ms": 18.611,
+     "p95_ms": 18.611,
+     "p99_ms": null,
+     "max_ms": 18.611,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 7.81,
+     "p95_ms": 7.81,
+     "p99_ms": null,
+     "max_ms": 7.81,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 7.654,
+     "p95_ms": 9.13,
+     "p99_ms": null,
+     "max_ms": 9.85,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.2,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8517.991541026
+    },
+    "end": {
+     "pss_mib": 120.0,
+     "cpu_s": 1.29,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8518.915777601
+    }
+   },
+   "pss_mib_peak": 120.0,
+   "cpu_s": 1.16,
+   "pss_mib_end": 120.0,
+   "pss_mib_start": 110.2,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1490,
+   "steps": {
+    "open": {
+     "median_ms": 20.599,
+     "p95_ms": 20.599,
+     "p99_ms": null,
+     "max_ms": 20.599,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 7.883,
+     "p95_ms": 7.883,
+     "p99_ms": null,
+     "max_ms": 7.883,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 7.157,
+     "p95_ms": 8.895,
+     "p99_ms": null,
+     "max_ms": 9.977,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.2,
+     "cpu_s": 0.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8519.629058079
+    },
+    "end": {
+     "pss_mib": 119.6,
+     "cpu_s": 1.25,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8520.537079681
+    }
+   },
+   "pss_mib_peak": 119.6,
+   "cpu_s": 1.11,
+   "pss_mib_end": 119.6,
+   "pss_mib_start": 110.2,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "files",
+   "ok": true,
+   "error": null,
+   "total_ms": 2268,
+   "steps": {
+    "f50m_open": {
+     "median_ms": 206.301,
+     "p95_ms": 206.301,
+     "p99_ms": null,
+     "max_ms": 206.301,
+     "samples": 1
+    },
+    "f50m_to_end": {
+     "median_ms": 12.092,
+     "p95_ms": 12.092,
+     "p99_ms": null,
+     "max_ms": 12.092,
+     "samples": 1
+    },
+    "f50m_type": {
+     "median_ms": 10.525,
+     "p95_ms": 12.262,
+     "p99_ms": null,
+     "max_ms": 12.262,
+     "samples": 10
+    },
+    "lock_open": {
+     "median_ms": 42.975,
+     "p95_ms": 42.975,
+     "p99_ms": null,
+     "max_ms": 42.975,
+     "samples": 1
+    },
+    "lock_to_end": {
+     "median_ms": 9.2,
+     "p95_ms": 9.2,
+     "p99_ms": null,
+     "max_ms": 9.2,
+     "samples": 1
+    },
+    "lock_type": {
+     "median_ms": 9.986,
+     "p95_ms": 12.199,
+     "p99_ms": null,
+     "max_ms": 12.199,
+     "samples": 10
+    },
+    "log_open": {
+     "median_ms": 112.328,
+     "p95_ms": 112.328,
+     "p99_ms": null,
+     "max_ms": 112.328,
+     "samples": 1
+    },
+    "log_to_end": {
+     "median_ms": 9.924,
+     "p95_ms": 9.924,
+     "p99_ms": null,
+     "max_ms": 9.924,
+     "samples": 1
+    },
+    "log_type": {
+     "median_ms": 11.103,
+     "p95_ms": 16.26,
+     "p99_ms": null,
+     "max_ms": 16.26,
+     "samples": 10
+    },
+    "minjs_open": {
+     "median_ms": 28.102,
+     "p95_ms": 28.102,
+     "p99_ms": null,
+     "max_ms": 28.102,
+     "samples": 1
+    },
+    "minjs_to_end": {
+     "median_ms": 7.898,
+     "p95_ms": 7.898,
+     "p99_ms": null,
+     "max_ms": 7.898,
+     "samples": 1
+    },
+    "minjs_type": {
+     "median_ms": 8.866,
+     "p95_ms": 9.215,
+     "p99_ms": null,
+     "max_ms": 9.215,
+     "samples": 10
+    },
+    "minjson_open": {
+     "median_ms": 43.092,
+     "p95_ms": 43.092,
+     "p99_ms": null,
+     "max_ms": 43.092,
+     "samples": 1
+    },
+    "minjson_to_end": {
+     "median_ms": 9.74,
+     "p95_ms": 9.74,
+     "p99_ms": null,
+     "max_ms": 9.74,
+     "samples": 1
+    },
+    "minjson_type": {
+     "median_ms": 8.989,
+     "p95_ms": 9.166,
+     "p99_ms": null,
+     "max_ms": 9.166,
+     "samples": 10
+    },
+    "unicode_open": {
+     "median_ms": 29.641,
+     "p95_ms": 29.641,
+     "p99_ms": null,
+     "max_ms": 29.641,
+     "samples": 1
+    },
+    "unicode_to_end": {
+     "median_ms": 8.953,
+     "p95_ms": 8.953,
+     "p99_ms": null,
+     "max_ms": 8.953,
+     "samples": 1
+    },
+    "unicode_type": {
+     "median_ms": 12.257,
+     "p95_ms": 12.682,
+     "p99_ms": null,
+     "max_ms": 12.682,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.5,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8521.234691059
+    },
+    "end": {
+     "pss_mib": 204.0,
+     "cpu_s": 2.99,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8522.92495016
+    }
+   },
+   "pss_mib_peak": 261.3,
+   "cpu_s": 2.86,
+   "pss_mib_end": 204.0,
+   "pss_mib_start": 110.5,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "files",
+   "ok": true,
+   "error": null,
+   "total_ms": 2233,
+   "steps": {
+    "f50m_open": {
+     "median_ms": 201.052,
+     "p95_ms": 201.052,
+     "p99_ms": null,
+     "max_ms": 201.052,
+     "samples": 1
+    },
+    "f50m_to_end": {
+     "median_ms": 9.947,
+     "p95_ms": 9.947,
+     "p99_ms": null,
+     "max_ms": 9.947,
+     "samples": 1
+    },
+    "f50m_type": {
+     "median_ms": 9.877,
+     "p95_ms": 10.225,
+     "p99_ms": null,
+     "max_ms": 10.225,
+     "samples": 10
+    },
+    "lock_open": {
+     "median_ms": 46.263,
+     "p95_ms": 46.263,
+     "p99_ms": null,
+     "max_ms": 46.263,
+     "samples": 1
+    },
+    "lock_to_end": {
+     "median_ms": 12.125,
+     "p95_ms": 12.125,
+     "p99_ms": null,
+     "max_ms": 12.125,
+     "samples": 1
+    },
+    "lock_type": {
+     "median_ms": 10.164,
+     "p95_ms": 13.695,
+     "p99_ms": null,
+     "max_ms": 13.695,
+     "samples": 10
+    },
+    "log_open": {
+     "median_ms": 97.133,
+     "p95_ms": 97.133,
+     "p99_ms": null,
+     "max_ms": 97.133,
+     "samples": 1
+    },
+    "log_to_end": {
+     "median_ms": 9.728,
+     "p95_ms": 9.728,
+     "p99_ms": null,
+     "max_ms": 9.728,
+     "samples": 1
+    },
+    "log_type": {
+     "median_ms": 11.064,
+     "p95_ms": 12.835,
+     "p99_ms": null,
+     "max_ms": 12.835,
+     "samples": 10
+    },
+    "minjs_open": {
+     "median_ms": 24.685,
+     "p95_ms": 24.685,
+     "p99_ms": null,
+     "max_ms": 24.685,
+     "samples": 1
+    },
+    "minjs_to_end": {
+     "median_ms": 9.085,
+     "p95_ms": 9.085,
+     "p99_ms": null,
+     "max_ms": 9.085,
+     "samples": 1
+    },
+    "minjs_type": {
+     "median_ms": 7.865,
+     "p95_ms": 8.859,
+     "p99_ms": null,
+     "max_ms": 8.859,
+     "samples": 10
+    },
+    "minjson_open": {
+     "median_ms": 46.813,
+     "p95_ms": 46.813,
+     "p99_ms": null,
+     "max_ms": 46.813,
+     "samples": 1
+    },
+    "minjson_to_end": {
+     "median_ms": 9.248,
+     "p95_ms": 9.248,
+     "p99_ms": null,
+     "max_ms": 9.248,
+     "samples": 1
+    },
+    "minjson_type": {
+     "median_ms": 8.901,
+     "p95_ms": 11.968,
+     "p99_ms": null,
+     "max_ms": 11.968,
+     "samples": 10
+    },
+    "unicode_open": {
+     "median_ms": 22.485,
+     "p95_ms": 22.485,
+     "p99_ms": null,
+     "max_ms": 22.485,
+     "samples": 1
+    },
+    "unicode_to_end": {
+     "median_ms": 8.238,
+     "p95_ms": 8.238,
+     "p99_ms": null,
+     "max_ms": 8.238,
+     "samples": 1
+    },
+    "unicode_type": {
+     "median_ms": 11.701,
+     "p95_ms": 11.95,
+     "p99_ms": null,
+     "max_ms": 11.95,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 109.9,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8523.630550138
+    },
+    "end": {
+     "pss_mib": 203.7,
+     "cpu_s": 2.96,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8525.287011447
+    }
+   },
+   "pss_mib_peak": 260.9,
+   "cpu_s": 2.83,
+   "pss_mib_end": 203.7,
+   "pss_mib_start": 109.9,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "files",
+   "ok": true,
+   "error": null,
+   "total_ms": 2240,
+   "steps": {
+    "f50m_open": {
+     "median_ms": 196.515,
+     "p95_ms": 196.515,
+     "p99_ms": null,
+     "max_ms": 196.515,
+     "samples": 1
+    },
+    "f50m_to_end": {
+     "median_ms": 10.137,
+     "p95_ms": 10.137,
+     "p99_ms": null,
+     "max_ms": 10.137,
+     "samples": 1
+    },
+    "f50m_type": {
+     "median_ms": 10.23,
+     "p95_ms": 10.431,
+     "p99_ms": null,
+     "max_ms": 10.431,
+     "samples": 10
+    },
+    "lock_open": {
+     "median_ms": 43.455,
+     "p95_ms": 43.455,
+     "p99_ms": null,
+     "max_ms": 43.455,
+     "samples": 1
+    },
+    "lock_to_end": {
+     "median_ms": 9.754,
+     "p95_ms": 9.754,
+     "p99_ms": null,
+     "max_ms": 9.754,
+     "samples": 1
+    },
+    "lock_type": {
+     "median_ms": 9.938,
+     "p95_ms": 13.659,
+     "p99_ms": null,
+     "max_ms": 13.659,
+     "samples": 10
+    },
+    "log_open": {
+     "median_ms": 92.297,
+     "p95_ms": 92.297,
+     "p99_ms": null,
+     "max_ms": 92.297,
+     "samples": 1
+    },
+    "log_to_end": {
+     "median_ms": 9.707,
+     "p95_ms": 9.707,
+     "p99_ms": null,
+     "max_ms": 9.707,
+     "samples": 1
+    },
+    "log_type": {
+     "median_ms": 10.805,
+     "p95_ms": 13.335,
+     "p99_ms": null,
+     "max_ms": 13.335,
+     "samples": 10
+    },
+    "minjs_open": {
+     "median_ms": 31.127,
+     "p95_ms": 31.127,
+     "p99_ms": null,
+     "max_ms": 31.127,
+     "samples": 1
+    },
+    "minjs_to_end": {
+     "median_ms": 9.664,
+     "p95_ms": 9.664,
+     "p99_ms": null,
+     "max_ms": 9.664,
+     "samples": 1
+    },
+    "minjs_type": {
+     "median_ms": 8.159,
+     "p95_ms": 8.868,
+     "p99_ms": null,
+     "max_ms": 8.868,
+     "samples": 10
+    },
+    "minjson_open": {
+     "median_ms": 46.831,
+     "p95_ms": 46.831,
+     "p99_ms": null,
+     "max_ms": 46.831,
+     "samples": 1
+    },
+    "minjson_to_end": {
+     "median_ms": 11.635,
+     "p95_ms": 11.635,
+     "p99_ms": null,
+     "max_ms": 11.635,
+     "samples": 1
+    },
+    "minjson_type": {
+     "median_ms": 9.011,
+     "p95_ms": 12.174,
+     "p99_ms": null,
+     "max_ms": 12.174,
+     "samples": 10
+    },
+    "unicode_open": {
+     "median_ms": 27.763,
+     "p95_ms": 27.763,
+     "p99_ms": null,
+     "max_ms": 27.763,
+     "samples": 1
+    },
+    "unicode_to_end": {
+     "median_ms": 12.213,
+     "p95_ms": 12.213,
+     "p99_ms": null,
+     "max_ms": 12.213,
+     "samples": 1
+    },
+    "unicode_type": {
+     "median_ms": 10.685,
+     "p95_ms": 11.632,
+     "p99_ms": null,
+     "max_ms": 11.632,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 110.4,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8525.985344754
+    },
+    "end": {
+     "pss_mib": 204.0,
+     "cpu_s": 2.94,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8527.651621667
+    }
+   },
+   "pss_mib_peak": 261.3,
+   "cpu_s": 2.81,
+   "pss_mib_end": 204.0,
+   "pss_mib_start": 110.4,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1475,
+   "steps": {
+    "flood": {
+     "median_ms": 343.085,
+     "p95_ms": 343.085,
+     "p99_ms": null,
+     "max_ms": 343.085,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 15.749,
+    "p95_ms": 27.579,
+    "p99_ms": null,
+    "max_ms": 29.098,
+    "samples": 22
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 111.9,
+     "cpu_s": 0.17,
+     "processes": [
+      "axiom-base",
+      "bash"
+     ],
+     "at": 8528.371267337
+    },
+    "end": {
+     "pss_mib": 136.5,
+     "cpu_s": 1.09,
+     "processes": [
+      "axiom-base",
+      "bash"
+     ],
+     "at": 8529.238267886
+    }
+   },
+   "pss_mib_peak": 136.8,
+   "cpu_s": 0.92,
+   "pss_mib_end": 136.5,
+   "pss_mib_start": 111.9,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1472,
+   "steps": {
+    "flood": {
+     "median_ms": 344.424,
+     "p95_ms": 344.424,
+     "p99_ms": null,
+     "max_ms": 344.424,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 15.032,
+    "p95_ms": 24.144,
+    "p99_ms": null,
+    "max_ms": 38.462,
+    "samples": 23
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 111.9,
+     "cpu_s": 0.16,
+     "processes": [
+      "axiom-base",
+      "bash"
+     ],
+     "at": 8529.957052513
+    },
+    "end": {
+     "pss_mib": 136.6,
+     "cpu_s": 1.13,
+     "processes": [
+      "axiom-base",
+      "bash"
+     ],
+     "at": 8530.829376346
+    }
+   },
+   "pss_mib_peak": 136.9,
+   "cpu_s": 0.97,
+   "pss_mib_end": 136.6,
+   "pss_mib_start": 111.9,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1444,
+   "steps": {
+    "flood": {
+     "median_ms": 316.542,
+     "p95_ms": 316.542,
+     "p99_ms": null,
+     "max_ms": 316.542,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 14.052,
+    "p95_ms": 40.99,
+    "p99_ms": null,
+    "max_ms": 49.475,
+    "samples": 17
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 111.9,
+     "cpu_s": 0.18,
+     "processes": [
+      "axiom-base",
+      "bash"
+     ],
+     "at": 8531.550560139
+    },
+    "end": {
+     "pss_mib": 136.6,
+     "cpu_s": 0.99,
+     "processes": [
+      "axiom-base",
+      "bash"
+     ],
+     "at": 8532.384611793
+    }
+   },
+   "pss_mib_peak": 136.8,
+   "cpu_s": 0.81,
+   "pss_mib_end": 136.6,
+   "pss_mib_start": 111.9,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "ai",
+   "ok": true,
+   "error": null,
+   "total_ms": 2703,
+   "steps": {
+    "stream": {
+     "median_ms": 282.357,
+     "p95_ms": 282.357,
+     "p99_ms": null,
+     "max_ms": 282.357,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 9.548,
+    "p95_ms": 10.939,
+    "p99_ms": null,
+    "max_ms": 12.842,
+    "samples": 31
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 116.5,
+     "cpu_s": 0.24,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8533.123694602
+    },
+    "approve": {
+     "pss_mib": 116.6,
+     "cpu_s": 0.91,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8533.63960449
+    },
+    "end": {
+     "pss_mib": 130.3,
+     "cpu_s": 2.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8535.194851674
+    }
+   },
+   "pss_mib_peak": 130.3,
+   "request_to_answer_shown_ms": 323,
+   "cpu_s": 1.9,
+   "pss_mib_end": 130.3,
+   "pss_mib_start": 116.5,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "ai",
+   "ok": true,
+   "error": null,
+   "total_ms": 2683,
+   "steps": {
+    "stream": {
+     "median_ms": 266.221,
+     "p95_ms": 266.221,
+     "p99_ms": null,
+     "max_ms": 266.221,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 8.651,
+    "p95_ms": 10.188,
+    "p99_ms": null,
+    "max_ms": 10.966,
+    "samples": 31
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 115.2,
+     "cpu_s": 0.24,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8535.947876012
+    },
+    "approve": {
+     "pss_mib": 115.2,
+     "cpu_s": 0.9,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8536.462500489
+    },
+    "end": {
+     "pss_mib": 128.1,
+     "cpu_s": 2.14,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8538.002745585
+    }
+   },
+   "pss_mib_peak": 128.1,
+   "request_to_answer_shown_ms": 321,
+   "cpu_s": 1.9,
+   "pss_mib_end": 128.1,
+   "pss_mib_start": 115.2,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "ai",
+   "ok": true,
+   "error": null,
+   "total_ms": 2706,
+   "steps": {
+    "stream": {
+     "median_ms": 277.986,
+     "p95_ms": 277.986,
+     "p99_ms": null,
+     "max_ms": 277.986,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 8.839,
+    "p95_ms": 11.124,
+    "p99_ms": null,
+    "max_ms": 11.816,
+    "samples": 31
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 116.4,
+     "cpu_s": 0.24,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8538.755178775
+    },
+    "approve": {
+     "pss_mib": 116.5,
+     "cpu_s": 0.89,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8539.271028754
+    },
+    "end": {
+     "pss_mib": 130.0,
+     "cpu_s": 2.18,
+     "processes": [
+      "axiom-base"
+     ],
+     "at": 8540.833720544
+    }
+   },
+   "pss_mib_peak": 132.0,
+   "request_to_answer_shown_ms": 331,
+   "cpu_s": 1.94,
+   "pss_mib_end": 130.0,
+   "pss_mib_start": 116.4,
+   "run": 2,
+   "app": "egui"
+  }
+ ],
+ "workloads_new": [
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1989,
+   "steps": {
+    "open": {
+     "median_ms": 17.23,
+     "p95_ms": 20.533,
+     "p99_ms": null,
+     "max_ms": 46.434,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.0,
+     "cpu_s": 0.15,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10155.356964559
+    },
+    "end": {
+     "pss_mib": 120.3,
+     "cpu_s": 2.43,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10156.766203854
+    }
+   },
+   "pss_mib_peak": 120.3,
+   "cpu_s": 2.28,
+   "pss_mib_end": 120.3,
+   "pss_mib_start": 91.0,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1993,
+   "steps": {
+    "open": {
+     "median_ms": 17.66,
+     "p95_ms": 20.411,
+     "p99_ms": null,
+     "max_ms": 38.725,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 89.4,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10157.455360806
+    },
+    "end": {
+     "pss_mib": 118.6,
+     "cpu_s": 2.41,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10158.871515152
+    }
+   },
+   "pss_mib_peak": 118.6,
+   "cpu_s": 2.29,
+   "pss_mib_end": 118.6,
+   "pss_mib_start": 89.4,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1983,
+   "steps": {
+    "open": {
+     "median_ms": 17.729,
+     "p95_ms": 18.782,
+     "p99_ms": null,
+     "max_ms": 38.567,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 89.5,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10159.562734468
+    },
+    "end": {
+     "pss_mib": 118.7,
+     "cpu_s": 2.39,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10160.967409285
+    }
+   },
+   "pss_mib_peak": 118.7,
+   "cpu_s": 2.26,
+   "pss_mib_end": 118.7,
+   "pss_mib_start": 89.5,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open100",
+   "ok": true,
+   "error": null,
+   "total_ms": 2907,
+   "steps": {
+    "open": {
+     "median_ms": 17.637,
+     "p95_ms": 21.255,
+     "p99_ms": 23.081,
+     "max_ms": 36.748,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.0,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10161.649423153
+    },
+    "end": {
+     "pss_mib": 138.5,
+     "cpu_s": 4.65,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10163.97987742
+    }
+   },
+   "pss_mib_peak": 138.5,
+   "cpu_s": 4.52,
+   "pss_mib_end": 138.5,
+   "pss_mib_start": 91.0,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open100",
+   "ok": true,
+   "error": null,
+   "total_ms": 2877,
+   "steps": {
+    "open": {
+     "median_ms": 17.392,
+     "p95_ms": 20.806,
+     "p99_ms": 22.592,
+     "max_ms": 44.921,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 90.7,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10164.673679429
+    },
+    "end": {
+     "pss_mib": 138.1,
+     "cpu_s": 4.57,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10166.974563671
+    }
+   },
+   "pss_mib_peak": 138.1,
+   "cpu_s": 4.45,
+   "pss_mib_end": 138.1,
+   "pss_mib_start": 90.7,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open100",
+   "ok": true,
+   "error": null,
+   "total_ms": 2841,
+   "steps": {
+    "open": {
+     "median_ms": 17.145,
+     "p95_ms": 19.365,
+     "p99_ms": 22.2,
+     "max_ms": 40.38,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.1,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10167.661538126
+    },
+    "end": {
+     "pss_mib": 138.5,
+     "cpu_s": 4.58,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10169.923827575
+    }
+   },
+   "pss_mib_peak": 138.5,
+   "cpu_s": 4.46,
+   "pss_mib_end": 138.5,
+   "pss_mib_start": 91.1,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2766,
+   "steps": {
+    "switch": {
+     "median_ms": 7.618,
+     "p95_ms": 9.453,
+     "p99_ms": 9.973,
+     "max_ms": 10.582,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 120.0,
+     "cpu_s": 2.3,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10171.507286094
+    },
+    "end": {
+     "pss_mib": 121.7,
+     "cpu_s": 4.34,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10172.805428283
+    }
+   },
+   "pss_mib_peak": 121.7,
+   "cpu_s": 2.04,
+   "pss_mib_end": 121.7,
+   "pss_mib_start": 120.0,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2776,
+   "steps": {
+    "switch": {
+     "median_ms": 7.597,
+     "p95_ms": 9.464,
+     "p99_ms": 9.829,
+     "max_ms": 10.481,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 118.5,
+     "cpu_s": 2.36,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10174.405424658
+    },
+    "end": {
+     "pss_mib": 120.2,
+     "cpu_s": 4.41,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10175.692732926
+    }
+   },
+   "pss_mib_peak": 120.2,
+   "cpu_s": 2.05,
+   "pss_mib_end": 120.2,
+   "pss_mib_start": 118.5,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2772,
+   "steps": {
+    "switch": {
+     "median_ms": 7.669,
+     "p95_ms": 9.093,
+     "p99_ms": 9.533,
+     "max_ms": 10.0,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 120.1,
+     "cpu_s": 2.32,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10177.274677792
+    },
+    "end": {
+     "pss_mib": 121.7,
+     "cpu_s": 4.38,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10178.563725168
+    }
+   },
+   "pss_mib_peak": 121.7,
+   "cpu_s": 2.06,
+   "pss_mib_end": 121.7,
+   "pss_mib_start": 120.1,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabsrandom",
+   "ok": true,
+   "error": null,
+   "total_ms": 2765,
+   "steps": {
+    "switch": {
+     "median_ms": 7.429,
+     "p95_ms": 9.073,
+     "p99_ms": 10.141,
+     "max_ms": 11.083,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 120.2,
+     "cpu_s": 2.34,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10180.173106901
+    },
+    "end": {
+     "pss_mib": 121.5,
+     "cpu_s": 4.35,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10181.444323668
+    }
+   },
+   "pss_mib_peak": 121.5,
+   "cpu_s": 2.01,
+   "pss_mib_end": 121.5,
+   "pss_mib_start": 120.2,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabsrandom",
+   "ok": true,
+   "error": null,
+   "total_ms": 2718,
+   "steps": {
+    "switch": {
+     "median_ms": 7.34,
+     "p95_ms": 8.832,
+     "p99_ms": 9.252,
+     "max_ms": 10.297,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 118.7,
+     "cpu_s": 2.31,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10183.007895484
+    },
+    "end": {
+     "pss_mib": 120.0,
+     "cpu_s": 4.31,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10184.266330095
+    }
+   },
+   "pss_mib_peak": 120.0,
+   "cpu_s": 2.0,
+   "pss_mib_end": 120.0,
+   "pss_mib_start": 118.7,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabsrandom",
+   "ok": true,
+   "error": null,
+   "total_ms": 2686,
+   "steps": {
+    "switch": {
+     "median_ms": 7.216,
+     "p95_ms": 8.94,
+     "p99_ms": 9.54,
+     "max_ms": 11.103,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 119.8,
+     "cpu_s": 2.26,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10185.808574947
+    },
+    "end": {
+     "pss_mib": 121.2,
+     "cpu_s": 4.24,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10187.061062074
+    }
+   },
+   "pss_mib_peak": 121.2,
+   "cpu_s": 1.98,
+   "pss_mib_end": 121.2,
+   "pss_mib_start": 119.8,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "cycles",
+   "ok": true,
+   "error": null,
+   "total_ms": 2313,
+   "steps": {
+    "close": {
+     "median_ms": 6.145,
+     "p95_ms": 7.289,
+     "p99_ms": null,
+     "max_ms": 9.392,
+     "samples": 30
+    },
+    "open": {
+     "median_ms": 15.101,
+     "p95_ms": 21.851,
+     "p99_ms": null,
+     "max_ms": 22.938,
+     "samples": 30
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 100.3,
+     "cpu_s": 0.2,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10187.78105496
+    },
+    "after_10": {
+     "pss_mib": 105.0,
+     "cpu_s": 0.89,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10188.509140305
+    },
+    "end": {
+     "pss_mib": 105.4,
+     "cpu_s": 2.16,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10189.471621074
+    }
+   },
+   "pss_mib_peak": 105.4,
+   "cpu_s": 1.96,
+   "pss_mib_end": 105.4,
+   "pss_mib_start": 100.3,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "cycles",
+   "ok": true,
+   "error": null,
+   "total_ms": 2339,
+   "steps": {
+    "close": {
+     "median_ms": 7.079,
+     "p95_ms": 9.342,
+     "p99_ms": null,
+     "max_ms": 10.774,
+     "samples": 30
+    },
+    "open": {
+     "median_ms": 15.653,
+     "p95_ms": 20.756,
+     "p99_ms": null,
+     "max_ms": 21.254,
+     "samples": 30
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 100.4,
+     "cpu_s": 0.2,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10190.191372433
+    },
+    "after_10": {
+     "pss_mib": 105.6,
+     "cpu_s": 0.89,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10190.927285204
+    },
+    "end": {
+     "pss_mib": 105.7,
+     "cpu_s": 2.22,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10191.911818547
+    }
+   },
+   "pss_mib_peak": 105.7,
+   "cpu_s": 2.02,
+   "pss_mib_end": 105.7,
+   "pss_mib_start": 100.4,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "cycles",
+   "ok": true,
+   "error": null,
+   "total_ms": 2317,
+   "steps": {
+    "close": {
+     "median_ms": 6.907,
+     "p95_ms": 7.58,
+     "p99_ms": null,
+     "max_ms": 8.561,
+     "samples": 30
+    },
+    "open": {
+     "median_ms": 15.171,
+     "p95_ms": 21.037,
+     "p99_ms": null,
+     "max_ms": 21.491,
+     "samples": 30
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 100.7,
+     "cpu_s": 0.21,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10192.638185038
+    },
+    "after_10": {
+     "pss_mib": 106.3,
+     "cpu_s": 0.91,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10193.367366725
+    },
+    "end": {
+     "pss_mib": 106.4,
+     "cpu_s": 2.21,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10194.333268459
+    }
+   },
+   "pss_mib_peak": 106.4,
+   "cpu_s": 2.0,
+   "pss_mib_end": 106.4,
+   "pss_mib_start": 100.7,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "workspace",
+   "ok": true,
+   "error": null,
+   "total_ms": 1809,
+   "steps": {
+    "open_after_switch": {
+     "median_ms": 12.365,
+     "p95_ms": 14.486,
+     "p99_ms": null,
+     "max_ms": 14.486,
+     "samples": 10
+    },
+    "switch": {
+     "median_ms": 5.031,
+     "p95_ms": 5.744,
+     "p99_ms": null,
+     "max_ms": 5.744,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 100.3,
+     "cpu_s": 0.21,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10195.059062655
+    },
+    "after_2": {
+     "pss_mib": 100.7,
+     "cpu_s": 0.36,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10195.601115529
+    },
+    "end": {
+     "pss_mib": 100.8,
+     "cpu_s": 0.76,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10196.247522353
+    }
+   },
+   "pss_mib_peak": 100.8,
+   "cpu_s": 0.55,
+   "pss_mib_end": 100.8,
+   "pss_mib_start": 100.3,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "workspace",
+   "ok": true,
+   "error": null,
+   "total_ms": 1813,
+   "steps": {
+    "open_after_switch": {
+     "median_ms": 12.753,
+     "p95_ms": 16.73,
+     "p99_ms": null,
+     "max_ms": 16.73,
+     "samples": 10
+    },
+    "switch": {
+     "median_ms": 5.418,
+     "p95_ms": 5.977,
+     "p99_ms": null,
+     "max_ms": 5.977,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 100.7,
+     "cpu_s": 0.22,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10196.972364145
+    },
+    "after_2": {
+     "pss_mib": 101.0,
+     "cpu_s": 0.37,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10197.510734752
+    },
+    "end": {
+     "pss_mib": 101.1,
+     "cpu_s": 0.77,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10198.160920485
+    }
+   },
+   "pss_mib_peak": 101.1,
+   "cpu_s": 0.55,
+   "pss_mib_end": 101.1,
+   "pss_mib_start": 100.7,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "workspace",
+   "ok": true,
+   "error": null,
+   "total_ms": 1809,
+   "steps": {
+    "open_after_switch": {
+     "median_ms": 12.652,
+     "p95_ms": 16.154,
+     "p99_ms": null,
+     "max_ms": 16.154,
+     "samples": 10
+    },
+    "switch": {
+     "median_ms": 5.207,
+     "p95_ms": 5.927,
+     "p99_ms": null,
+     "max_ms": 5.927,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 99.1,
+     "cpu_s": 0.2,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10198.877964463
+    },
+    "after_2": {
+     "pss_mib": 99.5,
+     "cpu_s": 0.36,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10199.421601373
+    },
+    "end": {
+     "pss_mib": 99.6,
+     "cpu_s": 0.78,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10200.070628226
+    }
+   },
+   "pss_mib_peak": 99.6,
+   "cpu_s": 0.58,
+   "pss_mib_end": 99.6,
+   "pss_mib_start": 99.1,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 1956,
+   "steps": {
+    "open": {
+     "median_ms": 47.389,
+     "p95_ms": 47.389,
+     "p99_ms": null,
+     "max_ms": 47.389,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.17,
+     "p95_ms": 9.943,
+     "p99_ms": 11.371,
+     "max_ms": 11.737,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 103.2,
+     "cpu_s": 0.23,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10200.789314219
+    },
+    "end": {
+     "pss_mib": 138.5,
+     "cpu_s": 2.49,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10202.122102763
+    }
+   },
+   "pss_mib_peak": 138.5,
+   "cpu_s": 2.26,
+   "pss_mib_end": 138.5,
+   "pss_mib_start": 103.2,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 1952,
+   "steps": {
+    "open": {
+     "median_ms": 49.309,
+     "p95_ms": 49.309,
+     "p99_ms": null,
+     "max_ms": 49.309,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.035,
+     "p95_ms": 9.484,
+     "p99_ms": 10.513,
+     "max_ms": 10.936,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 102.3,
+     "cpu_s": 0.21,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10202.867598837
+    },
+    "end": {
+     "pss_mib": 138.0,
+     "cpu_s": 2.51,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10204.197895184
+    }
+   },
+   "pss_mib_peak": 138.0,
+   "cpu_s": 2.3,
+   "pss_mib_end": 138.0,
+   "pss_mib_start": 102.3,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 1984,
+   "steps": {
+    "open": {
+     "median_ms": 46.982,
+     "p95_ms": 46.982,
+     "p99_ms": null,
+     "max_ms": 46.982,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.381,
+     "p95_ms": 10.469,
+     "p99_ms": 11.51,
+     "max_ms": 12.194,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 102.7,
+     "cpu_s": 0.22,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10204.950469025
+    },
+    "end": {
+     "pss_mib": 138.4,
+     "cpu_s": 2.57,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10206.323843272
+    }
+   },
+   "pss_mib_peak": 138.4,
+   "cpu_s": 2.35,
+   "pss_mib_end": 138.4,
+   "pss_mib_start": 102.7,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1595,
+   "steps": {
+    "open": {
+     "median_ms": 62.258,
+     "p95_ms": 62.258,
+     "p99_ms": null,
+     "max_ms": 62.258,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 8.611,
+     "p95_ms": 8.611,
+     "p99_ms": null,
+     "max_ms": 8.611,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.482,
+     "p95_ms": 10.635,
+     "p99_ms": null,
+     "max_ms": 13.366,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 90.6,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10207.001140489
+    },
+    "end": {
+     "pss_mib": 120.2,
+     "cpu_s": 1.48,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10208.019792941
+    }
+   },
+   "pss_mib_peak": 120.2,
+   "cpu_s": 1.35,
+   "pss_mib_end": 120.2,
+   "pss_mib_start": 90.6,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1562,
+   "steps": {
+    "open": {
+     "median_ms": 61.72,
+     "p95_ms": 61.72,
+     "p99_ms": null,
+     "max_ms": 61.72,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 10.069,
+     "p95_ms": 10.069,
+     "p99_ms": null,
+     "max_ms": 10.069,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.037,
+     "p95_ms": 9.587,
+     "p99_ms": null,
+     "max_ms": 10.074,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.1,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10208.699851245
+    },
+    "end": {
+     "pss_mib": 120.5,
+     "cpu_s": 1.43,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10209.686797904
+    }
+   },
+   "pss_mib_peak": 120.5,
+   "cpu_s": 1.31,
+   "pss_mib_end": 120.5,
+   "pss_mib_start": 91.1,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1582,
+   "steps": {
+    "open": {
+     "median_ms": 68.191,
+     "p95_ms": 68.191,
+     "p99_ms": null,
+     "max_ms": 68.191,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 9.007,
+     "p95_ms": 9.007,
+     "p99_ms": null,
+     "max_ms": 9.007,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.118,
+     "p95_ms": 10.004,
+     "p99_ms": null,
+     "max_ms": 10.509,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.2,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10210.3691925
+    },
+    "end": {
+     "pss_mib": 120.8,
+     "cpu_s": 1.46,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10211.375159431
+    }
+   },
+   "pss_mib_peak": 120.8,
+   "cpu_s": 1.34,
+   "pss_mib_end": 120.8,
+   "pss_mib_start": 91.2,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1805,
+   "steps": {
+    "open": {
+     "median_ms": 29.164,
+     "p95_ms": 29.164,
+     "p99_ms": null,
+     "max_ms": 29.164,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 13.891,
+     "p95_ms": 13.891,
+     "p99_ms": null,
+     "max_ms": 13.891,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 13.611,
+     "p95_ms": 14.883,
+     "p99_ms": null,
+     "max_ms": 15.554,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.1,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10212.059473493
+    },
+    "end": {
+     "pss_mib": 107.6,
+     "cpu_s": 1.45,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10213.292545101
+    }
+   },
+   "pss_mib_peak": 107.6,
+   "cpu_s": 1.33,
+   "pss_mib_end": 107.6,
+   "pss_mib_start": 91.1,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1856,
+   "steps": {
+    "open": {
+     "median_ms": 27.894,
+     "p95_ms": 27.894,
+     "p99_ms": null,
+     "max_ms": 27.894,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 14.808,
+     "p95_ms": 14.808,
+     "p99_ms": null,
+     "max_ms": 14.808,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 14.393,
+     "p95_ms": 16.861,
+     "p99_ms": null,
+     "max_ms": 18.714,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.0,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10213.968867266
+    },
+    "end": {
+     "pss_mib": 107.7,
+     "cpu_s": 1.5,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10215.253153728
+    }
+   },
+   "pss_mib_peak": 107.7,
+   "cpu_s": 1.37,
+   "pss_mib_end": 107.7,
+   "pss_mib_start": 91.0,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1783,
+   "steps": {
+    "open": {
+     "median_ms": 25.734,
+     "p95_ms": 25.734,
+     "p99_ms": null,
+     "max_ms": 25.734,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 13.719,
+     "p95_ms": 13.719,
+     "p99_ms": null,
+     "max_ms": 13.719,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 13.186,
+     "p95_ms": 14.423,
+     "p99_ms": null,
+     "max_ms": 15.472,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 90.8,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10215.92479723
+    },
+    "end": {
+     "pss_mib": 107.4,
+     "cpu_s": 1.45,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10217.137141624
+    }
+   },
+   "pss_mib_peak": 107.4,
+   "cpu_s": 1.32,
+   "pss_mib_end": 107.4,
+   "pss_mib_start": 90.8,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "files",
+   "ok": true,
+   "error": null,
+   "total_ms": 2461,
+   "steps": {
+    "f50m_open": {
+     "median_ms": 244.843,
+     "p95_ms": 244.843,
+     "p99_ms": null,
+     "max_ms": 244.843,
+     "samples": 1
+    },
+    "f50m_to_end": {
+     "median_ms": 9.238,
+     "p95_ms": 9.238,
+     "p99_ms": null,
+     "max_ms": 9.238,
+     "samples": 1
+    },
+    "f50m_type": {
+     "median_ms": 8.384,
+     "p95_ms": 10.141,
+     "p99_ms": null,
+     "max_ms": 10.141,
+     "samples": 10
+    },
+    "lock_open": {
+     "median_ms": 40.225,
+     "p95_ms": 40.225,
+     "p99_ms": null,
+     "max_ms": 40.225,
+     "samples": 1
+    },
+    "lock_to_end": {
+     "median_ms": 11.497,
+     "p95_ms": 11.497,
+     "p99_ms": null,
+     "max_ms": 11.497,
+     "samples": 1
+    },
+    "lock_type": {
+     "median_ms": 8.57,
+     "p95_ms": 13.317,
+     "p99_ms": null,
+     "max_ms": 13.317,
+     "samples": 10
+    },
+    "log_open": {
+     "median_ms": 129.507,
+     "p95_ms": 129.507,
+     "p99_ms": null,
+     "max_ms": 129.507,
+     "samples": 1
+    },
+    "log_to_end": {
+     "median_ms": 13.129,
+     "p95_ms": 13.129,
+     "p99_ms": null,
+     "max_ms": 13.129,
+     "samples": 1
+    },
+    "log_type": {
+     "median_ms": 8.486,
+     "p95_ms": 10.5,
+     "p99_ms": null,
+     "max_ms": 10.5,
+     "samples": 10
+    },
+    "minjs_open": {
+     "median_ms": 33.539,
+     "p95_ms": 33.539,
+     "p99_ms": null,
+     "max_ms": 33.539,
+     "samples": 1
+    },
+    "minjs_to_end": {
+     "median_ms": 19.472,
+     "p95_ms": 19.472,
+     "p99_ms": null,
+     "max_ms": 19.472,
+     "samples": 1
+    },
+    "minjs_type": {
+     "median_ms": 19.131,
+     "p95_ms": 21.087,
+     "p99_ms": null,
+     "max_ms": 21.087,
+     "samples": 10
+    },
+    "minjson_open": {
+     "median_ms": 44.196,
+     "p95_ms": 44.196,
+     "p99_ms": null,
+     "max_ms": 44.196,
+     "samples": 1
+    },
+    "minjson_to_end": {
+     "median_ms": 18.197,
+     "p95_ms": 18.197,
+     "p99_ms": null,
+     "max_ms": 18.197,
+     "samples": 1
+    },
+    "minjson_type": {
+     "median_ms": 17.723,
+     "p95_ms": 26.502,
+     "p99_ms": null,
+     "max_ms": 26.502,
+     "samples": 10
+    },
+    "unicode_open": {
+     "median_ms": 27.773,
+     "p95_ms": 27.773,
+     "p99_ms": null,
+     "max_ms": 27.773,
+     "samples": 1
+    },
+    "unicode_to_end": {
+     "median_ms": 10.821,
+     "p95_ms": 10.821,
+     "p99_ms": null,
+     "max_ms": 10.821,
+     "samples": 1
+    },
+    "unicode_type": {
+     "median_ms": 7.897,
+     "p95_ms": 9.124,
+     "p99_ms": null,
+     "max_ms": 9.124,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.1,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10217.799073614
+    },
+    "end": {
+     "pss_mib": 187.5,
+     "cpu_s": 3.19,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10219.688826758
+    }
+   },
+   "pss_mib_peak": 285.2,
+   "cpu_s": 3.07,
+   "pss_mib_end": 187.5,
+   "pss_mib_start": 91.1,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "files",
+   "ok": true,
+   "error": null,
+   "total_ms": 2388,
+   "steps": {
+    "f50m_open": {
+     "median_ms": 202.607,
+     "p95_ms": 202.607,
+     "p99_ms": null,
+     "max_ms": 202.607,
+     "samples": 1
+    },
+    "f50m_to_end": {
+     "median_ms": 9.507,
+     "p95_ms": 9.507,
+     "p99_ms": null,
+     "max_ms": 9.507,
+     "samples": 1
+    },
+    "f50m_type": {
+     "median_ms": 8.426,
+     "p95_ms": 9.939,
+     "p99_ms": null,
+     "max_ms": 9.939,
+     "samples": 10
+    },
+    "lock_open": {
+     "median_ms": 43.521,
+     "p95_ms": 43.521,
+     "p99_ms": null,
+     "max_ms": 43.521,
+     "samples": 1
+    },
+    "lock_to_end": {
+     "median_ms": 8.932,
+     "p95_ms": 8.932,
+     "p99_ms": null,
+     "max_ms": 8.932,
+     "samples": 1
+    },
+    "lock_type": {
+     "median_ms": 8.605,
+     "p95_ms": 16.098,
+     "p99_ms": null,
+     "max_ms": 16.098,
+     "samples": 10
+    },
+    "log_open": {
+     "median_ms": 119.17,
+     "p95_ms": 119.17,
+     "p99_ms": null,
+     "max_ms": 119.17,
+     "samples": 1
+    },
+    "log_to_end": {
+     "median_ms": 9.907,
+     "p95_ms": 9.907,
+     "p99_ms": null,
+     "max_ms": 9.907,
+     "samples": 1
+    },
+    "log_type": {
+     "median_ms": 8.124,
+     "p95_ms": 8.854,
+     "p99_ms": null,
+     "max_ms": 8.854,
+     "samples": 10
+    },
+    "minjs_open": {
+     "median_ms": 32.912,
+     "p95_ms": 32.912,
+     "p99_ms": null,
+     "max_ms": 32.912,
+     "samples": 1
+    },
+    "minjs_to_end": {
+     "median_ms": 19.44,
+     "p95_ms": 19.44,
+     "p99_ms": null,
+     "max_ms": 19.44,
+     "samples": 1
+    },
+    "minjs_type": {
+     "median_ms": 18.365,
+     "p95_ms": 19.519,
+     "p99_ms": null,
+     "max_ms": 19.519,
+     "samples": 10
+    },
+    "minjson_open": {
+     "median_ms": 39.672,
+     "p95_ms": 39.672,
+     "p99_ms": null,
+     "max_ms": 39.672,
+     "samples": 1
+    },
+    "minjson_to_end": {
+     "median_ms": 17.944,
+     "p95_ms": 17.944,
+     "p99_ms": null,
+     "max_ms": 17.944,
+     "samples": 1
+    },
+    "minjson_type": {
+     "median_ms": 18.002,
+     "p95_ms": 23.61,
+     "p99_ms": null,
+     "max_ms": 23.61,
+     "samples": 10
+    },
+    "unicode_open": {
+     "median_ms": 27.894,
+     "p95_ms": 27.894,
+     "p99_ms": null,
+     "max_ms": 27.894,
+     "samples": 1
+    },
+    "unicode_to_end": {
+     "median_ms": 13.357,
+     "p95_ms": 13.357,
+     "p99_ms": null,
+     "max_ms": 13.357,
+     "samples": 1
+    },
+    "unicode_type": {
+     "median_ms": 8.252,
+     "p95_ms": 9.356,
+     "p99_ms": null,
+     "max_ms": 9.356,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 91.0,
+     "cpu_s": 0.13,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10220.362451011
+    },
+    "end": {
+     "pss_mib": 191.3,
+     "cpu_s": 3.04,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10222.173119813
+    }
+   },
+   "pss_mib_peak": 329.4,
+   "cpu_s": 2.91,
+   "pss_mib_end": 191.3,
+   "pss_mib_start": 91.0,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "files",
+   "ok": true,
+   "error": null,
+   "total_ms": 2333,
+   "steps": {
+    "f50m_open": {
+     "median_ms": 191.698,
+     "p95_ms": 191.698,
+     "p99_ms": null,
+     "max_ms": 191.698,
+     "samples": 1
+    },
+    "f50m_to_end": {
+     "median_ms": 9.107,
+     "p95_ms": 9.107,
+     "p99_ms": null,
+     "max_ms": 9.107,
+     "samples": 1
+    },
+    "f50m_type": {
+     "median_ms": 8.186,
+     "p95_ms": 11.182,
+     "p99_ms": null,
+     "max_ms": 11.182,
+     "samples": 10
+    },
+    "lock_open": {
+     "median_ms": 45.776,
+     "p95_ms": 45.776,
+     "p99_ms": null,
+     "max_ms": 45.776,
+     "samples": 1
+    },
+    "lock_to_end": {
+     "median_ms": 8.888,
+     "p95_ms": 8.888,
+     "p99_ms": null,
+     "max_ms": 8.888,
+     "samples": 1
+    },
+    "lock_type": {
+     "median_ms": 8.407,
+     "p95_ms": 9.223,
+     "p99_ms": null,
+     "max_ms": 9.223,
+     "samples": 10
+    },
+    "log_open": {
+     "median_ms": 86.949,
+     "p95_ms": 86.949,
+     "p99_ms": null,
+     "max_ms": 86.949,
+     "samples": 1
+    },
+    "log_to_end": {
+     "median_ms": 10.664,
+     "p95_ms": 10.664,
+     "p99_ms": null,
+     "max_ms": 10.664,
+     "samples": 1
+    },
+    "log_type": {
+     "median_ms": 8.414,
+     "p95_ms": 9.732,
+     "p99_ms": null,
+     "max_ms": 9.732,
+     "samples": 10
+    },
+    "minjs_open": {
+     "median_ms": 32.955,
+     "p95_ms": 32.955,
+     "p99_ms": null,
+     "max_ms": 32.955,
+     "samples": 1
+    },
+    "minjs_to_end": {
+     "median_ms": 19.617,
+     "p95_ms": 19.617,
+     "p99_ms": null,
+     "max_ms": 19.617,
+     "samples": 1
+    },
+    "minjs_type": {
+     "median_ms": 18.58,
+     "p95_ms": 20.064,
+     "p99_ms": null,
+     "max_ms": 20.064,
+     "samples": 10
+    },
+    "minjson_open": {
+     "median_ms": 40.431,
+     "p95_ms": 40.431,
+     "p99_ms": null,
+     "max_ms": 40.431,
+     "samples": 1
+    },
+    "minjson_to_end": {
+     "median_ms": 18.472,
+     "p95_ms": 18.472,
+     "p99_ms": null,
+     "max_ms": 18.472,
+     "samples": 1
+    },
+    "minjson_type": {
+     "median_ms": 17.572,
+     "p95_ms": 25.66,
+     "p99_ms": null,
+     "max_ms": 25.66,
+     "samples": 10
+    },
+    "unicode_open": {
+     "median_ms": 24.301,
+     "p95_ms": 24.301,
+     "p99_ms": null,
+     "max_ms": 24.301,
+     "samples": 1
+    },
+    "unicode_to_end": {
+     "median_ms": 10.421,
+     "p95_ms": 10.421,
+     "p99_ms": null,
+     "max_ms": 10.421,
+     "samples": 1
+    },
+    "unicode_type": {
+     "median_ms": 7.905,
+     "p95_ms": 9.169,
+     "p99_ms": null,
+     "max_ms": 9.169,
+     "samples": 10
+    }
+   },
+   "frame_interval": null,
+   "marks": {
+    "start": {
+     "pss_mib": 90.9,
+     "cpu_s": 0.12,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10222.844622865
+    },
+    "end": {
+     "pss_mib": 190.5,
+     "cpu_s": 2.93,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10224.603364524
+    }
+   },
+   "pss_mib_peak": 244.5,
+   "cpu_s": 2.81,
+   "pss_mib_end": 190.5,
+   "pss_mib_start": 90.9,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1426,
+   "steps": {
+    "flood": {
+     "median_ms": 306.658,
+     "p95_ms": 306.658,
+     "p99_ms": null,
+     "max_ms": 306.658,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 17.152,
+    "p95_ms": 27.107,
+    "p99_ms": null,
+    "max_ms": 42.601,
+    "samples": 18
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 92.3,
+     "cpu_s": 0.15,
+     "processes": [
+      "axiom-new",
+      "bash"
+     ],
+     "at": 10225.301873637
+    },
+    "end": {
+     "pss_mib": 117.0,
+     "cpu_s": 1.03,
+     "processes": [
+      "axiom-new",
+      "bash"
+     ],
+     "at": 10226.128114666
+    }
+   },
+   "pss_mib_peak": 117.2,
+   "cpu_s": 0.88,
+   "pss_mib_end": 117.0,
+   "pss_mib_start": 92.3,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1424,
+   "steps": {
+    "flood": {
+     "median_ms": 306.143,
+     "p95_ms": 306.143,
+     "p99_ms": null,
+     "max_ms": 306.143,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 15.573,
+    "p95_ms": 37.386,
+    "p99_ms": null,
+    "max_ms": 52.905,
+    "samples": 17
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 93.1,
+     "cpu_s": 0.16,
+     "processes": [
+      "axiom-new",
+      "bash"
+     ],
+     "at": 10226.827779394
+    },
+    "end": {
+     "pss_mib": 117.7,
+     "cpu_s": 1.01,
+     "processes": [
+      "axiom-new",
+      "bash"
+     ],
+     "at": 10227.653672576
+    }
+   },
+   "pss_mib_peak": 118.0,
+   "cpu_s": 0.85,
+   "pss_mib_end": 117.7,
+   "pss_mib_start": 93.1,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1431,
+   "steps": {
+    "flood": {
+     "median_ms": 306.003,
+     "p95_ms": 306.003,
+     "p99_ms": null,
+     "max_ms": 306.003,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 16.283,
+    "p95_ms": 34.077,
+    "p99_ms": null,
+    "max_ms": 34.639,
+    "samples": 17
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 92.8,
+     "cpu_s": 0.16,
+     "processes": [
+      "axiom-new",
+      "bash"
+     ],
+     "at": 10228.35442298
+    },
+    "end": {
+     "pss_mib": 117.5,
+     "cpu_s": 1.0,
+     "processes": [
+      "axiom-new",
+      "bash"
+     ],
+     "at": 10229.181060524
+    }
+   },
+   "pss_mib_peak": 117.7,
+   "cpu_s": 0.84,
+   "pss_mib_end": 117.5,
+   "pss_mib_start": 92.8,
+   "run": 2,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "ai",
+   "ok": true,
+   "error": null,
+   "total_ms": 2682,
+   "steps": {
+    "stream": {
+     "median_ms": 260.411,
+     "p95_ms": 260.411,
+     "p99_ms": null,
+     "max_ms": 260.411,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 8.328,
+    "p95_ms": 10.817,
+    "p99_ms": null,
+    "max_ms": 11.843,
+    "samples": 31
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 101.6,
+     "cpu_s": 0.24,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10229.909243987
+    },
+    "approve": {
+     "pss_mib": 101.7,
+     "cpu_s": 0.9,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10230.421980037
+    },
+    "end": {
+     "pss_mib": 115.5,
+     "cpu_s": 2.07,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10231.953742605
+    }
+   },
+   "pss_mib_peak": 115.6,
+   "request_to_answer_shown_ms": 303,
+   "cpu_s": 1.83,
+   "pss_mib_end": 115.5,
+   "pss_mib_start": 101.6,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "ai",
+   "ok": true,
+   "error": null,
+   "total_ms": 2655,
+   "steps": {
+    "stream": {
+     "median_ms": 236.257,
+     "p95_ms": 236.257,
+     "p99_ms": null,
+     "max_ms": 236.257,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 7.7,
+    "p95_ms": 9.339,
+    "p99_ms": null,
+    "max_ms": 10.662,
+    "samples": 31
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 102.1,
+     "cpu_s": 0.23,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10232.698580986
+    },
+    "approve": {
+     "pss_mib": 102.2,
+     "cpu_s": 0.91,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10233.214081174
+    },
+    "end": {
+     "pss_mib": 116.0,
+     "cpu_s": 2.06,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10234.719998673
+    }
+   },
+   "pss_mib_peak": 116.0,
+   "request_to_answer_shown_ms": 279,
+   "cpu_s": 1.83,
+   "pss_mib_end": 116.0,
+   "pss_mib_start": 102.1,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "ai",
+   "ok": true,
+   "error": null,
+   "total_ms": 2686,
+   "steps": {
+    "stream": {
+     "median_ms": 262.672,
+     "p95_ms": 262.672,
+     "p99_ms": null,
+     "max_ms": 262.672,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 8.545,
+    "p95_ms": 10.434,
+    "p99_ms": null,
+    "max_ms": 10.89,
+    "samples": 31
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 102.1,
+     "cpu_s": 0.25,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10235.474647717
+    },
+    "approve": {
+     "pss_mib": 102.3,
+     "cpu_s": 0.95,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10235.990805286
+    },
+    "end": {
+     "pss_mib": 115.6,
+     "cpu_s": 2.08,
+     "processes": [
+      "axiom-new"
+     ],
+     "at": 10237.517364681
+    }
+   },
+   "pss_mib_peak": 115.6,
+   "request_to_answer_shown_ms": 310,
+   "cpu_s": 1.83,
+   "pss_mib_end": 115.6,
+   "pss_mib_start": 102.1,
+   "run": 2,
+   "app": "egui"
+  }
+ ],
+ "direct": [
+  {
+   "build": "base",
+   "metric": "startup",
+   "first_ui_built_ms": 71.5,
+   "first_frame_presented_ms": 106.8,
+   "rss_kib": 139856,
+   "pss_kib": 96050
+  },
+  {
+   "build": "base",
+   "metric": "startup",
+   "first_ui_built_ms": 70.3,
+   "first_frame_presented_ms": 109.1,
+   "rss_kib": 139784,
+   "pss_kib": 95982
+  },
+  {
+   "build": "base",
+   "metric": "startup",
+   "first_ui_built_ms": 75.9,
+   "first_frame_presented_ms": 111.3,
+   "rss_kib": 139816,
+   "pss_kib": 96037
+  },
+  {
+   "build": "base",
+   "metric": "startup",
+   "first_ui_built_ms": 69.4,
+   "first_frame_presented_ms": 104.0,
+   "rss_kib": 139468,
+   "pss_kib": 95677
+  },
+  {
+   "build": "base",
+   "metric": "startup",
+   "first_ui_built_ms": 71.4,
+   "first_frame_presented_ms": 106.6,
+   "rss_kib": 138888,
+   "pss_kib": 95002
+  },
+  {
+   "build": "base",
+   "metric": "idle_memory",
+   "after_s": 10,
+   "frames": 34,
+   "processes": 1,
+   "rss_kib": 140008,
+   "pss_kib": 96154
+  },
+  {
+   "build": "base",
+   "metric": "idle_memory",
+   "after_s": 10,
+   "frames": 36,
+   "processes": 1,
+   "rss_kib": 139796,
+   "pss_kib": 95970
+  },
+  {
+   "build": "base",
+   "metric": "typing",
+   "document_lines": 249,
+   "ui_pass": {
+    "median_ms": 0.43,
+    "p95_ms": 0.539,
+    "max_ms": 0.871,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.561,
+    "p95_ms": 2.136,
+    "max_ms": 2.431,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.231,
+    "p95_ms": 0.389,
+    "max_ms": 0.513,
+    "samples": 200
+   }
+  },
+  {
+   "build": "base",
+   "metric": "typing",
+   "document_lines": 249,
+   "ui_pass": {
+    "median_ms": 0.425,
+    "p95_ms": 0.511,
+    "max_ms": 1.029,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.532,
+    "p95_ms": 1.734,
+    "max_ms": 2.567,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.236,
+    "p95_ms": 0.382,
+    "max_ms": 0.445,
+    "samples": 200
+   }
+  },
+  {
+   "build": "base",
+   "metric": "typing",
+   "document_lines": 249,
+   "ui_pass": {
+    "median_ms": 0.434,
+    "p95_ms": 0.666,
+    "max_ms": 1.158,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.575,
+    "p95_ms": 2.086,
+    "max_ms": 3.478,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.232,
+    "p95_ms": 0.378,
+    "max_ms": 0.47,
+    "samples": 200
+   }
+  },
+  {
+   "build": "new",
+   "metric": "startup",
+   "first_ui_built_ms": 78.1,
+   "first_frame_presented_ms": 111.9,
+   "rss_kib": 145356,
+   "pss_kib": 101380
+  },
+  {
+   "build": "new",
+   "metric": "startup",
+   "first_ui_built_ms": 81.7,
+   "first_frame_presented_ms": 116.3,
+   "rss_kib": 145348,
+   "pss_kib": 101455
+  },
+  {
+   "build": "new",
+   "metric": "startup",
+   "first_ui_built_ms": 82.8,
+   "first_frame_presented_ms": 116.0,
+   "rss_kib": 144752,
+   "pss_kib": 100785
+  },
+  {
+   "build": "new",
+   "metric": "startup",
+   "first_ui_built_ms": 77.0,
+   "first_frame_presented_ms": 111.5,
+   "rss_kib": 145500,
+   "pss_kib": 101483
+  },
+  {
+   "build": "new",
+   "metric": "startup",
+   "first_ui_built_ms": 82.9,
+   "first_frame_presented_ms": 116.2,
+   "rss_kib": 144656,
+   "pss_kib": 100736
+  },
+  {
+   "build": "new",
+   "metric": "idle_memory",
+   "after_s": 10,
+   "frames": 8,
+   "processes": 1,
+   "rss_kib": 145304,
+   "pss_kib": 101330
+  },
+  {
+   "build": "new",
+   "metric": "idle_memory",
+   "after_s": 10,
+   "frames": 8,
+   "processes": 1,
+   "rss_kib": 145080,
+   "pss_kib": 101141
+  },
+  {
+   "build": "new",
+   "metric": "typing",
+   "document_lines": 249,
+   "ui_pass": {
+    "median_ms": 0.884,
+    "p95_ms": 0.981,
+    "max_ms": 1.596,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.898,
+    "p95_ms": 2.343,
+    "max_ms": 2.879,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.241,
+    "p95_ms": 0.376,
+    "max_ms": 0.413,
+    "samples": 200
+   }
+  },
+  {
+   "build": "new",
+   "metric": "typing",
+   "document_lines": 249,
+   "ui_pass": {
+    "median_ms": 0.908,
+    "p95_ms": 1.305,
+    "max_ms": 2.162,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.97,
+    "p95_ms": 2.632,
+    "max_ms": 3.645,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.253,
+    "p95_ms": 0.424,
+    "max_ms": 0.57,
+    "samples": 200
+   }
+  },
+  {
+   "build": "new",
+   "metric": "typing",
+   "document_lines": 249,
+   "ui_pass": {
+    "median_ms": 0.918,
+    "p95_ms": 1.04,
+    "max_ms": 3.087,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 1.981,
+    "p95_ms": 2.432,
+    "max_ms": 4.367,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 0.248,
+    "p95_ms": 0.409,
+    "max_ms": 0.9,
+    "samples": 200
+   }
+  }
+ ]
+}
