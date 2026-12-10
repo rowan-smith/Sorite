@@ -20,7 +20,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-005 | Accessibility foundation and document-relative text | Done (screen readers pending, PV-5) |
 | NF-006 | Input: input methods, key maps, clipboard, drag and drop | Done (real input methods pending, PV-6) |
 | NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Done (adapters listed, NF-R3 open) |
-| NF-008 | Workspace service boundary and remote readiness | Pending |
+| NF-008 | Workspace service boundary and remote readiness | Done (exceptions listed) |
 | NF-009 | Test and measurement harness; budget instrumentation | Pending |
 | NF-010 | Checkpoint A | Pending |
 | NF-011 to NF-029 | Shell, views, parity, switch, hardening | Pending |
@@ -49,7 +49,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 | Id | Crate | Request | Needed by | State |
 |---|---|---|---|---|
 | NF-R1 | `ide-contracts` (test only) | The dependency test of ADR 0050 refuses any `ide-*` library that depends on `ide-core`. `ide-workbench` sits above the core by ADR 0044, with the applications. Add it to an explicit allow-list of frontend-layer crates in `tests/dependencies.rs`; the rule stays for everything below the core | NF-001 | Agreed with the Phase 3 owner; approved by the owner 2026-12-10 (only `ide-workbench`; any new entry needs the owner's approval). Done in NF-001 |
-| NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Sent to the Phase 3 owner 2026-12-10; open |
+| NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10: (1) lands with the Phase 3 queue's PF-010 commit; (2) and (3) need new invalidation variants (a contract version change) and are settled under PF-011. The pull-on-show adapters stay until then |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -606,6 +606,81 @@ None added: the model has no platform behaviour.
 - The core does not mark `DocumentClosed`. Tabs of a document the core closes on its own (a removed folder) stay until the workbench notices (NF-R3).
 - The Development Environment and Output views have no core event; they pull when shown (NF-R3).
 - The view table is static until PF-010.
+
+## NF-008: Workspace service boundary and remote readiness
+
+The workbench now names files by resource id, makes every workspace call through one request pattern, and shows connection and save state from the core. Tests run it against the synthetic target of PF-006A with latency, failures and a lost connection. A check keeps direct file, process and path handling out of the workbench and its views. How it works: [workspace service boundary](../architecture/native-frontend.md#workspace-service-boundary).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/resources.rs` (new): `Resources`, `Root`, `PathForm`, `from_local` and `to_local`, `application`; three tests.
+- `crates/ide-workbench/src/model/service.rs` (new): `Request`, `Ticket`, `Phase`, `Connection`, `connection`, `Saves`, `SaveState`; two tests.
+- `crates/ide-workbench/src/lint.rs` (new): the boundary check; `tests/boundary.rs` (new) runs it on the crate, and `apps/desktop/src/ui_tests.rs` runs it on the application's views.
+- `crates/ide-workbench/tests/workspace_boundary.rs` (new): four tests against `ide_core::testing::TestTarget`.
+- `crates/ide-workbench/examples/boundary_latency.rs` (new): the typing measurement below.
+- `crates/ide-workbench/src/session.rs`: "compare with saved" reads the file through the core (`Ide::disk_text`) instead of `std::fs`.
+- `crates/ide-workbench/Cargo.toml`: dev-dependencies `ide-core` with feature `testing` and `tempfile` (both already in the tree). `tools/ci/test-tiers.toml`: the new test targets.
+- Docs: [workspace service boundary and local-workspace assumptions](../architecture/native-frontend.md#workspace-service-boundary), [backlog](./backlog.md) row on remote development, P4-039's inputs, [limitations](./limitations.md#native-workbench-in-progress), this section.
+
+### Decisions
+
+- **No identity, target or error type of our own.** Everything uses `ResourceId`, `Place`, `DocumentId`, `ExecutionTarget` and `ContractError` from `ide-contracts`, as well as the core's target state and `TestTarget` (PF-002, PF-006A).
+- **One crossing to local paths.** The core still keys documents and roots by local path. `Resources::from_local` and `to_local` are the only places the workbench converts. Loose files get session tokens, at most 256 kept.
+- **Path spelling belongs to the root.** A root records the form its host uses (`Posix` or `Windows`) for display and comparison. Nothing parses a remote path as a local one.
+- **The check is text-based**, not a Clippy lint. It is fast and has no tool dependency. Exceptions are listed in the test with their reason and removing package, and an exception that no longer matches fails the test.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Resource identity; display, comparison, joining and relativising in one place | `resources::tests` (three); `views_name_files_by_resource_not_by_local_path` |
+| Document identity independent of local paths | Tabs and saves are keyed by `DocumentId` (NF-007, `Saves`); `ResourceId` never encodes a local path |
+| Every request about a document carries its revision; stale results dropped | `a_newer_request_or_an_edit_makes_an_answer_stale`, `a_failed_reply_is_an_error_and_an_edit_makes_a_result_stale` |
+| Save asynchronous, may fail or be delayed; dirty until confirmed; unsaved text local | `typing_never_waits_on_a_slow_or_lost_workspace` (save held by 2 s latency, shown slow), `a_lost_connection_keeps_unsaved_text_and_reconnection_resynchronises` (file on disk unchanged, text kept, dirty, saved after reconnecting) |
+| Facade: request, pending, result or error, cancel, timeout; connection state | `requests_time_out_and_cancel_and_keep_the_last_result`; `connection` connected, degraded, disconnected, resynchronising in the reconnection test |
+| Synthetic workspace with latency, failures, dropped connection, non-local path form | PF-006A's `TestTarget` (latency, `fail_replies`, disconnect and reconnect); a Windows-form root on a Unix host in `a_windows_form_root_on_a_unix_host_is_shown_and_compared_by_its_own_rules` |
+| Forbidden-API check in the fast tier | `tests/boundary.rs` (crate), `views_reach_files_only_through_the_core` (application); unit test of the scanner |
+| List of local-workspace assumptions for P4-039 | [Local-workspace assumptions](../architecture/native-frontend.md#local-workspace-assumptions); linked from P4-039 and the backlog |
+| Typing unchanged with 2 s latency and disconnected | Measurements below; `typing_never_waits_on_a_slow_or_lost_workspace` asserts no keystroke waits (each under 500 ms against a 2 s reply) |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --all-targets -p ide-workbench -p axiom-desktop -- -D warnings` | Pass |
+| `cargo test -p ide-workbench` | Pass: 53 unit tests, `boundary` 1, `editing` 3, `keyboard_reference` 1, `workbench_model` 2, `workspace_boundary` 4 |
+| `cargo test -p axiom-desktop` | Pass (57, 4 ignored real-tool tests) |
+| `cargo run --release -p ide-workbench --example boundary_latency` | Below |
+| `cargo deny --locked check licenses bans sources` | Pass |
+| `cd docs && npm run build` | Success |
+
+### Measurements
+
+Virtual machine, no display: keystrokes through `View::act`, `doc::apply_shared` and `View::paint` (layout and scene; no rasterising or presenting). The document is a 100 KB Rust file in a folder served by the synthetic target, with a save started every 100 keystrokes and 500 keystrokes per case. Release build. Advisory.
+
+| Target | p50 | p95 | Max |
+|---|---|---|---|
+| Local target, no latency | 0.247 ms | 0.345 ms | 2.740 ms |
+| 2 s latency, save in flight | 0.241 ms | 0.337 ms | 2.581 ms |
+| Disconnected | 0.237 ms | 0.331 ms | 2.592 ms |
+
+The three cases are the same within noise: editing never consults the target.
+
+### Parity lines closed
+
+None: the WebView workbench has no remote boundary of its own (the session host's command and event types stay the candidate workspace contract and are unchanged).
+
+### Pending verification
+
+None added. The figures are VM figures, covered by PV-2.
+
+### Limitations and unverified behaviour
+
+- The core still keys documents and roots by local path. The synthetic target wraps local services, so a real non-local path is only exercised by display and comparison tests.
+- Views do not yet use `Request` or `Saves`. The application's save path is the egui app's own until NF-011 and NF-012.
+- Two exceptions to the boundary check remain (the AI view's links, NF-020; the experiment's slice, NF-011 and NF-012).
 
 ## Test inventory
 

@@ -156,6 +156,43 @@ flowchart LR
 
 Some views have no core event yet: Development Environment, Output, and References (which shows its own request's result). They pull when shown. `events::WITHOUT_EVENTS` lists them, and a test fails if a view has neither an event nor a listed reason. The core does not mark `DocumentClosed` yet, so the workbench forgets tabs of documents it closed itself. Both gaps are requests to the Phase 3 queue (NF-R3 in the [ledger](../roadmap/native-frontend-validation.md#requests-for-shared-crate-changes)).
 
+## Workspace service boundary
+
+Views never touch a local path, file or process. Everything about the workspace goes through the core and is named by a resource id. That way a workspace on WSL, an SSH host or a container can be added later without changing views ([ADR 0044](../adr/0044-native-workbench-and-editor.md) section 7, [remote readiness](./platform/remote.md#remote-readiness-required-of-every-contract)). No transport or remote feature is built.
+
+```mermaid
+flowchart LR
+  view[View] -- ResourceId, revision --> res[model::resources]
+  view -- Request: start, finish, cancel, tick --> svc[model::service]
+  svc -- ticket --> core[Core services]
+  core -- later, in poll --> svc
+  res -- from_local / to_local, the only crossing --> core
+  core -- Target, Resync invalidations --> ev[model::events]
+```
+
+- **Resource identity.** `model::resources` names files by `ResourceId`, a target plus a place. A place is a root and a relative path, a loose-file token, or an application file; these are PF-002's contract types. Display, comparison, joining, parents and relative paths happen here and nowhere else. Each root records how its host spells paths: a Windows-form root on a Unix host shows `C:\…` and compares without case. The core still works on local paths. `from_local` and `to_local` are the one crossing, and they go when the core speaks resource ids (P4-039).
+- **Documents** are named by `DocumentId`, never by path, so two targets can hold the same path.
+- **Service calls.** `model::service::Request` is the pattern every view uses. It starts with the document revision it is about, then goes pending, then gives a result or a typed error. It can be cancelled, and it times out (30 s by default). An answer for a superseded request, or about an older revision, is dropped and counted. The last good result stays on screen while a new one is pending.
+- **Connection state** per target is connected, degraded (a request pending over 1 s), disconnected or resynchronising. It comes from the core's target state (PF-006A). On `Resync` every built view pulls again.
+- **Saving** is asynchronous (`Ide::save_async`). `service::Saves` shows per document whether a save is running, slow or failed. The core keeps the buffer dirty until the written revision is confirmed. When the target is disconnected, saving fails with a typed error, and the unsaved text stays local and editable.
+- **The check.** `ide_workbench::lint` fails a fast test when the workbench crate or the application's views use `std::fs`, `std::process::Command`, `canonicalize` or path-separator handling directly. It lists the remaining exceptions, each with the package that removes it. It also fails when an exception is no longer needed.
+
+### Local-workspace assumptions
+
+This table lists what in the core and the application assumes a workspace on this machine today. It is input to the remote development assessment (P4-039). The native frontend changes none of it.
+
+| Where | Assumption |
+|---|---|
+| Documents (`ide-core` documents) | A document's identity in the core is its local `PathBuf`; disk state, fingerprints and recovery copies are local files |
+| Roots (`ide-core` roots, workspace) | A root is a local folder; ownership is a local path prefix (`owner_root`, respelling of local aliases) |
+| File I/O and watching (`fsio`, `workspace_fs`, `watch`) | Reads, writes and `notify` watches run on local files; the synthetic target wraps them, so its paths stay local |
+| Search, exclusions, history | Walk and read local folders; local history lives in the local configuration folder |
+| Language servers (`ide-languages`) | Spawned locally; documents are `file://` URIs of local paths |
+| Tasks, terminals, debugging (`ide-process`) | Processes and pseudo-terminals start on this machine (launch specifications carry a target; only `Local` is implemented) |
+| Version control (`ide-vcs`) | The Git command line runs locally against local repositories |
+| Toolchains | Discovery runs on a replaceable `Host`; only the local host exists |
+| Application | `ai_ui.rs` checks AI answer links against the folder on disk (an exception, removed by NF-020); the experiment's slice reads folders directly (an exception, removed by NF-011 and NF-012) |
+
 ## What is not yet here
 
 The workbench around the editor is still the egui application's own (NF-011 replaces it), the application does not use the workbench model yet (NF-011 builds the shell on it; the experiment's slice model in `ide_workbench::workbench` goes then), and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).

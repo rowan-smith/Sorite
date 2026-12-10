@@ -330,7 +330,7 @@ impl Session {
             return Err("too large to compare in the slice".into());
         }
         let new = d.text.rope().to_string();
-        let old = std::fs::read_to_string(&d.path).map_err(|e| e.to_string())?;
+        let old = self.ide.disk_text(id).map_err(|e| e.to_string())?;
         let diff = ide_vcs::diff::diff_texts(
             &old,
             &new,

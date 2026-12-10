@@ -211,7 +211,7 @@ Items the [Phase 3A plan](./phase-3a.md) deferred, superseded or left for a sepa
 | Debug visualisers and database drivers as provider contracts (R-34) | Deferred | P4-026; P4-028 and P4-029 (gated) |
 | Executable extension runtime | Needs separate approval | PF-003 evaluates, P4-036 measures |
 | First real external AI agent or tool protocol adapter | Needs separate approval and its own ADR | The seam is PF-015 |
-| Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057) |
+| Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057); the frontend side of the boundary and the list of local-workspace assumptions are in [native frontend](../architecture/native-frontend.md#local-workspace-assumptions) (NF-008) |
 | SDK and its licence; the seven licensing questions | For the owner or counsel | [Security model](../architecture/platform/security-model.md#licensing-questions-for-the-owner-or-counsel); design objective only |
 | AI control of the debugger | Excluded for now | Owner decision 2026-12-10 |
 | Migrating the remaining core subsystems to the ownership rule | Deferred | Each when next changed; P4-040 finishes |

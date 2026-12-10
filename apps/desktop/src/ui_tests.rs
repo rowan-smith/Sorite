@@ -1803,3 +1803,43 @@ mod acceptance;
 
 #[path = "editor_tests.rs"]
 mod editor;
+
+/// NF-008: the application's views reach files, processes and paths only
+/// through the core and the workbench model's resources.
+#[test]
+fn views_reach_files_only_through_the_core() {
+    use ide_workbench::lint::{Allowed, check};
+    const AI_LINKS: &str = "AI answer links are checked against the folder on disk";
+    const ALLOWED: &[Allowed] = &[
+        Allowed {
+            file: "ai_ui.rs",
+            token: "std::fs",
+            reason: AI_LINKS,
+            removed_by: "NF-020 (AI views over the core's resources)",
+        },
+        Allowed {
+            file: "ai_ui.rs",
+            token: "canonicalize",
+            reason: AI_LINKS,
+            removed_by: "NF-020 (AI views over the core's resources)",
+        },
+        Allowed {
+            file: "ai_ui.rs",
+            token: "replace('\\\\'",
+            reason: AI_LINKS,
+            removed_by: "NF-020 (AI views over the core's resources)",
+        },
+    ];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // Not views: the process entry point (exit codes, command line), the
+    // GPU device probe, and test-only files.
+    let skip = [
+        "main.rs",
+        "renderer.rs",
+        "ui_tests.rs",
+        "editor_tests.rs",
+        "acceptance_tests.rs",
+    ];
+    let problems = check(&src, &skip, ALLOWED);
+    assert!(problems.is_empty(), "{problems:#?}");
+}

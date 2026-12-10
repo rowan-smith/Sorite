@@ -14,7 +14,10 @@ ide-core.workspace = true
 ide-vcs.workspace = true
 
 [dev-dependencies]
+# The synthetic execution target (PF-006A) for the workspace boundary tests.
+ide-core = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

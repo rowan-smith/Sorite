@@ -15,7 +15,9 @@ pub mod focus;
 pub mod geometry;
 pub mod layouts;
 pub mod menus;
+pub mod resources;
 pub mod roots;
+pub mod service;
 pub mod tabs;
 pub mod views;
 

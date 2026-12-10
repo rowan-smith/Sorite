@@ -16,7 +16,7 @@ P4-037, P4-038.
 
 ## Existing implementation to inspect or reuse
 
-ide-process, workspace_fs, session-host protocol and its transport independence (ADR 0028).
+ide-process, workspace_fs, session-host protocol and its transport independence (ADR 0028). The native frontend's workspace service boundary and its list of local-workspace assumptions (NF-008; /docs/docs/architecture/native-frontend.md, sections 'Workspace service boundary' and 'Local-workspace assumptions').
 
 ## Functional requirements
 
