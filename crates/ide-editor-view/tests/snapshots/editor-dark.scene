@@ -2,8 +2,8 @@ below col 0 row 0 w 53.25 h 7.25 #1e1f22ff
 below col 5.75 row 1 w 8 h 1 #214283ff
 above col 13.75 row 2 w 5 h 0 #f75464ff
 caret col 13.75 row 1 w 0.25 h 1 #ced0d6ff
-glyphs row 0: 1x#6f737aff 9x#bcbec4ff
-glyphs row 1: 4x#7a7e85ff 4x#868a91ff 11x#bcbec4ff 3x#cf8e6dff
-glyphs row 2: 1x#6f737aff 20x#bcbec4ff
-glyphs row 3: 1x#6f737aff 1x#bcbec4ff
-glyphs row 4: 1x#6f737aff
+glyphs row 0: #6f737aff cols 3..4 #bcbec4ff cols 6..17
+glyphs row 1: #7a7e85ff cols 34..40 #868a91ff cols 19..24 #bcbec4ff cols 3..32 #cf8e6dff cols 10..13
+glyphs row 2: #6f737aff cols 3..4 #bcbec4ff cols 10..29
+glyphs row 3: #6f737aff cols 3..4 #bcbec4ff cols 6..7
+glyphs row 4: #6f737aff cols 3..4
