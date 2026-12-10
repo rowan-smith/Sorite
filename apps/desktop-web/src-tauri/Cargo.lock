@@ -1670,6 +1670,7 @@ dependencies = [
  "dirs",
  "globset",
  "ide-ai",
+ "ide-contracts",
  "ide-debug",
  "ide-extensions",
  "ide-languages",

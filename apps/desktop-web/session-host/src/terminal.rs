@@ -9,14 +9,12 @@
 //! `terminalsChanged` announces opened, closed and exited terminals;
 //! `terminalChanged` (coalesced per terminal) a screen that may differ.
 
-use std::collections::HashMap;
-
 use ide_core::terminals::{TermKey, TerminalId, key_bytes};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::bounded;
 use crate::owner::Owner;
-use crate::protocol::{BridgeError, Event};
+use crate::protocol::BridgeError;
 
 /// Largest terminal the page may ask for (cells).
 pub const MAX_ROWS: u16 = 500;
@@ -136,7 +134,7 @@ impl Owner {
             .ide
             .open_terminal(rows, cols)
             .map_err(|m| BridgeError::Refused(bounded(&m)))?;
-        self.report_terminal_changes();
+        self.report_invalidations();
         self.terminal_list()
             .into_iter()
             .find(|t| t.id == id.0.to_string())
@@ -251,33 +249,23 @@ impl Owner {
             return Err(BridgeError::NotFound("terminal".into()));
         }
         self.ide.close_terminal(id);
-        self.report_terminal_changes();
+        self.report_invalidations();
         Ok(())
     }
 
-    /// After a poll: `terminalsChanged` when the list or an exit changed,
-    /// `terminalChanged` for each screen that may differ.
-    pub(crate) fn report_terminal_changes(&mut self) {
-        let list = self.terminal_list();
-        let mut screens = HashMap::new();
+    /// What `terminalsChanged` and `terminalChanged` followed before the
+    /// core marked terminal changes (PF-004): the list, and each screen's
+    /// version. Kept for the test that no change goes unmarked.
+    #[cfg(test)]
+    pub(crate) fn terminals_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?}", self.terminal_list()).hash(&mut h);
         for (id, _) in self.ide.terminals() {
             if let Some(t) = self.ide.terminal(id) {
-                screens.insert(id.0, t.version());
+                (id.0, t.version()).hash(&mut h);
             }
         }
-        if list != self.terminals_seen.0 {
-            self.terminals_seen.0 = list;
-            self.emit(Event::TerminalsChanged);
-        }
-        let mut changed: Vec<u64> = screens
-            .iter()
-            .filter(|(id, v)| self.terminals_seen.1.get(id) != Some(v))
-            .map(|(id, _)| *id)
-            .collect();
-        changed.sort_unstable();
-        self.terminals_seen.1 = screens;
-        for id in changed {
-            self.emit(Event::TerminalChanged { id: id.to_string() });
-        }
+        h.finish()
     }
 }
