@@ -21,6 +21,7 @@ ide-core = { path = "../../../crates/ide-core" }
 ide-vcs = { path = "../../../crates/ide-vcs" }
 ide-ai = { path = "../../../crates/ide-ai" }
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 tokio = { version = "1", default-features = false, features = ["sync"] }
 getrandom = "0.3"
 thiserror = "2.0"
@@ -33,7 +34,6 @@ ts-rs = { version = "12", optional = true, features = ["no-serde-warnings"] }
 
 [dev-dependencies]
 tempfile = "3.27"
-serde_json = "1.0"
 
 [features]
 ts = ["dep:ts-rs"]

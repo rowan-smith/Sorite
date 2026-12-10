@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-data-request"
+description = "Enables the view_data_request command without any pre-configured scope."
+commands.allow = ["view_data_request"]
+
+[[permission]]
+identifier = "deny-view-data-request"
+description = "Denies the view_data_request command without any pre-configured scope."
+commands.deny = ["view_data_request"]

@@ -27,6 +27,7 @@ pub mod invalidations;
 pub mod keybindings;
 pub mod metrics;
 pub mod pool;
+pub mod presentation;
 pub mod profile;
 pub mod proposals;
 mod session;

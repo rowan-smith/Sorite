@@ -4,6 +4,7 @@
 // so a hidden view draws nothing and holds no subscriptions. Hiding a view
 // never stops work it started (tasks, terminals, debugging run in Rust).
 import type { WireLayout } from "../bridge/protocol";
+import type { WireView, WireViewKind } from "../bridge/generated/contract";
 
 export type Dock = "left" | "right" | "bottom";
 
@@ -11,11 +12,21 @@ export interface ViewDef {
   id: string;
   title: string;
   dock: Dock;
+  /** "builtIn" views are drawn by the page's own components; the others
+   * from a capability's data (PF-010). */
+  kind?: WireViewKind;
+  /** Who contributed it, shown beside contributed content. */
+  attribution?: string;
+  /** Offered only with a folder open / when the host has these. */
+  requiresWorkspace?: boolean;
+  capabilities?: string[];
 }
 
-/** Every view, in default order. Views a session cannot offer (no
- * workspace, a missing capability) are filtered out by the caller. */
-export const VIEWS: readonly ViewDef[] = [
+/** The built-in views, in default order: the list before the host has
+ * answered, and with a host that does not offer `presentation`. The core's
+ * list (`setViews`) has the same ids, titles and docks (its oracle test
+ * checks them). */
+export const BUILT_IN_VIEWS: readonly ViewDef[] = [
   { id: "explorer", title: "Explorer", dock: "left" },
   { id: "search", title: "Search", dock: "left" },
   { id: "debug", title: "Run and Debug", dock: "left" },
@@ -30,6 +41,29 @@ export const VIEWS: readonly ViewDef[] = [
   { id: "terminal", title: "Terminal", dock: "bottom" },
   { id: "output", title: "Output", dock: "bottom" },
 ];
+
+/** Every view, in default order: the core's list once read. Views a
+ * session cannot offer (no workspace, a missing capability) are filtered
+ * out by the caller. */
+let VIEWS: readonly ViewDef[] = BUILT_IN_VIEWS;
+
+/** Replace the list with the core's (`presentation`, read at start and on
+ * `presentationChanged`). The page lays views out; it never invents one. */
+export function setViews(views: readonly WireView[]): void {
+  VIEWS = views.map((v) => ({
+    id: v.id,
+    title: v.title,
+    dock: v.dock,
+    kind: v.kind,
+    attribution: v.attribution,
+    requiresWorkspace: v.requiresWorkspace,
+    capabilities: v.capabilities,
+  }));
+}
+
+export function allViews(): readonly ViewDef[] {
+  return VIEWS;
+}
 
 export const DOCKS: readonly Dock[] = ["left", "right", "bottom"];
 

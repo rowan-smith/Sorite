@@ -180,7 +180,7 @@ use sorite_session_host::contract::{
     VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs,
     VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs,
     VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs,
-    VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs,
+    VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs, ViewArgs, ViewDataArgs,
 };
 
 commands! {
@@ -308,6 +308,10 @@ commands! {
     symbol_results: GenerationArgs => Option<sorite_session_host::search::WireSymbols>;
     open_symbol: OpenSymbolArgs => ();
     history_state: HistoryPathArgs => sorite_session_host::history::WireHistory;
+    presentation: GenerationArgs => sorite_session_host::presentation::WirePresentation;
+    view_data_request: ViewDataArgs => sorite_session_host::presentation::WireViewData;
+    view_data: ViewArgs => sorite_session_host::presentation::WireViewData;
+    view_data_release: ViewArgs => ();
     vcs_state: GenerationArgs => sorite_session_host::vcs::WireVcsState;
     vcs_refresh: GenerationArgs => ();
     toolchain_list: GenerationArgs => sorite_session_host::toolchains::WireToolchains;
@@ -569,6 +573,17 @@ mod tests {
             sorite_session_host::vcs_merge::WireMerge,
             sorite_session_host::history::WireHistoryEntry,
             sorite_session_host::history::WireHistory,
+            sorite_session_host::presentation::WireDock,
+            sorite_session_host::presentation::WireViewKind,
+            sorite_session_host::presentation::WireView,
+            sorite_session_host::presentation::WireViewGroup,
+            sorite_session_host::presentation::WireStatusItem,
+            sorite_session_host::presentation::WirePresentation,
+            sorite_session_host::presentation::WireCell,
+            sorite_session_host::presentation::WireRowAction,
+            sorite_session_host::presentation::WireTreeRow,
+            sorite_session_host::presentation::WireTreePage,
+            sorite_session_host::presentation::WireViewData,
             sorite_session_host::history::WireHistoryText,
             sorite_session_host::history::WireDeletedFile,
             sorite_session_host::history::WireDeletedFiles,
@@ -665,6 +680,8 @@ mod tests {
             SymbolQueryArgs,
             OpenSymbolArgs,
             HistoryPathArgs,
+            ViewDataArgs,
+            ViewArgs,
             VcsRepoArgs,
             VcsCompareArgs,
             VcsComparisonArgs,

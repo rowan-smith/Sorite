@@ -886,6 +886,12 @@ impl Ide {
         Some(result)
     }
 
+    /// Whether `ticket` names a call that has not answered yet.
+    pub fn capability_call_pending(&self, ticket: CallTicket) -> bool {
+        self.capabilities.calls.contains_key(&ticket.0)
+            && !self.capabilities.done.contains_key(&ticket.0)
+    }
+
     /// Stop a call; its result, if it arrives, is dropped.
     pub fn cancel_capability(&mut self, ticket: CallTicket) {
         self.capabilities.done.remove(&ticket.0);

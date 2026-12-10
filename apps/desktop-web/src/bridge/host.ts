@@ -24,6 +24,8 @@ import type {
   WireOperationRun,
   WireVcsHistory, WireVcsHistoryFilter, WireRevision, WireRevisionRef, WireGraphRow, WireRevisionChange, WireRevisionDetail, WireAnnotatedRevision, WireAnnotation, WireRevisionAnnotation, WireMerge,
   WireHistoryText,
+  WirePresentation,
+  WireViewData,
   WireDeletedFiles,
   WireFileOperation,
   WireResourceOp,
@@ -548,6 +550,27 @@ export class Host implements DocumentTransport {
   /** Add a worktree an inspection of `path`'s repository listed. */
   async vcsOpenFolder(path: string, folder: string): Promise<void> {
     await this.transport.call("vcs_open_folder", { generation: this.generation, path, folder });
+  }
+
+  /** The core's views, activities and status items (PF-010);
+   * `presentationChanged` says to read them again. */
+  presentation(): Promise<WirePresentation> {
+    return this.transport.call("presentation", { generation: this.generation });
+  }
+
+  /** Ask for a page of a shown declarative view's data; `pending` is
+   * answered later with `viewDataChanged`. */
+  viewDataRequest(view: string, page: string | null): Promise<WireViewData> {
+    return this.transport.call("view_data_request", { generation: this.generation, view, page });
+  }
+
+  viewData(view: string): Promise<WireViewData> {
+    return this.transport.call("view_data", { generation: this.generation, view });
+  }
+
+  /** The view is hidden: stop its call and drop its data. */
+  async viewDataRelease(view: string): Promise<void> {
+    await this.transport.call("view_data_release", { generation: this.generation, view });
   }
 
   /** A file's local history (newest first); `historyChanged` follows a
