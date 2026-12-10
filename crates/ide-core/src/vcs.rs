@@ -387,6 +387,11 @@ impl Ide {
             return;
         }
         self.vcs.active = true;
+        // Read-only VCS runs in restricted folders too: a named elevation.
+        let _ = self.elevate(
+            &crate::access::first_party("vcs"),
+            crate::access::Elevation::VcsReadOnly,
+        );
         self.vcs.seen = (self.roots_generation, self.workspace_epoch);
         self.vcs_discover();
         self.toolchains_activate([super::tool_discovery::GIT_ECOSYSTEM.to_owned()]);

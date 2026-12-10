@@ -86,7 +86,7 @@ Rules:
 
 ## Permission enforcement
 
-- **One enforcement point.** The access check sits inside the registries. There is no other entry to the core for an extension or an agent.
+- **One enforcement point.** The access check sits inside the registries (as built: `ide_core::access`, PF-005; see [shared contracts](./shared-contracts.md#as-built-pf-005)). There is no other entry to the core for an extension or an agent.
 - **Authorise, then re-check.** An authorisation names the caller, class, root and epoch, and is checked again before a result is applied or returned (Existing pattern).
 - **The more restrictive permission wins.** A command invoked by an extension runs with the intersection of the extension's permissions and the command's requirements.
 - **Two axes.** Workspace trust says whether this root may run code or share content. The caller's permissions say what this extension or run may do. Both must hold.

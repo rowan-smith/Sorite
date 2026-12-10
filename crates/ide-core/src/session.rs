@@ -245,14 +245,7 @@ pub enum CommandOutcome {
     NotHandledByCore,
 }
 
-/// Proof that work needing a permission was allowed at dispatch. Re-check
-/// it with [`Ide::is_authorized`] before applying results.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Authorization {
-    pub permission: Permission,
-    epoch: u64,
-    root: PathBuf,
-}
+pub use crate::access::Authorization;
 
 /// Options for constructing an [`Ide`].
 pub struct IdeOptions {
@@ -439,6 +432,7 @@ pub enum OpenRequest {
 pub struct Ide {
     /// What changed since consumers last drained (ADR 0052).
     pub(crate) invalidations: crate::invalidations::Invalidations,
+    pub(crate) access: crate::access::AccessState,
     paths: ConfigPaths,
     settings: Settings,
     /// Compiled `[files] associations` (explicit language overrides).
@@ -468,7 +462,7 @@ pub struct Ide {
     theme: Theme,
     decorators: Vec<Box<dyn DecorationProvider>>,
     commands: CommandRegistry,
-    trust: TrustStore,
+    pub(crate) trust: TrustStore,
     /// The workspace's root folders in the user's order (empty: nothing
     /// open). The first is the primary root that single-folder callers see
     /// through [`Ide::workspace`]. See [`roots`].
@@ -732,6 +726,7 @@ impl Ide {
             jobs: HashMap::new(),
             resave: HashSet::new(),
             invalidations: Default::default(),
+            access: Default::default(),
             paths,
             associations: crate::config::Associations::new(&settings.files),
             settings,
@@ -1087,18 +1082,6 @@ impl Ide {
     pub(crate) fn scope_check(&self, permission: Permission) -> Option<crate::trust::ScopeCheck> {
         let workspace = self.roots.first()?;
         Some(self.trust.scope_check(workspace.root(), permission))
-    }
-
-    /// Whether an earlier authorisation still holds.
-    pub fn is_authorized(&self, authorization: &Authorization) -> bool {
-        self.roots.iter().any(|w| {
-            w.root() == authorization.root
-                && w.epoch() == authorization.epoch
-                && self
-                    .trust
-                    .resolve(w.root(), authorization.permission)
-                    .is_granted()
-        })
     }
 
     /// Grant or revoke trust (workspace execution) for the open folder.
@@ -3178,11 +3161,52 @@ impl Ide {
         id: &str,
         active: Option<DocumentId>,
     ) -> Result<CommandOutcome, String> {
+        self.execute_command_as(&crate::access::user(), id, active)
+    }
+
+    /// The access class of a registered command: one that runs or starts
+    /// tools is a privileged process step in a trusted folder; the rest
+    /// are commands.
+    pub fn command_class(&self, id: &str) -> Option<crate::access::AccessClass> {
+        use crate::access::{AccessClass, Privilege};
+        let descriptor = self.commands.get(id)?;
+        Some(match descriptor.meta.permission {
+            crate::commands::CommandPermission::Trusted => {
+                AccessClass::Privileged(Privilege::Process)
+            }
+            crate::commands::CommandPermission::None => AccessClass::Command,
+        })
+    }
+
+    /// Run command `id` for `cx` (the user, or a caller passing its
+    /// context on). Goes through the access check first.
+    pub fn execute_command_as(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: &str,
+        active: Option<DocumentId>,
+    ) -> Result<CommandOutcome, String> {
         let descriptor = self
             .commands
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown command `{id}`"))?;
+        {
+            use crate::access::{AccessClass, Request, reason};
+            let class = self.command_class(id).unwrap_or(AccessClass::Command);
+            let path = active
+                .and_then(|d| self.documents.get(&d))
+                .map(|d| d.path.clone())
+                .filter(|p| self.owner_root(p).is_some());
+            let mut request = Request::new(class);
+            if let Some(path) = path.as_deref() {
+                request = request.at(path);
+            }
+            if matches!(class, AccessClass::Privileged(_)) {
+                request = request.needs(Permission::WorkspaceExecution);
+            }
+            self.check(cx, request).map_err(|e| reason(&e))?;
+        }
         if let CommandHandler::Action(action) = descriptor.handler {
             return match action {
                 CommandAction::InsertText(text) => {

@@ -221,9 +221,15 @@ impl Owner {
     /// native dialog only; the page cannot set it.
     pub fn schema_download(&mut self, doc: &str, confirmed: bool) -> Result<String, BridgeError> {
         let id = self.document_id(doc)?;
+        let cx = ide_core::access::user();
+        let confirmation = confirmed.then(|| {
+            let path = self.ide.document(id).map(|d| d.path.clone());
+            let key = ide_core::Ide::schema_download_key(id);
+            self.ide.confirm_for_user(&cx, &key, path.as_deref())
+        });
         let url = self
             .ide
-            .download_schema(id, confirmed)
+            .download_schema_as(&cx, id, confirmation)
             .map_err(BridgeError::Refused)?;
         self.report_language_changes();
         Ok(url)

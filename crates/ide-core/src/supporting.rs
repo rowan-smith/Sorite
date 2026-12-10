@@ -1075,8 +1075,39 @@ impl Ide {
     /// it references. Only after the user confirmed in the host: the
     /// bridge passes `confirmed` from a native dialog.
     pub fn download_schema(&mut self, id: DocumentId, confirmed: bool) -> Result<String, String> {
-        if !confirmed {
+        let cx = crate::access::user();
+        let confirmation = confirmed.then(|| {
+            let path = self.document(id).map(|d| d.path.clone());
+            self.confirm_for_user(&cx, &Self::schema_download_key(id), path.as_deref())
+        });
+        self.download_schema_as(&cx, id, confirmation)
+    }
+
+    /// The operation a confirmation of a schema download names.
+    pub fn schema_download_key(id: DocumentId) -> String {
+        format!("schema.download:{}", id.as_u64())
+    }
+
+    /// [`Ide::download_schema`] with the user's confirmation of exactly
+    /// this download (a network request).
+    pub fn download_schema_as(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: DocumentId,
+        confirmation: Option<crate::access::Confirmation>,
+    ) -> Result<String, String> {
+        if confirmation.is_none() {
             return Err("downloading a schema needs your confirmation".into());
+        }
+        {
+            use crate::access::{AccessClass, Privilege, Request, reason};
+            let path = self.document(id).map(|d| d.path.clone());
+            let mut request = Request::new(AccessClass::Privileged(Privilege::Network));
+            if let Some(path) = path.as_deref().filter(|p| self.owner_root(p).is_some()) {
+                request = request.at(path);
+            }
+            self.check_confirmed(cx, request, &Self::schema_download_key(id), confirmation)
+                .map_err(|e| reason(&e))?;
         }
         if self.schema_download.is_some() {
             return Err("a schema download is already running".into());

@@ -121,6 +121,22 @@ Accepted with ADR 0053.
 - A user confirmation is bound to the exact operation, caller chain and scope it was shown for, and is used once.
 - Tests cover confused-deputy and privilege-escalation cases (PF-005).
 
+### As built (PF-005)
+
+`ide_core::access` holds the check. `Ide::check(cx, request)` takes a `CallContext` and a `Request` (class, optional path, optional root permission) and returns an `Authorization` bound to origin, class, root and epoch; `Ide::is_authorized` re-checks it. The caller axis is a fixed table:
+
+| Caller | Event, query | Proposal | Command | Privileged |
+|---|---|---|---|---|
+| User, first party | Allowed | Allowed | Allowed | Allowed if the root allows it (trust for processes) |
+| Agent | Allowed if the root allows sharing | Allowed if the root allows sharing | Denied | Process: only with the user's confirmation of that exact step; the rest denied |
+| Extension | Denied (nothing is granted until PF-013) | Denied | Denied | Denied |
+
+- **Confirmations** are minted by a frontend host after its native dialog (`Ide::confirm_for_user`) and consumed once by `Ide::check_confirmed`. They name the operation (a Git plan, a schema download, an agent's approved task plan), the caller chain and the root at its epoch; anything else is refused, a changed epoch as stale.
+- **Elevations** are listed in `ELEVATIONS` (read-only version control and tool version probes, which run in restricted folders) and recorded in the audit log on first use.
+- **Audit**: denials, commands, proposals, privileged steps and elevations, with caller, class and folder label, no content; the latest 256 per session (`Ide::access_audit`).
+- **Classification**: every command and AI tool with its class is a reviewed table, `crates/ide-core/tests/fixtures/access-classes.txt`; a test fails when one is added or changes class.
+- Routed through the check: command execution, AI tool calls, the agent's task runs, proposals applied by the user, version-control operations, task and debug launches, AI content sharing (`authorize_in`), schema downloads. Provider and model grants for AI requests stay in `ide-ai` and are checked before dispatch, as before.
+
 ## 6. Cancellation, deadlines and resource limits
 
 - One `CancelToken` with optional hooks to abort blocked I/O, and one `Deadline`. They replace four cancellation types.
