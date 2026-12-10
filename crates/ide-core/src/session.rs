@@ -37,7 +37,7 @@ use ide_text::{
 use crate::background::{Background, BackgroundLimits, Busy, Job, JobId, Outcome};
 use crate::fsio::{Fingerprint, Probe};
 
-use crate::commands::{CommandHandler, CommandRegistry, ids};
+use crate::commands::{CommandHandler, CommandRegistry};
 use crate::config::{ConfigPaths, Settings};
 use crate::decorations::{
     Decoration, DecorationProvider, PatternDecorationProvider, diagnostic_decorations,
@@ -3176,7 +3176,6 @@ impl Ide {
 
     // ---- commands, themes, extensions -----------------------------------------
 
-    /// Execute a command by id against the active document.
     /// Run a command after checking its contexts and permission. The
     /// caller reports where it was invoked (`selection`, the Explorer);
     /// the workspace, trust and active editor are the core's own facts.
@@ -3200,12 +3199,7 @@ impl Ide {
             explorer_file: reported.explorer_file,
             explorer_folder: reported.explorer_folder,
         };
-        if let crate::commands::Availability::Unavailable(why) =
-            self.commands.availability(id, &state)
-        {
-            return Err(why);
-        }
-        self.execute_command(id, active)
+        self.dispatch(&crate::access::user(), id, active, Some(&state))
     }
 
     pub fn execute_command(
@@ -3216,17 +3210,20 @@ impl Ide {
         self.execute_command_as(&crate::access::user(), id, active)
     }
 
-    /// The access class of a registered command: one that runs or starts
-    /// tools is a privileged process step in a trusted folder; the rest
-    /// are commands.
+    /// The access class of a registered command. A native or declarative
+    /// one that runs or starts tools is a privileged process step in a
+    /// trusted folder; a frontend command is never privileged (the trusted
+    /// folder stays its precondition, and what it leads to is checked
+    /// where it happens); the rest are commands.
     pub fn command_class(&self, id: &str) -> Option<crate::access::AccessClass> {
         use crate::access::{AccessClass, Privilege};
         let descriptor = self.commands.get(id)?;
-        Some(match descriptor.meta.permission {
-            crate::commands::CommandPermission::Trusted => {
+        Some(match (&descriptor.handler, descriptor.meta.permission) {
+            (CommandHandler::Frontend, _) => AccessClass::Command,
+            (_, crate::commands::CommandPermission::Trusted) => {
                 AccessClass::Privileged(Privilege::Process)
             }
-            crate::commands::CommandPermission::None => AccessClass::Command,
+            (_, crate::commands::CommandPermission::None) => AccessClass::Command,
         })
     }
 
@@ -3238,11 +3235,34 @@ impl Ide {
         id: &str,
         active: Option<DocumentId>,
     ) -> Result<CommandOutcome, String> {
-        let descriptor = self
-            .commands
-            .get(id)
-            .cloned()
-            .ok_or_else(|| format!("unknown command `{id}`"))?;
+        self.dispatch(cx, id, active, None)
+    }
+
+    /// The one dispatch path (PF-007): look up, check access, check
+    /// enablement when the caller reported where it was invoked, invoke
+    /// the handler. Counted per origin.
+    fn dispatch(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: &str,
+        active: Option<DocumentId>,
+        state: Option<&crate::commands::CommandState>,
+    ) -> Result<CommandOutcome, String> {
+        use crate::commands::Counter;
+        let Some(descriptor) = self.commands.get(id) else {
+            return Err(format!("unknown command `{id}`"));
+        };
+        let handler = descriptor.handler.clone();
+        let needs_trust = descriptor.meta.permission == crate::commands::CommandPermission::Trusted;
+        let source = descriptor.source.clone();
+        self.commands.count(id, Counter::Invocation);
+        if let Some(state) = state
+            && let crate::commands::Availability::Unavailable(why) =
+                self.commands.availability(id, state)
+        {
+            self.commands.count(id, Counter::Denial);
+            return Err(why);
+        }
         {
             use crate::access::{AccessClass, Request, reason};
             let class = self.command_class(id).unwrap_or(AccessClass::Command);
@@ -3254,107 +3274,104 @@ impl Ide {
             if let Some(path) = path.as_deref() {
                 request = request.at(path);
             }
-            if matches!(class, AccessClass::Privileged(_)) {
+            if needs_trust {
                 request = request.needs(Permission::WorkspaceExecution);
             }
-            self.check(cx, request).map_err(|e| reason(&e))?;
+            if let Err(err) = self.check(cx, request) {
+                self.commands.count(id, Counter::Denial);
+                return Err(reason(&err));
+            }
         }
-        if let CommandHandler::Action(action) = descriptor.handler {
-            return match action {
-                CommandAction::InsertText(text) => {
-                    let doc = active.ok_or("open a document first")?;
-                    self.edit(doc, EditCommand::Insert(text));
-                    Ok(CommandOutcome::Done)
-                }
-                CommandAction::SetEditorTheme(theme) => {
-                    let qualified = if theme.contains('/') || theme.starts_with("builtin.") {
-                        theme
-                    } else {
-                        let extension = match &descriptor.source {
-                            crate::commands::CommandSource::Extension(ext) => ext.clone(),
-                            crate::commands::CommandSource::BuiltIn => String::new(),
-                        };
-                        format!("{extension}/{theme}")
+        let result = match handler {
+            CommandHandler::Native(native) => {
+                (native.run)(self, &crate::commands::NativeCall { id, active, cx })
+                    .map(|()| CommandOutcome::Done)
+            }
+            CommandHandler::Declarative(action) => self.run_declarative(action, &source, active),
+            CommandHandler::Frontend => Ok(CommandOutcome::NotHandledByCore),
+            CommandHandler::Endpoint => Err(format!(
+                "`{id}` needs an extension runtime this build does not have"
+            )),
+        };
+        if result.is_err() {
+            self.commands.count(id, Counter::Failure);
+        }
+        result
+    }
+
+    fn run_declarative(
+        &mut self,
+        action: CommandAction,
+        source: &crate::commands::CommandSource,
+        active: Option<DocumentId>,
+    ) -> Result<CommandOutcome, String> {
+        match action {
+            CommandAction::InsertText(text) => {
+                let doc = active.ok_or("open a document first")?;
+                self.edit(doc, EditCommand::Insert(text));
+            }
+            CommandAction::SetEditorTheme(theme) => {
+                let qualified = if theme.contains('/') || theme.starts_with("builtin.") {
+                    theme
+                } else {
+                    let extension = match source {
+                        crate::commands::CommandSource::Extension(ext) => ext.clone(),
+                        _ => String::new(),
                     };
-                    self.set_theme(&qualified)?;
-                    Ok(CommandOutcome::Done)
-                }
-            };
-        }
-        let need = || active.ok_or_else(|| "open a document first".to_owned());
-        match id {
-            ids::SAVE => {
-                let doc = need()?;
-                self.save(doc).map_err(|e| e.to_string())?;
-            }
-            ids::SAVE_ALL => {
-                let errors = self.save_all();
-                if !errors.is_empty() {
-                    return Err(errors
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n"));
-                }
-            }
-            ids::UNDO => self.undo(need()?),
-            ids::REDO => self.redo(need()?),
-            ids::SELECT_ALL => self.select_all(need()?),
-            ids::TOGGLE_THEME => self.toggle_theme(),
-            ids::TRUST_WORKSPACE => self.set_workspace_trust(true)?,
-            ids::RESTRICT_WORKSPACE => self.set_workspace_trust(false)?,
-            ids::ALLOW_SHARING => self.set_workspace_sharing(true)?,
-            ids::DENY_SHARING => self.set_workspace_sharing(false)?,
-            ids::GOTO_DEFINITION => self.goto_definition(need()?)?,
-            ids::FIND_REFERENCES => self.find_references(need()?)?,
-            ids::GOTO_IMPLEMENTATIONS => self.go_to_implementations(need()?)?,
-            ids::INCOMING_CALLS => {
-                self.show_hierarchy(need()?, semantics::Hierarchy::IncomingCalls)?
-            }
-            ids::OUTGOING_CALLS => {
-                self.show_hierarchy(need()?, semantics::Hierarchy::OutgoingCalls)?
-            }
-            ids::SUPERTYPES => self.show_hierarchy(need()?, semantics::Hierarchy::Supertypes)?,
-            ids::SUBTYPES => self.show_hierarchy(need()?, semantics::Hierarchy::Subtypes)?,
-            ids::FORMAT_DOCUMENT => self.format_document(need()?)?,
-            ids::FORMAT_SELECTION => {
-                let id = need()?;
-                let sel = self.documents[&id].selection;
-                self.format_range(id, sel.start()..sel.end())?
-            }
-            ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
-            ids::QUICK_FIX => self.request_code_actions(need()?)?,
-            ids::REFACTOR
-            | ids::EXTRACT
-            | ids::MOVE_SYMBOL
-            | ids::ORGANIZE_IMPORTS
-            | ids::REMOVE_UNUSED_IMPORTS
-            | ids::FIX_ALL => {
-                use semantics::ActionScope as S;
-                let scope = match id {
-                    ids::REFACTOR => S::Refactor,
-                    ids::EXTRACT => S::Extract,
-                    ids::MOVE_SYMBOL => S::Move,
-                    ids::ORGANIZE_IMPORTS => S::OrganizeImports,
-                    ids::REMOVE_UNUSED_IMPORTS => S::RemoveUnusedImports,
-                    _ => S::FixAll,
+                    format!("{extension}/{theme}")
                 };
-                self.request_code_actions_in(need()?, scope)?
+                self.set_theme(&qualified)?;
             }
-            ids::TRIGGER_SUGGEST => self.request_completion(
-                need()?,
-                ide_languages::lsp::semantic::CompletionTrigger::Invoked,
-            )?,
-            ids::SIGNATURE_HELP => self.request_signature_help(need()?, None, false)?,
-            ids::SHOW_HOVER => {
-                let id = need()?;
-                let head = self.documents.get(&id).map_or(0, |d| d.selection.head);
-                self.request_hover(id, head)?;
-            }
-            ids::RESTART_SERVERS => self.restart_language_services(),
-            _ => return Ok(CommandOutcome::NotHandledByCore),
         }
         Ok(CommandOutcome::Done)
+    }
+
+    /// Register commands through the public path (a frontend's local
+    /// commands, a first-party registrant). Each is refused on its own;
+    /// the keymap is rebuilt once and `Registry{Commands}` marked when any
+    /// registered.
+    pub fn register_commands(
+        &mut self,
+        commands: impl IntoIterator<Item = crate::commands::CommandDescriptor>,
+    ) -> Vec<crate::commands::RegisterError> {
+        let mut refused = Vec::new();
+        let mut added = false;
+        for command in commands {
+            match self.commands.register(command) {
+                Ok(()) => added = true,
+                Err(err) => refused.push(err),
+            }
+        }
+        if added {
+            self.commands_changed();
+        }
+        refused
+    }
+
+    /// Remove a command `origin` registered. Built-ins stay.
+    pub fn unregister_command(
+        &mut self,
+        id: &str,
+        origin: &crate::commands::CommandSource,
+    ) -> bool {
+        let removed = self.commands.unregister(id, origin);
+        if removed {
+            self.commands_changed();
+        }
+        removed
+    }
+
+    fn commands_changed(&mut self) {
+        let (keymap, _) = crate::keybindings::Keymap::build_with(
+            &self.settings.keybindings,
+            &self.commands.extension_defaults(),
+            |id| self.commands.get(id).is_some(),
+        );
+        self.commands.apply_keymap(&keymap);
+        self.keymap = keymap;
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
     }
 
     pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
@@ -3563,6 +3580,9 @@ impl Ide {
         }
         self.commands.set_extension_commands(&contributions);
         self.rebuild_keymap();
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
     }
 
     /// Capability bindings of the active extensions: available, or why

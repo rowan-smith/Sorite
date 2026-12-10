@@ -1,0 +1,344 @@
+//! PF-007: the command handler registry. The full command list (ids,
+//! titles, metadata, who carries each out) is a snapshot taken before the
+//! registry replaced the session's `match`; a synthetic second registrant
+//! registers, runs, is denied and is removed through the public path.
+
+use std::fs;
+use std::path::Path;
+
+use ide_core::config::ConfigPaths;
+use ide_core::{CommandOutcome, Ide, IdeOptions};
+
+fn ide() -> (tempfile::TempDir, Ide) {
+    let dir = tempfile::tempdir().unwrap();
+    let ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    (dir, ide)
+}
+
+/// What the core does with `id` for the user with no document: done, a
+/// frontend's job, or refused with a reason.
+fn probe(ide: &mut Ide, id: &str) -> String {
+    match ide.execute_command(id, None) {
+        Ok(CommandOutcome::Done) => "core".into(),
+        Ok(CommandOutcome::NotHandledByCore) => "frontend".into(),
+        Err(why) => format!("refused({why})"),
+    }
+}
+
+/// One line per command: everything a palette, menu or key binding shows,
+/// and what the core does with it with no folder open and then in a
+/// restricted folder.
+fn snapshot() -> String {
+    let (dir, mut bare) = ide();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(&root).unwrap();
+    let (_dir2, mut opened) = ide();
+    opened.open_workspace(&root).unwrap();
+    let ids: Vec<String> = bare.commands().iter().map(|c| c.id.clone()).collect();
+    let mut out = String::new();
+    for id in ids {
+        let c = bare.commands().get(&id).unwrap().clone();
+        let without = probe(&mut bare, &id);
+        // Trust is the command that changes the probe's own state.
+        let within = if id.starts_with("workspace.") {
+            "-".into()
+        } else {
+            probe(&mut opened, &id)
+        };
+        out.push_str(&format!(
+            "{id} | {} | {} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {without} | {within}\n",
+            c.title,
+            c.meta.category,
+            c.meta.icon,
+            c.meta.default_shortcut,
+            c.meta.when,
+            c.meta.menus,
+            c.meta.permission,
+            c.meta.capabilities,
+        ));
+    }
+    out
+}
+
+#[test]
+fn the_command_list_is_unchanged() {
+    let got = snapshot();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands.txt");
+    if std::env::var_os("UPDATE_COMMANDS").is_some() {
+        fs::write(&path, &got).unwrap();
+    }
+    let want = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        got, want,
+        "rerun with UPDATE_COMMANDS=1 only for an intended change"
+    );
+}
+
+// ---- registration and dispatch ----------------------------------------------
+
+use ide_core::access::{CallContext, Caller, CancelToken, Deadline};
+use ide_core::commands::{
+    CommandAction, CommandContext, CommandDescriptor, CommandHandler, CommandMeta,
+    CommandPermission, CommandSource, CommandState, MenuLocation, RegisterError, ids,
+};
+use ide_core::invalidations::{Invalidation, RegistryKind};
+
+const SYNTHETIC: &str = "test.synthetic";
+
+fn opened() -> (tempfile::TempDir, Ide, ide_core::documents::DocumentId) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("work");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("a.txt"), "abc\n").unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let doc = ide.open_file(&root.join("a.txt")).unwrap();
+    (dir, ide, doc)
+}
+
+fn declarative(id: &str, text: &str) -> CommandDescriptor {
+    CommandDescriptor {
+        id: format!("{SYNTHETIC}/{id}"),
+        title: format!("Synthetic {id}"),
+        shortcut: None,
+        source: CommandSource::Extension(SYNTHETIC.into()),
+        handler: CommandHandler::Declarative(CommandAction::InsertText(text.into())),
+        meta: CommandMeta {
+            category: "Test".into(),
+            when: vec![CommandContext::Editor],
+            menus: vec![MenuLocation::Palette],
+            ..CommandMeta::default()
+        },
+    }
+}
+
+fn cx(caller: Caller) -> CallContext {
+    CallContext::new(caller, CancelToken::new(), Deadline::NONE)
+}
+
+fn agent() -> Caller {
+    Caller::Agent {
+        run: 1,
+        provider: "p".into(),
+        model: "m".into(),
+    }
+}
+
+fn commands_marked(ide: &mut Ide) -> bool {
+    ide.take_invalidations().contains(&Invalidation::Registry {
+        registry: RegistryKind::Commands,
+    })
+}
+
+/// A second registrant, through the public path: registered, listed,
+/// dispatched, denied (caller, enablement) and removed.
+#[test]
+fn a_synthetic_registrant_registers_runs_is_denied_and_is_removed() {
+    let (_dir, mut ide, doc) = opened();
+    ide.take_invalidations();
+    let before = ide.commands().len();
+    let refused = ide.register_commands([declarative("hello", "hi "), {
+        CommandDescriptor::frontend(SYNTHETIC, "synthetic.panel", "Synthetic Panel", "View", &[])
+    }]);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(ide.commands().len(), before + 2);
+    assert!(commands_marked(&mut ide));
+    // Listed after the built-ins, frontend commands last.
+    let order: Vec<&str> = ide.commands().iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(order[order.len() - 1], "synthetic.panel");
+    assert!(
+        order
+            .iter()
+            .position(|i| *i == "test.synthetic/hello")
+            .unwrap()
+            > order
+                .iter()
+                .position(|i| *i == ids::MANAGE_EXTENSIONS)
+                .unwrap()
+    );
+
+    // Dispatched: a declarative action runs in the core.
+    let id = "test.synthetic/hello";
+    assert_eq!(ide.execute_command(id, Some(doc)), Ok(CommandOutcome::Done));
+    assert_eq!(ide.document(doc).unwrap().text.text(), "hi abc\n");
+    // A frontend command is the frontend's to carry out.
+    assert_eq!(
+        ide.execute_command("synthetic.panel", None),
+        Ok(CommandOutcome::NotHandledByCore)
+    );
+    // Denied: an agent, an extension, and an agent through a first-party
+    // handler (delegation only narrows).
+    let ext = Caller::Extension(ide_core::access::ExtensionId::parse("acme.tool").unwrap());
+    let through = cx(agent())
+        .delegate(Caller::FirstParty("x"), Deadline::NONE)
+        .unwrap();
+    for caller in [cx(agent()), cx(ext), through] {
+        let err = ide.execute_command_as(&caller, id, Some(doc)).unwrap_err();
+        assert!(
+            err.contains("cannot") || err.contains("no permissions"),
+            "{err}"
+        );
+    }
+    assert_eq!(ide.document(doc).unwrap().text.text(), "hi abc\n");
+    // Denied by enablement: no editor.
+    let err = ide
+        .execute_command_in(id, None, CommandState::default())
+        .unwrap_err();
+    assert!(err.contains("open an editor"), "{err}");
+    let counted = ide.commands().counters()["extension test.synthetic"];
+    assert_eq!(counted.registrations, 1);
+    assert_eq!(counted.invocations, 5);
+    assert_eq!(counted.denials, 4);
+    assert_eq!(counted.failures, 0);
+
+    // Removed: only by its origin, then unknown and marked.
+    assert!(!ide.unregister_command(id, &CommandSource::Frontend(SYNTHETIC.into())));
+    assert!(!ide.unregister_command(ids::SAVE, &CommandSource::BuiltIn));
+    ide.take_invalidations();
+    assert!(ide.unregister_command(id, &CommandSource::Extension(SYNTHETIC.into())));
+    assert!(commands_marked(&mut ide));
+    assert!(ide.commands().get(id).is_none());
+    assert!(ide.commands().get("synthetic.panel").is_some());
+    let err = ide.execute_command(id, Some(doc)).unwrap_err();
+    assert!(err.contains("unknown command"), "{err}");
+    assert_eq!(ide.commands().len(), before + 1);
+}
+
+/// Nothing replaces, wraps or shadows a registered command; every origin
+/// may use only its own handler kinds; endpoints are reserved.
+#[test]
+fn duplicates_shadowing_and_foreign_handler_kinds_are_refused() {
+    let (_dir, mut ide, _doc) = opened();
+    let save_before = ide.commands().get(ids::SAVE).unwrap().clone();
+    // An extension naming a built-in id (or outside its namespace).
+    let mut shadow = declarative("x", "");
+    shadow.id = ids::SAVE.into();
+    let mut foreign = declarative("x", "");
+    foreign.id = "other.ext/x".into();
+    // A frontend registering a built-in id.
+    let frontend_shadow = CommandDescriptor::frontend("web", ids::SAVE, "Save", "File", &[]);
+    // An extension asking for a native or frontend handler, an endpoint.
+    let mut ext_frontend = declarative("frontend", "");
+    ext_frontend.handler = CommandHandler::Frontend;
+    let mut endpoint = declarative("endpoint", "");
+    endpoint.handler = CommandHandler::Endpoint;
+    let mut privileged = CommandDescriptor::frontend("web", "web.run", "Run", "Run", &[]);
+    privileged.meta.permission = CommandPermission::Trusted;
+    let mut builtin_endpoint = declarative("e", "");
+    builtin_endpoint.source = CommandSource::BuiltIn;
+    builtin_endpoint.handler = CommandHandler::Endpoint;
+    let refused = ide.register_commands([
+        shadow,
+        foreign,
+        frontend_shadow,
+        ext_frontend,
+        endpoint,
+        privileged,
+        builtin_endpoint,
+        declarative("ok", "1"),
+        declarative("ok", "2"),
+    ]);
+    assert_eq!(refused.len(), 8, "{refused:?}");
+    assert!(
+        matches!(&refused[0], RegisterError::InvalidId { .. }),
+        "{:?}",
+        refused[0]
+    );
+    assert!(matches!(&refused[1], RegisterError::InvalidId { .. }));
+    assert!(matches!(
+        &refused[2],
+        RegisterError::Duplicate { existing, new, .. }
+            if existing == "built-in" && new == "frontend web"
+    ));
+    assert!(matches!(
+        &refused[3],
+        RegisterError::HandlerNotAllowed {
+            kind: "frontend",
+            ..
+        }
+    ));
+    assert!(matches!(
+        &refused[4],
+        RegisterError::HandlerNotAllowed {
+            kind: "endpoint",
+            ..
+        }
+    ));
+    assert!(matches!(
+        &refused[5],
+        RegisterError::PrivilegedFrontend { .. }
+    ));
+    assert!(matches!(
+        &refused[6],
+        RegisterError::HandlerNotAllowed {
+            kind: "endpoint",
+            ..
+        }
+    ));
+    // The repeated id names both origins and keeps the first.
+    assert!(
+        refused[7].to_string().contains("extension test.synthetic"),
+        "{}",
+        refused[7]
+    );
+    assert_eq!(ide.commands().get(ids::SAVE).unwrap(), &save_before);
+    assert_eq!(
+        ide.commands().get("test.synthetic/ok").unwrap().handler,
+        CommandHandler::Declarative(CommandAction::InsertText("1".into()))
+    );
+}
+
+/// Each kind dispatches the way it says, and a command started by
+/// another keeps the originator's restrictions.
+#[test]
+fn every_handler_kind_dispatches_and_keeps_the_callers_restrictions() {
+    let (_dir, mut ide, doc) = opened();
+    let kinds: Vec<(String, &'static str)> = ide
+        .commands()
+        .iter()
+        .map(|c| (c.id.clone(), c.handler.kind()))
+        .collect();
+    assert!(kinds.iter().any(|(_, k)| *k == "native"));
+    assert!(kinds.iter().any(|(_, k)| *k == "frontend"));
+    assert!(
+        kinds.iter().any(|(_, k)| *k == "declarative"),
+        "bundled extension"
+    );
+    assert!(!kinds.iter().any(|(_, k)| *k == "endpoint"));
+    // Native: runs in the core.
+    ide.edit(doc, ide_core::text::EditCommand::Insert("x".into()));
+    assert_eq!(
+        ide.execute_command(ids::UNDO, Some(doc)),
+        Ok(CommandOutcome::Done)
+    );
+    assert_eq!(ide.document(doc).unwrap().text.text(), "abc\n");
+    // A trusted frontend command is never privileged; its trusted folder
+    // stays a precondition.
+    assert_eq!(
+        ide.command_class(ids::BUILD_TASK),
+        Some(ide_core::access::AccessClass::Command)
+    );
+    let err = ide.execute_command(ids::BUILD_TASK, Some(doc)).unwrap_err();
+    assert!(err.contains("restricted"), "{err}");
+    ide.set_workspace_trust(true).unwrap();
+    assert_eq!(
+        ide.execute_command(ids::BUILD_TASK, Some(doc)),
+        Ok(CommandOutcome::NotHandledByCore)
+    );
+    // Every kind, for an agent through a first-party handler: refused.
+    for (id, kind) in &kinds {
+        let chain = cx(agent())
+            .delegate(Caller::FirstParty("commands"), Deadline::NONE)
+            .unwrap();
+        let err = ide.execute_command_as(&chain, id, Some(doc)).unwrap_err();
+        assert!(err.contains("cannot run commands"), "{id} ({kind}): {err}");
+    }
+    // A handler that fails is counted as a failure, not a denial.
+    let err = ide.execute_command(ids::SAVE, None).unwrap_err();
+    assert!(err.contains("open a document"), "{err}");
+    let builtin = ide.commands().counters()["built-in"];
+    assert!(builtin.registrations > 80);
+    assert!(builtin.denials >= kinds.len() as u64 - 2);
+    assert_eq!(builtin.failures, 1);
+}
