@@ -165,6 +165,7 @@ impl Ide {
     /// Drain what changed since the last call, coalesced, oldest first.
     /// A `Resync` means more changed than the set holds: pull everything.
     pub fn take_invalidations(&mut self) -> Vec<Invalidation> {
+        self.targets.resync_delivered();
         self.flush_semantics();
         self.flush_explorer();
         self.invalidations.take()

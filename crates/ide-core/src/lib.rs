@@ -27,6 +27,9 @@ pub mod pool;
 pub mod profile;
 mod session;
 mod subsystem;
+pub mod targets;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod theme;
 pub mod tickets;
 pub mod trust;

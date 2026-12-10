@@ -31,6 +31,9 @@ pub enum FileOp {
 pub enum FileOpError {
     #[error("no folder is open")]
     NoWorkspace,
+    /// The folder's execution target is not connected (PF-006A).
+    #[error("{0}")]
+    Target(ide_contracts::wire::ContractError),
     #[error("{0} is outside the open folder")]
     Outside(String),
     #[error("`{0}` is not a valid name")]
@@ -240,6 +243,11 @@ impl Ide {
     }
 
     fn submit_file_op(&mut self, op: FileOp) -> Result<(), FileOpError> {
+        let path = match &op {
+            FileOp::CreateFile(p) | FileOp::CreateFolder(p) | FileOp::Delete(p) => p,
+            FileOp::Rename { from, .. } => from,
+        };
+        self.target_ready(path).map_err(FileOpError::Target)?;
         let id = self.background.submit(Job::FileOp(op.clone()))?;
         self.jobs.insert(
             id,
