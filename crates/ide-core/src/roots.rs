@@ -572,11 +572,6 @@ impl Ide {
         for key in &keys {
             self.services.stop(key);
         }
-        self.cancel_tasks_under(
-            &removed,
-            &remaining,
-            "its folder was removed from the workspace",
-        );
         if self.debug_root().is_some_and(|r| r == removed) {
             self.debug_kill("its folder was removed from the workspace");
         }
@@ -665,7 +660,6 @@ impl Ide {
         self.reset_semantics();
         self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
         self.cancel_discovery();
-        self.reset_tasks();
         self.debug_kill(why);
         self.permission_epoch += 1;
         self.roots.clear();
@@ -724,7 +718,6 @@ impl Ide {
                 self.services.stop(key);
             }
         }
-        self.cancel_unauthorized_tasks("trust was revoked");
         self.subsystems_permission_changed();
         if self.debug_active_unauthorized() {
             self.debug_kill("trust was revoked");

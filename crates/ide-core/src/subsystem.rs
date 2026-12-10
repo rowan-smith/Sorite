@@ -66,6 +66,17 @@ impl<'a> Cx<'a> {
             .scope(Permission::WorkspaceExecution, scope)
             .is_ok()
     }
+
+    /// Whether the root that owns `path` allows workspace execution (the
+    /// same decision as [`crate::Ide::authorize_in`]).
+    pub(crate) fn may_execute_in(&self, path: &Path) -> bool {
+        let request = crate::access::Request::new(crate::access::class_of_permission(
+            Permission::WorkspaceExecution,
+        ))
+        .at(path)
+        .needs(Permission::WorkspaceExecution);
+        self.access.check(&crate::access::user(), request).is_ok()
+    }
 }
 
 /// What the composition root does to every subsystem. Default methods do
