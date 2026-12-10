@@ -2408,8 +2408,8 @@ impl Ide {
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
         self.semantics_tick(now);
-        self.tasks_tick();
         self.subsystems_poll();
+        self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
         self.flush_structured();
         self.schema_download_tick(&mut events);
@@ -3650,7 +3650,6 @@ impl Ide {
         self.debug.shutdown();
         self.prediction.shutdown();
         self.subsystems_shutdown();
-        self.shutdown_tasks(Duration::from_secs(2));
         self.services.shutdown_all(Duration::from_secs(2));
     }
 
@@ -3675,6 +3674,7 @@ impl Ide {
 /// subsystems themselves (ADR 0054).
 pub(crate) struct Parts<'a> {
     pub(crate) cx: Cx<'a>,
+    pub(crate) tasks: &'a mut tasks::TaskState,
     pub(crate) terminals: &'a mut terminals::TerminalState,
 }
 
@@ -3690,6 +3690,7 @@ impl Ide {
                 &mut self.invalidations,
                 &self.waker,
             ),
+            tasks: &mut self.tasks,
             terminals: &mut self.terminals,
         }
     }
@@ -3697,8 +3698,12 @@ impl Ide {
     /// Every subsystem, in a fixed order. The composition root iterates, so
     /// a lifecycle step cannot skip one.
     fn each_subsystem(&mut self, mut step: impl FnMut(&mut dyn Subsystem, &mut Cx<'_>)) {
-        let Parts { mut cx, terminals } = self.parts();
-        let all: [&mut dyn Subsystem; 1] = [terminals];
+        let Parts {
+            mut cx,
+            tasks,
+            terminals,
+        } = self.parts();
+        let all: [&mut dyn Subsystem; 2] = [tasks, terminals];
         for subsystem in all {
             step(subsystem, &mut cx);
         }

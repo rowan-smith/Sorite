@@ -31,6 +31,7 @@ use ide_languages::provider::{
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
+use crate::subsystem::{Cx, Subsystem};
 use crate::text::Utf16Position;
 use crate::trust::Permission;
 
@@ -540,7 +541,7 @@ pub(crate) struct TaskState {
     next_run: u64,
     next_custom: u64,
     /// Set by run threads when a run's state or output moved; the owner
-    /// turns it into an `Invalidation::Tasks` in `tasks_tick`.
+    /// turns it into an `Invalidation::Tasks` in its `poll`.
     changed: Arc<AtomicBool>,
     /// Build artifacts over all runs, as last announced (the debugger
     /// view offers them as targets).
@@ -869,88 +870,11 @@ impl Ide {
         }
     }
 
-    /// Trust was revoked or the workspace changed: drop the queue and kill
-    /// every running task immediately.
-    pub(crate) fn cancel_all_tasks(&mut self, reason: &str) {
-        self.cancel_runs_where(|_| true, reason);
-    }
-
-    /// Kill runs (and drop queued ones) of the root at `root`.
-    pub(crate) fn cancel_tasks_under(
-        &mut self,
-        root: &std::path::Path,
-        _remaining: &[PathBuf],
-        reason: &str,
-    ) {
-        self.cancel_runs_where(|run| run.root == root, reason);
-    }
-
-    /// Kill runs whose folder is no longer allowed to run code (after a
-    /// revocation): runs of other roots continue.
-    pub(crate) fn cancel_unauthorized_tasks(&mut self, reason: &str) {
-        let revoked: Vec<RunId> = self
-            .tasks
-            .runs
-            .iter()
-            .filter(|run| {
-                let scope = lock(&run.inner)
-                    .cwd
-                    .clone()
-                    .unwrap_or_else(|| run.root.clone());
-                self.authorize_scope(Permission::WorkspaceExecution, &scope)
-                    .is_err()
-                    || self
-                        .authorize_in(Permission::WorkspaceExecution, &run.root)
-                        .is_err()
-            })
-            .map(|run| run.id)
-            .collect();
-        self.cancel_runs_where(|run| revoked.contains(&run.id), reason);
-    }
-
     /// Provider task configurations depend on discovery over every root:
     /// drop them until discovery runs again. Custom tasks stay.
     pub(crate) fn reset_task_configs(&mut self) {
         self.mark(Invalidation::Tasks);
         self.tasks.configs.retain(TaskConfig::is_custom);
-    }
-
-    fn cancel_runs_where(&mut self, matches: impl Fn(&RunShared) -> bool, reason: &str) {
-        self.mark(Invalidation::Tasks);
-        let selected: Vec<RunId> = self
-            .tasks
-            .runs
-            .iter()
-            .filter(|r| matches(r))
-            .map(|r| r.id)
-            .collect();
-        self.tasks.queue.retain(|id| !selected.contains(id));
-        for run in self.tasks.runs.iter().filter(|r| selected.contains(&r.id)) {
-            run.revoked.store(true, Ordering::SeqCst);
-            run.cancel.store(true, Ordering::SeqCst);
-            let mut inner = lock(&run.inner);
-            match inner.state {
-                RunState::Queued => {
-                    inner.state = RunState::Failed(reason.into());
-                    inner.finished = Some(Instant::now());
-                }
-                RunState::Starting | RunState::Running | RunState::Cancelling => {
-                    inner.state = RunState::Cancelling;
-                    if let Some(handle) = &inner.handle {
-                        handle.kill();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// Forget runs and configurations (another folder was opened).
-    pub(crate) fn reset_tasks(&mut self) {
-        self.cancel_all_tasks("the folder was closed");
-        self.tasks.configs.clear();
-        self.tasks.runs.retain(|r| lock(&r.inner).state.is_active());
-        self.mark(Invalidation::Tasks);
     }
 
     /// Start queued runs while there is capacity. Called from `poll`.
@@ -1317,21 +1241,10 @@ impl Ide {
 
     /// Start queued runs that now have room. Called from `poll`; finished
     /// runs wake the UI, so no polling is needed.
-    pub(crate) fn tasks_tick(&mut self) {
-        if self.tasks.changed.swap(false, Ordering::Acquire) {
-            self.mark(Invalidation::Tasks);
-            let artifacts: usize = self
-                .tasks
-                .runs
-                .iter()
-                .map(|r| lock(&r.inner).artifacts.len())
-                .sum();
-            if artifacts != self.tasks.artifacts_seen {
-                self.tasks.artifacts_seen = artifacts;
-                self.mark(Invalidation::Debug);
-            }
-        }
-        if !self.tasks.queue.is_empty() {
+    /// From `poll`, after the subsystem's own poll: start queued runs
+    /// (a provider run may need project discovery, which the root owns).
+    pub(crate) fn start_queued_tasks_if_any(&mut self) {
+        if self.tasks.has_queued() {
             self.start_queued_tasks();
         }
     }
@@ -1339,6 +1252,105 @@ impl Ide {
     pub(crate) fn shutdown_tasks(&mut self, timeout: Duration) {
         self.tasks.queue.clear();
         self.tasks.shutdown(timeout);
+    }
+}
+
+impl TaskState {
+    fn has_queued(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// Kill runs (and drop queued ones) that `matches` selects.
+    fn cancel_where(
+        &mut self,
+        cx: &mut Cx<'_>,
+        matches: impl Fn(&RunShared) -> bool,
+        reason: &str,
+    ) {
+        cx.mark(Invalidation::Tasks);
+        let selected: Vec<RunId> = self
+            .runs
+            .iter()
+            .filter(|r| matches(r))
+            .map(|r| r.id)
+            .collect();
+        self.queue.retain(|id| !selected.contains(id));
+        for run in self.runs.iter().filter(|r| selected.contains(&r.id)) {
+            run.revoked.store(true, Ordering::SeqCst);
+            run.cancel.store(true, Ordering::SeqCst);
+            let mut inner = lock(&run.inner);
+            match inner.state {
+                RunState::Queued => {
+                    inner.state = RunState::Failed(reason.into());
+                    inner.finished = Some(Instant::now());
+                }
+                RunState::Starting | RunState::Running | RunState::Cancelling => {
+                    inner.state = RunState::Cancelling;
+                    if let Some(handle) = &inner.handle {
+                        handle.kill();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Subsystem for TaskState {
+    /// Run threads set `changed` when a run's state or output moved.
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        if self.changed.swap(false, Ordering::Acquire) {
+            cx.mark(Invalidation::Tasks);
+            let artifacts: usize = self
+                .runs
+                .iter()
+                .map(|r| lock(&r.inner).artifacts.len())
+                .sum();
+            if artifacts != self.artifacts_seen {
+                self.artifacts_seen = artifacts;
+                cx.mark(Invalidation::Debug);
+            }
+        }
+    }
+
+    /// Kill runs whose folder may no longer run code: runs of other roots
+    /// continue.
+    fn permission_changed(&mut self, cx: &mut Cx<'_>) {
+        let revoked: Vec<RunId> = self
+            .runs
+            .iter()
+            .filter(|run| {
+                let scope = lock(&run.inner)
+                    .cwd
+                    .clone()
+                    .unwrap_or_else(|| run.root.clone());
+                !cx.may_execute(&scope) || !cx.may_execute_in(&run.root)
+            })
+            .map(|run| run.id)
+            .collect();
+        self.cancel_where(cx, |run| revoked.contains(&run.id), "trust was revoked");
+    }
+
+    /// Kill runs of folders that left the workspace. When the workspace
+    /// closed, forget its configurations and finished runs too.
+    fn roots_changed(&mut self, cx: &mut Cx<'_>) {
+        let roots = cx.root_paths();
+        if roots.is_empty() {
+            self.cancel_where(cx, |_| true, "the folder was closed");
+            self.configs.clear();
+            self.runs.retain(|r| lock(&r.inner).state.is_active());
+        } else if self.runs.iter().any(|r| !roots.contains(&r.root)) {
+            self.cancel_where(
+                cx,
+                |run| !roots.contains(&run.root),
+                "its folder was removed from the workspace",
+            );
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.queue.clear();
+        TaskState::shutdown(self, Duration::from_secs(2));
     }
 }
 
