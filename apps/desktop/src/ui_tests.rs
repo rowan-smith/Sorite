@@ -1798,6 +1798,86 @@ fn notices_are_announced_to_assistive_technology() {
     assert_eq!(h.query_all_by_label("Dismiss notice").count(), 2);
 }
 
+/// Show Hover from the keyboard is not replaced by the word under a
+/// resting pointer. Regression: the editor asked hover for the word under
+/// the pointer on every frame of a rest, so the C# real-tool acceptance
+/// test saw the pointer's word (`s`) instead of the caret's (`Classify`).
+#[test]
+fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper(a: i32) {}\nfn other() {}\nfn main() {\n    helper(1);\n    other();\n}\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active.unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    // The pointer rests on `other` (line 5) until its hover arrives.
+    let rest = kit::char_point(&h, 4, 6);
+    h.event(egui::Event::PointerMoved(rest));
+    wait_until(&mut h, "the pointer's hover", |app| {
+        app.ide.hover().is_some_and(|x| x.text.contains("fn other"))
+    });
+    // The caret on `helper` (line 4), then Show Hover from the keyboard.
+    let doc = h.state().active.unwrap();
+    let at = active_text(h.state()).find("helper(1)").unwrap() + 2;
+    h.state_mut()
+        .ide
+        .set_selection(doc, ide_core::text::Selection::caret(at));
+    h.step();
+    command(&mut h, ide_core::commands::ids::SHOW_HOVER);
+    wait_until(&mut h, "the keyboard hover", |app| {
+        app.ide
+            .hover()
+            .is_some_and(|x| x.text.contains("fn helper"))
+    });
+    // The pointer has not moved: the keyboard hover stays.
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = h.state().ide.hover().map(|x| x.text.clone());
+    assert!(
+        text.as_deref().is_some_and(|t| t.contains("fn helper")),
+        "{text:?}"
+    );
+}
+
 #[path = "acceptance_tests.rs"]
 mod acceptance;
 
