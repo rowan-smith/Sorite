@@ -402,7 +402,7 @@ impl Owner {
     /// Discover the active ecosystems again (the newer run cancels an
     /// older one).
     pub fn toolchain_rediscover(&mut self) -> Result<(), BridgeError> {
-        self.ide.toolchains_rediscover();
+        self.ide.toolchains_refresh();
         self.report_toolchains_changes();
         Ok(())
     }

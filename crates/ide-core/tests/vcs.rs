@@ -396,3 +396,185 @@ fn the_provider_contract_is_listed_at_the_version_this_build_implements() {
         );
     }
 }
+
+/// A provider whose status reads are slow and counted, and fail on demand:
+/// repositories are folders holding `.counted/`.
+#[derive(Debug, Default)]
+struct Counted {
+    calls: std::sync::atomic::AtomicU32,
+    running: std::sync::atomic::AtomicU32,
+    most_at_once: std::sync::atomic::AtomicU32,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl VcsProvider for Counted {
+    fn id(&self) -> &str {
+        "counted"
+    }
+    fn label(&self) -> &str {
+        "Counted"
+    }
+    fn offer(&self) -> Offer {
+        Offer {
+            contract: ide_vcs::CONTRACT_VERSION,
+            capabilities: capabilities(&[Capability::Status]),
+            provider_capabilities: Vec::new(),
+        }
+    }
+    fn metadata_names(&self) -> &[&str] {
+        &[".counted"]
+    }
+    fn probe(&self, dir: &Path) -> Vec<Repository> {
+        let storage = dir.join(".counted");
+        if !storage.is_dir() {
+            return Vec::new();
+        }
+        vec![Repository {
+            provider: "counted".into(),
+            root: dir.to_path_buf(),
+            storage: storage.clone(),
+            common_storage: storage,
+            working_tree: true,
+            initialised: true,
+            read_only: false,
+            labels: Vec::new(),
+            revision: None,
+        }]
+    }
+    fn status(&self, _: &Repository, _: &StatusContext) -> Result<StatusReport, VcsError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.calls.fetch_add(1, SeqCst);
+        let now = self.running.fetch_add(1, SeqCst) + 1;
+        self.most_at_once.fetch_max(now, SeqCst);
+        std::thread::sleep(Duration::from_millis(40));
+        self.running.fetch_sub(1, SeqCst);
+        if self.fail.load(SeqCst) {
+            return Err(VcsError::Failed("broken on purpose".into()));
+        }
+        Ok(StatusReport::default())
+    }
+}
+
+fn counted_fixture(
+    provider: Arc<Counted>,
+    focus_interval: Duration,
+) -> (tempfile::TempDir, PathBuf, Ide) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("ws");
+    fs::create_dir_all(root.join(".counted")).unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.global_excludes = ide_core::exclusions::GlobalExcludes::None;
+    options.watch = WatchLimits {
+        debounce: Duration::from_millis(20),
+        poll_interval: Duration::from_millis(100),
+        ..WatchLimits::default()
+    };
+    options.vcs.debounce = Duration::from_millis(20);
+    options.vcs.focus_interval = focus_interval;
+    options.vcs.retry_base = Duration::from_millis(300);
+    options.vcs.retry_max = Duration::from_millis(600);
+    options.vcs_providers = vec![provider];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    (dir, root, ide)
+}
+
+fn run_for(ide: &mut Ide, how_long: Duration, mut each: impl FnMut(&mut Ide, u32)) {
+    let end = Instant::now() + how_long;
+    let mut i = 0;
+    while Instant::now() < end {
+        each(ide, i);
+        i += 1;
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Regression (Windows console windows): every status launch flashed a
+/// window that took focus, the window regained it, and focus refreshed
+/// every status again. Focus and watcher storms must fold into a bounded
+/// number of reads, never more than one in flight per repository.
+#[test]
+fn focus_and_change_storms_fold_into_one_read_at_a_time() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let provider = Arc::new(Counted::default());
+    let (_dir, root, mut ide) = counted_fixture(Arc::clone(&provider), Duration::from_millis(400));
+    ide.vcs_activate();
+    run_for(&mut ide, Duration::from_millis(500), |_, _| {});
+    let first = provider.calls.load(SeqCst);
+    assert!(first >= 1, "the first read ran");
+
+    // Two seconds of focus changes every few milliseconds, with files
+    // changing in the repository at the same time.
+    run_for(&mut ide, Duration::from_secs(2), |ide, i| {
+        ide.check_external_changes_async();
+        if i % 4 == 0 {
+            fs::write(root.join(format!("f{}.txt", i % 8)), i.to_string()).unwrap();
+        }
+    });
+    run_for(&mut ide, Duration::from_millis(800), |_, _| {});
+    let calls = provider.calls.load(SeqCst) - first;
+    let counters = ide.vcs_counters();
+    assert_eq!(
+        provider.most_at_once.load(SeqCst),
+        1,
+        "one read at a time per repository"
+    );
+    // Each read takes 40 ms: an unfolded storm would be hundreds.
+    assert!(calls <= 40, "{calls} reads for a 2 s storm: {counters:?}");
+    assert!(counters.focus_coalesced > 50, "{counters:?}");
+    assert!(counters.coalesced > 0, "{counters:?}");
+    assert_eq!(ide.vcs_live_processes(), 0);
+}
+
+/// A repository whose status keeps failing is not read again on every
+/// change: automatic reads back off, the failure is shown, and asking to
+/// refresh tries again at once.
+#[test]
+fn failing_reads_back_off_instead_of_retrying_in_a_loop() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let provider = Arc::new(Counted::default());
+    provider.fail.store(true, SeqCst);
+    // Focus may refresh every 20 ms here: only the back-off holds reads.
+    let (_dir, root, mut ide) = counted_fixture(Arc::clone(&provider), Duration::from_millis(20));
+    ide.vcs_activate();
+    run_for(&mut ide, Duration::from_millis(300), |_, _| {});
+    assert!(matches!(
+        ide.vcs_repositories()[0].status,
+        RepoStatus::Failed(ref m) if m.contains("broken on purpose")
+    ));
+    let first = provider.calls.load(SeqCst);
+    // Focus changes and file changes every few milliseconds for 2 s.
+    run_for(&mut ide, Duration::from_secs(2), |ide, i| {
+        ide.check_external_changes_async();
+        if i % 2 == 0 {
+            fs::write(root.join("f.txt"), i.to_string()).unwrap();
+        }
+    });
+    let calls = provider.calls.load(SeqCst) - first;
+    let counters = ide.vcs_counters();
+    // Back-off 300 ms, then 600 ms (capped): about four reads in 2 s.
+    assert!(
+        calls <= 6,
+        "{calls} reads of a failing repository: {counters:?}"
+    );
+    assert!(
+        counters.held_back > 0 && counters.retries > 0,
+        "{counters:?}"
+    );
+
+    provider.fail.store(false, SeqCst);
+    let before = provider.calls.load(SeqCst);
+    ide.vcs_refresh();
+    run_for(&mut ide, Duration::from_millis(300), |_, _| {});
+    assert!(
+        provider.calls.load(SeqCst) > before,
+        "refresh reads at once"
+    );
+    assert!(matches!(
+        ide.vcs_repositories()[0].status,
+        RepoStatus::Ready(_)
+    ));
+}

@@ -14,6 +14,13 @@ name = "ide-fake-proc"
 path = "src/bin/fake_proc.rs"
 test = false
 
+[[bin]]
+# A parent without a console (GUI subsystem on Windows), like the released
+# application: proves supervised children never open console windows.
+name = "ide-gui-parent"
+path = "src/bin/gui_parent.rs"
+test = false
+
 [dependencies]
 regex.workspace = true
 thiserror.workspace = true

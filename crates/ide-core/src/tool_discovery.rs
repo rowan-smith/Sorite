@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use ide_toolchains::launch::{self, ImportError, Imported, LaunchEnvironment};
 use ide_toolchains::{
-    Diagnostic, Host, Options, Override, OverrideScope, Probes, Problem, Snapshot,
+    CachingRunner, Diagnostic, Host, Options, Override, OverrideScope, Probes, Problem, Snapshot,
     SupervisedRunner, overrides,
 };
 
@@ -42,6 +42,10 @@ pub fn all_probes() -> &'static [Probes] {
         all
     })
 }
+
+/// A probe that failed (time-out, error exit) is not run again by
+/// automatic rediscovery for this long; asking to rediscover runs it.
+const PROBE_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Folders whose override file is read in one run.
 const MAX_OVERRIDE_FOLDERS: usize = 256;
@@ -110,7 +114,8 @@ pub(crate) struct ToolDiscovery {
     imported: Option<Arc<Imported>>,
     import: ShellImport,
     launch: LaunchEnvironment,
-    runner: Arc<SupervisedRunner>,
+    /// Version and registry reads, remembered between runs.
+    runner: Arc<CachingRunner<SupervisedRunner>>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -139,9 +144,10 @@ impl ToolDiscovery {
             imported: None,
             import: ShellImport::Off,
             launch,
-            runner: Arc::new(SupervisedRunner::new(Arc::new(
-                ide_process::Supervisor::new(),
-            ))),
+            runner: Arc::new(CachingRunner::new(
+                SupervisedRunner::new(Arc::new(ide_process::Supervisor::new())),
+                PROBE_FAILURE_COOLDOWN,
+            )),
             tx,
             rx,
             waker,
@@ -204,8 +210,22 @@ impl Ide {
         self.tools.active.iter().cloned().collect()
     }
 
+    /// Rediscover because the user asked (or tools were installed): forget
+    /// remembered version and registry reads first, so every probe runs.
+    pub fn toolchains_refresh(&mut self) {
+        self.tools.runner.invalidate();
+        self.toolchains_rediscover();
+    }
+
+    /// `(probe reads answered from the cache, probes actually run)`.
+    pub fn toolchains_probe_counts(&self) -> (u64, u64) {
+        self.tools.runner.counts()
+    }
+
     /// Run discovery again for the active ecosystems (cancels a run in
-    /// flight). Nothing happens while no ecosystem is active.
+    /// flight). Nothing happens while no ecosystem is active. Programs
+    /// whose file is unchanged are not run again (see
+    /// [`Ide::toolchains_refresh`]).
     pub fn toolchains_rediscover(&mut self) {
         if self.tools.active.is_empty() {
             return;

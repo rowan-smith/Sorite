@@ -2540,7 +2540,7 @@ impl AxiomApp {
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("Rediscover").clicked() {
-                            self.ide.toolchains_rediscover();
+                            self.ide.toolchains_refresh();
                         }
                         if ui.button("Close").clicked() {
                             keep_open = false;
