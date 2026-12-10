@@ -69,8 +69,10 @@ pub const WGPU_BUILT: bool = cfg!(feature = "wgpu");
 pub enum Gpu {
     /// A GPU device this user can open (Linux: a DRM render node or WSL's
     /// `/dev/dxg`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Present,
     /// None: OpenGL will be a software rasteriser.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Absent,
     /// Cannot tell before a window (Windows, macOS).
     #[cfg_attr(target_os = "linux", allow(dead_code))]
