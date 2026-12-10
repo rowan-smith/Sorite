@@ -34,6 +34,10 @@ fn light() -> Colors {
 /// The sample: syntax colours, a selection, the caret line, an inlay hint
 /// and a diagnostic underline.
 fn render(colors: Colors) -> (Scene, Vec<u8>, f32, f32) {
+    render_with(colors, Style::new(15.0))
+}
+
+fn render_with(colors: Colors, style: Style) -> (Scene, Vec<u8>, f32, f32) {
     let text = "fn main() {\n    let total = 1 + 2; // sum\n    println!(\"{total}\");\n}\n";
     let mut src = Lines::new(text);
     let mut d = LineDeco::default();
@@ -48,7 +52,7 @@ fn render(colors: Colors) -> (Scene, Vec<u8>, f32, f32) {
         underline: false,
     });
     src.deco.push((1, d));
-    let mut sh = Shared::new(Style::new(15.0), colors);
+    let mut sh = Shared::new(style, colors);
     let mut view = View::new();
     view.set_size(W as f32, H as f32);
     view.act(&mut sh, &src, Action::Move(Motion::Down, false));
@@ -166,4 +170,20 @@ fn a_broken_view_fails_both_snapshots() {
         let err = picture_matches("editor-dark", &px).unwrap_err();
         assert!(err.contains("of pixels differ"), "{err}");
     }
+}
+
+/// The scene snapshot holds with another monospace font: a font without
+/// the default's ligatures (`//` is one glyph in JetBrains Mono) and with
+/// other bearings gives the same summary. On a system without DejaVu Sans
+/// Mono the generic monospace font stands in, which is also a different
+/// font from the default list's first choice there.
+#[test]
+fn the_scene_snapshot_does_not_depend_on_the_font() {
+    if update() {
+        return;
+    }
+    let mut style = Style::new(15.0);
+    style.family = "DejaVu Sans Mono, Liberation Mono, monospace".into();
+    let (scene, _, char_w, row_h) = render_with(Colors::default(), style);
+    scene_matches("editor-dark", &scene_summary(&scene, char_w, row_h)).unwrap();
 }

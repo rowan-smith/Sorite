@@ -142,9 +142,11 @@ pub fn ppm(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
 
 /// A scene as text that does not depend on the font: rectangles in cells
 /// (column = x / `char_w`, row = y / `row_h`, rounded to a quarter) with
-/// their colour, and per row the number of glyphs of each colour. Snapshot
-/// tests compare it on every platform; the picture comparison, which
-/// depends on the font, runs where the fonts are pinned.
+/// their colour, and per row the columns each glyph colour covers (from
+/// the leftmost to the rightmost glyph edge, rounded to whole cells).
+/// Glyph counts are left out: a font with ligatures draws `//` as one
+/// glyph. Snapshot tests compare it on every platform; the picture
+/// comparison, which depends on the font, runs where the fonts are pinned.
 pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
     use std::collections::BTreeMap;
     use std::fmt::Write;
@@ -174,18 +176,29 @@ pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
             let _ = writeln!(out, "{l}");
         }
     }
-    let mut rows: BTreeMap<i64, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut rows: BTreeMap<i64, BTreeMap<String, (f32, f32)>> = BTreeMap::new();
     for g in &scene.glyphs {
         // The glyph's middle decides its row (ascenders start above it).
         let row = ((g.y + g.h / 2.0) / row_h).floor() as i64;
-        *rows
+        let span = rows
             .entry(row)
             .or_default()
             .entry(hex(g.color))
-            .or_default() += 1;
+            .or_insert((f32::MAX, f32::MIN));
+        span.0 = span.0.min(g.x);
+        span.1 = span.1.max(g.x + g.w);
     }
     for (row, colours) in rows {
-        let parts: Vec<String> = colours.iter().map(|(c, n)| format!("{n}x#{c}")).collect();
+        let parts: Vec<String> = colours
+            .iter()
+            .map(|(c, (a, b))| {
+                format!(
+                    "#{c} cols {}..{}",
+                    (a / char_w).round(),
+                    (b / char_w).round()
+                )
+            })
+            .collect();
         let _ = writeln!(out, "glyphs row {row}: {}", parts.join(" "));
     }
     out
