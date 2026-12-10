@@ -33,7 +33,14 @@ crossbeam-channel.workspace = true
 ide-ai.workspace = true
 tempfile.workspace = true
 
+[features]
+# The synthetic execution target for tests (PF-006A): injected latency,
+# lost and failed replies, forced disconnection. Never in a product build.
+testing = []
+
 [dev-dependencies]
+# The crate's own integration tests use the test target.
+ide-core = { path = ".", features = ["testing"] }
 serde_json.workspace = true
 flate2.workspace = true
 tar.workspace = true
@@ -44,3 +51,7 @@ rustix.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "target_latency"
+required-features = ["testing"]

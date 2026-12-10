@@ -89,6 +89,15 @@
         "enabled": {"type": "boolean", "default": true, "description": "Validate, complete and describe files with their schemas."}
       }
     },
+    "native": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The native app (`[native]`), read before its first window. The WebView app ignores it.",
+      "properties": {
+        "renderer": {"type": "string", "default": "auto", "description": "`auto`, `glow` or `wgpu`. Anything else is treated as `auto`, with a diagnostic."},
+        "caret": {"type": "string", "default": "blink", "description": "`blink` (blinks for 10 s after input, then steady) or `steady`."}
+      }
+    },
     "toolchains": {
       "type": "object",
       "additionalProperties": false,

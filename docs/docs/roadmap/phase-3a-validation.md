@@ -499,3 +499,70 @@ Session creation is within this VM's spread, and the lazy Git lookup gives no me
 - Remaining subsystems, and the feature operations of tasks and version control that read documents, are still `impl Ide` blocks (P4-040).
 - The kernel's file-work pool starts with the session; it is not part of this package.
 - The thread-name test (`lazy_start`) runs on Linux only.
+
+## PF-006A: Execution-target foundation and the remote-readiness test target
+
+Commit `pf(006A)`. Environment as in PF-001. Shapes agreed with the native frontend thread (NF-008) before coding; its requests were folded in: a state enum with `Resynchronising`, latency and loss covering save completion, and replies that fail with a chosen `ContractError`.
+
+### What was built
+
+- `crates/ide-core/src/targets.rs`: per-target state (`TargetState`, epoch), `Ide::target_status`, `Ide::targets`, `Ide::target_of`. `Local` is always connected. A root becomes non-local only through `attach_target`, which is crate-private; no workspace file can select or add a target.
+- A disconnection marks `Invalidation::Target` and interrupts work in flight. While disconnected, entry points refuse with `ContractError::Disconnected`. A reconnection advances the epoch, marks `Target`, and calls `Subsystem::resync` once per subsystem. The set coalesces these into one `Resync { target }`, and the state stays `Resynchronising` until the frontend takes it.
+- Replies from a non-local target pass `through_targets` before they apply: held for the latency, lost (reported `Interrupted`), failed with a given error, or interrupted by a disconnection. A save that is not confirmed leaves the buffer dirty and its text intact; nothing is replayed.
+- `crates/ide-core/src/testing.rs` (feature `testing`): `TestTarget::attach(&mut ide, root, name)` with `set_latency`, `drop_replies(n)`, `fail_replies(n, error)`, `disconnect` and `reconnect`. The paths are this machine's, because the wrapped services are local. A frontend that needs another path form uses `ResourceId` at its own boundary.
+- Typed errors: `SaveError::Target`, `OpenError::Target`, `FileOpError::Target`. String-returning entry points (`run_task`, `open_terminal_in`) return the contract error's text.
+
+### Workspace service entry points
+
+| Entry point | Asynchronous form | Refuses while disconnected |
+|---|---|---|
+| Open a file | `open_file_async` (the synchronous `open_file` is kept for tests and egui) | Yes, both |
+| Reload | `reload_async`; automatic external-change reloads | Yes; automatic ones skip silently |
+| Save, Save As | `save_async` (event `SaveFailed`) | Yes, all three |
+| List a folder | `expand_root_directory` (background) | Yes (notice) |
+| File operations | `create_file`, `create_folder`, `rename_path`, `delete_path` submit background jobs | Yes |
+| Search in files | `search_workspace` (background walk over all roots) | **No**: a walk covers every root; per-root skipping belongs with the search service (PF-011 or P4-039) |
+| Tasks | `run_task` (runs on the task supervisor) | Yes |
+| Terminals | `open_terminal_in` | Yes |
+| Version control, language services, toolchains, debugging | Background workers or supervised services, all asynchronous | Not gated: they run locally even for the test target; targets in their launch specifications and service keys are PF-011 |
+
+None was added in a synchronous form.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Per-target state and epoch; `Local` always connected | `targets::local_is_always_connected_and_roots_are_local_until_attached` |
+| Disconnect: `Target` invalidation, `Disconnected` from entry points, editing unaffected | `disconnected_entry_points_refuse_with_a_typed_error_and_editing_goes_on` (edit, undo, redo; save, save_async, open, reload, create, terminal) |
+| Reconnect: epoch advances, exactly one `Resync`, save then succeeds with the edits made meanwhile | Same test |
+| Latency: replies held, editing never waits | `latency_delays_replies_but_never_editing` (200 ms; slowest edit below half the latency; the written revision is confirmed and later edits stay dirty) |
+| Dropped and failed replies; not replayed | `lost_and_failed_replies_are_reported_and_not_replayed` |
+| Work in flight interrupted; stale result dropped after reconnection | `a_disconnection_interrupts_work_in_flight_and_its_late_reply_is_dropped` |
+| Unsaved text never discarded | Asserted in every case above |
+| Constant-time checks, nothing on the typing path | `target_ready` returns at once when no target is attached; editing calls none of it |
+| Usable from the native frontend's tests | `ide-core` with `features = ["testing"]`; the crate's own tests depend on itself that way |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core` | All passed (5 new in `targets`, fast tier) |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` | Clean |
+
+### Measurements
+
+`cargo run --release -p ide-core --features testing --example target_latency`: 500 keystrokes in a 100 KB file whose folder is served through the test target, with a save kept in flight; three runs on the PF-001 virtual machine. Advisory only.
+
+| Budget | Layer | Workload | p50 | p95 | Max |
+|---|---|---|---|---|---|
+| B-1 | Core document | No injected latency | 0.003 to 0.006 ms | 0.015 to 0.050 ms | 0.11 to 0.33 ms |
+| B-1 | Core document | 200 ms injected latency | 0.003 to 0.005 ms | 0.005 to 0.008 ms | 0.02 to 0.07 ms |
+
+Typing does not slow down under latency. The tail is lower with latency because save completions, which touch the document, land later than the typing window.
+
+### Limitations and unverified behaviour
+
+- No transport, agent or remote feature exists. Only the synthetic target can be non-local.
+- Search is not refused per target (see the table). Tasks, terminals, version control and language services run locally for the test target, and a disconnection does not stop them. Their targets arrive with PF-011.
+- A lost save reply may hide a write that happened: the next save then reports a conflict with the file on disk, which is the safe outcome.

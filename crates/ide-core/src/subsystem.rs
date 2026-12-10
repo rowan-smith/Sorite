@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use crate::access::Access;
 use crate::exclusions::Exclusions;
-use crate::invalidations::{Invalidation, Invalidations};
+use crate::invalidations::{ExecutionTarget, Invalidation, Invalidations};
 use crate::trust::Permission;
 
 /// The borrowed kernel parts a subsystem may use.
@@ -107,4 +107,14 @@ pub(crate) trait Subsystem {
 
     /// Stop workers and child processes; the session is ending.
     fn shutdown(&mut self) {}
+
+    /// `target` reconnected with a new epoch: drop what was read from it
+    /// before and tell the frontend to pull again. Called once per
+    /// subsystem; the set coalesces the marks into one `Resync`.
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    fn resync(&mut self, cx: &mut Cx<'_>, target: &ExecutionTarget) {
+        cx.mark(Invalidation::Resync {
+            target: target.clone(),
+        });
+    }
 }
