@@ -52,6 +52,7 @@ module.exports = {
         'architecture/ai',
         'architecture/security',
         'architecture/desktop-web',
+        'architecture/native-frontend',
         {
           type: 'category',
           label: 'Platform foundations (proposed)',
@@ -119,6 +120,7 @@ module.exports = {
         'roadmap/frontend-feasibility-ledger',
         'roadmap/frontend-feasibility-stage-c',
         'roadmap/native-frontend-migration',
+        'roadmap/native-frontend-validation',
       ],
     },
     {

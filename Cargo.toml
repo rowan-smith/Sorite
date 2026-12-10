@@ -20,6 +20,8 @@ members = [
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
+    "crates/ide-editor-view",
+    "crates/ide-workbench",
     "apps/desktop",
     "tools/perf",
 ]
@@ -40,6 +42,8 @@ default-members = [
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
+    "crates/ide-editor-view",
+    "crates/ide-workbench",
     "apps/desktop",
     "tools/perf",
 ]
@@ -64,6 +68,8 @@ ide-languages = { path = "crates/ide-languages" }
 ide-extensions = { path = "crates/ide-extensions" }
 ide-ai = { path = "crates/ide-ai" }
 ide-core = { path = "crates/ide-core" }
+ide-editor-view = { path = "crates/ide-editor-view" }
+ide-workbench = { path = "crates/ide-workbench" }
 ide-terminal = { path = "crates/ide-terminal" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
@@ -72,6 +78,15 @@ ide-toolchains = { path = "crates/ide-toolchains" }
 
 ropey = "1.6.1"
 unicode-segmentation = "1.13"
+# Native editor view (ADR 0044). Parley is pinned exactly: its layout API
+# changes between minor releases (docs/docs/development/dependencies.md).
+parley = { version = "=0.14.0", default-features = false, features = ["std", "system", "complex-scripts"] }
+# Parley's font backend. Named directly only to load fontconfig at run time
+# (`fontconfig-dlopen`), as egui's system font provider does: one shared
+# `yeslogic-fontconfig-sys` cannot be both linked and loaded.
+fontique = { version = "=0.14.0", default-features = false, features = ["fontconfig-dlopen"] }
+swash = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
+unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data", "std"] }
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"

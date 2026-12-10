@@ -1,0 +1,19 @@
+[package]
+name = "ide-editor-view"
+description = "Host-independent native editor view: Parley layout, swash glyphs, scene, input intents and accessibility text. Depends on no UI toolkit and not on the core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+parley.workspace = true
+fontique.workspace = true
+swash.workspace = true
+unicode-segmentation.workspace = true
+unicode-bidi.workspace = true
+
+[lints]
+workspace = true

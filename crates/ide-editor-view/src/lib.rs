@@ -1,0 +1,185 @@
+//! Feasibility experiment (Stage B of `docs/docs/roadmap/frontend-feasibility.md`).
+//!
+//! A native editor view that owns no document. The shared core stays the
+//! authority for text, transactions and undo; this crate keeps only bounded,
+//! revision-aware caches: laid-out visible lines and a glyph atlas.
+//!
+//! The crate knows nothing about its host. It reads text through [`Source`],
+//! turns input into [`Intent`]s for the host to apply to the core, and
+//! produces a [`Scene`] of rectangles and textured quads in physical pixels.
+
+mod atlas;
+mod layout;
+pub mod raster;
+pub mod testing;
+mod view;
+
+pub use atlas::Atlas;
+pub use layout::{Colors, Shared, Style};
+pub use view::{A11yLine, A11yTree, Action, Motion, PaintStats, View};
+
+use std::ops::Range;
+
+pub type Rgba = [u8; 4];
+
+/// A position in the document: a line and a UTF-8 byte offset in that line
+/// (the line terminator is not part of the line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Pos {
+    pub line: usize,
+    pub byte: usize,
+}
+
+impl Pos {
+    pub const fn new(line: usize, byte: usize) -> Self {
+        Self { line, byte }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sel {
+    pub anchor: Pos,
+    pub head: Pos,
+    /// The caret belongs to the text before `head`. It matters where one
+    /// position has two places on screen: the end of a wrapped row, or the
+    /// border between left-to-right and right-to-left text.
+    pub upstream: bool,
+}
+
+impl Sel {
+    pub const fn caret(at: Pos) -> Self {
+        Self {
+            anchor: at,
+            head: at,
+            upstream: false,
+        }
+    }
+    pub const fn new(anchor: Pos, head: Pos) -> Self {
+        Self {
+            anchor,
+            head,
+            upstream: false,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+    pub fn start(&self) -> Pos {
+        self.anchor.min(self.head)
+    }
+    pub fn end(&self) -> Pos {
+        self.anchor.max(self.head)
+    }
+}
+
+/// Text inserted in the display of a line without being in the document:
+/// an inlay hint, a fold marker, inline completion text or IME pre-edit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Inlay {
+    pub at: usize,
+    pub text: String,
+    pub color: Rgba,
+    /// The caret at `at` is drawn before the text (completions) and not
+    /// after it (hints).
+    pub caret_before: bool,
+    pub underline: bool,
+}
+
+/// Styling of one line, in byte offsets of that line.
+#[derive(Debug, Clone, Default)]
+pub struct LineDeco {
+    pub spans: Vec<(Range<usize>, Rgba)>,
+    pub underlines: Vec<(Range<usize>, Rgba)>,
+    pub inlays: Vec<Inlay>,
+}
+
+impl LineDeco {
+    pub fn clear(&mut self) {
+        self.spans.clear();
+        self.underlines.clear();
+        self.inlays.clear();
+    }
+}
+
+/// What the view reads from the authoritative document. Every read is
+/// bounded: a line count, a line length, or a byte range of one line.
+pub trait Source {
+    /// Changes whenever the text changes.
+    fn revision(&self) -> u64;
+    fn len_lines(&self) -> usize;
+    /// Length of a line in bytes, without its terminator.
+    fn line_len(&self, line: usize) -> usize;
+    /// The largest char boundary of the line that is `<= byte`.
+    fn floor_boundary(&self, line: usize, byte: usize) -> usize;
+    /// Append `range` of the line to `out`. Both ends are char boundaries.
+    fn read(&self, line: usize, range: Range<usize>, out: &mut String);
+    /// Styling that intersects `range` of the line.
+    fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco);
+}
+
+/// One replacement, in positions of the text before the edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub start: Pos,
+    pub end: Pos,
+    pub text: String,
+}
+
+/// What the user asked for. The host applies it to the core as one
+/// transaction and then gives the view the selections of record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Intent {
+    /// Single selection: the core applies its own typing rules.
+    Type(String),
+    Paste(String),
+    Newline,
+    Backspace,
+    Delete,
+    DeleteWordBack,
+    Indent,
+    Undo,
+    Redo,
+    /// Several carets: ascending, non-overlapping changes. After the edit
+    /// each caret sits at the end of its inserted text.
+    Changes(Vec<Change>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub color: Rgba,
+}
+
+/// A glyph: a rectangle of the atlas drawn at a pixel position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Quad {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub u: f32,
+    pub v: f32,
+    pub color: Rgba,
+}
+
+/// One frame of the view in physical pixels, origin at its top-left corner.
+/// Draw order: `below`, `glyphs`, `above`, then `carets` when the caret is on.
+#[derive(Debug, Default)]
+pub struct Scene {
+    pub below: Vec<Rect>,
+    pub glyphs: Vec<Quad>,
+    pub above: Vec<Rect>,
+    pub carets: Vec<Rect>,
+}
+
+impl Scene {
+    pub fn clear(&mut self) {
+        self.below.clear();
+        self.glyphs.clear();
+        self.above.clear();
+        self.carets.clear();
+    }
+}

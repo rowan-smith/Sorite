@@ -1,0 +1,20 @@
+[package]
+name = "ide-workbench"
+description = "Toolkit-free workbench model of the native frontend: editing session over the core, views, docks, menus, focus, file tree and terminal source."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-editor-view.workspace = true
+ide-core.workspace = true
+ide-vcs.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
