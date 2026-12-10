@@ -771,6 +771,22 @@ pub fn sanitize_tree(mut page: TreePage, command: &dyn Fn(&str) -> bool) -> Tree
     page
 }
 
+/// Who a contribution's queries run as: the person for Sorite's own
+/// entries, the extension for an extension's, and the adapter's extension
+/// for an entry reached through an adapter. `None` when there is no such
+/// identity, and then nothing is called. Frontends use the same rule for
+/// any contributed query they run (status item text, for example).
+pub fn contributor_caller(origin: &Origin) -> Option<ide_contracts::Caller> {
+    match origin {
+        Origin::BuiltIn => Some(ide_contracts::Caller::User),
+        Origin::Extension { id } => Some(ide_contracts::Caller::Extension(id.clone())),
+        Origin::External { adapter, .. } => ide_contracts::ExtensionId::parse(adapter.extension())
+            .ok()
+            .map(ide_contracts::Caller::Extension),
+        _ => None,
+    }
+}
+
 /// Parse a capability result as a tree page and bound it.
 pub fn tree_from_result(
     content: &str,
@@ -829,7 +845,8 @@ impl Ide {
         Ok(())
     }
 
-    /// Ask for a page of a declarative view's data, as the person. Nothing
+    /// Ask for a page of a declarative view's data, as its contributor
+    /// ([`contributor_caller`]). Nothing
     /// is queried for a view no frontend asks about.
     pub fn request_view_data(
         &mut self,
@@ -844,11 +861,24 @@ impl Ide {
             return Err(format!("`{view}` is not a declarative view"));
         };
         let source = source.clone();
+        let caller = contributor_caller(&descriptor.origin).ok_or_else(|| {
+            format!(
+                "{} cannot be asked for data: it has no caller identity",
+                origin_label(&descriptor.origin)
+            )
+        })?;
         let args = match page {
             Some(cursor) => serde_json::json!({ "page": cursor }),
             None => serde_json::json!({}),
         };
-        let cx = crate::access::user();
+        // The query runs as the view's contributor, never as the person who
+        // looks at it: a contributed view gets its contributor's grants and
+        // limits, not the person's permissions.
+        let cx = ide_contracts::CallContext::new(
+            caller,
+            ide_contracts::CancelToken::new(),
+            ide_contracts::Deadline::NONE,
+        );
         self.call_capability(&cx, &source, args)
             .map_err(|e| e.message)
     }

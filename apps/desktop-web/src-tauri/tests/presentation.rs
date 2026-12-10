@@ -1,8 +1,9 @@
 //! PF-010 through the host: the page reads the core's view list, a
 //! synthetic second registrant's declarative tree arrives through
 //! `view_data_request` (at once, or announced with `viewDataChanged` when
-//! it answers later), and removing it tells the page and marks the data
-//! of views still shown as stale.
+//! it answers later), an extension's view is asked for with the
+//! extension's grants only, and removing a view tells the page and marks
+//! the data of views still shown as stale.
 
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -152,7 +153,7 @@ fn query(id: &str, start: ide_core::capabilities::StartFn) -> Capability {
     }
 }
 
-fn view(id: &str, source: &str) -> Presentation {
+fn view(id: &str, source: &str, origin: Origin) -> Presentation {
     Presentation::View(ViewDescriptor {
         id: id.into(),
         title: "Acme items".into(),
@@ -164,7 +165,7 @@ fn view(id: &str, source: &str) -> Presentation {
             source: source.into(),
         },
         refresh_on: vec!["vcs".into()],
-        origin: acme(),
+        origin,
     })
 }
 
@@ -210,78 +211,85 @@ fn a_contributed_tree_arrives_at_once_or_later_and_its_removal_is_announced() {
             .register_capability(query("acme.later", start_later))
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
         o.ide
-            .register_presentation(view("acme.views/now", "acme.now"))
+            .register_presentation(view("test.now", "acme.now", Origin::BuiltIn))
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
         o.ide
-            .register_presentation(view("acme.views/later", "acme.later"))
+            .register_presentation(view("test.later", "acme.later", Origin::BuiltIn))
+            .map_err(|e| BridgeError::Refused(e.to_string()))?;
+        o.ide
+            .register_presentation(view("acme.views/items", "acme.now", acme()))
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
         Ok(())
     })
     .unwrap();
     s.event("presentationChanged", |e| *e == Event::PresentationChanged);
     let p = s.call(|o| Ok(o.presentation())).unwrap();
-    let contributed = p.views.iter().find(|v| v.id == "acme.views/now").unwrap();
+    let contributed = p.views.iter().find(|v| v.id == "test.now").unwrap();
     assert_eq!(contributed.kind, WireViewKind::Tree);
-    assert_eq!(contributed.attribution, "extension acme.views");
+    assert_eq!(contributed.attribution, "built-in");
+
+    // An extension's view is asked for as the extension, which holds no
+    // grants yet: refused, although the person could run the query.
+    let refused = s
+        .call(|o| o.view_data_request("acme.views/items", None))
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("extensions have no permissions"),
+        "{refused:?}"
+    );
 
     // Nothing asked yet.
     assert_eq!(
-        s.call(|o| Ok(o.view_data("acme.views/now"))).unwrap(),
+        s.call(|o| Ok(o.view_data("test.now"))).unwrap(),
         WireViewData::Idle
     );
 
-    let now = s
-        .call(|o| o.view_data_request("acme.views/now", None))
-        .unwrap();
+    let now = s.call(|o| o.view_data_request("test.now", None)).unwrap();
     let WireViewData::Ready { page } = now else {
         panic!("{now:?}")
     };
     assert_eq!(page.rows[0].label, "<b>First</b>", "text, not markup");
     assert_eq!(page.rows[0].children[0].label, "Child");
     assert_eq!(page.next.as_deref(), Some("2"));
-    assert_eq!(page.attribution, "extension acme.views");
+    assert_eq!(page.attribution, "built-in");
 
-    let later = s
-        .call(|o| o.view_data_request("acme.views/later", None))
-        .unwrap();
+    let later = s.call(|o| o.view_data_request("test.later", None)).unwrap();
     assert_eq!(later, WireViewData::Pending);
     assert_eq!(
-        s.call(|o| Ok(o.view_data("acme.views/later"))).unwrap(),
+        s.call(|o| Ok(o.view_data("test.later"))).unwrap(),
         WireViewData::Pending
     );
     RELEASE.store(true, Ordering::SeqCst);
     s.event("the late answer", |e| {
         *e == Event::ViewDataChanged {
-            view: "acme.views/later".into(),
+            view: "test.later".into(),
             stale: false,
         }
     });
     assert!(matches!(
-        s.call(|o| Ok(o.view_data("acme.views/later"))).unwrap(),
+        s.call(|o| Ok(o.view_data("test.later"))).unwrap(),
         WireViewData::Ready { .. }
     ));
 
-    // Removal: the list changes and the answer is dropped.
+    // Removal: the list changes and views still shown pull their data
+    // again.
     s.call(|o| {
         o.ide
-            .unregister_presentation("acme.views/now", &acme())
+            .unregister_presentation("acme.views/items", &acme())
             .map_err(|e| BridgeError::Refused(e.to_string()))
     })
     .unwrap();
     s.event("presentationChanged", |e| *e == Event::PresentationChanged);
-    // Views still shown pull their data again.
     s.event("stale data", |e| {
         *e == Event::ViewDataChanged {
-            view: "acme.views/later".into(),
+            view: "test.later".into(),
             stale: true,
         }
     });
-    assert_eq!(
-        s.call(|o| Ok(o.view_data("acme.views/now"))).unwrap(),
-        WireViewData::Idle
-    );
+    let p = s.call(|o| Ok(o.presentation())).unwrap();
+    assert!(p.views.iter().all(|v| v.id != "acme.views/items"));
     assert!(
-        s.call(|o| o.view_data_request("acme.views/now", None))
+        s.call(|o| o.view_data_request("acme.views/items", None))
             .is_err()
     );
 }
