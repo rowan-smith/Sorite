@@ -1342,6 +1342,9 @@ impl Ide {
         self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
         self.debug_document_touched();
+        if !doc.diagnostics.is_empty() || self.semantic.diagnostics.has_files() {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+        }
         self.journal.forget(id);
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             self.services.close_document(key, uri);
@@ -1509,13 +1512,16 @@ impl Ide {
                 )));
             }
         }
+        let mut diagnostics_moved = false;
         match doc.diagnostics_freshness {
             // Unknown base text: clearing is the only safe mapping.
             DiagnosticsFreshness::Unversioned => {
+                diagnostics_moved = !doc.diagnostics.is_empty();
                 doc.diagnostics.clear();
                 doc.diagnostics_freshness = DiagnosticsFreshness::None;
             }
             DiagnosticsFreshness::Versioned { version, .. } => {
+                diagnostics_moved = !doc.diagnostics.is_empty();
                 for change in changes {
                     doc.shift_diagnostics(change);
                 }
@@ -1525,6 +1531,10 @@ impl Ide {
                 };
             }
             DiagnosticsFreshness::None => {}
+        }
+        if diagnostics_moved {
+            self.invalidations
+                .mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         }
         if doc.service.is_some() && doc.checked_lsp_version().is_none() {
             // The LSP version would overflow `i32`: reopen at version 0.
@@ -1555,6 +1565,7 @@ impl Ide {
         doc.lsp_base = i64::try_from(doc.revision().0).unwrap_or(i64::MAX);
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.attach_service(id);
     }
 
@@ -1826,6 +1837,7 @@ impl Ide {
         doc.path = path;
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         if language_changed {
             self.start_syntax(id, language.grammar);
         }
@@ -1927,6 +1939,7 @@ impl Ide {
         doc.selection = doc.selection.clamped(doc.text.len_chars());
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.after_changes(id, &[change]);
     }
 
@@ -2387,6 +2400,10 @@ impl Ide {
         {
             Ok(()) => {
                 self.documents.get_mut(&id).expect("exists").service = Some(key);
+                // A served document hides its stored (closed-file) problems.
+                if self.semantic.diagnostics.has_files() {
+                    self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+                }
             }
             Err(err) => {
                 if self.reported_failures.insert(key) {
@@ -2463,6 +2480,7 @@ impl Ide {
                             doc.diagnostics.clear();
                             doc.diagnostics_freshness = DiagnosticsFreshness::None;
                         }
+                        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
                     }
                     events.push(IdeEvent::Changed);
                 }
@@ -2928,6 +2946,7 @@ impl Ide {
         }
         doc.diagnostics = converted;
         doc.diagnostics_freshness = freshness;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         true
     }
 
@@ -3551,6 +3570,7 @@ impl Ide {
             .collect();
         let ids: Vec<_> = self.documents.keys().copied().collect();
         let mut orphaned = BTreeSet::new();
+        let mut cleared = false;
         for id in ids {
             let doc = self.documents.get(&id).expect("listed");
             let language = self.detect_language(&doc.path, Some(&doc.text)).clone();
@@ -3570,6 +3590,7 @@ impl Ide {
                 doc.diagnostics.clear();
                 doc.diagnostics_freshness = DiagnosticsFreshness::None;
                 orphaned.insert(key);
+                cleared = true;
             }
             if changed {
                 doc.language = new_id;
@@ -3580,6 +3601,9 @@ impl Ide {
             if !wanted.contains(&status.key.server_id) {
                 orphaned.insert(status.key);
             }
+        }
+        if cleared {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         }
         for key in orphaned {
             if !wanted.contains(&key.server_id) {

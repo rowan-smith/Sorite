@@ -43,7 +43,7 @@ pub(crate) struct Watch<F> {
     wanted: fn(&Invalidation) -> bool,
     seen: u64,
     /// A change the fingerprint saw without a mark yet (worker race).
-    owed: Option<usize>,
+    pub owed: Option<usize>,
     pub marks: usize,
     pub changes: usize,
 }
@@ -66,9 +66,13 @@ impl<F: Fn(&Owner) -> u64> Watch<F> {
     /// next round.
     pub fn check(&mut self, o: &mut Owner, step: usize) {
         let _ = o.ide.poll(Instant::now());
-        let marked = o
-            .ide
-            .take_invalidations()
+        let marks = o.ide.take_invalidations();
+        self.observe(o, step, &marks);
+    }
+
+    /// As [`check`](Self::check), against marks drained by the caller.
+    pub fn observe(&mut self, o: &Owner, step: usize, marks: &[Invalidation]) {
+        let marked = marks
             .iter()
             .any(|v| (self.wanted)(v) || matches!(v, Invalidation::Resync { .. }));
         let now = (self.fingerprint)(o);
@@ -357,6 +361,284 @@ fn every_debugger_change_is_marked() {
                 w.changes > 10,
                 "the sequence must change things: {}",
                 w.changes
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn every_search_change_is_marked() {
+    use ide_core::search::{SearchLimits, SearchQuery};
+    let h = harness(|ws| {
+        for i in 0..40 {
+            std::fs::write(
+                ws.join(format!("f{i}.txt")),
+                "needle\nhay\nneedle\n".repeat(i + 1),
+            )
+            .unwrap();
+        }
+    });
+    h.owner
+        .call_blocking(&h.g, |o| {
+            let root = o.ide.workspace().unwrap().root().to_path_buf();
+            let mut w = Watch::new(
+                o,
+                |o| o.search_fingerprint(),
+                |v| matches!(v, Invalidation::Search),
+            );
+            let mut rng = Rng(17);
+            for step in 0..40 {
+                match rng.below(6) {
+                    0 | 1 => {
+                        let q = SearchQuery::literal(if step % 2 == 0 { "needle" } else { "hay" });
+                        let _ = o.ide.search_workspace(&q, SearchLimits::default());
+                    }
+                    2 => o.ide.cancel_search(),
+                    3 => {
+                        let _ = o.ide.request_file_list();
+                    }
+                    4 => {
+                        std::fs::write(root.join(format!("new{step}.txt")), "needle\n").unwrap();
+                    }
+                    _ => {
+                        let _ = o.ide.request_workspace_symbols("x");
+                    }
+                }
+                w.settle(o, step, Duration::from_millis(120));
+            }
+            assert!(
+                w.changes > 10,
+                "the sequence must change things: {}",
+                w.changes
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn every_diagnostic_change_is_marked() {
+    use ide_core::text::EditCommand;
+    let h = harness(|ws| {
+        for i in 0..3 {
+            std::fs::write(ws.join(format!("d{i}.json")), format!("{{\"a\": {i}}}\n")).unwrap();
+        }
+    });
+    h.owner
+        .call_blocking(&h.g, |o| {
+            let root = o.ide.workspace().unwrap().root().to_path_buf();
+            let mut w = Watch::new(
+                o,
+                |o| o.diagnostics_fingerprint(),
+                |v| matches!(v, Invalidation::Diagnostics { .. }),
+            );
+            let mut rng = Rng(23);
+            let mut open = Vec::new();
+            for step in 0..60 {
+                let pick = rng.below(3) as usize;
+                let action = rng.below(7);
+                match action {
+                    0 | 1 => {
+                        if let Ok(d) = o.ide.open_file(&root.join(format!("d{pick}.json")))
+                            && !open.contains(&d)
+                        {
+                            open.push(d);
+                        }
+                    }
+                    2 | 3 => {
+                        if let Some(&d) = open.get(pick % open.len().max(1)) {
+                            o.ide.edit(d, EditCommand::Insert("}".into()));
+                        }
+                    }
+                    4 => {
+                        if let Some(&d) = open.get(pick % open.len().max(1)) {
+                            o.ide.edit(d, EditCommand::Backspace);
+                        }
+                    }
+                    5 => {
+                        if !open.is_empty() {
+                            let d = open.remove(pick % open.len());
+                            let _ = o.ide.close_document(d, true);
+                        }
+                    }
+                    _ => {
+                        std::fs::write(
+                            root.join(format!("d{pick}.json")),
+                            if step % 2 == 0 {
+                                "{\"a\": }\n"
+                            } else {
+                                "{\"a\": 1}\n"
+                            },
+                        )
+                        .unwrap();
+                    }
+                }
+                w.settle(o, step, Duration::from_millis(150));
+            }
+            assert!(
+                w.changes > 5,
+                "the sequence must change things: {}",
+                w.changes
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn fake_server() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+/// Popups, outline, folds, hints, tokens, lenses and server diagnostics,
+/// driven through the fake language server.
+#[test]
+fn every_semantic_and_server_diagnostic_change_is_marked() {
+    use ide_core::languages::LanguageId;
+    use ide_core::languages::lsp::ServerConfig;
+    use ide_core::languages::lsp::semantic::CompletionTrigger;
+    use ide_core::text::{EditCommand, Movement};
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let source = "mod m {\n    fn f() {}\n}\nfn main() { f(); }\n// é\n";
+    std::fs::write(ws.join("src/main.rs"), source).unwrap();
+    let owner = OwnerHandle::start(OwnerOptions {
+        config: Some(dir.path().join("config")),
+        workspace: Some(ws.clone()),
+        server_overrides: vec![(
+            LanguageId::new("rust"),
+            Some(ServerConfig {
+                id: "fake".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+            }),
+        )],
+        ..Default::default()
+    });
+    let g = owner.generation().to_owned();
+    owner
+        .call_blocking(&g, move |o| {
+            o.ide.set_workspace_trust(true).unwrap();
+            let main = ws.join("src/main.rs");
+            let mut doc = Some(o.ide.open_file(&main).unwrap());
+            // Two watches over one drain: a mark counts for both.
+            let mut sem = Watch::new(
+                o,
+                |o| o.semantic_fingerprint(),
+                |v| matches!(v, Invalidation::Semantics { .. }),
+            );
+            let mut diag = Watch::new(
+                o,
+                |o| o.diagnostics_fingerprint(),
+                |v| matches!(v, Invalidation::Diagnostics { .. }),
+            );
+            let mut rng = Rng(31);
+            for step in 0..120 {
+                let Some(d) = doc else {
+                    doc = o.ide.open_file(&main).ok();
+                    continue;
+                };
+                let len = o.ide.document(d).map_or(0, |x| x.text.len_chars());
+                let at = rng.below(len.max(1) as u64) as usize;
+                let _ = match rng.below(19) {
+                    0 => o.ide.request_completion(d, CompletionTrigger::Invoked),
+                    1 => {
+                        o.ide.completion_close();
+                        Ok(())
+                    }
+                    2 => {
+                        o.ide.completion_select(1);
+                        Ok(())
+                    }
+                    3 => o.ide.request_hover(d, at),
+                    4 => {
+                        o.ide.clear_hover();
+                        Ok(())
+                    }
+                    5 => o.ide.request_outline(d),
+                    6 => o.ide.request_occurrences(d, at),
+                    7 => o.ide.request_folds(d),
+                    8 => o.ide.request_inlay_hints(d, 0..len),
+                    9 => o.ide.request_semantic_tokens(d),
+                    10 => o.ide.request_code_lenses(d),
+                    11 => o.ide.request_signature_help(d, None, false),
+                    12 => o.ide.request_code_actions(d),
+                    13 => {
+                        o.ide.close_code_actions();
+                        Ok(())
+                    }
+                    14 => {
+                        o.ide.edit(d, EditCommand::Insert("ERROR ".into()));
+                        Ok(())
+                    }
+                    15 => {
+                        o.ide.edit(d, EditCommand::Backspace);
+                        Ok(())
+                    }
+                    16 => {
+                        o.ide.move_caret(d, Movement::Right, false);
+                        Ok(())
+                    }
+                    17 => {
+                        o.ide.close_signature_help();
+                        Ok(())
+                    }
+                    _ => {
+                        let _ = o.ide.close_document(d, true);
+                        doc = None;
+                        Ok(())
+                    }
+                };
+                // Settle: poll until nothing is owed and nothing moved.
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let mut still = Instant::now();
+                let mut last = (sem.changes, diag.changes);
+                loop {
+                    std::thread::sleep(Duration::from_millis(20));
+                    let _ = o.ide.poll(Instant::now());
+                    let marks = o.ide.take_invalidations();
+                    sem.observe(o, step, &marks);
+                    diag.observe(o, step, &marks);
+                    if (sem.changes, diag.changes) != last {
+                        last = (sem.changes, diag.changes);
+                        still = Instant::now();
+                    }
+                    let owed = sem.owed.is_some() || diag.owed.is_some();
+                    if !owed && still.elapsed() >= Duration::from_millis(150) {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "did not settle at step {step}");
+                }
+            }
+            assert!(
+                sem.changes > 20,
+                "semantic state must change: {}",
+                sem.changes
+            );
+            assert!(
+                diag.changes > 2,
+                "diagnostics must change: {}",
+                diag.changes
             );
             Ok(())
         })

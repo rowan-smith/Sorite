@@ -4,9 +4,6 @@
 //! change with one `diagnosticsChanged` event; the frontend then pulls what
 //! it shows. Offsets are UTF-16; answers are bounded.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
 use ide_core::documents::Severity;
 use serde::Serialize;
 
@@ -234,11 +231,15 @@ impl Owner {
         Ok(())
     }
 
-    /// A cheap summary of every diagnostic the frontend can see, to tell
-    /// whether `diagnosticsChanged` is due.
+    /// A summary of every diagnostic the frontend can see. Tests use it to
+    /// check that every change is marked as an invalidation.
+    #[cfg(test)]
     pub(crate) fn diagnostics_fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
-        for doc in self.ide.documents() {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // A document without diagnostics shows nothing: opening one is
+        // announced by its own events, not by `diagnosticsChanged`.
+        for doc in self.ide.documents().filter(|d| !d.diagnostics.is_empty()) {
             doc.id.as_u64().hash(&mut h);
             doc.diagnostics.len().hash(&mut h);
             for d in &doc.diagnostics {
