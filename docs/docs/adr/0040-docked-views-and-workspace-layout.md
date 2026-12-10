@@ -4,6 +4,10 @@
 - Date: 2026-12-09
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) and [0033](./0033-capability-and-command-contracts.md); Phase 3 task 011
 
+:::note[Rust successor of the page-side model]
+The native workbench ([ADR 0044](./0044-native-workbench-and-editor.md)) has a Rust port of this model with the same rules and stored layout: `ide_workbench::model::views` and `layouts` (NF-007, [workbench model](../architecture/native-frontend.md#workbench-model)). This ADR is amended when the native shell uses it (NF-011).
+:::
+
 ## Context
 
 Task 011 asks for a desktop shell with independent left and right icon rails and a bottom panel, views that can be moved, reordered, hidden and pinned, distraction-free mode, a layout reset, and a layout that persists globally and per workspace. Views must render only when shown, and hiding one must not stop work it started. ADR 0029 makes the WebView the primary frontend and keeps egui as a fallback without new features.

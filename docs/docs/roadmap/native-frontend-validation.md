@@ -17,9 +17,9 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-002 | Editor view text correctness | Done (one open defect, limits listed) |
 | NF-003 | The native application uses the editor view | Done (limits listed) |
 | NF-004 | Rendering: presenters, renderer choice, retained surface, caret | Done (VM-only evidence, ADR 0045 proposed) |
-| NF-005 | Accessibility foundation and document-relative text | Pending |
-| NF-006 | Input: input methods, key maps, clipboard, drag and drop | Pending |
-| NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Pending |
+| NF-005 | Accessibility foundation and document-relative text | Done (screen readers pending, PV-5) |
+| NF-006 | Input: input methods, key maps, clipboard, drag and drop | Done (real input methods pending, PV-6) |
+| NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Done (adapters listed, NF-R3 open) |
 | NF-008 | Workspace service boundary and remote readiness | Pending |
 | NF-009 | Test and measurement harness; budget instrumentation | Pending |
 | NF-010 | Checkpoint A | Pending |
@@ -49,6 +49,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 | Id | Crate | Request | Needed by | State |
 |---|---|---|---|---|
 | NF-R1 | `ide-contracts` (test only) | The dependency test of ADR 0050 refuses any `ide-*` library that depends on `ide-core`. `ide-workbench` sits above the core by ADR 0044, with the applications. Add it to an explicit allow-list of frontend-layer crates in `tests/dependencies.rs`; the rule stays for everything below the core | NF-001 | Agreed with the Phase 3 owner; approved by the owner 2026-12-10 (only `ide-workbench`; any new entry needs the owner's approval). Done in NF-001 |
+| NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Sent to the Phase 3 owner 2026-12-10; open |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -544,6 +545,68 @@ PV-6 added (real input methods, emoji pickers and layouts on every platform).
 - A line-wise paste leaves each caret at the start of its original line; the WebView editor keeps the column.
 - Primary selection on Wayland depends on the compositor's data-control protocol.
 
+## NF-007: Workbench model: views, docks, tabs, commands, menus, focus, core events
+
+The native workbench now has a toolkit-free model of everything the shell decides apart from drawing. It ports the rules and test cases of the WebView workbench's pure models. The application does not use it yet: NF-011 builds the shell on it. How it works: [workbench model](../architecture/native-frontend.md#workbench-model).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/` (new): `views` (view table, docks, `ViewSet`), `layouts` (per workspace through the core's `WorkbenchState`), `tabs` (groups), `commands` (one run path), `menus` (state, keyboard, placement), `focus` (regions, history, modal trap), `events` (core invalidations to views), `roots` (folder rows), `geometry`. 47 unit tests in the crate, 36 of them new.
+- `crates/ide-workbench/tests/workbench_model.rs` (new): the command path and invalidation routing against a real core.
+- `tools/ci/test-tiers.toml`: the new test target.
+- Docs: [workbench model](../architecture/native-frontend.md#workbench-model), note on [ADR 0040](../adr/0040-docked-views-and-workspace-layout.md), [limitations](./limitations.md#native-workbench-in-progress), this section, request NF-R3.
+
+### Decisions
+
+- **The same layout file as the WebView workbench.** `Layouts` takes the file. The app will pass the core's `workbench.toml`, with the same view ids, so a layout carries over between the two workbenches. The format is the core's and is bounded and clamped there.
+- **Commands run through `Ide::execute_command_in`.** The workbench reports only where a command was invoked (selection, Explorer file or folder); the core decides workspace, trust and the active editor. As in the WebView, a command that needs trust is shown enabled, and the core refuses it with a reason.
+- **A hidden view does no work.** `ViewSet` builds a view the first time it is shown. A change to a built but hidden view sets one stale flag, and the view pulls once when it is shown again.
+- **Adapters, not new core shapes.** The view table stays static until PF-010's presentation registry lists views. Missing core events are covered by pulling when a view is shown, and are requested (NF-R3). The experiment's slice model (`ide_workbench::workbench`) stays until NF-011 replaces the shell.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| View registry, default docks, lazy construction | `views::tests` (seven), including `a_hidden_view_builds_nothing_and_refreshes_once_when_shown` (counters) |
+| Move, reorder, hide, reset, distraction-free; layout per workspace through the core | Ported `dock.test.ts` cases (six); `layouts::tests::layout_survives_a_restart_and_is_kept_per_workspace`, `a_damaged_file_gives_defaults` |
+| Editor groups and tabs: pin, reorder, drag between groups, reopen closed, splits | Ported `tabsModel.test.ts` cases (three); `groups_split_move_and_close`, `cycling_wraps_and_closing_activates_a_neighbour`, `splits_are_bounded` |
+| One command path with metadata, when-contexts and availability from the core | Ported `workbench.test.ts` command-surface and palette-filter cases (five); `built_in_entries_come_from_the_core_registry`; `every_surface_runs_through_the_core` (refusal with reason, frontend command, core command, unknown command) |
+| Menus and popups as state, keyboard walking | `menus::tests` (six): skip and wrap, letters, Enter and Escape, menu bar Left and Right, caret popup, placement inside the window |
+| Focus regions, history, modal trap | `focus::tests` (three) |
+| Views learn of changes through typed core events; adapters listed | `events::tests` (three), including `every_view_has_an_event_or_a_reason`; `core_changes_reach_shown_views_and_closed_documents_leave_their_tabs`; NF-R3 |
+| Folder rows (`roots.ts`) | `roots::tests` (three, ported) |
+| The experiment slices' behaviours against one model | Docking per workspace, menu walking, focus skipping hidden regions and the caret popup are in the cases above. The slice model's own four tests still pass until NF-011 removes it |
+| Bounded queues and state | Groups 8, closed files 20, focus history 16, one stale flag per view, one modal; layouts bounded by the core |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy -p ide-workbench --all-targets -- -D warnings` | Pass |
+| `cargo test -p ide-workbench` | Pass: 47 unit tests, `editing` 3, `keyboard_reference` 1, `workbench_model` 2 |
+| `cd docs && npm run build` | Success |
+
+### Measurements
+
+None. The model does no work per frame beyond the shown views, and NF-009's harness measures the shell.
+
+### Parity lines closed
+
+The pure-model cases of `dock.test.ts`, `tabsModel.test.ts`, `roots.test.ts` and the command surfaces and palette filter of `workbench.test.ts`. The shell behaviour of `src-tauri/tests/workbench.rs` (recent folders, the bridge) moves with NF-011.
+
+### Pending verification
+
+None added: the model has no platform behaviour.
+
+### Limitations and unverified behaviour
+
+- The application does not use the model yet (NF-011).
+- The core does not mark `DocumentClosed`. Tabs of a document the core closes on its own (a removed folder) stay until the workbench notices (NF-R3).
+- The Development Environment and Output views have no core event; they pull when shown (NF-R3).
+- The view table is static until PF-010.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -553,7 +616,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Typing rules | `conveniences.test.ts`, `src-tauri/tests/typing_vectors.rs`, `typing-vectors.json` | **NF-001** (1,232 vectors through the view and the core, `ide-workbench` test `editing`) |
 | Editor behaviour | `sync`, `highlight`, `snippets`, `sticky`, `semantics`, `lifecycle` (Vitest); `src-tauri/tests/editing.rs`, `documents.rs`, `disk.rs` | NF-013 (editing), NF-014 (language features), NF-024 (external changes) |
 | Caret blink | `blink.test.ts` | **NF-004** (`caret::tests`) |
-| Workbench layout, tabs, commands | `dock`, `tabsModel`, `workbench`, `roots` (Vitest); `src-tauri/tests/workbench.rs`, `roots.rs` | NF-007 (model), NF-011 (shell) |
+| Workbench layout, tabs, commands | `dock`, `tabsModel`, `workbench`, `roots` (Vitest); `src-tauri/tests/workbench.rs`, `roots.rs` | **NF-007** (model: `ide_workbench::model` tests and `tests/workbench_model.rs`; the shortcut cases went to `keys` in NF-006), NF-011 (shell) |
 | Explorer, files, history | `explorer`, `fileNames`, `history`; `src-tauri/tests/files.rs`, `history.rs` | NF-012 |
 | Search, problems, symbols | `problems`; `src-tauri/tests/search.rs`; `session-host/src/search.rs` | NF-015 |
 | Language services | `languageStatus`; `src-tauri/tests/language.rs`; `session-host/src/semantics.rs` | NF-014 (language status: NF-023) |
