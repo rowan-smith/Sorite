@@ -1,10 +1,10 @@
 below col 0 row 0 w 5 h 7.25 #f6f8faff
-below col 0 row 0 w 53.25 h 7.25 #ffffffff
+below col 0 row 0 w to the edge h 7.25 #ffffffff
 below col 5.75 row 1 w 8 h 1 #b6d6fdff
 above col 13.75 row 2 w 5 h 0 #f75464ff
 caret col 13.75 row 1 w 0.25 h 1 #1f2328ff
 glyphs row 0: #1f2328ff cols 6..17 #8c959fff cols 3..4
-glyphs row 1: #1f2328ff cols 3..32 #7a7e85ff cols 34..40 #868a91ff cols 19..24 #cf8e6dff cols 10..13
-glyphs row 2: #1f2328ff cols 10..29 #8c959fff cols 3..4
+glyphs row 1: #1f2328ff cols 3..33 #7a7e85ff cols 34..40 #868a91ff cols 19..24 #cf8e6dff cols 10..13
+glyphs row 2: #1f2328ff cols 10..30 #8c959fff cols 3..4
 glyphs row 3: #1f2328ff cols 6..7 #8c959fff cols 3..4
 glyphs row 4: #8c959fff cols 3..4

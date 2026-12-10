@@ -142,17 +142,26 @@ pub fn ppm(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
 
 /// A scene as text that does not depend on the font: rectangles in cells
 /// (column = x / `char_w`, row = y / `row_h`, rounded to a quarter) with
-/// their colour, and per row the columns each glyph colour covers (from
-/// the leftmost to the rightmost glyph edge, rounded to whole cells).
-/// Glyph counts are left out: a font with ligatures draws `//` as one
-/// glyph. Snapshot tests compare it on every platform; the picture
-/// comparison, which depends on the font, runs where the fonts are pinned.
+/// their colour, where a rectangle that reaches the scene's right edge
+/// says so instead of giving a width (the view's width in cells depends
+/// on the font's advance); and per row the cells each glyph colour covers.
+/// A glyph's cell comes from its middle, a glyph wider than a cell and a
+/// bit (a ligature such as `//`, a wide character) from its left edge, so
+/// ink bearings and ligatures of one font or another give the same cells.
+/// Snapshot tests compare it on every platform; the picture comparison,
+/// which depends on the font, runs where the fonts are pinned.
 pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
     use std::collections::BTreeMap;
     use std::fmt::Write;
     let q = |v: f32, unit: f32| (v / unit * 4.0).round() / 4.0;
     let hex = |c: [u8; 4]| format!("{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]);
     let mut out = String::new();
+    let edge = scene
+        .below
+        .iter()
+        .chain(&scene.above)
+        .map(|r| r.x + r.w)
+        .fold(0.0f32, f32::max);
     for (layer, rects) in [
         ("below", &scene.below),
         ("above", &scene.above),
@@ -161,11 +170,15 @@ pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
         let mut lines: Vec<String> = rects
             .iter()
             .map(|r| {
+                let w = if r.w > 0.0 && r.x + r.w >= edge - 0.5 {
+                    "to the edge".to_string()
+                } else {
+                    q(r.w, char_w).to_string()
+                };
                 format!(
-                    "{layer} col {} row {} w {} h {} #{}",
+                    "{layer} col {} row {} w {w} h {} #{}",
                     q(r.x, char_w),
                     q(r.y, row_h),
-                    q(r.w, char_w),
                     q(r.h, row_h),
                     hex(r.color)
                 )
@@ -176,28 +189,28 @@ pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
             let _ = writeln!(out, "{l}");
         }
     }
-    let mut rows: BTreeMap<i64, BTreeMap<String, (f32, f32)>> = BTreeMap::new();
+    let mut rows: BTreeMap<i64, BTreeMap<String, (i64, i64)>> = BTreeMap::new();
     for g in &scene.glyphs {
         // The glyph's middle decides its row (ascenders start above it).
         let row = ((g.y + g.h / 2.0) / row_h).floor() as i64;
+        let cells = g.w / char_w;
+        let (start, len) = if cells > 1.2 {
+            ((g.x / char_w).round() as i64, cells.round().max(1.0) as i64)
+        } else {
+            (((g.x + g.w / 2.0) / char_w).floor() as i64, 1)
+        };
         let span = rows
             .entry(row)
             .or_default()
             .entry(hex(g.color))
-            .or_insert((f32::MAX, f32::MIN));
-        span.0 = span.0.min(g.x);
-        span.1 = span.1.max(g.x + g.w);
+            .or_insert((i64::MAX, i64::MIN));
+        span.0 = span.0.min(start);
+        span.1 = span.1.max(start + len);
     }
     for (row, colours) in rows {
         let parts: Vec<String> = colours
             .iter()
-            .map(|(c, (a, b))| {
-                format!(
-                    "#{c} cols {}..{}",
-                    (a / char_w).round(),
-                    (b / char_w).round()
-                )
-            })
+            .map(|(c, (a, b))| format!("#{c} cols {a}..{b}"))
             .collect();
         let _ = writeln!(out, "glyphs row {row}: {}", parts.join(" "));
     }
