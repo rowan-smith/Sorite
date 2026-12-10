@@ -1281,3 +1281,31 @@ fn a_server_exiting_before_it_starts_fails_once_with_its_reason() {
     assert!(manager.poll(Instant::now()).is_empty(), "not restarted");
     assert_eq!(manager.spawn_count(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_server_killed_while_starting_is_restarted_as_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut config = fake_server(&[]);
+    config.command = PathBuf::from("/bin/sh");
+    config.args = vec!["-c".into(), "kill -9 $$".into()];
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("x\n");
+    let u = uri(root, "a.rs");
+    manager
+        .open_document(&key(root), &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Crashed { message },
+            ..
+        } => Some(message.clone()),
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => panic!("a killed server was not restarted: {message}"),
+        _ => None,
+    });
+    assert!(message.contains("signal 9"), "{message}");
+}

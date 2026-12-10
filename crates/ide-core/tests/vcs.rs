@@ -525,7 +525,10 @@ fn focus_and_change_storms_fold_into_one_read_at_a_time() {
     // Each read takes 40 ms: an unfolded storm would be hundreds.
     assert!(calls <= 40, "{calls} reads for a 2 s storm: {counters:?}");
     assert!(counters.focus_coalesced > 50, "{counters:?}");
-    assert!(counters.coalesced > 0, "{counters:?}");
+    // Whether watcher-driven requests fold too depends on when the OS
+    // delivers file events relative to the 40 ms reads (a CI runner saw
+    // none arrive during a read); the bound on `calls` above is the
+    // guarantee.
     assert_eq!(ide.vcs_live_processes(), 0);
 }
 
