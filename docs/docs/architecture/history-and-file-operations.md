@@ -70,17 +70,20 @@ The last 32 transactions are kept; each has at most 1000 steps, a copy at most 1
 
 ## Language-server resource edits
 
-Servers are told the IDE supports `create`, `rename` and `delete` resource operations. A `WorkspaceEdit` with them becomes one proposal with text edits and file operations; the review lists the operations after the edits. On *Apply*:
+Servers are told the IDE supports `create`, `rename` and `delete` resource operations. A `WorkspaceEdit` with them becomes one proposal with text edits and file operations; the review lists the operations after the edits. On *Apply* (the one commit function, [ADR 0058](../adr/0058-unified-proposals.md)):
 
 1. The operations are checked again against what the review showed.
 2. The text edits are applied (an edit to a file that a rename moves is applied before the move).
-3. The operations start as one resource transaction; if they cannot start, the text edits are undone.
+3. A journal entry is written to the recovery store, then the operations start as one resource transaction (created, then moved and copied, then deleted, unless two touch the same path). If they cannot start, the text edits are undone.
+4. If an operation fails, the rest do not run. What was done is rolled back, newest first, where it is unchanged, and the text edits are undone. Each operation is reported as applied, not applied, rolled back or not rolled back.
 
-An overwriting rename is refused. Proposals with file operations can only be applied after a review.
+A change interrupted by a crash is listed at the next start. The person chooses to roll it back or keep it.
+
+An overwriting rename is refused. Proposals with file operations can only be applied after a review. Proposals from agents and extensions are submitted as data and approved by the person; see [shared contracts](./platform/shared-contracts.md#as-built-pf-008).
 
 ## Limits
 
 - History captures whole-file copies at the moments above, not every keystroke.
 - A deleted file's copy is taken just before the delete, from the buffer if open; a file deleted outside the IDE keeps only earlier copies.
-- File operations are not atomic across steps; the completed part is reported and undoable instead.
+- File operations are not atomic across steps. Explorer operations report the completed part and let you undo it. A proposal's operations roll back on failure where safe. A deletion is never undone from disk; local history keeps a copy when it is on.
 - The egui fallback takes copies (shared core) but has no history panel or new Explorer commands ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)).

@@ -445,12 +445,18 @@ impl Ide {
                 .rev()
                 .map(|(range, text)| Edit::replace(range, text))
                 .collect();
+            let revision = doc.revision();
             doc.text.break_undo_group();
             let applied = doc
                 .text
                 .apply(edits, before, after, EditGroupHint::Standalone)
                 .expect("ranges were checked in preflight");
             doc.text.break_undo_group();
+            if doc.revision() == revision {
+                // Edits that change nothing leave no undo step: undoing the
+                // transaction must not undo an older change instead.
+                continue;
+            }
             doc.selection = after.clamped(doc.text.len_chars());
             doc.preferred_column = None;
             documents.push((id, doc.revision()));

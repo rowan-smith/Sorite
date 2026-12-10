@@ -646,3 +646,76 @@ Native dispatch is within noise of the previous direct call. The first run after
 - Typed command arguments (shared-contracts §2) are not built; no command takes arguments yet.
 - Declarative handlers are still the two manifest actions; command sequences and settings changes arrive with manifest format 4 (PF-013).
 - The WebView was not run by hand. The page change only removes the appended list, which the `src-tauri` test checks is now supplied by the host in the same shape and order.
+
+## PF-008: Unified plain-data proposals
+
+Commits `pf(008)` (two: the engine, then the tests, docs and close-out). Environment as in PF-001 (Linux virtual machine, Rust 1.97.0).
+
+### What was built
+
+- **One commit function**, `Ide::commit_proposal` (`crates/ide-core/src/proposals.rs`). It runs the access check for the approver, then the text engine's checks (and, after a review, that nothing moved since), then the text as one transaction, then the file operations as one journalled resource transaction. `apply_proposal`, `apply_reviewed` and `apply_reviewed_with_resources` keep their signatures and call it.
+- **Plain-data submission.** `submit_proposal`, `review_proposal`, `approve_proposal`, `reject_proposal` and `expire_proposals`, with `ProposalSource::Caller` for the proposer. `proposal_from_contract` converts the `ide-contracts` `Proposal`. Pending proposals are a subsystem (`ProposalStore`): they expire as time passes and are dropped when their folder closes.
+- **Order, journal and rollback** (`resources.rs`). Proposal operations run in ADR 0058 order (`commit_order`). A journal entry in `<config>/recovery/changes/` is flushed before the first step and marked after each. A failure triggers a rollback job that runs every undo step newest first and records each result. Undoing a committed proposal undoes its text too.
+- **Interrupted changes.** `interrupted_changes` and `resolve_interrupted_change` (roll back or keep), with a notice at start.
+- **Fault injection** (`testing` feature): `set_proposal_fault_hook` makes any step fail, or stop as if the process died.
+- **Fix found by the property test.** A text edit that changes nothing left no undo step, but it was still recorded in the transaction. Undoing the transaction then undid an older change. Such documents are no longer recorded.
+- **Audit outcomes.** `AuditOutcome::Outcome` records proposals committed, rejected and expired.
+
+### What already satisfied the rules
+
+- The four sources the audit named already built the one core `EditProposal`: AI edits (`proposal_from_plan`), local-history restore, version-control ignore rules, and language-server edits with resource operations. No conversion was needed, only the single apply path.
+- The resource transaction already had a simulated preview, stamps re-checked on the worker, a stop at the first failure, and undo that leaves changed results alone. Its undo is reused as the rollback step.
+- The recovery store's session locks are reused to tell an interrupted change (its session is gone) from a running one.
+- Path checks (inside a root, never the root, links never followed, no overwrite) are the engines' own, so no validation code was duplicated. The contract type's structural checks (`Proposal::validate`) run first.
+
+### Decisions
+
+- **Closed files are not written.** A commit opens a closed file as an unsaved buffer, as before. The step "replace closed files by temporary file and rename" therefore has nothing to do, and no commit writes text to disk.
+- **Deletions keep their local-history copy.** They are not moved into a recovery area, so the existing Explorer behaviour and its tests are unchanged. A rollback reports a deletion as not rolled back. Deletions run last, so this happens only when a later deletion fails or the process stops during deletions.
+- **Order is kept when operations touch the same path.** A language server may delete and recreate a file in a stated order, and that order is a dependency.
+- **Approval.** Only `Caller::User` with no delegates may approve, so an agent, an extension or a chain through either is refused. No grant covers any kind of proposal yet, so every agent and extension proposal is reviewed. Extensions cannot submit at all yet, because they have no grants (PF-005).
+- **Explorer operations are unchanged.** The user's own Explorer operations do not roll back automatically; they report and offer undo as before.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| One commit function for all sources | `Ide::commit_proposal`; the three public apply functions call it. `ai_session` (inline suggestions), `semantics`, `search`, `templates`, `history` and `vcs` reach it through them |
+| Plain data, no references into the core | `proposal_from_contract` takes the `ide-contracts` `Proposal` (ids, relative paths, positions, versions) |
+| Validation: bounds, overlap, root-relative paths, links, access per path | `bad_proposals_are_refused_before_review` (escaping paths, a link, overlapping edits, oversized, extension denied) |
+| Stale returns `Stale` with current state; nothing applied | Same test (changed file with its current version, wrong document revision, source changed between review and approval) |
+| Approval by the person only; no self-approval | `only_the_person_approves_and_never_through_a_delegate` |
+| Pending bounded per caller, explicit expiry, audited | `pending_proposals_are_bounded_per_caller_and_expire`; audit entries asserted in two tests |
+| Fixed order; journal before the first step; removed on completion | `an_agents_proposal_is_reviewed_and_committed_in_adr_order` |
+| Property: text-only commits whole or not at all, undo is exact, stale never commits | `text_only_proposals_commit_whole_and_undo_exactly` (6 seeds × 150 random proposals over three open documents) |
+| Fault injection at every step (injected failure such as a full disk or denied permission, file changed underneath, target exists) | `a_failure_at_any_step_rolls_back_and_reports_every_operation`: outcomes match the tree, which is back to its prior state apart from what the fault wrote; text undone; journal gone |
+| Rollback never clobbers changed content | `rollback_leaves_content_that_changed_after_the_step` |
+| Crash after each journal marker; recovery choices | `an_interrupted_change_is_offered_at_the_next_start` (crash before each of the 4 steps and after the last; both choices) |
+| Undo of a committed mixed proposal as one step | `a_committed_mixed_proposal_undoes_as_one_step` |
+| Writer enumeration | `writers_are_enumerated_and_agents_only_propose` with `tests/fixtures/writers.txt` (reviewed list; the AI modules write nothing directly) |
+| Existing proposal tests unchanged | `transactions`, `resources`, `semantics`, `history`, `ai*` and the `src-tauri` suites pass with no test edited |
+| No atomicity claim | Module docs, shared contracts, history page, limitations and ADR 0058 note say "not atomic" |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --no-fail-fast` | All passed (10 new in `proposals`, fast tier) |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` and `src-tauri` | Clean |
+| `cargo test` in `src-tauri` (Xvfb) | 25 suites, 93 tests pass, 0 failed |
+| Docs build | Success |
+
+Extended CI on three operating systems runs at the Stage B checkpoint; platform differences in rename semantics are recorded there.
+
+### Measurements
+
+None were taken; this package sets no performance budget. Validation is linear in the number of changes and edits (one sort per text change) and bounded by `MAX_CHANGES` and `MAX_EDITS`. The commit's text step is the existing engine's.
+
+### Limitations and unverified behaviour
+
+- Neither workbench has a view for interrupted changes. The person sees a notice at start, and the choices exist in the core API.
+- Pending proposals have no bridge command or review panel. Agents in the product still build core proposals through the AI host; the submission path is for the extension and agent protocols to come.
+- A deletion is never rolled back from disk.
+- The rename and no-clobber guarantees differ by platform (no-clobber renames on Linux only; see the limitations page). Fault injection ran on Linux only.
+- Extensions cannot submit proposals until they have grants (PF-013).

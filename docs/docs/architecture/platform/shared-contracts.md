@@ -178,6 +178,18 @@ Unchanged: preflight against expected revisions and file versions, review before
 
 Accepted with ADR 0058, which has the full rules. In short: such a proposal is **not atomic** and is never described as atomic. Operations run in a fixed order (validate, journal, create, move and copy, text edits as one undo group, file replacements each by temporary file and rename, deletions last). Each file replacement is atomic; the whole is not. On failure the commit stops, completed steps are rolled back in reverse where that is safe, and every operation is reported as applied, not applied, rolled back or could not be rolled back. A bounded journal written before the first filesystem step lets the next start show an interrupted change to the user, who decides; nothing is replayed automatically.
 
+### As built (PF-008)
+
+- **One commit function.** `Ide::commit_proposal` takes the approving caller, the proposal, the accepted edits and the review. Every writer's proposal ends there: language-server edits and renames, AI edits and inline suggestions, local-history restore, version-control ignore rules, replace-all and templates. They already built the one core `EditProposal`, so their constructors stay and only the apply path moved.
+- **Plain-data proposals.** `Ide::submit_proposal` converts the `ide-contracts` `Proposal`: root id and relative path to a path inside that root, UTF-16 positions, expected revisions and file versions checked now. A stale base is refused with `ContractError::Stale` and the current revisions and versions. Each path also passes the access check for the caller.
+- **Review lifecycle.** A proposal is pending, then approved, rejected or expired. At most 4 are pending per caller and 16 in all, each for 30 minutes. Only `Caller::User` with no delegates may approve, so a proposer never approves its own proposal; no grant covers any kind of proposal yet. Submission, approval, rejection and expiry are in the access audit log.
+- **Order.** File operations run created, then moved and copied, then deleted, in the given order within each kind. When two operations touch the same path (a language server may delete and recreate a file), the given order is kept because it is a dependency.
+- **Closed files.** A commit never writes a file's text to disk. A closed file it edits becomes an unsaved buffer, as before, so there is no "replace a closed file" step.
+- **Journal.** The entry lives in `<config>/recovery/changes/`. It is written and flushed before the first operation and marked after each one, with what each step did (so it can be undone) and, for deletions, whether local history keeps a copy. It is removed when the change completes or its rollback has run.
+- **Failure and rollback.** The commit stops at the first failure. Completed operations are rolled back newest first, each only if what it made is unchanged, and the text transaction is undone. A deletion cannot be rolled back from disk (local history keeps a copy when on). Every operation ends as applied, not applied, rolled back, or not rolled back with the reason.
+- **Interrupted changes.** At the next start the person sees a notice, and `Ide::interrupted_changes` lists each change with its per-operation state. `resolve_interrupted_change` rolls back or keeps; nothing happens without that choice.
+- **Undo.** Undoing a committed mixed proposal undoes its text and its operations together.
+
 ## 9. Subsystem lifecycle management
 
 - **Subsystems** inside the core share a four-method lifecycle (`poll`, `permission_changed`, `roots_changed`, `shutdown`); see [crates](./crates.md#a-small-lifecycle-trait).

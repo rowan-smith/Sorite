@@ -47,3 +47,12 @@ A proposal that mixes text edits and filesystem operations is **not atomic**, be
 - **Recovery.** At the next start an unfinished journal entry is shown to the user as an interrupted change, with the state of each operation and the choices to finish rolling back, keep the result, or inspect. Nothing is replayed or rolled back automatically without the user.
 - **Undo.** A fully committed mixed proposal is undoable as one user step, implemented by the same reverse path and subject to the same checks.
 - **Remote targets** change none of this except that each step can also fail with a disconnection; the journal lives with the host that owns the files.
+
+## Implementation note (PF-008)
+
+These rules are as built in PF-008, with two clarifications; see [shared contracts](../architecture/platform/shared-contracts.md#as-built-pf-008).
+
+- **Closed files.** A commit never writes a closed file's text: it opens the file as an unsaved buffer, as before. So the "replace closed files" step has nothing to do.
+- **Deletions.** A deletion keeps its local-history copy where history is on, and is never undone from disk by a rollback; it is reported as not rolled back.
+
+The interrupted-change choices exist in the core and show a notice at start. A view for them in the workbenches is listed in the limitations.

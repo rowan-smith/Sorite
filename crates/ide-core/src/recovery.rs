@@ -498,6 +498,7 @@ impl Ide {
             .collect();
         available.sort_by_key(|b| std::cmp::Reverse(b.saved_at));
         self.recovery.available = available;
+        self.scan_interrupted_changes();
     }
 
     /// Read and validate a record (or a legacy pair).
