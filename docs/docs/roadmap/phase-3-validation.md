@@ -31,6 +31,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013D | Development-environment settings and migration of existing providers | Done (limits listed) |
 | 013E | Language compatibility matrices and toolchain checkpoint | Done; stopped for the owner's checkpoint review |
 | P0 fix | Windows console windows and background launch storms | Fixed; check on Windows hardware open |
+| WSL fix | .NET, C# server and WebView issues found under WSL2/WSLg | Partly fixed; causes confirmed separately from hypotheses; owner details awaited |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -1239,6 +1240,7 @@ Residual risks, unchanged from 013C:
 | 48382063589 | `1a05682` (PF-002) | green | — |
 | 48419483249 | `6b97975` (013D) | Linux, Windows, WebView on all three OS and docs green. Failed: .NET SDK 10 and 11 (`dotnet_real` expectation), macOS egui (a flaky AI test), real toolchains (debugpy, pytest and the Python acceptance used `/usr/bin/python3`) | `5315cff`, `43789e3`, `4e2f69b` |
 | 48425807500 | `4e2f69b` | green: real toolchains (debugpy, pytest and the Python acceptance now pass), .NET SDK 10 and 11, Linux, macOS Rust, WebView Linux and Windows, docs, licences. Failed: Windows Rust (the new PATH-order test wrote a Windows temp folder into a `:` PATH). macOS WebView cancelled (runner never assigned, as in 48367345423) | `a353dbd`; the close-out commit gets a new extended run |
+| 48429412124 | `ac92833` (013E close-out) | all green, the four dev builds included | — |
 
 No result comes from a physical machine. macOS and Windows run the fixture suites and the WebView candidate on CI runners. Real tools run on Linux CI runners and the development VM.
 
@@ -1382,13 +1384,54 @@ Linux shows no console windows, so the feedback phase is a model of the Windows 
 
 - `cargo test -p ide-process` (with `--test console`), `cargo test -p ide-toolchains --lib`, `cargo test -p ide-core --test vcs --test tool_discovery --test toolchains --test managed_toolchains`: pass.
 - `cargo clippy -p ide-process -p ide-toolchains -p ide-core --all-targets -- -D warnings`: clean. `cargo clippy -p ide-process --all-targets --target x86_64-pc-windows-gnu -- -D warnings` and `RUSTFLAGS="-D warnings" cargo check -p ide-toolchains -p ide-core --tests --target x86_64-pc-windows-gnu`: clean.
-- CI: see the cross-platform results below.
+- CI: extended run 48451071126 on `de699a9`: everything green except the new registry test on Windows (it read the key line, not the value). Fixed in `6a28272`; extended run 48457619424 and push run 48457621008 on `6a28272`: all green, including `children_of_a_gui_parent_have_no_console_window` on `windows-latest` and the four dev builds (Windows artefact `sorite-web-experimental-x86_64-pc-windows-msvc`).
 
 ### Limitations and unverified behaviour
 
 - Not verified on physical Windows: an Explorer launch with Windows Terminal set as the default terminal, then with Console Host. The regression test checks the condition that decides both, a child without a console window, but it cannot change the default-terminal setting on a hosted runner. A manual check list is in [process supervision](../architecture/process-supervision.md#why-no-console-windows).
 - A registry change made outside Sorite (a new Python) is seen after a rediscovery on request or a restart, not by automatic rediscovery.
 - Counters are in the API and the logs; the workbench does not show them (WebView feature freeze).
+
+## WSL fix — .NET, C# server and WebView under WSL2/WSLg
+
+**Result:** three causes confirmed and fixed, two hypotheses open. Rowan ran Sorite natively in Ubuntu 26.04 under WSL2/WSLg against a large .NET monorepo with several solutions. The shell's `/usr/bin/dotnet` has SDK 10.0.111 in `/usr/lib/dotnet/sdk`, but Sorite reported SDK 10.0.400. Nested projects reported missing SDKs, the C# language server failed to start, build and run tasks failed (the same workspace works in another IDE), and startup printed Mesa, EGL, ZINK, DRM permission and GTK popup warnings.
+
+Reproduction here: Ubuntu's `dotnet-sdk-10.0` package (10.0.115, `/usr/lib/dotnet`, `/usr/bin/dotnet` symlink), csharp-ls from `dotnet tool`, and a fixture monorepo with a root `global.json` (10.0.100, `latestFeature`), `Directory.Build.props`, a root `.slnx` with two projects, a nested service with its own `global.json` and `.slnx`, a tool project, and a `legacy/` folder pinned to 10.0.400 (`latestPatch`). No WSL machine was available; the Linux behaviour is the same code path.
+
+### Confirmed root causes (reproduced, then fixed)
+
+1. **SDKs from another .NET root were chosen.** Discovery lists every .NET root it finds (`/usr/lib/dotnet`, `~/.dotnet`, `DOTNET_ROOT`…). Resolution picked the best SDK across all of them, but `dotnet` only ever uses the SDKs beside itself. With `~/.dotnet/sdk/10.0.400` present and `~/.dotnet/dotnet` not on `PATH`, Sorite chose 10.0.400 while the terminal used 10.0.115. Fix (`4836360`): an SDK or runtime counts only if it belongs to the host a terminal would run (first on the task `PATH`, symlinks followed); others are listed as a problem naming both hosts.
+2. **Static `global.json` reading was the authority, not the host.** Nested pins, roll-forward, and a `global.json` above the workspace folder were judged by Sorite's own reading. Fix (`4836360`): in trusted folders the running host answers `dotnet --version` per project folder (bounded, cached by host stamp and the `global.json` chain to the file-system root). Its answer confirms or replaces the choice; when it refuses, its own text is shown ("Requested SDK version: 10.0.400, global.json file: …"), which is what a nested project with an unmet pin now reports.
+3. **The C# server failed silently and was restarted.** csharp-ls 0.29.0 targets only .NET 11 (`tools/net11.0`): on a .NET 10 machine `dotnet tool install -g csharp-ls` fails ("Settings file 'DotnetToolSettings.xml' was not found"), and a copy that is present exits with code 150 ("You must install or update .NET … version '11.0.0'"). Sorite restarted it three times and showed one stderr line. Fix (`4836360`): a server that exits before initialisation finishes fails once, not restarted, with up to 8 stderr lines. csharp-ls 0.26 to 0.28 target .NET 10.
+4. **WSLg's GPU was treated as no GPU.** WSLg exposes the GPU as `/dev/dxg` (Mesa d3d12), not `/dev/dri/renderD*`, so `--renderer auto` chose software compositing. Fix (`bf82665`): `/dev/dxg` counts as a GPU, and the after-paint check accepts a web process holding it. A one-line diagnostic names the outcome, the device, locked render nodes (with the `render` group fix) and the display kind, including WSL.
+
+### Hypotheses (not confirmed)
+
+- **Where 10.0.400 came from on Rowan's machine:** a stray `~/.dotnet` (cause 1) or a nested `global.json` pin (cause 2). Both are fixed; which one applies needs `dotnet --info`, the `global.json` files, `$DOTNET_ROOT` and `ls ~/.dotnet/sdk` from that machine.
+- **Build and run failures:** with the right host they pass here (`builds_use_the_dotnet_that_runs_in_a_terminal`). Two possible remaining causes: the wrong SDK (cause 1 or 2), or the task environment dropping variables whose names look secret (`*_TOKEN`, `*_PASSWORD`…), such as private NuGet feed credentials: `NuGetPackageSourceCredentials_<feed>` (contains `CREDENTIAL`) and `NUGET_AUTH_TOKEN` are both left out of task processes, while a terminal passes them on. A restore against an authenticated feed would then fail in Sorite and work in a terminal or another IDE. The build test also passed without the host fix, because the `dotnet` folder comes first on the task `PATH`; it guards the behaviour rather than reproducing a failure.
+- **Mesa, EGL and ZINK lines:** reproduced under a headless Wayland compositor (Weston) with no GPU, with software compositing on; they come from Mesa probing drivers in WebKit's processes. On WSLg they are expected while Mesa falls back to d3d12. The DRM permission warning means render nodes exist but the user cannot open them; the diagnostic now says so.
+- **`Tried to map a popup with a non-top most parent`:** Sorite opens no GTK popups (HTML menus; native dialogs parented to the main window). The popups are WebKit's (`<select>` lists, its own context menu, tooltips); GTK 3 on Wayland prints this when one opens while another popup is open, and does not show it. Not reproduced: the headless compositor has no pointer input.
+
+### Tests
+
+- `ide-toolchains` `requirements/tests.rs` `sdks_count_only_for_the_host_that_runs` (Unix): a `/usr/bin/dotnet` symlink host with 10.0.115 and a stray root with 10.0.400; 10.0.115 is chosen and the stray SDK is reported.
+- `ide-core` `tests/dotnet_real.rs` (ignored, run by the CI .NET jobs): `nested_global_json_is_resolved_by_the_dotnet_that_runs` (fails with the host rule removed; checked) and `builds_use_the_dotnet_that_runs_in_a_terminal`.
+- `ide-languages` `tests/lsp_lifecycle.rs` `a_server_exiting_before_it_starts_fails_once_with_its_reason`.
+- `src-tauri` `renderer` unit tests `wsl_gpu_device_counts_as_a_gpu` and a WSLg scan case.
+
+### Commands run (Linux x86_64 VM)
+
+- `cargo test -p ide-toolchains`, `cargo test -p ide-languages --lib --test lsp_lifecycle`, `cargo test -p ide-core --test project_requirements --test toolchains --test tool_discovery --test managed_toolchains --test languages`: pass.
+- `dotnet_real` with `--ignored --test-threads=1` against Ubuntu's SDK 10.0.115: 7 pass.
+- `cargo test --lib renderer` in `src-tauri`: 7 pass. `cargo clippy --all-targets -- -D warnings` clean in the touched crates and `src-tauri`.
+- `sorite-web` started under Weston (headless, `GDK_BACKEND=wayland`): diagnostic line and Mesa warnings as described above.
+
+### Limitations
+
+- Not run on WSL2/WSLg or on a real GPU under Wayland.
+- csharp-ls 0.29 needs .NET 11. On .NET 10 install 0.28: `dotnet tool install -g csharp-ls --version 0.28.0`. Sorite does not provision csharp-ls itself yet (catalogue maintainer is an open owner decision).
+- Secret-looking variables are still left out of task environments by design; if private feeds need them, they must be set in the task or profile.
+- The GTK popup warning comes from GTK and WebKit; Sorite cannot change it without replacing WebKit's own popups.
 
 ## Final acceptance
 

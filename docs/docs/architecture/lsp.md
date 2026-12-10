@@ -46,6 +46,7 @@ Requests the server sends to the client are answered by the reader thread so the
 | Timeouts | Initialisation 60 s, requests 10 s; an expired request is completed once and `$/cancelRequest` is sent. |
 | Unknown responses | Responses with an unknown or already-expired ID are ignored. |
 | Crashes | Reported with the first stderr line; restarted with backoff while documents need the server, up to 3 times unless it had run stably for 2 minutes. |
+| Exit before initialisation finishes | Failed at once, not restarted: a server that cannot start (wrong runtime, missing framework) fails the same way every time. The message carries up to 8 stderr lines (700 bytes), skipping links, so the framework or runtime it asked for is visible. |
 | Missing server | Reported once per workspace; syntax features keep working. |
 
 ## Protocol and resource limits
