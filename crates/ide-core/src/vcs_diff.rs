@@ -510,7 +510,9 @@ impl Ide {
         self.vcs.diffs.applying += 1;
         let root = repo.root.clone();
         let lock = self.vcs.writes.begin(&root);
-        self.vcs.pool.spawn(crate::pool::Lane::VcsWrite, move || {
+        self.vcs
+            .pool
+            .spawn(crate::pool::Lane::VcsWrite, move || {
                 // One index write at a time per repository: two quick
                 // stage clicks queue instead of racing for `index.lock`.
                 let result = {
@@ -724,89 +726,89 @@ impl Ide {
         let tx = self.vcs.diffs.tx.clone();
         let waker = self.vcs.waker.clone();
         let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
-                let read = |side: &DiffSide| -> Result<SideView, VcsError> {
-                    let (snapshot, label) = match side {
-                        DiffSide::Buffer => {
-                            let (text, revision, dirty) = buffer.clone().expect("checked");
-                            let label = if dirty { "Editor (unsaved)" } else { "Editor" };
-                            let snapshot = if text.len() > diff::MAX_CONTENT_BYTES {
-                                Snapshot {
-                                    content: Content::TooLarge {
-                                        size: text.len() as u64,
-                                    },
-                                    token: format!("buffer:{revision}"),
-                                }
-                            } else {
-                                Snapshot {
-                                    content: Content::Text(text),
-                                    token: format!("buffer:{revision}"),
-                                }
-                            };
-                            (snapshot, label.to_owned())
-                        }
-                        DiffSide::Disk => (diff::read_working(&path)?, "On disk".to_owned()),
-                        DiffSide::Revision(rev) if rev == ide_vcs::history::EMPTY_REVISION => (
-                            Snapshot::missing(),
-                            "Nothing (before the first revision)".to_owned(),
-                        ),
-                        DiffSide::Revision(rev) => {
-                            let mut snapshot = provider.content(&repo, &path, rev, &ctx)?;
-                            if snapshot.content == Content::Missing
-                                && let Some(old) = &old_path
-                            {
-                                snapshot = provider.content(&repo, old, rev, &ctx)?;
+            let read = |side: &DiffSide| -> Result<SideView, VcsError> {
+                let (snapshot, label) = match side {
+                    DiffSide::Buffer => {
+                        let (text, revision, dirty) = buffer.clone().expect("checked");
+                        let label = if dirty { "Editor (unsaved)" } else { "Editor" };
+                        let snapshot = if text.len() > diff::MAX_CONTENT_BYTES {
+                            Snapshot {
+                                content: Content::TooLarge {
+                                    size: text.len() as u64,
+                                },
+                                token: format!("buffer:{revision}"),
                             }
-                            (snapshot, provider.revision_label(rev))
-                        }
-                    };
-                    Ok(SideView {
-                        side: side.clone(),
-                        label,
-                        content: snapshot.content,
-                        token: snapshot.token,
-                    })
-                };
-                let result = (|| {
-                    let l = read(&left)?;
-                    let r = read(&right)?;
-                    fn text(c: &Content) -> Option<&str> {
-                        match c {
-                            Content::Text(t) => Some(t.as_str()),
-                            Content::Missing => Some(""),
-                            _ => None,
-                        }
+                        } else {
+                            Snapshot {
+                                content: Content::Text(text),
+                                token: format!("buffer:{revision}"),
+                            }
+                        };
+                        (snapshot, label.to_owned())
                     }
-                    let d = match (text(&l.content), text(&r.content)) {
-                        (Some(a), Some(b)) => {
-                            Some(diff::diff_texts(a, b, DiffLimits::default(), &ctx.cancel)?)
+                    DiffSide::Disk => (diff::read_working(&path)?, "On disk".to_owned()),
+                    DiffSide::Revision(rev) if rev == ide_vcs::history::EMPTY_REVISION => (
+                        Snapshot::missing(),
+                        "Nothing (before the first revision)".to_owned(),
+                    ),
+                    DiffSide::Revision(rev) => {
+                        let mut snapshot = provider.content(&repo, &path, rev, &ctx)?;
+                        if snapshot.content == Content::Missing
+                            && let Some(old) = &old_path
+                        {
+                            snapshot = provider.content(&repo, old, rev, &ctx)?;
                         }
+                        (snapshot, provider.revision_label(rev))
+                    }
+                };
+                Ok(SideView {
+                    side: side.clone(),
+                    label,
+                    content: snapshot.content,
+                    token: snapshot.token,
+                })
+            };
+            let result = (|| {
+                let l = read(&left)?;
+                let r = read(&right)?;
+                fn text(c: &Content) -> Option<&str> {
+                    match c {
+                        Content::Text(t) => Some(t.as_str()),
+                        Content::Missing => Some(""),
                         _ => None,
-                    };
-                    let actions = provider
-                        .change_actions(&repo)
-                        .into_iter()
-                        .filter(|a| l.side.matches(&a.left) && r.side.matches(&a.right))
-                        .collect();
-                    Ok(Box::new(ComparisonView {
-                        id,
-                        path: path.clone(),
-                        old_path: old_path.clone(),
-                        provider: repo.provider.clone(),
-                        repo_root: repo.root.clone(),
-                        left: l,
-                        right: r,
-                        diff: d,
-                        actions,
-                        unsaved: false,
-                    }))
-                })();
-                let _ = tx.send(Message::Compared {
+                    }
+                }
+                let d = match (text(&l.content), text(&r.content)) {
+                    (Some(a), Some(b)) => {
+                        Some(diff::diff_texts(a, b, DiffLimits::default(), &ctx.cancel)?)
+                    }
+                    _ => None,
+                };
+                let actions = provider
+                    .change_actions(&repo)
+                    .into_iter()
+                    .filter(|a| l.side.matches(&a.left) && r.side.matches(&a.right))
+                    .collect();
+                Ok(Box::new(ComparisonView {
                     id,
-                    request,
-                    result,
-                });
-                waker();
+                    path: path.clone(),
+                    old_path: old_path.clone(),
+                    provider: repo.provider.clone(),
+                    repo_root: repo.root.clone(),
+                    left: l,
+                    right: r,
+                    diff: d,
+                    actions,
+                    unsaved: false,
+                }))
+            })();
+            let _ = tx.send(Message::Compared {
+                id,
+                request,
+                result,
             });
+            waker();
+        });
         if let Err(err) = spawned {
             let entry = self.vcs.diffs.comparisons.get_mut(&id).expect("exists");
             entry.state = ComparisonState::Failed(err.to_string());
@@ -862,12 +864,11 @@ impl Ide {
                 let ctx = self.vcs.context(workspace, cancel);
                 let tx = self.vcs.diffs.tx.clone();
                 let waker = self.vcs.waker.clone();
-                let spawned =
-                    self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
-                            let result = provider.content(&repo, &path, &base_rev, &ctx);
-                            let _ = tx.send(Message::Base { doc, epoch, result });
-                            waker();
-                        });
+                let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
+                    let result = provider.content(&repo, &path, &base_rev, &ctx);
+                    let _ = tx.send(Message::Base { doc, epoch, result });
+                    waker();
+                });
                 if spawned.is_err() {
                     let g = self.vcs.diffs.gutters.get_mut(&doc).expect("exists");
                     g.base_running = None;
@@ -921,31 +922,29 @@ impl Ide {
             let tx = self.vcs.diffs.tx.clone();
             let waker = self.vcs.waker.clone();
             let _ = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
-                    let result =
-                        diff::diff_texts(&base_text, &text, DiffLimits::default(), &cancel).map(
-                            |d| {
-                                let lines = diff::split_lines(&base_text);
-                                let base_lines = d
-                                    .hunks
+                let result = diff::diff_texts(&base_text, &text, DiffLimits::default(), &cancel)
+                    .map(|d| {
+                        let lines = diff::split_lines(&base_text);
+                        let base_lines = d
+                            .hunks
+                            .iter()
+                            .map(|h| {
+                                lines[h.old_start..h.old_end()]
                                     .iter()
-                                    .map(|h| {
-                                        lines[h.old_start..h.old_end()]
-                                            .iter()
-                                            .take(200)
-                                            .map(|l| l.text.to_owned())
-                                            .collect()
-                                    })
-                                    .collect();
-                                (d, base_lines)
-                            },
-                        );
-                    let _ = tx.send(Message::Gutter {
-                        doc,
-                        revision,
-                        result,
+                                    .take(200)
+                                    .map(|l| l.text.to_owned())
+                                    .collect()
+                            })
+                            .collect();
+                        (d, base_lines)
                     });
-                    waker();
+                let _ = tx.send(Message::Gutter {
+                    doc,
+                    revision,
+                    result,
                 });
+                waker();
+            });
         }
         changed
     }

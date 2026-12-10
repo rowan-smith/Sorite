@@ -79,7 +79,10 @@ pub struct Pool {
 impl std::fmt::Debug for Pool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Pool")
-            .field("workers", &self.lanes.iter().map(|l| l.workers).collect::<Vec<_>>())
+            .field(
+                "workers",
+                &self.lanes.iter().map(|l| l.workers).collect::<Vec<_>>(),
+            )
             .field("refused", &self.refused)
             .finish()
     }
@@ -193,7 +196,10 @@ mod tests {
             let result = pool.spawn(Lane::VcsStatus, move || {
                 let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
             });
-            assert!(started.elapsed() < Duration::from_millis(100), "never blocks");
+            assert!(
+                started.elapsed() < Duration::from_millis(100),
+                "never blocks"
+            );
             if let Err(e) = result {
                 assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
                 refused += 1;
@@ -203,7 +209,8 @@ mod tests {
         assert_eq!(pool.counts().1, refused);
         // A user operation runs at once on its own lane.
         let (tx, rx) = channel();
-        pool.spawn(Lane::VcsWrite, move || tx.send(()).unwrap()).unwrap();
+        pool.spawn(Lane::VcsWrite, move || tx.send(()).unwrap())
+            .unwrap();
         rx.recv_timeout(Duration::from_secs(2))
             .expect("the write lane is not held up by status reads");
         for _ in 0..(workers + queue + 10) {
@@ -216,7 +223,8 @@ mod tests {
         let mut pool = Pool::default();
         pool.spawn(Lane::VcsRead, || panic!("job failed")).unwrap();
         let (tx, rx) = channel();
-        pool.spawn(Lane::VcsRead, move || tx.send(7).unwrap()).unwrap();
+        pool.spawn(Lane::VcsRead, move || tx.send(7).unwrap())
+            .unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 7);
     }
 

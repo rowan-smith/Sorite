@@ -26,6 +26,7 @@ pub mod metrics;
 pub mod pool;
 pub mod profile;
 mod session;
+mod subsystem;
 pub mod theme;
 pub mod tickets;
 pub mod trust;

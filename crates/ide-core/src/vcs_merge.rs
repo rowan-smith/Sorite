@@ -295,17 +295,17 @@ impl Ide {
         let waker = self.vcs.waker.clone();
         let path = path.to_path_buf();
         let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
-                let result = provider.conflict(&repo, &path, &ctx).map(|info| {
-                    let auto = automatic(&info, &cancel);
-                    Box::new((info, auto))
-                });
-                let _ = tx.send(Message::Loaded {
-                    path,
-                    request,
-                    result,
-                });
-                waker();
+            let result = provider.conflict(&repo, &path, &ctx).map(|info| {
+                let auto = automatic(&info, &cancel);
+                Box::new((info, auto))
             });
+            let _ = tx.send(Message::Loaded {
+                path,
+                request,
+                result,
+            });
+            waker();
+        });
         if let Err(e) = spawned {
             log::warn!("merge thread: {e}");
         }
@@ -486,7 +486,9 @@ impl Ide {
         let path = path.to_path_buf();
         let root = repo.root.clone();
         let lock = self.vcs.writes.begin(&root);
-        self.vcs.pool.spawn(crate::pool::Lane::VcsWrite, move || {
+        self.vcs
+            .pool
+            .spawn(crate::pool::Lane::VcsWrite, move || {
                 let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
                 let result = (|| {
                     // The file on disk is what gets recorded: it must be

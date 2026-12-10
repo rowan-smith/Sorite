@@ -429,14 +429,14 @@ impl Ide {
         let waker = self.vcs.waker.clone();
         self.vcs.history.changed_views.push(id);
         let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
-                let result = provider.history(&repo, &query, &ctx);
-                let _ = tx.send(Message::Page {
-                    view: id,
-                    request,
-                    result,
-                });
-                waker();
+            let result = provider.history(&repo, &query, &ctx);
+            let _ = tx.send(Message::Page {
+                view: id,
+                request,
+                result,
             });
+            waker();
+        });
         if let Err(e) = spawned {
             let v = self.vcs.history.views.get_mut(&id).expect("exists");
             v.cancel = None;
@@ -474,7 +474,9 @@ impl Ide {
             .context(self.vcs_workspace_of(&repo.root), Cancel::new());
         let tx = self.vcs.history.tx.clone();
         let waker = self.vcs.waker.clone();
-        self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
+        self.vcs
+            .pool
+            .spawn(crate::pool::Lane::VcsRead, move || {
                 let result = provider.revision(&repo, &key.1, &ctx).map(Box::new);
                 let _ = tx.send(Message::Detail { key, result });
                 waker();
@@ -620,7 +622,9 @@ impl Ide {
         let tx = self.vcs.history.tx.clone();
         let waker = self.vcs.waker.clone();
         let (path, revision) = (path.to_path_buf(), revision.to_owned());
-        self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
+        self.vcs
+            .pool
+            .spawn(crate::pool::Lane::VcsRead, move || {
                 let result = (|| {
                     if !content_offered {
                         return Err(VcsError::Unsupported("content"));
@@ -847,39 +851,39 @@ impl Ide {
             let waker = self.vcs.waker.clone();
             changed = true;
             let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
-                    let result = (|| {
-                        if buffer.len() > diff::MAX_CONTENT_BYTES {
-                            return Err(VcsError::Refused(
-                                "the file is too large to annotate".into(),
-                            ));
-                        }
-                        let disk = match diff::read_working(&path)?.content {
-                            Content::Text(t) => Some(t),
-                            Content::Missing => None,
-                            _ => return Err(VcsError::Refused("the file is not text".into())),
-                        };
-                        let annotation = provider.annotate(
-                            &repo,
-                            &path,
-                            &AnnotateTarget::Working(Some(buffer.clone())),
-                            &ctx,
-                        )?;
-                        let lines = origins(&annotation, disk.as_deref(), &buffer, &ctx.cancel)?;
-                        Ok(DocumentAnnotation {
-                            revision,
-                            provider: repo.provider.clone(),
-                            repo_root: repo.root.clone(),
-                            lines,
-                            revisions: annotation.revisions,
-                        })
-                    })();
-                    let _ = tx.send(Message::Annotated {
-                        doc,
-                        started,
-                        result,
-                    });
-                    waker();
+                let result = (|| {
+                    if buffer.len() > diff::MAX_CONTENT_BYTES {
+                        return Err(VcsError::Refused(
+                            "the file is too large to annotate".into(),
+                        ));
+                    }
+                    let disk = match diff::read_working(&path)?.content {
+                        Content::Text(t) => Some(t),
+                        Content::Missing => None,
+                        _ => return Err(VcsError::Refused("the file is not text".into())),
+                    };
+                    let annotation = provider.annotate(
+                        &repo,
+                        &path,
+                        &AnnotateTarget::Working(Some(buffer.clone())),
+                        &ctx,
+                    )?;
+                    let lines = origins(&annotation, disk.as_deref(), &buffer, &ctx.cancel)?;
+                    Ok(DocumentAnnotation {
+                        revision,
+                        provider: repo.provider.clone(),
+                        repo_root: repo.root.clone(),
+                        lines,
+                        revisions: annotation.revisions,
+                    })
+                })();
+                let _ = tx.send(Message::Annotated {
+                    doc,
+                    started,
+                    result,
                 });
+                waker();
+            });
             if let Err(e) = spawned {
                 let a = self.vcs.history.annotations.get_mut(&doc).expect("exists");
                 a.running = None;
