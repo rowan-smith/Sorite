@@ -40,3 +40,8 @@ The owner accepted this record with the following requirements. They are part of
 
 - The Phase 3 queue owner executes the Phase 3A packages and owns every change to `ide-core` and the shared crates below it.
 - This work is separate from the investigation into language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency. Subsystem ownership does not supersede, pre-empt or stand in for that investigation, and makes no claim about its outcomes.
+
+## Implementation note (PF-006, 2026-12-10)
+
+Built as decided: `ide_core::subsystem` (`Cx`, `Subsystem` with `poll`, `permission_changed`, `roots_changed`, `shutdown`), `ide_core::pool` for version control, terminals, tasks and version control migrated, Git looked for on first use. `permission_changed` takes no root, because the trust store does not report which folder changed; subsystems re-check their work. Details and what stays on `impl Ide`: [crate architecture](../architecture/platform/crates.md#as-built-pf-006).
+
