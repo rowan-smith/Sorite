@@ -27,11 +27,13 @@
     },
     "sdk-versions": {
       "status": "verified",
-      "summary": "Interpreters and virtual environments (venv, conda, pyenv, uv) found and chosen per project; tasks use the chosen one.",
+      "summary": "Interpreters and environments (venv, uv, Poetry, conda, pyenv) found and chosen per project, Poetry's by its computed name; tasks use the chosen one.",
       "detail": "Poetry and pipenv environments are not discovered.",
       "evidence": [
         "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests",
-        "test:crates/ide-core/tests/toolchains.rs::choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service"
+        "test:crates/ide-core/tests/toolchains.rs::choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service",
+        "test:crates/ide-core/tests/python_real.rs::a_poetry_environment_outside_the_project_is_offered_and_used",
+        "test:crates/ide-lang-python/src/environments.rs::poetry_environments_are_found_by_their_computed_name"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
@@ -44,9 +46,10 @@
     },
     "project-build": {
       "status": "partial",
-      "summary": "Conventional layouts, packages and tests found statically; build backends are not read.",
+      "summary": "Conventional layouts, packages and tests found statically, with version, build backend, lock files and dependencies; backends are never run.",
       "evidence": [
-        "test:crates/ide-lang-python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically"
+        "test:crates/ide-lang-python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically",
+        "test:crates/ide-lang-python/src/providers/tests.rs::package_metadata_and_lock_files_are_facts"
       ]
     },
     "semantic": {

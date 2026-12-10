@@ -37,17 +37,21 @@
     },
     "targets-runtimes": {
       "status": "partial",
-      "summary": "Declared target frameworks get a task each; no project model per framework; conditional frameworks unresolved.",
+      "summary": "Declared target frameworks get a task each; conditional frameworks are resolved by the explicit MSBuild evaluation task; no project model per framework.",
       "evidence": [
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each"
+        "test:crates/ide-lang-dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each",
+        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results"
       ]
     },
     "project-build": {
       "status": "partial",
-      "summary": "Static .sln and .slnx reading; MSBuild conditions, imports and computed properties unresolved.",
+      "summary": "Static .sln and .slnx reading; conditional and computed properties stay unresolved until the person runs the trusted, versioned MSBuild evaluation task.",
       "evidence": [
         "test:crates/ide-core/tests/dotnet_real.rs::solutions_are_discovered_statically_in_both_formats",
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::unresolvable_facts_are_reported"
+        "test:crates/ide-lang-dotnet/src/providers/tests.rs::unresolvable_facts_are_reported",
+        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
+        "test:crates/ide-lang-dotnet/src/providers/tests.rs::an_evaluation_newer_than_the_project_resolves_conditions",
+        "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
       ]
     },
     "semantic": {
@@ -73,11 +77,13 @@
     },
     "debugging-testing": {
       "status": "verified",
-      "summary": "One netcoredbg session: stop, inspect, step, end; test results need the VSTest TRX logger.",
+      "summary": "One netcoredbg session: stop, inspect, step, end; VSTest and Microsoft.Testing.Platform (MSTest.Sdk, xunit.v3, TUnit) results from TRX.",
       "detail": "No attach or conditional breakpoints (019).",
       "evidence": [
         "test:crates/ide-core/tests/debug_real.rs::netcoredbg_stops_inspects_steps_and_ends",
-        "test:crates/ide-core/tests/dotnet_real.rs::dotnet_tasks_build_run_and_test_with_structured_results"
+        "test:crates/ide-core/tests/dotnet_real.rs::dotnet_tasks_build_run_and_test_with_structured_results",
+        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
+        "test:crates/ide-lang-dotnet/src/providers/tests.rs::testing_platform_tests_run_as_programs"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)"

@@ -180,8 +180,9 @@ fn discovers_mixed_projects_from_names_only() {
             ("axiom.csharp/project#dotnet", "csharp", vec!["App"]),
             ("axiom.csharp/project#dotnet/App", "csharp", vec!["App"]),
             ("axiom.python/project#tools/py", "python", vec!["helper"]),
-            // One project per Cargo workspace; members are its targets.
-            ("axiom.rust/project#.", "rust", vec!["core"]),
+            // One project per Cargo workspace; members are its targets
+            // (the package itself, then its library).
+            ("axiom.rust/project#.", "rust", vec!["core", "core"]),
         ]
     );
     let sln = &report.projects[0].targets[0];

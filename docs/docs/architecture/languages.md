@@ -57,11 +57,13 @@ Rust is the first complete slice. You install the tools; Sorite finds them on `P
 
 | Feature | How | Needs |
 |---|---|---|
-| Projects | Static read of `Cargo.toml` files: one project per Cargo workspace, with library, binary, test and example targets per package | Nothing (works before trust) |
+| Projects | Static read of `Cargo.toml` files: one project per Cargo workspace, with library, binary, test and example targets per package. Each package also gets a package entry with its edition (inherited from `[workspace.package]` when set there), `rust-version`, whether it has a build script, and its features (declared ones, plus the implicit feature of each optional dependency; the defaults are marked) | Nothing (works before trust) |
 | Toolchain | `cargo` on `PATH`; the channel from `rust-toolchain.toml` or `rust-toolchain` is shown, and a missing one gets `rustup toolchain install <channel>` guidance | — |
-| Tasks | `cargo build`, `check`, `test`, `fetch` for the workspace; build and test per package; run per binary; test per integration test. Compiler errors, artifacts and test outcomes are parsed from Cargo's JSON and libtest's output | Trust, `cargo` |
+| Tasks | `cargo build`, `check`, `test`, `fetch` for the workspace; `check --all-features` and `check --no-default-features` when a package has features; each feature checked alone (`check -p <pkg> --no-default-features --features <f>`); build and test per package; run per binary and per example; test per integration test. Task names are checked against the discovered packages, targets and features. Compiler errors, artifacts and test outcomes are parsed from Cargo's JSON and libtest's output | Trust, `cargo` |
 | Semantic | rust-analyzer: completion, hover, signature help, diagnostics, definition, references, rename, formatting, code actions ([LSP](./lsp.md)) | Trust, `rust-analyzer` |
 | Debug | Debugging an executable a Cargo task reported building, with `lldb-dap` (LLVM 18 or newer; `lldb-vscode` before that) | Trust, `lldb-dap` ([debugging](./debugging.md)) |
+
+`cargo metadata` is not run. The static model already gives members, targets, features, editions and build scripts, and `cargo metadata` would run Cargo (reading `.cargo/config.toml`, and resolving dependencies unless `--no-deps`) when a folder opens. rust-analyzer runs it itself in trusted folders, which is what navigation into dependencies and the standard library uses. Generated assembly, LLVM IR and MIR come in [Phase 3 package 024](../roadmap/phase-3.md); coverage in 027.
 
 Set up: install Rust with [rustup](https://rustup.rs), then `rustup component add rust-analyzer`. Through rustup, rust-analyzer follows the project's toolchain selection, so add the component to the toolchain the project pins; otherwise the server stops with rustup's message in the status bar. Cargo tasks set `RUSTUP_AUTO_INSTALL=0`, so a project that selects a toolchain you do not have fails with a message instead of starting a download.
 
@@ -78,16 +80,18 @@ Modern, cross-platform C# on the .NET SDK. .NET Framework, Unity, MAUI, advanced
 | Syntax | Tree-sitter C# grammar (`tree-sitter-c-sharp` 0.24, MIT) | Nothing |
 | Projects | Static read of `.sln` (text) and `.slnx`, `.csproj` (XML, DTDs refused): one project per folder with solutions, its C# projects as targets with kind (executable, library, test), target frameworks and project references. Project files no solution lists get their own folder's project | Nothing (works before trust) |
 | Toolchain | `dotnet` on `PATH`; installed SDKs listed from the `sdk` folder beside it (what `dotnet --list-sdks` prints, without running it); the nearest `global.json` and its `rollForward` policy pick one; a project targeting a newer `netX.Y` than the picked SDK is reported | — |
-| Tasks | `dotnet build`, `test`, `restore` for the solution; build per project; `run` per executable; `test` per test project; one task per target framework when a project has several. MSBuild diagnostics, built assemblies (`Name -> path`) and TRX test results are parsed | Trust, the SDK |
+| Tasks | `dotnet build`, `test`, `restore` for the solution; build per project; `run` per executable; `test` per test project; one task per target framework when a project has several; **Evaluate with MSBuild** for a project with unresolved properties. Microsoft.Testing.Platform test projects run as programs. MSBuild diagnostics, built assemblies (`Name -> path`) and TRX test results (named `Namespace.Class.Method`) are parsed | Trust, the SDK |
 | Semantic | [csharp-ls](https://github.com/razzmatazz/csharp-language-server) (MIT, Roslyn-based): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md) | Trust, `csharp-ls` |
 | Debug | Debugging an assembly a build reported, with [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | Trust, `netcoredbg` ([debugging](./debugging.md)) |
 
 Set up: install the [.NET SDK](https://dotnet.microsoft.com/download), then `dotnet tool install --global csharp-ls` and put `~/.dotnet/tools` on `PATH`. Opening a folder never restores packages. `build`, `run` and `test` restore implicitly, as `dotnet` does; `restore` is also its own task. Tasks turn off .NET telemetry and the banner.
 
-MSBuild is never evaluated. A property set under a `Condition`, built from another property, or possibly changed by `Directory.Build.props` is listed as **unresolved** on its target instead of being guessed. Choose a configuration such as Release by adding `-c Release` to a task's extra arguments; adjustments survive rediscovery.
+Discovery never evaluates MSBuild. A property set under a `Condition`, built from another property, or possibly changed by `Directory.Build.props` is listed as **unresolved** on its target instead of being guessed. Such a project gets an **Evaluate with MSBuild** task. It runs, only when you start it in a trusted folder, `dotnet msbuild <project> -getProperty:… -getResultOutputFile:obj/sorite-evaluation-v1.json` for `TargetFramework(s)`, `OutputType`, `AssemblyName`, `IsTestProject`, `IsTestingPlatformApplication` and `TargetPath`. Evaluation runs the project's MSBuild logic (props and targets files) but builds nothing. When it succeeds the folder is discovered again, and the evaluated values replace the unresolved ones while the result file is newer than the project file; after an edit the target says to evaluate again. The file name carries the protocol version, so a later version (Phase 4 package P4-008 generalises it) can ask for more without misreading this one. Choose a configuration such as Release by adding `-c Release` to a task's extra arguments; adjustments survive rediscovery.
+
+**Microsoft.Testing.Platform.** MSTest.Sdk projects, projects referencing xunit.v3 or TUnit, and projects that set `EnableMSTestRunner` or `UseMicrosoftTestingPlatformRunner` are test applications. From .NET 10, `dotnet test` in its default VSTest mode refuses them, so their test task runs `dotnet run --project <file> -- --report-trx --results-directory <temp>` (`--report-xunit-trx` for xunit.v3; no TRX for TUnit without the TrxReport extension, when results come from the exit status and output). A whole-solution test task that would include one says which projects and how to opt in instead of failing inside MSBuild. When `global.json` sets `"test": {"runner": "Microsoft.Testing.Platform"}`, `dotnet test --solution|--project` is used, with TRX when every test project here writes it with `--report-trx`.
 
 :::info Tested versions
-.NET SDK 10.0.115 (Ubuntu package) and csharp-ls 0.28.0, on Linux. csharp-ls 0.29.0 could not be installed with that SDK ("DotnetToolSettings.xml was not found"). CI installs .NET 10 and csharp-ls 0.28.0 for the real-toolchain tests.
+.NET SDK 10.0.115 (Ubuntu package), MSTest.Sdk 4.0.2 (Microsoft.Testing.Platform 2.0.2) and csharp-ls 0.28.0, on Linux. csharp-ls 0.29.0 could not be installed with that SDK ("DotnetToolSettings.xml was not found"). CI installs .NET 10 and csharp-ls 0.28.0 for the real-toolchain tests.
 :::
 
 ## Python
@@ -97,20 +101,22 @@ Python 3 projects with `pyproject.toml`, `setup.py` or `setup.cfg`. Nothing runs
 | Feature | How | Needs |
 |---|---|---|
 | Syntax | Tree-sitter Python grammar (`tree-sitter-python` 0.25, MIT) for `.py`, `.pyi` and `.pyw` | Nothing |
-| Projects | Static read: the distribution from `[project]` (name, `requires-python`), import packages (flat or `src` layout), runnable packages (`__main__.py`) and a `tests` or `test` folder. Dynamic metadata, `setup.py` and `setup.cfg` are shown as unresolved | Nothing (works before trust) |
-| Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders, and `python3`/`python` on `PATH`. A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
+| Projects | Static read: the distribution from `[project]` (or Poetry 1's `[tool.poetry]`) with `requires-python`, version, build backend, lock files present (`uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml`) and its dependencies (up to 32 listed), import packages (flat or `src` layout), runnable packages (`__main__.py`) and a `tests` or `test` folder. Dynamic metadata, `setup.py` and `setup.cfg` are shown as unresolved | Nothing (works before trust) |
+| Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders; the environment `UV_PROJECT_ENVIRONMENT` names; the project's Poetry environments; the conda environment `environment.yml` names; then every interpreter the toolchain service found (pyenv, uv, conda, asdf, mise, Homebrew, system, `PATH`). A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
 | Tasks | `python -m <package>` per runnable package, `pytest` (results from its JUnit report) and `unittest discover` (results from its verbose output) for the tests folder, all with the chosen interpreter. Tracebacks become problems | Trust, the interpreter; pytest installed in it for the pytest task |
 | Semantic | [Pyright](https://github.com/microsoft/pyright) (MIT): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md), with the chosen interpreter's packages | Trust, `pyright-langserver` (Node.js) |
 | Debug | Debugging a `.py` file with debugpy's adapter, run by the chosen interpreter. A module inside a `src`-layout package gets `src` on `PYTHONPATH`, as tasks do, so it can import its package | Trust, `debugpy` in the environment ([debugging](./debugging.md)) |
 
 Set up: install Python 3, create an environment yourself (`python3 -m venv .venv`, then install what the project needs), and install Pyright (`npm install --global pyright` or `pipx install pyright`). Open the Tasks panel, pick a Python task and choose the environment under **Use:**. Changing it restarts only the Python server of that project; other servers keep running.
 
+A Poetry environment lives outside the project, in `POETRY_VIRTUALENVS_PATH` or `virtualenvs` in Poetry's cache folder (`POETRY_CACHE_DIR`, else `~/.cache/pypoetry`, `~/Library/Caches/pypoetry` on macOS, `%LOCALAPPDATA%\pypoetry\Cache` on Windows). Sorite finds it the way Poetry 2 names it: the normalised project name, then the first 8 characters of the URL-safe base64 SHA-256 of the project's real folder path, then `-py<version>`. Poetry is not run, and a `virtualenvs.path` set only in Poetry's own `config.toml` is not read. Pipenv and PDM environments outside the project are not found; select their interpreter by path.
+
 The choice is saved in your configuration folder (`toolchains.toml`), per folder and project, never in the workspace. Tasks set `PYTHONDONTWRITEBYTECODE` and turn off pytest's cache, so running tests leaves no files in the project; the `src` folder is put on `PYTHONPATH` for the `src` layout.
 
 Python is dynamic: Pyright cannot see attributes created at run time, and imports that depend on `sys.path` changes or editable installs it does not know about can show as unresolved.
 
 :::info Tested versions
-Python 3.13 (with `venv` and pytest 9.1.1) and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1 and Pyright 1.1.414 for the real-toolchain tests.
+Python 3.13 (with `venv` and pytest 9.1.1), Poetry 2.4.3 and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1, Poetry 2.4.3 and Pyright 1.1.414 for the real-toolchain tests. Version-aware bytecode comes in [Phase 3 package 025](../roadmap/phase-3.md); coverage in 027.
 :::
 
 ## Java
