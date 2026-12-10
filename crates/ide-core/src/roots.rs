@@ -615,6 +615,8 @@ impl Ide {
         let root = self.roots.remove(from);
         self.roots.insert(to, root);
         self.roots_generation += 1;
+        // Discovery and ownership follow the order of the folders.
+        self.subsystems_roots_changed();
         self.mark(crate::invalidations::Invalidation::Roots);
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         // Project ids and the primary root may differ now.

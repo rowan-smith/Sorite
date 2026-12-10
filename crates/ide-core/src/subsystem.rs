@@ -17,29 +17,40 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::access::Access;
+use crate::exclusions::Exclusions;
 use crate::invalidations::{Invalidation, Invalidations};
 use crate::trust::Permission;
 
 /// The borrowed kernel parts a subsystem may use.
 pub(crate) struct Cx<'a> {
+    /// The clock reading of this turn.
+    pub(crate) now: Instant,
     /// The access check, over the open folders and the trust table.
     pub(crate) access: Access<'a>,
     invalidations: &'a mut Invalidations,
+    /// The shared ignore and exclusion service (version control sets the
+    /// repository boundaries it honours).
+    pub(crate) exclusions: &'a mut Exclusions,
     /// Wakes the owner thread from a background thread.
     pub(crate) waker: &'a Arc<dyn Fn() + Send + Sync>,
 }
 
 impl<'a> Cx<'a> {
     pub(crate) fn new(
+        now: Instant,
         access: Access<'a>,
         invalidations: &'a mut Invalidations,
+        exclusions: &'a mut Exclusions,
         waker: &'a Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         Cx {
+            now,
             access,
             invalidations,
+            exclusions,
             waker,
         }
     }

@@ -623,7 +623,7 @@ impl Access<'_> {
         self.state.lock().audit.iter().cloned().collect()
     }
     /// The root that owns `path`.
-    fn owner_root(&self, path: &Path) -> Option<&crate::workspace::Workspace> {
+    pub(crate) fn owner_root(&self, path: &Path) -> Option<&crate::workspace::Workspace> {
         crate::workspace::owner_index(
             self.roots.iter().map(crate::workspace::Workspace::root),
             path,

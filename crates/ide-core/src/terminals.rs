@@ -205,7 +205,7 @@ impl Ide {
             .ok_or("no folder with that id is open")?;
         // A shell at the root can reach every folder below it.
         let authorization = self.authorize_scope(Permission::WorkspaceExecution, &root)?;
-        let parts = self.parts();
+        let parts = self.parts(std::time::Instant::now());
         let (mut cx, terminals) = (parts.cx, parts.terminals);
         terminals.open(&mut cx, authorization.root, rows, cols)
     }
@@ -221,7 +221,7 @@ impl Ide {
 
     /// Close a terminal, killing its program.
     pub fn close_terminal(&mut self, id: TerminalId) {
-        let parts = self.parts();
+        let parts = self.parts(std::time::Instant::now());
         let (mut cx, terminals) = (parts.cx, parts.terminals);
         terminals.close(&mut cx, id);
     }

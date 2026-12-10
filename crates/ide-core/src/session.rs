@@ -2408,7 +2408,7 @@ impl Ide {
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
         self.semantics_tick(now);
-        self.subsystems_poll();
+        self.subsystems_poll(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
         self.flush_structured();
@@ -3676,55 +3676,64 @@ pub(crate) struct Parts<'a> {
     pub(crate) cx: Cx<'a>,
     pub(crate) tasks: &'a mut tasks::TaskState,
     pub(crate) terminals: &'a mut terminals::TerminalState,
+    pub(crate) vcs: &'a mut vcs::VcsState,
 }
 
 impl Ide {
-    pub(crate) fn parts(&mut self) -> Parts<'_> {
+    pub(crate) fn parts(&mut self, now: Instant) -> Parts<'_> {
         Parts {
             cx: Cx::new(
+                now,
                 crate::access::Access {
                     roots: &self.roots,
                     trust: &self.trust,
                     state: &self.access,
                 },
                 &mut self.invalidations,
+                &mut self.exclusions,
                 &self.waker,
             ),
             tasks: &mut self.tasks,
             terminals: &mut self.terminals,
+            vcs: &mut self.vcs,
         }
     }
 
     /// Every subsystem, in a fixed order. The composition root iterates, so
     /// a lifecycle step cannot skip one.
-    fn each_subsystem(&mut self, mut step: impl FnMut(&mut dyn Subsystem, &mut Cx<'_>)) {
+    fn each_subsystem(
+        &mut self,
+        now: Instant,
+        mut step: impl FnMut(&mut dyn Subsystem, &mut Cx<'_>),
+    ) {
         let Parts {
             mut cx,
             tasks,
             terminals,
-        } = self.parts();
-        let all: [&mut dyn Subsystem; 2] = [tasks, terminals];
+            vcs,
+        } = self.parts(now);
+        let all: [&mut dyn Subsystem; 3] = [tasks, terminals, vcs];
         for subsystem in all {
             step(subsystem, &mut cx);
         }
     }
 
-    fn subsystems_poll(&mut self) {
-        self.each_subsystem(|s, cx| s.poll(cx));
+    fn subsystems_poll(&mut self, now: Instant) {
+        self.each_subsystem(now, |s, cx| s.poll(cx));
     }
 
     /// Trust or sharing changed: every subsystem re-checks its work.
     pub(crate) fn subsystems_permission_changed(&mut self) {
-        self.each_subsystem(|s, cx| s.permission_changed(cx));
+        self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
     }
 
     /// The set of open folders changed (added, removed, closed).
     pub(crate) fn subsystems_roots_changed(&mut self) {
-        self.each_subsystem(|s, cx| s.roots_changed(cx));
+        self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
     }
 
     fn subsystems_shutdown(&mut self) {
-        self.each_subsystem(|s, _| s.shutdown());
+        self.each_subsystem(Instant::now(), |s, _| s.shutdown());
     }
 }
 

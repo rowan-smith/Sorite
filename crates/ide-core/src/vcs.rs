@@ -25,6 +25,7 @@ use ide_vcs::{
 };
 
 use super::Ide;
+use crate::subsystem::{Cx, Subsystem};
 
 #[path = "vcs_diff.rs"]
 pub mod diff;
@@ -173,8 +174,8 @@ pub(crate) struct VcsState {
     active: bool,
     /// Bumped when folders, permissions or the workspace change.
     generation: u64,
-    /// `(roots_generation, workspace_epoch)` last seen.
-    seen: (u64, u64),
+    /// Status results changed this turn (read by `Ide::vcs_tick`).
+    polled: bool,
     discovering: Option<Cancel>,
     statuses: BTreeMap<RepoKey, RepoStatus>,
     dirty: BTreeSet<RepoKey>,
@@ -263,7 +264,7 @@ impl VcsState {
             limits,
             active: false,
             generation: 0,
-            seen: (0, 0),
+            polled: false,
             discovering: None,
             statuses: BTreeMap::new(),
             dirty: BTreeSet::new(),
@@ -395,7 +396,6 @@ impl Ide {
             &crate::access::first_party("vcs"),
             crate::access::Elevation::VcsReadOnly,
         );
-        self.vcs.seen = (self.roots_generation, self.workspace_epoch);
         self.vcs_discover();
         self.toolchains_activate([super::tool_discovery::GIT_ECOSYSTEM.to_owned()]);
     }
@@ -655,39 +655,6 @@ impl Ide {
         self.vcs.supervisor.live().len()
     }
 
-    fn vcs_discover(&mut self) {
-        self.vcs.cancel_all();
-        self.vcs.generation += 1;
-        let cancel = Cancel::new();
-        self.vcs.discovering = Some(cancel.clone());
-        let registry = self.vcs.registry.clone();
-        let roots: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
-        let limits = self.vcs.limits.discovery;
-        let exclusions = self.exclusions.clone();
-        let tx = self.vcs.tx.clone();
-        let waker = self.vcs.waker.clone();
-        let generation = self.vcs.generation;
-        let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsStatus, move || {
-            let skip = |dir: &Path| {
-                dir.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| exclusions.is_excluded_name(n))
-            };
-            let discovery = registry.discover(&roots, limits, &skip, &cancel);
-            let _ = tx.send(Message::Discovered {
-                generation,
-                discovery,
-            });
-            waker();
-        });
-        if let Err(err) = spawned {
-            log::warn!("could not start version control discovery: {err}");
-            self.vcs.discovering = None;
-        }
-        self.vcs.version += 1;
-        self.mark(crate::invalidations::Invalidation::Vcs);
-    }
-
     /// From the watcher: these paths changed. Marks the repositories whose
     /// status may have changed; new metadata rediscovers.
     pub(super) fn vcs_paths_changed(&mut self, paths: &[PathBuf], rescan: bool) {
@@ -725,65 +692,9 @@ impl Ide {
         }
     }
 
-    /// Queue reads; a repository already queued gets one read, not two.
-    /// One being read now is read once more after it (its result may
-    /// predate the change).
-    fn vcs_mark_dirty(&mut self, keys: impl IntoIterator<Item = RepoKey>) {
-        for key in keys {
-            if !self.vcs.dirty.insert(key) {
-                self.vcs.counters.coalesced += 1;
-            }
-        }
-    }
-
-    /// Read due repositories at `at`, or earlier if already scheduled: a
-    /// steady stream of changes (a build writing files) must not keep
-    /// pushing the read back.
-    fn vcs_schedule(&mut self, at: Instant) {
-        self.vcs.refresh_at = Some(self.vcs.refresh_at.map_or(at, |t| t.min(at)));
-    }
-
     /// Counters of the version control subsystem.
     pub fn vcs_counters(&self) -> VcsCounters {
         self.vcs.counters
-    }
-
-    /// Read every status again after a short pause (the window regained
-    /// focus: anything may have changed, watched or not).
-    ///
-    /// At most one such refresh per `focus_interval`: focus changes in
-    /// between (a dialog, another window flashing) fold into one refresh
-    /// at the end of the interval, so focus can never drive a loop of
-    /// reads.
-    pub(super) fn vcs_mark_all_dirty(&mut self) {
-        if !self.vcs.active {
-            return;
-        }
-        let now = Instant::now();
-        if let Some(last) = self.vcs.focus_at
-            && now < last + self.vcs.limits.focus_interval
-        {
-            self.vcs.counters.focus_coalesced += 1;
-            self.vcs.focus_due = Some(last + self.vcs.limits.focus_interval);
-            return;
-        }
-        self.vcs.focus_at = Some(now);
-        self.vcs.focus_due = None;
-        let keys: Vec<RepoKey> = self
-            .vcs
-            .registry
-            .repositories()
-            .iter()
-            .filter(|repo| {
-                let provider = self.vcs.registry.provider(&repo.provider);
-                can_read_status(repo, provider.map(|p| p.as_ref()))
-            })
-            .map(|repo| (repo.provider.clone(), repo.root.clone()))
-            .collect();
-        self.vcs_mark_dirty(keys);
-        if !self.vcs.dirty.is_empty() {
-            self.vcs_schedule(Instant::now() + self.vcs.limits.debounce);
-        }
     }
 
     /// Metadata folder names of every enabled provider (`.git`).
@@ -807,205 +718,13 @@ impl Ide {
         folders
     }
 
-    /// From [`Ide::poll`]: apply results, follow folder changes, start due
-    /// status reads.
+    /// From [`Ide::poll`], after the subsystem's own poll: results of
+    /// diffs, operations, history and merges, which read documents.
     pub(super) fn vcs_tick(&mut self, now: Instant, events: &mut Vec<super::IdeEvent>) {
         if !self.vcs.active {
             return;
         }
-        let mut changed = false;
-        if self.vcs.focus_due.is_some_and(|t| now >= t) {
-            self.vcs.focus_due = None;
-            self.vcs.focus_at = None;
-            self.vcs_mark_all_dirty();
-        }
-        if self.vcs.seen != (self.roots_generation, self.workspace_epoch) {
-            self.vcs.seen = (self.roots_generation, self.workspace_epoch);
-            let roots: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
-            self.vcs.registry.retain_roots(&roots);
-            self.vcs
-                .statuses
-                .retain(|(p, r), _| self.vcs.registry.repository(p, r).is_some());
-            self.vcs.rebuild_index();
-            if roots.is_empty() {
-                self.vcs.cancel_all();
-                self.vcs.ops.cancel_all();
-                self.vcs.history.clear();
-                self.vcs.merges.clear();
-                self.vcs.generation += 1;
-                self.vcs.version += 1;
-                self.mark(crate::invalidations::Invalidation::Vcs);
-                events.push(super::IdeEvent::Changed);
-                return;
-            }
-            self.vcs_discover();
-            changed = true;
-        }
-        while let Ok(message) = self.vcs.rx.try_recv() {
-            match message {
-                Message::Discovered {
-                    generation,
-                    discovery,
-                } => {
-                    if generation != self.vcs.generation || discovery.cancelled {
-                        continue;
-                    }
-                    self.vcs.discovering = None;
-                    self.vcs.registry.apply(discovery);
-                    let boundaries = self
-                        .vcs
-                        .registry
-                        .repositories()
-                        .iter()
-                        .filter(|r| r.working_tree)
-                        .map(|r| crate::exclusions::Boundary {
-                            root: r.root.clone(),
-                            provider: r.provider.clone(),
-                        })
-                        .collect();
-                    self.exclusions.set_boundaries(boundaries);
-                    let known: BTreeSet<RepoKey> = self
-                        .vcs
-                        .registry
-                        .repositories()
-                        .iter()
-                        .map(|r| (r.provider.clone(), r.root.clone()))
-                        .collect();
-                    self.vcs.statuses.retain(|k, _| known.contains(k));
-                    for repo in self.vcs.registry.repositories().to_vec() {
-                        let key = (repo.provider.clone(), repo.root.clone());
-                        let provider = self.vcs.registry.provider(&repo.provider).cloned();
-                        if can_read_status(&repo, provider.as_deref()) {
-                            self.vcs
-                                .statuses
-                                .entry(key.clone())
-                                .or_insert(RepoStatus::Loading);
-                            self.vcs.dirty.insert(key);
-                        } else {
-                            self.vcs
-                                .statuses
-                                .insert(key, unavailable(&repo, provider.as_deref()));
-                        }
-                    }
-                    self.vcs.refresh_at = Some(now);
-                    self.vcs.rebuild_index();
-                    changed = true;
-                }
-                Message::Status {
-                    generation,
-                    key,
-                    result,
-                } => {
-                    if generation != self.vcs.generation {
-                        continue;
-                    }
-                    self.vcs.running.remove(&key);
-                    if self.vcs.registry.repository(&key.0, &key.1).is_none() {
-                        continue;
-                    }
-                    let status = match result {
-                        Ok(report) => {
-                            self.vcs.backoff.remove(&key);
-                            RepoStatus::Ready(report)
-                        }
-                        Err(VcsError::Cancelled) => continue,
-                        // The configuration changed while reading: keep the
-                        // last status and read again soon, a bounded number
-                        // of times.
-                        Err(VcsError::Stale(reason)) => {
-                            let failures = self.vcs_back_off(&key, now);
-                            if failures <= self.vcs.limits.max_stale_retries {
-                                log::info!(
-                                    "version control: status of {} was stale ({reason}); retry {failures} of {}",
-                                    key.1.display(),
-                                    self.vcs.limits.max_stale_retries
-                                );
-                                self.vcs_mark_dirty([key]);
-                                continue;
-                            }
-                            self.vcs.counters.gave_up += 1;
-                            RepoStatus::Failed(format!(
-                                "the repository's configuration kept changing while its status was read ({reason}); refresh to try again"
-                            ))
-                        }
-                        Err(VcsError::NotInitialised) => {
-                            self.vcs.backoff.remove(&key);
-                            RepoStatus::Unavailable(VcsError::NotInitialised.to_string())
-                        }
-                        Err(err) => {
-                            // Shown in the status; automatic reads back off
-                            // so a broken repository or tool cannot cause a
-                            // storm of launches.
-                            let failures = self.vcs_back_off(&key, now);
-                            log::warn!(
-                                "version control: status of {} failed (attempt {failures}, next automatic read in {} s): {err}",
-                                key.1.display(),
-                                self.vcs.backoff[&key]
-                                    .not_before
-                                    .saturating_duration_since(now)
-                                    .as_secs()
-                            );
-                            RepoStatus::Failed(err.to_string())
-                        }
-                    };
-                    self.vcs.diffs.bump_epoch(&key);
-                    self.vcs.statuses.insert(key, status);
-                    self.vcs.rebuild_index();
-                    changed = true;
-                }
-            }
-        }
-        if self.vcs.refresh_at.is_some_and(|t| now >= t) {
-            self.vcs.refresh_at = None;
-            let mut held: Option<Instant> = None;
-            let mut due: Vec<RepoKey> = Vec::new();
-            for key in &self.vcs.dirty {
-                if self.vcs.running.contains_key(key) {
-                    continue;
-                }
-                match self.vcs.backoff.get(key) {
-                    Some(b) if b.not_before > now => {
-                        self.vcs.counters.held_back += 1;
-                        held = Some(held.map_or(b.not_before, |t| t.min(b.not_before)));
-                    }
-                    _ => due.push(key.clone()),
-                }
-            }
-            if let Some(at) = held {
-                self.vcs.refresh_at = Some(at);
-            }
-            for key in due {
-                if self.vcs.running.len() >= self.vcs.limits.max_running {
-                    // The rest start as these finish.
-                    let soon = now + self.vcs.limits.debounce;
-                    self.vcs.refresh_at = Some(self.vcs.refresh_at.map_or(soon, |t| t.min(soon)));
-                    break;
-                }
-                self.vcs.dirty.remove(&key);
-                if self.vcs.backoff.contains_key(&key) {
-                    self.vcs.counters.retries += 1;
-                }
-                self.vcs_start_status(key);
-                changed = true;
-            }
-        }
-        if self.vcs.refresh_at.is_none()
-            && self.vcs.running.len() < self.vcs.limits.max_running
-            && let Some(at) = self
-                .vcs
-                .dirty
-                .iter()
-                .filter(|k| !self.vcs.running.contains_key(*k))
-                .map(|k| {
-                    self.vcs
-                        .backoff
-                        .get(k)
-                        .map_or(now, |b| b.not_before.max(now))
-                })
-                .min()
-        {
-            self.vcs.refresh_at = Some(at);
-        }
+        let mut changed = std::mem::take(&mut self.vcs.polled);
         changed |= self.vcs_diff_tick(now);
         changed |= self.vcs_ops_tick();
         changed |= self.vcs_history_tick(now);
@@ -1017,12 +736,288 @@ impl Ide {
         }
     }
 
+    fn vcs_discover(&mut self) {
+        let mut parts = self.parts(Instant::now());
+        parts.vcs.discover(&mut parts.cx);
+    }
+
+    fn vcs_mark_dirty(&mut self, keys: impl IntoIterator<Item = RepoKey>) {
+        self.vcs.mark_dirty(keys);
+    }
+
+    fn vcs_schedule(&mut self, at: Instant) {
+        self.vcs.schedule(at);
+    }
+
+    /// Read every status again after a short pause (the window regained
+    /// focus). See [`VcsState::mark_all_dirty`].
+    pub(super) fn vcs_mark_all_dirty(&mut self) {
+        self.vcs.mark_all_dirty(Instant::now());
+    }
+}
+impl VcsState {
+    fn discover(&mut self, cx: &mut Cx<'_>) {
+        self.cancel_all();
+        self.generation += 1;
+        let cancel = Cancel::new();
+        self.discovering = Some(cancel.clone());
+        let registry = self.registry.clone();
+        let roots = cx.root_paths();
+        let limits = self.limits.discovery;
+        let exclusions = cx.exclusions.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        let generation = self.generation;
+        let spawned = self.pool.spawn(crate::pool::Lane::VcsStatus, move || {
+            let skip = |dir: &Path| {
+                dir.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| exclusions.is_excluded_name(n))
+            };
+            let discovery = registry.discover(&roots, limits, &skip, &cancel);
+            let _ = tx.send(Message::Discovered {
+                generation,
+                discovery,
+            });
+            waker();
+        });
+        if let Err(err) = spawned {
+            log::warn!("could not start version control discovery: {err}");
+            self.discovering = None;
+        }
+        self.version += 1;
+        cx.mark(crate::invalidations::Invalidation::Vcs);
+    }
+
+    /// Queue reads; a repository already queued gets one read, not two.
+    /// One being read now is read once more after it (its result may
+    /// predate the change).
+    fn mark_dirty(&mut self, keys: impl IntoIterator<Item = RepoKey>) {
+        for key in keys {
+            if !self.dirty.insert(key) {
+                self.counters.coalesced += 1;
+            }
+        }
+    }
+
+    /// Read due repositories at `at`, or earlier if already scheduled: a
+    /// steady stream of changes (a build writing files) must not keep
+    /// pushing the read back.
+    fn schedule(&mut self, at: Instant) {
+        self.refresh_at = Some(self.refresh_at.map_or(at, |t| t.min(at)));
+    }
+
+    /// Read every status again after a short pause (the window regained
+    /// focus: anything may have changed, watched or not).
+    ///
+    /// At most one such refresh per `focus_interval`: focus changes in
+    /// between (a dialog, another window flashing) fold into one refresh
+    /// at the end of the interval, so focus can never drive a loop of
+    /// reads.
+    fn mark_all_dirty(&mut self, now: Instant) {
+        if !self.active {
+            return;
+        }
+        if let Some(last) = self.focus_at
+            && now < last + self.limits.focus_interval
+        {
+            self.counters.focus_coalesced += 1;
+            self.focus_due = Some(last + self.limits.focus_interval);
+            return;
+        }
+        self.focus_at = Some(now);
+        self.focus_due = None;
+        let keys: Vec<RepoKey> = self
+            .registry
+            .repositories()
+            .iter()
+            .filter(|repo| {
+                let provider = self.registry.provider(&repo.provider);
+                can_read_status(repo, provider.map(|p| p.as_ref()))
+            })
+            .map(|repo| (repo.provider.clone(), repo.root.clone()))
+            .collect();
+        self.mark_dirty(keys);
+        if !self.dirty.is_empty() {
+            self.schedule(now + self.limits.debounce);
+        }
+    }
+
+    /// Status work of one turn: a folded focus refresh, discovery and
+    /// status results, and due reads. Returns whether anything shown
+    /// changed.
+    fn poll_status(&mut self, cx: &mut Cx<'_>) -> bool {
+        let now = cx.now;
+        let mut changed = false;
+        if self.focus_due.is_some_and(|t| now >= t) {
+            self.focus_due = None;
+            self.focus_at = None;
+            self.mark_all_dirty(now);
+        }
+        while let Ok(message) = self.rx.try_recv() {
+            match message {
+                Message::Discovered {
+                    generation,
+                    discovery,
+                } => {
+                    if generation != self.generation || discovery.cancelled {
+                        continue;
+                    }
+                    self.discovering = None;
+                    self.registry.apply(discovery);
+                    let boundaries = self
+                        .registry
+                        .repositories()
+                        .iter()
+                        .filter(|r| r.working_tree)
+                        .map(|r| crate::exclusions::Boundary {
+                            root: r.root.clone(),
+                            provider: r.provider.clone(),
+                        })
+                        .collect();
+                    cx.exclusions.set_boundaries(boundaries);
+                    let known: BTreeSet<RepoKey> = self
+                        .registry
+                        .repositories()
+                        .iter()
+                        .map(|r| (r.provider.clone(), r.root.clone()))
+                        .collect();
+                    self.statuses.retain(|k, _| known.contains(k));
+                    for repo in self.registry.repositories().to_vec() {
+                        let key = (repo.provider.clone(), repo.root.clone());
+                        let provider = self.registry.provider(&repo.provider).cloned();
+                        if can_read_status(&repo, provider.as_deref()) {
+                            self.statuses
+                                .entry(key.clone())
+                                .or_insert(RepoStatus::Loading);
+                            self.dirty.insert(key);
+                        } else {
+                            self.statuses
+                                .insert(key, unavailable(&repo, provider.as_deref()));
+                        }
+                    }
+                    self.refresh_at = Some(now);
+                    self.rebuild_index();
+                    changed = true;
+                }
+                Message::Status {
+                    generation,
+                    key,
+                    result,
+                } => {
+                    if generation != self.generation {
+                        continue;
+                    }
+                    self.running.remove(&key);
+                    if self.registry.repository(&key.0, &key.1).is_none() {
+                        continue;
+                    }
+                    let status = match result {
+                        Ok(report) => {
+                            self.backoff.remove(&key);
+                            RepoStatus::Ready(report)
+                        }
+                        Err(VcsError::Cancelled) => continue,
+                        // The configuration changed while reading: keep the
+                        // last status and read again soon, a bounded number
+                        // of times.
+                        Err(VcsError::Stale(reason)) => {
+                            let failures = self.back_off(&key, now);
+                            if failures <= self.limits.max_stale_retries {
+                                log::info!(
+                                    "version control: status of {} was stale ({reason}); retry {failures} of {}",
+                                    key.1.display(),
+                                    self.limits.max_stale_retries
+                                );
+                                self.mark_dirty([key]);
+                                continue;
+                            }
+                            self.counters.gave_up += 1;
+                            RepoStatus::Failed(format!(
+                                "the repository's configuration kept changing while its status was read ({reason}); refresh to try again"
+                            ))
+                        }
+                        Err(VcsError::NotInitialised) => {
+                            self.backoff.remove(&key);
+                            RepoStatus::Unavailable(VcsError::NotInitialised.to_string())
+                        }
+                        Err(err) => {
+                            // Shown in the status; automatic reads back off
+                            // so a broken repository or tool cannot cause a
+                            // storm of launches.
+                            let failures = self.back_off(&key, now);
+                            log::warn!(
+                                "version control: status of {} failed (attempt {failures}, next automatic read in {} s): {err}",
+                                key.1.display(),
+                                self.backoff[&key]
+                                    .not_before
+                                    .saturating_duration_since(now)
+                                    .as_secs()
+                            );
+                            RepoStatus::Failed(err.to_string())
+                        }
+                    };
+                    self.diffs.bump_epoch(&key);
+                    self.statuses.insert(key, status);
+                    self.rebuild_index();
+                    changed = true;
+                }
+            }
+        }
+        if self.refresh_at.is_some_and(|t| now >= t) {
+            self.refresh_at = None;
+            let mut held: Option<Instant> = None;
+            let mut due: Vec<RepoKey> = Vec::new();
+            for key in &self.dirty {
+                if self.running.contains_key(key) {
+                    continue;
+                }
+                match self.backoff.get(key) {
+                    Some(b) if b.not_before > now => {
+                        self.counters.held_back += 1;
+                        held = Some(held.map_or(b.not_before, |t| t.min(b.not_before)));
+                    }
+                    _ => due.push(key.clone()),
+                }
+            }
+            if let Some(at) = held {
+                self.refresh_at = Some(at);
+            }
+            for key in due {
+                if self.running.len() >= self.limits.max_running {
+                    // The rest start as these finish.
+                    let soon = now + self.limits.debounce;
+                    self.refresh_at = Some(self.refresh_at.map_or(soon, |t| t.min(soon)));
+                    break;
+                }
+                self.dirty.remove(&key);
+                if self.backoff.contains_key(&key) {
+                    self.counters.retries += 1;
+                }
+                self.start_status(cx, key);
+                changed = true;
+            }
+        }
+        if self.refresh_at.is_none()
+            && self.running.len() < self.limits.max_running
+            && let Some(at) = self
+                .dirty
+                .iter()
+                .filter(|k| !self.running.contains_key(*k))
+                .map(|k| self.backoff.get(k).map_or(now, |b| b.not_before.max(now)))
+                .min()
+        {
+            self.refresh_at = Some(at);
+        }
+        changed
+    }
+
     /// Record a failed read of `key`: the next automatic read waits
     /// `retry_base`, doubling per failure up to `retry_max`. Returns the
     /// number of failures in a row.
-    fn vcs_back_off(&mut self, key: &RepoKey, now: Instant) -> u32 {
-        let limits = self.vcs.limits;
-        let entry = self.vcs.backoff.entry(key.clone()).or_insert(Backoff {
+    fn back_off(&mut self, key: &RepoKey, now: Instant) -> u32 {
+        let limits = self.limits;
+        let entry = self.backoff.entry(key.clone()).or_insert(Backoff {
             failures: 0,
             not_before: now,
         });
@@ -1036,18 +1031,20 @@ impl Ide {
         entry.failures
     }
 
-    fn vcs_start_status(&mut self, key: RepoKey) {
-        let Some(repo) = self.vcs.registry.repository(&key.0, &key.1).cloned() else {
+    fn start_status(&mut self, cx: &Cx<'_>, key: RepoKey) {
+        let Some(repo) = self.registry.repository(&key.0, &key.1).cloned() else {
             return;
         };
-        let Some(provider) = self.vcs.registry.provider(&key.0).cloned() else {
+        let Some(provider) = self.registry.provider(&key.0).cloned() else {
             return;
         };
-        let workspace = self
+        let workspace = cx
+            .access
             .owner_root(&repo.root)
             .map(|w| w.root().to_path_buf())
             .or_else(|| {
-                self.roots
+                cx.access
+                    .roots
                     .iter()
                     .find(|r| r.root().starts_with(&repo.root))
                     .map(|r| r.root().to_path_buf())
@@ -1055,16 +1052,16 @@ impl Ide {
             .unwrap_or_else(|| repo.root.clone());
         let cancel = Cancel::new();
         let ctx = StatusContext {
-            supervisor: self.vcs.supervisor.clone(),
+            supervisor: self.supervisor.clone(),
             workspace,
-            max_files: self.vcs.limits.max_files,
+            max_files: self.limits.max_files,
             cancel: cancel.clone(),
         };
-        let tx = self.vcs.tx.clone();
-        let waker = self.vcs.waker.clone();
-        let generation = self.vcs.generation;
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        let generation = self.generation;
         let thread_key = key.clone();
-        let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsStatus, move || {
+        let spawned = self.pool.spawn(crate::pool::Lane::VcsStatus, move || {
             let result = provider.status(&repo, &ctx);
             let _ = tx.send(Message::Status {
                 generation,
@@ -1075,14 +1072,55 @@ impl Ide {
         });
         match spawned {
             Ok(_) => {
-                self.vcs.counters.status_reads += 1;
-                self.vcs.running.insert(key, cancel);
+                self.counters.status_reads += 1;
+                self.running.insert(key, cancel);
             }
             Err(err) => {
                 log::warn!("could not start a version control status read: {err}");
-                self.vcs.dirty.insert(key);
+                self.dirty.insert(key);
             }
         }
+    }
+}
+
+impl Subsystem for VcsState {
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        if self.active && self.poll_status(cx) {
+            self.polled = true;
+        }
+    }
+
+    /// Forget repositories of folders that left; discover again over the
+    /// folders now open (none: cancel everything).
+    fn roots_changed(&mut self, cx: &mut Cx<'_>) {
+        if !self.active {
+            return;
+        }
+        let roots = cx.root_paths();
+        self.registry.retain_roots(&roots);
+        self.statuses
+            .retain(|(p, r), _| self.registry.repository(p, r).is_some());
+        self.rebuild_index();
+        if roots.is_empty() {
+            self.cancel_all();
+            self.ops.cancel_all();
+            self.history.clear();
+            self.merges.clear();
+            self.generation += 1;
+            self.version += 1;
+            cx.mark(crate::invalidations::Invalidation::Vcs);
+            return;
+        }
+        self.discover(cx);
+    }
+
+    // Read-only status, diff and history work runs in restricted folders
+    // too (the `VcsReadOnly` elevation); operations check access when they
+    // start. Nothing running depends on a permission.
+
+    fn shutdown(&mut self) {
+        self.cancel_all();
+        self.ops.cancel_all();
     }
 }
 
