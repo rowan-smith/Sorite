@@ -503,6 +503,7 @@ pub struct Ide {
     resources: resources::ResourceState,
     /// Proposals waiting for review, change journals (PF-008).
     pub(crate) proposals: crate::proposals::ProposalStore,
+    pub(crate) capabilities: crate::capabilities::CapabilityState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -703,6 +704,7 @@ impl Ide {
             history: history::HistoryState::default(),
             resources: resources::ResourceState::default(),
             proposals: crate::proposals::ProposalStore::default(),
+            capabilities: crate::capabilities::CapabilityState::builtin(),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -3757,6 +3759,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) terminals: &'a mut terminals::TerminalState,
     pub(crate) vcs: &'a mut vcs::VcsState,
     pub(crate) proposals: &'a mut crate::proposals::ProposalStore,
+    pub(crate) capabilities: &'a mut crate::capabilities::CapabilityState,
 }
 
 impl Ide {
@@ -3777,6 +3780,7 @@ impl Ide {
             terminals: &mut self.terminals,
             vcs: &mut self.vcs,
             proposals: &mut self.proposals,
+            capabilities: &mut self.capabilities,
         }
     }
 
@@ -3793,8 +3797,9 @@ impl Ide {
             terminals,
             vcs,
             proposals,
+            capabilities,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 4] = [tasks, terminals, vcs, proposals];
+        let all: [&mut dyn Subsystem; 5] = [tasks, terminals, vcs, proposals, capabilities];
         for subsystem in all {
             step(subsystem, &mut cx);
         }

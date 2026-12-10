@@ -316,7 +316,7 @@ fn an_agent_task_runs_only_with_the_users_confirmation() {
 fn forged_caller_fields_in_tool_input_are_refused() {
     // Tool input is checked against a schema with no extra properties: a
     // call cannot carry a caller, origin or class.
-    let tools = ide_core::ai::tools::ToolRegistry::builtin();
+    let tools = ide_core::capabilities::builtin_tool_registry();
     for def in tools.tools() {
         let call = ide_core::ai::model::ToolCall {
             id: "1".into(),
@@ -337,9 +337,11 @@ fn every_command_and_tool_is_classified() {
         let class = f.ide.command_class(&c.id).expect("registered");
         lines.push(format!("command {} {class:?}", c.id));
     }
-    let tools = ide_core::ai::tools::ToolRegistry::builtin();
+    let tools = f.ide.tool_registry();
     for def in tools.tools() {
-        let class = ide_core::ai_tools::tool_class_of(def.id)
+        let class = f
+            .ide
+            .capability_class(&def.id)
             .unwrap_or_else(|| panic!("tool {} has no class", def.id));
         // The class agrees with the tool's declared access.
         use ide_core::ai::tools::ToolAccess;
@@ -356,6 +358,17 @@ fn every_command_and_tool_is_classified() {
         };
         assert!(agrees, "{}: {class:?} vs {:?}", def.id, def.access);
         lines.push(format!("tool {} {class:?}", def.id));
+    }
+    // Every other registered capability (queries, context sources).
+    for d in f.ide.capability_registry().list(&Default::default()) {
+        if !d.tool {
+            let role = if d.context.is_some() {
+                "context"
+            } else {
+                "query"
+            };
+            lines.push(format!("{role} {} {:?}", d.id, d.class));
+        }
     }
     lines.sort();
     let table = lines.join("\n") + "\n";

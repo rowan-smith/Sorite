@@ -9,9 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ide_core::ai::ToolCall;
-use ide_core::ai::tools::{
-    ToolError, ToolErrorKind, ToolHost, ToolOutput, ToolRegistry, ToolStart,
-};
+use ide_core::ai::tools::{ToolError, ToolErrorKind, ToolHost, ToolOutput, ToolStart};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
 use ide_core::text::EditCommand;
@@ -46,7 +44,7 @@ fn start(
     name: &str,
     args: Value,
 ) -> Result<ToolStart, ToolError> {
-    let tools = ToolRegistry::builtin();
+    let tools = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = tools.parse(&ToolCall {
         id: format!("c{id}"),
         name: name.into(),

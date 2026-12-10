@@ -8,10 +8,13 @@
 //! the host already has (open documents, search results, diagnostics,
 //! syntax trees, task results, debugger snapshots).
 //!
-//! Ranking is fixed and deterministic: user attachments, then the
+//! Only the context sources the host registered are asked
+//! ([`AiHost::context_sources`]), in their registered priority order, which
+//! is deterministic: for the built-in sources, user attachments, then the
 //! selection and nearby code, then related symbols, diagnostics, projects,
 //! task results and debugger state, then search results; ties keep the
-//! order the caller gave.
+//! order the caller gave. A request for an unregistered source is listed
+//! as omitted.
 //!
 //! Everything in a bundle is untrusted data. [`ContextBundle::render`]
 //! wraps each piece in a `<context>` element and the system prompt tells
@@ -294,10 +297,28 @@ impl ContextEngine {
         cancel: &CancelToken,
     ) -> Result<(ContextBundle, Vec<Retrieved>), AiError> {
         let started = Instant::now();
-        let mut order: Vec<(usize, &ContextRequest)> = requests.iter().enumerate().collect();
-        order.sort_by_key(|(index, request)| (SourceKind::of(request).tier(), *index));
-
+        // Only registered sources are asked, in their priority order.
+        let sources = host.context_sources();
+        let priority = |request: &ContextRequest| {
+            sources
+                .iter()
+                .find(|s| s.id == request.source())
+                .map(|s| s.priority)
+        };
+        let mut order: Vec<(usize, &ContextRequest)> = Vec::new();
         let mut bundle = ContextBundle::default();
+        for (index, request) in requests.iter().enumerate() {
+            if priority(request).is_some() {
+                order.push((index, request));
+            } else {
+                bundle.omitted.push(Omission {
+                    what: request.describe(),
+                    reason: "no registered context source provides it".into(),
+                });
+            }
+        }
+        order.sort_by_key(|(index, request)| (priority(request), *index));
+
         let mut retrieved = Vec::new();
         let mut identities: Vec<Identity> = Vec::new();
         let mut fingerprints: Vec<(u64, String)> = Vec::new();

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::ai::ToolCall;
 use ide_core::ai::host::{AiHost, ContextRequest};
-use ide_core::ai::tools::{ToolHost, ToolRegistry, ToolStart};
+use ide_core::ai::tools::{ToolHost, ToolStart};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
 use ide_core::exclusions::GlobalExcludes;
@@ -176,7 +176,7 @@ fn consumers_share_the_ignore_service_with_their_own_policies() {
         ide: &mut f.ide,
         tools: &mut tools,
     };
-    let registry = ToolRegistry::builtin();
+    let registry = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = registry
         .parse(&ToolCall {
             id: "c1".into(),

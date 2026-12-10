@@ -552,8 +552,8 @@ fn main() -> Result<(), String> {
 
 /// One agent tool call through the core's tool host, waited for.
 fn agent_scan(ide: &mut Ide, tool: &str, args: Value) {
-    use ide_core::ai::tools::{ToolHost, ToolRegistry, ToolStart};
-    let tools = ToolRegistry::builtin();
+    use ide_core::ai::tools::{ToolHost, ToolStart};
+    let tools = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = tools
         .parse(&ide_core::ai::ToolCall {
             id: "perf".into(),

@@ -1,0 +1,321 @@
+[
+  {
+    "access": "read",
+    "description": "Read lines of a workspace file (at most 400 lines). Returns: the numbered lines and the file's revision.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "end_line": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        },
+        "start_line": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "start_line",
+        "end_line"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 400,
+    "max_output_bytes": 65536,
+    "name": "axiom__read_range__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "read",
+    "description": "List files under a workspace folder (ignored and secret files are left out). Returns: workspace-relative file paths.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 500,
+    "max_output_bytes": 32768,
+    "name": "axiom__list_files__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "read",
+    "description": "Search workspace files for literal text. Returns: matching lines as path:line: text.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "maxLength": 200,
+          "minLength": 2,
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 200,
+    "max_output_bytes": 32768,
+    "name": "axiom__search_text__v1",
+    "timeout_secs": 10
+  },
+  {
+    "access": "read",
+    "description": "Find the definition of the symbol at a position, from the language server. The file must be open in the editor. Returns: definition locations as path:line:column.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "line": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 50,
+    "max_output_bytes": 16384,
+    "name": "axiom__definitions__v1",
+    "timeout_secs": 10
+  },
+  {
+    "access": "read",
+    "description": "Find references to the symbol at a position, from the language server. The file must be open in the editor. Returns: reference locations as path:line:column.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "line": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 200,
+    "max_output_bytes": 32768,
+    "name": "axiom__references__v1",
+    "timeout_secs": 10
+  },
+  {
+    "access": "read",
+    "description": "Current problems for one file or the whole folder. Returns: problems with severity, location and message.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 200,
+    "max_output_bytes": 32768,
+    "name": "axiom__diagnostics__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "read",
+    "description": "The discovered projects, their targets and the configured tasks with their ids. Returns: projects, targets and task ids.",
+    "input_schema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 200,
+    "max_output_bytes": 32768,
+    "name": "axiom__project_info__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "read",
+    "description": "Results of the most recent finished build, check and test runs. Returns: exit status, problems, failed tests and output tails.",
+    "input_schema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 100,
+    "max_output_bytes": 32768,
+    "name": "axiom__task_results__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "read debugger state",
+    "description": "The paused debugger's stack and safely readable values of the selected frame, and deterministic predictions. Needs the user's debugger permission. Returns: observed stack and values, and predictions labelled as such.",
+    "input_schema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 200,
+    "max_output_bytes": 32768,
+    "name": "axiom__debugger_snapshot__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "propose changes",
+    "description": "Propose source changes for the user to review. Nothing changes unless the user applies them. Returns: whether the user applied or rejected the proposal.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "edits": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "end_line": {
+                      "type": "integer"
+                    },
+                    "new_text": {
+                      "type": "string"
+                    },
+                    "old_text": {
+                      "type": "string"
+                    },
+                    "start_line": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "start_line",
+                    "end_line",
+                    "old_text",
+                    "new_text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "path": {
+                "description": "Workspace-relative path with `/` separators",
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "revision",
+              "edits"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "new_files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "description": "Workspace-relative path with `/` separators",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "explanation"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 524288,
+    "max_items": 20,
+    "max_output_bytes": 4096,
+    "name": "axiom__propose_edit__v1",
+    "timeout_secs": 5
+  },
+  {
+    "access": "run a configured task",
+    "description": "Run a configured build, check or test task by its id, after the user approves it. Returns: the actual exit status, problems and test results.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 100,
+    "max_output_bytes": 32768,
+    "name": "axiom__run_task__v1",
+    "timeout_secs": 600
+  }
+]

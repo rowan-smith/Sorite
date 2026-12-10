@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::edit::{EditPlan, check_relative};
+use crate::edit::check_relative;
 use crate::host::AiHost;
 use crate::model::{ToolCall, ToolSpec};
 
@@ -65,18 +65,39 @@ pub struct ToolLimits {
     pub timeout: Duration,
 }
 
-/// One tool's description.
-#[derive(Debug, Clone, PartialEq)]
+/// Checks a call's arguments and turns them into a [`ToolInput`].
+pub type Validator = fn(&ToolDef, &Value) -> Result<ToolInput, ToolError>;
+
+/// One tool's description, as registered by the host. The list of tools a
+/// run may use comes from the host's capability registry
+/// ([`crate::host::AiHost::ai_tools`]); this crate declares none.
+#[derive(Debug, Clone)]
 pub struct ToolDef {
     /// Qualified id: `namespace.name`.
-    pub id: &'static str,
+    pub id: String,
     pub version: u32,
-    pub description: &'static str,
+    pub description: String,
     pub input_schema: Value,
     /// What the output contains.
-    pub output: &'static str,
+    pub output: String,
     pub access: ToolAccess,
     pub limits: ToolLimits,
+    /// Strict validation of the arguments (see [`validate`]).
+    pub validate: Validator,
+}
+
+impl PartialEq for ToolDef {
+    /// Two definitions are the same tool when everything the model and
+    /// the host see is the same (the validator is not compared).
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.version == other.version
+            && self.description == other.description
+            && self.input_schema == other.input_schema
+            && self.output == other.output
+            && self.access == other.access
+            && self.limits == other.limits
+    }
 }
 
 impl ToolDef {
@@ -142,6 +163,18 @@ pub struct DiagnosticsInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PathInput {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryInput {
+    pub query: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NoInput {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -151,65 +184,138 @@ pub struct RunTask {
     pub task_id: String,
 }
 
-/// A validated tool call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ToolInput {
-    ReadRange(ReadRange),
-    ListFiles(ListFiles),
-    SearchText(SearchText),
-    Definitions(SymbolPosition),
-    References(SymbolPosition),
-    Diagnostics(DiagnosticsInput),
-    ProjectInfo,
-    TaskResults,
-    DebuggerSnapshot,
-    ProposeEdit(EditPlan),
-    RunTask(RunTask),
+/// A validated tool call: the tool's id, its arguments exactly as
+/// accepted, and what the run records about it. The host's handler reads
+/// its typed input back with [`ToolInput::typed`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolInput {
+    /// The tool's id (`axiom.read_range`).
+    pub tool: String,
+    pub args: Value,
+    summary: String,
+    paths: Vec<String>,
 }
 
 impl ToolInput {
+    pub fn new(tool: &str, args: Value, summary: String, paths: Vec<String>) -> Self {
+        Self {
+            tool: tool.to_owned(),
+            args,
+            summary,
+            paths,
+        }
+    }
+
     /// A short description for the activity log and audit (paths and ids,
     /// never file contents).
     pub fn summary(&self) -> String {
-        match self {
-            ToolInput::ReadRange(r) => format!("{} lines {}-{}", r.path, r.start_line, r.end_line),
-            ToolInput::ListFiles(l) => l.folder.clone().unwrap_or_else(|| ".".into()),
-            ToolInput::SearchText(s) => format!("\"{}\"", s.query),
-            ToolInput::Definitions(p) | ToolInput::References(p) => {
-                format!("{}:{}:{}", p.path, p.line, p.column)
-            }
-            ToolInput::Diagnostics(d) => d.path.clone().unwrap_or_else(|| "folder".into()),
-            ToolInput::ProjectInfo => "projects and tasks".into(),
-            ToolInput::TaskResults => "latest task results".into(),
-            ToolInput::DebuggerSnapshot => "paused debugger".into(),
-            ToolInput::ProposeEdit(plan) => {
-                let files: Vec<&str> = plan
-                    .changes
-                    .iter()
-                    .map(|c| c.path.as_str())
-                    .chain(plan.new_files.iter().map(|n| n.path.as_str()))
-                    .collect();
-                files.join(", ")
-            }
-            ToolInput::RunTask(r) => r.task_id.clone(),
-        }
+        self.summary.clone()
     }
 
     /// Workspace-relative paths the call names.
     pub fn paths(&self) -> Vec<&str> {
-        match self {
-            ToolInput::ReadRange(r) => vec![&r.path],
-            ToolInput::ListFiles(l) => l.folder.as_deref().into_iter().collect(),
-            ToolInput::Definitions(p) | ToolInput::References(p) => vec![&p.path],
-            ToolInput::Diagnostics(d) => d.path.as_deref().into_iter().collect(),
-            ToolInput::ProposeEdit(plan) => plan
-                .changes
-                .iter()
-                .map(|c| c.path.as_str())
-                .chain(plan.new_files.iter().map(|n| n.path.as_str()))
-                .collect(),
-            _ => Vec::new(),
+        self.paths.iter().map(String::as_str).collect()
+    }
+
+    /// The arguments as the tool's typed input.
+    pub fn typed<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+        typed(&self.args)
+    }
+
+    pub fn is(&self, tool: &str) -> bool {
+        self.tool == tool
+    }
+}
+
+/// Validators for the built-in tools' inputs. Each is strict: unknown
+/// fields, out-of-range numbers and unsafe paths are refused. A host names
+/// one when it registers a tool.
+pub mod validate {
+    use super::*;
+
+    fn input(def: &ToolDef, args: &Value, summary: String, paths: Vec<String>) -> ToolInput {
+        ToolInput::new(&def.id, args.clone(), summary, paths)
+    }
+
+    pub fn read_range(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let r: ReadRange = typed(args)?;
+        if r.start_line == 0 || r.end_line < r.start_line {
+            return Err(invalid(
+                "start_line must be at least 1 and not after end_line",
+            ));
         }
+        let summary = format!("{} lines {}-{}", r.path, r.start_line, r.end_line);
+        Ok(input(def, args, summary, vec![r.path]))
+    }
+
+    pub fn list_files(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let l: ListFiles = typed(args)?;
+        let summary = l.folder.clone().unwrap_or_else(|| ".".into());
+        Ok(input(def, args, summary, l.folder.into_iter().collect()))
+    }
+
+    pub fn search_text(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let s: SearchText = typed(args)?;
+        let len = s.query.chars().count();
+        if !(2..=200).contains(&len) {
+            return Err(invalid("query must be 2 to 200 characters"));
+        }
+        Ok(input(def, args, format!("\"{}\"", s.query), Vec::new()))
+    }
+
+    pub fn position(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let p: SymbolPosition = typed(args)?;
+        if p.line == 0 || p.column == 0 {
+            return Err(invalid("line and column are 1-based"));
+        }
+        let summary = format!("{}:{}:{}", p.path, p.line, p.column);
+        Ok(input(def, args, summary, vec![p.path]))
+    }
+
+    pub fn optional_path(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let d: DiagnosticsInput = typed(args)?;
+        let summary = d.path.clone().unwrap_or_else(|| "folder".into());
+        Ok(input(def, args, summary, d.path.into_iter().collect()))
+    }
+
+    pub fn required_path(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let d: PathInput = typed(args)?;
+        Ok(input(def, args, d.path.clone(), vec![d.path]))
+    }
+
+    pub fn query(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let q: QueryInput = typed(args)?;
+        let len = q.query.chars().count();
+        if !(1..=200).contains(&len) {
+            return Err(invalid("query must be 1 to 200 characters"));
+        }
+        Ok(input(def, args, format!("\"{}\"", q.query), Vec::new()))
+    }
+
+    /// A tool without arguments; `summary` is what the log shows.
+    pub fn none(def: &ToolDef, args: &Value, summary: &str) -> Result<ToolInput, ToolError> {
+        let _: NoInput = typed(args)?;
+        Ok(input(def, args, summary.to_owned(), Vec::new()))
+    }
+
+    pub fn propose_edit(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let plan = crate::edit::parse_edit_plan(&args.to_string())
+            .map_err(|e| ToolError::new(ToolErrorKind::InvalidInput, e.to_string()))?;
+        let files: Vec<String> = plan
+            .changes
+            .iter()
+            .map(|c| c.path.clone())
+            .chain(plan.new_files.iter().map(|n| n.path.clone()))
+            .collect();
+        Ok(input(def, args, files.join(", "), files))
+    }
+
+    pub fn run_task(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let r: RunTask = typed(args)?;
+        if r.task_id.is_empty() || r.task_id.len() > 512 {
+            return Err(invalid("task_id must name a configured task"));
+        }
+        Ok(input(def, args, r.task_id, Vec::new()))
     }
 }
 
@@ -318,18 +424,18 @@ pub trait ToolHost: AiHost {
     /// Stop a pending call (cancels its host work).
     fn cancel_tool(&mut self, call: u64);
 
-    /// What running `task_id` would do, for the approval prompt.
-    fn plan_execution(&self, task: &RunTask) -> Result<ExecutionPlan, ToolError>;
+    /// What running the task `input` names would do, for the approval
+    /// prompt.
+    fn plan_execution(&self, input: &ToolInput) -> Result<ExecutionPlan, ToolError>;
 }
 
-// ---- registry ----------------------------------------------------------------------
+// ---- registry view -----------------------------------------------------------------
 
 /// Version of the built-in tool set.
 pub const TOOL_SET_VERSION: u32 = 1;
 
-const KIB: usize = 1024;
-
-fn limits(input: usize, output: usize, items: usize, seconds: u64) -> ToolLimits {
+/// Limits in the shape hosts register them.
+pub fn limits(input: usize, output: usize, items: usize, seconds: u64) -> ToolLimits {
     ToolLimits {
         max_input_bytes: input,
         max_output_bytes: output,
@@ -338,192 +444,20 @@ fn limits(input: usize, output: usize, items: usize, seconds: u64) -> ToolLimits
     }
 }
 
-fn path_schema() -> Value {
+/// The schema of a workspace-relative path argument.
+pub fn path_schema() -> Value {
     json!({"type": "string", "description": "Workspace-relative path with `/` separators"})
 }
 
-/// The tools an agent may be offered.
-#[derive(Debug, Clone)]
+/// The tools one run may be offered: a view over the host's registry,
+/// taken when the run starts and filtered by the run's grants each turn.
+#[derive(Debug, Clone, Default)]
 pub struct ToolRegistry {
     tools: Vec<ToolDef>,
 }
 
 impl ToolRegistry {
-    /// The built-in tools.
-    pub fn builtin() -> Self {
-        let position = json!({
-            "type": "object",
-            "properties": {
-                "path": path_schema(),
-                "line": {"type": "integer", "minimum": 1},
-                "column": {"type": "integer", "minimum": 1}
-            },
-            "required": ["path", "line", "column"],
-            "additionalProperties": false
-        });
-        let tools = vec![
-            ToolDef {
-                id: "axiom.read_range",
-                version: 1,
-                description: "Read lines of a workspace file (at most 400 lines).",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "path": path_schema(),
-                        "start_line": {"type": "integer", "minimum": 1},
-                        "end_line": {"type": "integer", "minimum": 1}
-                    },
-                    "required": ["path", "start_line", "end_line"],
-                    "additionalProperties": false
-                }),
-                output: "the numbered lines and the file's revision.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 64 * KIB, 400, 5),
-            },
-            ToolDef {
-                id: "axiom.list_files",
-                version: 1,
-                description: "List files under a workspace folder (ignored and secret files are left out).",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {"folder": path_schema()},
-                    "additionalProperties": false
-                }),
-                output: "workspace-relative file paths.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 32 * KIB, 500, 5),
-            },
-            ToolDef {
-                id: "axiom.search_text",
-                version: 1,
-                description: "Search workspace files for literal text.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 200}},
-                    "required": ["query"],
-                    "additionalProperties": false
-                }),
-                output: "matching lines as path:line: text.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 32 * KIB, 200, 10),
-            },
-            ToolDef {
-                id: "axiom.definitions",
-                version: 1,
-                description: "Find the definition of the symbol at a position, from the language server. The file must be open in the editor.",
-                input_schema: position.clone(),
-                output: "definition locations as path:line:column.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 16 * KIB, 50, 10),
-            },
-            ToolDef {
-                id: "axiom.references",
-                version: 1,
-                description: "Find references to the symbol at a position, from the language server. The file must be open in the editor.",
-                input_schema: position,
-                output: "reference locations as path:line:column.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 32 * KIB, 200, 10),
-            },
-            ToolDef {
-                id: "axiom.diagnostics",
-                version: 1,
-                description: "Current problems for one file or the whole folder.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {"path": path_schema()},
-                    "additionalProperties": false
-                }),
-                output: "problems with severity, location and message.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 32 * KIB, 200, 5),
-            },
-            ToolDef {
-                id: "axiom.project_info",
-                version: 1,
-                description: "The discovered projects, their targets and the configured tasks with their ids.",
-                input_schema: json!({"type": "object", "additionalProperties": false}),
-                output: "projects, targets and task ids.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 32 * KIB, 200, 5),
-            },
-            ToolDef {
-                id: "axiom.task_results",
-                version: 1,
-                description: "Results of the most recent finished build, check and test runs.",
-                input_schema: json!({"type": "object", "additionalProperties": false}),
-                output: "exit status, problems, failed tests and output tails.",
-                access: ToolAccess::Read,
-                limits: limits(KIB, 32 * KIB, 100, 5),
-            },
-            ToolDef {
-                id: "axiom.debugger_snapshot",
-                version: 1,
-                description: "The paused debugger's stack and safely readable values of the selected frame, and deterministic predictions. Needs the user's debugger permission.",
-                input_schema: json!({"type": "object", "additionalProperties": false}),
-                output: "observed stack and values, and predictions labelled as such.",
-                access: ToolAccess::Debugger,
-                limits: limits(KIB, 32 * KIB, 200, 5),
-            },
-            ToolDef {
-                id: "axiom.propose_edit",
-                version: 1,
-                description: "Propose source changes for the user to review. Nothing changes unless the user applies them.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "explanation": {"type": "string"},
-                        "evidence": {"type": "array", "items": {"type": "string"}},
-                        "conflicts": {"type": "array", "items": {"type": "string"}},
-                        "changes": {"type": "array", "items": {
-                            "type": "object",
-                            "properties": {
-                                "path": path_schema(),
-                                "revision": {"type": "string"},
-                                "edits": {"type": "array", "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "start_line": {"type": "integer"},
-                                        "end_line": {"type": "integer"},
-                                        "old_text": {"type": "string"},
-                                        "new_text": {"type": "string"}
-                                    },
-                                    "required": ["start_line", "end_line", "old_text", "new_text"],
-                                    "additionalProperties": false
-                                }}
-                            },
-                            "required": ["path", "revision", "edits"],
-                            "additionalProperties": false
-                        }},
-                        "new_files": {"type": "array", "items": {
-                            "type": "object",
-                            "properties": {"path": path_schema(), "text": {"type": "string"}},
-                            "required": ["path", "text"],
-                            "additionalProperties": false
-                        }}
-                    },
-                    "required": ["explanation"],
-                    "additionalProperties": false
-                }),
-                output: "whether the user applied or rejected the proposal.",
-                access: ToolAccess::Propose,
-                limits: limits(crate::edit::MAX_PLAN_BYTES, 4 * KIB, 20, 5),
-            },
-            ToolDef {
-                id: "axiom.run_task",
-                version: 1,
-                description: "Run a configured build, check or test task by its id, after the user approves it.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {"task_id": {"type": "string", "maxLength": 512}},
-                    "required": ["task_id"],
-                    "additionalProperties": false
-                }),
-                output: "the actual exit status, problems and test results.",
-                access: ToolAccess::Execute,
-                limits: limits(KIB, 32 * KIB, 100, 600),
-            },
-        ];
+    pub fn new(tools: Vec<ToolDef>) -> Self {
         Self { tools }
     }
 
@@ -540,6 +474,10 @@ impl ToolRegistry {
         self.tools.iter().find(|t| t.wire_name() == name)
     }
 
+    pub fn by_id(&self, id: &str) -> Option<&ToolDef> {
+        self.tools.iter().find(|t| t.id == id)
+    }
+
     /// Validate a call: a known tool, arguments within its size limit and
     /// exactly its typed input. Nothing is authorized or run here.
     pub fn parse(&self, call: &ToolCall) -> Result<(&ToolDef, ToolInput), ToolError> {
@@ -549,93 +487,37 @@ impl ToolRegistry {
                 format!("there is no tool `{}`", call.name),
             )
         })?;
-        let size = call.arguments.to_string().len();
-        if size > def.limits.max_input_bytes {
-            return Err(ToolError::new(
-                ToolErrorKind::Limit,
-                format!(
-                    "arguments are {size} bytes; {} accepts at most {}",
-                    def.qualified(),
-                    def.limits.max_input_bytes
-                ),
-            ));
-        }
-        let args = &call.arguments;
-        let input = match def.id {
-            "axiom.read_range" => {
-                let r: ReadRange = typed(args)?;
-                if r.start_line == 0 || r.end_line < r.start_line {
-                    return Err(invalid(
-                        "start_line must be at least 1 and not after end_line",
-                    ));
-                }
-                ToolInput::ReadRange(r)
-            }
-            "axiom.list_files" => ToolInput::ListFiles(typed(args)?),
-            "axiom.search_text" => {
-                let s: SearchText = typed(args)?;
-                let len = s.query.chars().count();
-                if !(2..=200).contains(&len) {
-                    return Err(invalid("query must be 2 to 200 characters"));
-                }
-                ToolInput::SearchText(s)
-            }
-            "axiom.definitions" | "axiom.references" => {
-                let p: SymbolPosition = typed(args)?;
-                if p.line == 0 || p.column == 0 {
-                    return Err(invalid("line and column are 1-based"));
-                }
-                if def.id == "axiom.definitions" {
-                    ToolInput::Definitions(p)
-                } else {
-                    ToolInput::References(p)
-                }
-            }
-            "axiom.diagnostics" => ToolInput::Diagnostics(typed(args)?),
-            "axiom.project_info" => {
-                let _: NoInput = typed(args)?;
-                ToolInput::ProjectInfo
-            }
-            "axiom.task_results" => {
-                let _: NoInput = typed(args)?;
-                ToolInput::TaskResults
-            }
-            "axiom.debugger_snapshot" => {
-                let _: NoInput = typed(args)?;
-                ToolInput::DebuggerSnapshot
-            }
-            "axiom.propose_edit" => {
-                let plan = crate::edit::parse_edit_plan(&args.to_string())
-                    .map_err(|e| ToolError::new(ToolErrorKind::InvalidInput, e.to_string()))?;
-                ToolInput::ProposeEdit(plan)
-            }
-            "axiom.run_task" => {
-                let r: RunTask = typed(args)?;
-                if r.task_id.is_empty() || r.task_id.len() > 512 {
-                    return Err(invalid("task_id must name a configured task"));
-                }
-                ToolInput::RunTask(r)
-            }
-            other => {
-                return Err(ToolError::new(
-                    ToolErrorKind::UnknownTool,
-                    format!("`{other}` has no validator"),
-                ));
-            }
-        };
-        for path in input.paths() {
-            check_relative(path).map_err(|e| {
-                let message = match e {
-                    crate::edit::EditPlanError::UnsafePath(path, why) => {
-                        format!("unsafe path `{path}`: {why}")
-                    }
-                    other => other.to_string(),
-                };
-                ToolError::new(ToolErrorKind::InvalidInput, message)
-            })?;
-        }
+        let input = check_call(def, &call.arguments)?;
         Ok((def, input))
     }
+}
+
+/// Size limit, the tool's own validator, then every named path.
+pub fn check_call(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+    let size = args.to_string().len();
+    if size > def.limits.max_input_bytes {
+        return Err(ToolError::new(
+            ToolErrorKind::Limit,
+            format!(
+                "arguments are {size} bytes; {} accepts at most {}",
+                def.qualified(),
+                def.limits.max_input_bytes
+            ),
+        ));
+    }
+    let input = (def.validate)(def, args)?;
+    for path in input.paths() {
+        check_relative(path).map_err(|e| {
+            let message = match e {
+                crate::edit::EditPlanError::UnsafePath(path, why) => {
+                    format!("unsafe path `{path}`: {why}")
+                }
+                other => other.to_string(),
+            };
+            ToolError::new(ToolErrorKind::InvalidInput, message)
+        })?;
+    }
+    Ok(input)
 }
 
 fn typed<T: DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -679,9 +561,43 @@ mod tests {
         }
     }
 
+    fn def(id: &str, access: ToolAccess, validate: Validator) -> ToolDef {
+        ToolDef {
+            id: id.into(),
+            version: 1,
+            description: "d".into(),
+            input_schema: json!({"type": "object"}),
+            output: "o".into(),
+            access,
+            limits: limits(KIB, 4 * KIB, 10, 5),
+            validate,
+        }
+    }
+
+    const KIB: usize = 1024;
+
+    fn registry() -> ToolRegistry {
+        ToolRegistry::new(vec![
+            def("axiom.read_range", ToolAccess::Read, validate::read_range),
+            def("axiom.search_text", ToolAccess::Read, validate::search_text),
+            def("axiom.project_info", ToolAccess::Read, |d, a| {
+                validate::none(d, a, "projects and tasks")
+            }),
+            ToolDef {
+                limits: limits(crate::edit::MAX_PLAN_BYTES, 4 * KIB, 20, 5),
+                ..def(
+                    "axiom.propose_edit",
+                    ToolAccess::Propose,
+                    validate::propose_edit,
+                )
+            },
+            def("axiom.run_task", ToolAccess::Execute, validate::run_task),
+        ])
+    }
+
     #[test]
-    fn ids_are_versioned_and_wire_names_are_provider_safe() {
-        let registry = ToolRegistry::builtin();
+    fn wire_names_are_provider_safe() {
+        let registry = registry();
         for def in registry.tools() {
             let name = def.wire_name();
             assert!(
@@ -690,55 +606,23 @@ mod tests {
                     && name.len() <= 64,
                 "{name}"
             );
-            assert!(def.qualified().starts_with("axiom."));
             assert_eq!(registry.by_wire_name(&name), Some(def));
         }
         assert_eq!(registry.tools()[0].wire_name(), "axiom__read_range__v1");
     }
 
     #[test]
-    fn no_tool_runs_commands_or_controls_the_debugger() {
-        let registry = ToolRegistry::builtin();
-        for def in registry.tools() {
-            for word in [
-                "shell",
-                "exec",
-                "command",
-                "argv",
-                "env",
-                "install",
-                "commit",
-                "push",
-                "publish",
-                "evaluate",
-                "step",
-                "pause",
-                "resume",
-                "breakpoint",
-                "set_variable",
-            ] {
-                assert!(!def.id.contains(word), "{} looks like `{word}`", def.id);
-            }
-        }
-        let run = registry.by_wire_name("axiom__run_task__v1").unwrap();
-        assert_eq!(run.access, ToolAccess::Execute);
-        assert_eq!(
-            run.input_schema["properties"].as_object().unwrap().len(),
-            1,
-            "only a task id"
-        );
-    }
-
-    #[test]
     fn parsing_is_strict() {
-        let registry = ToolRegistry::builtin();
+        let registry = registry();
         let ok = registry
             .parse(&call(
                 "axiom__read_range__v1",
                 json!({"path": "src/a.rs", "start_line": 1, "end_line": 3}),
             ))
             .unwrap();
-        assert!(matches!(ok.1, ToolInput::ReadRange(_)));
+        assert!(ok.1.is("axiom.read_range"));
+        assert_eq!(ok.1.summary(), "src/a.rs lines 1-3");
+        assert_eq!(ok.1.paths(), vec!["src/a.rs"]);
         let err = |name: &str, args: Value| registry.parse(&call(name, args)).unwrap_err().kind;
         assert_eq!(err("shell__v1", json!({})), ToolErrorKind::UnknownTool);
         assert_eq!(
@@ -793,7 +677,7 @@ mod tests {
 
     #[test]
     fn output_is_framed_as_data() {
-        let registry = ToolRegistry::builtin();
+        let registry = registry();
         let def = &registry.tools()[0];
         let framed = frame_output(
             def,

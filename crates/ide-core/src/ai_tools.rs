@@ -21,8 +21,8 @@ use std::time::Instant;
 use ide_ai::host::{AiHost, ContextItem, ContextRequest, HostError};
 use ide_ai::permission::WorkspaceScope;
 use ide_ai::tools::{
-    ExecutionPlan, RunTask, ToolError, ToolErrorKind, ToolHost, ToolInput, ToolLimits, ToolOutput,
-    ToolStart,
+    ExecutionPlan, ListFiles, ReadRange, RunTask, SearchText, SymbolPosition, ToolError,
+    ToolErrorKind, ToolHost, ToolInput, ToolLimits, ToolOutput, ToolStart,
 };
 use ide_languages::provider::TaskAction;
 
@@ -59,6 +59,17 @@ enum Pending {
     },
     /// A listing or search on the scan pool.
     Scan,
+    /// An outline requested from the document's language service.
+    Outline {
+        doc: crate::documents::DocumentId,
+        revision: ide_text::Revision,
+    },
+    /// A workspace symbol query of this generation.
+    Symbols {
+        generation: u64,
+    },
+    /// A registered handler's own pending work.
+    Native(crate::capabilities::PollFn),
 }
 
 /// Host-side state of one agent run's tools: what was read (and at which
@@ -73,6 +84,10 @@ pub struct AgentTools {
     model: String,
     /// This run, as the caller of every tool (set by the AI host).
     run: u64,
+    /// The caller, for sessions other than an agent run's.
+    caller: Option<crate::access::CallContext>,
+    /// Pending calls: the entry and when each started (counters).
+    started: BTreeMap<u64, (String, Instant)>,
 }
 
 /// The operation a user's approval of an agent's task names: the
@@ -91,9 +106,20 @@ impl AgentTools {
         }
     }
 
+    /// Call state for a caller other than an agent run (queries).
+    pub(crate) fn for_caller(cx: crate::access::CallContext) -> Self {
+        Self {
+            caller: Some(cx),
+            ..Self::default()
+        }
+    }
+
     /// The caller every tool call of this run is checked as. Built by the
     /// AI host; nothing the model sends can change it.
     pub fn context(&self) -> crate::access::CallContext {
+        if let Some(cx) = &self.caller {
+            return cx.clone();
+        }
         let (provider, model) = self.model.split_once('/').unwrap_or(("", &self.model));
         crate::access::CallContext::new(
             crate::access::Caller::Agent {
@@ -155,39 +181,46 @@ pub struct ToolSession<'a> {
     pub tools: &'a mut AgentTools,
 }
 
-/// The access class of each built-in tool by id: the host assigns it at
-/// registration; a call never claims one. Agrees with [`tool_class`].
-pub fn tool_class_of(id: &str) -> Option<crate::access::AccessClass> {
-    use crate::access::{AccessClass, Privilege, Sensitivity};
-    Some(match id {
-        "axiom.list_files" | "axiom.project_info" => AccessClass::Query(Sensitivity::Structure),
-        "axiom.read_range" | "axiom.search_text" | "axiom.definitions" | "axiom.references"
-        | "axiom.diagnostics" => AccessClass::Query(Sensitivity::Content),
-        "axiom.task_results" => AccessClass::Query(Sensitivity::Runtime),
-        "axiom.debugger_snapshot" => AccessClass::Query(Sensitivity::Debugger),
-        "axiom.propose_edit" => AccessClass::Proposal,
-        "axiom.run_task" => AccessClass::Privileged(Privilege::Process),
-        _ => return None,
-    })
-}
-
-/// The access class of a tool call, assigned here by the host, never
-/// claimed by the call.
-pub fn tool_class(input: &ToolInput) -> crate::access::AccessClass {
-    use crate::access::{AccessClass, Privilege, Sensitivity};
-    match input {
-        ToolInput::ListFiles(_) | ToolInput::ProjectInfo => {
-            AccessClass::Query(Sensitivity::Structure)
+impl ToolSession<'_> {
+    fn start_registered(
+        &mut self,
+        call: u64,
+        input: &ToolInput,
+        limits: &ToolLimits,
+        approved: Option<&ExecutionPlan>,
+        caller: &crate::access::Caller,
+        now: Instant,
+    ) -> Result<ToolStart, ToolError> {
+        use crate::capabilities::{CapabilityHandler, NativeCapability};
+        if matches!(caller, crate::access::Caller::Agent { .. }) {
+            self.ide.sharing_allowed().map_err(unavailable)?;
         }
-        ToolInput::ReadRange(_)
-        | ToolInput::SearchText(_)
-        | ToolInput::Definitions(_)
-        | ToolInput::References(_)
-        | ToolInput::Diagnostics(_) => AccessClass::Query(Sensitivity::Content),
-        ToolInput::TaskResults => AccessClass::Query(Sensitivity::Runtime),
-        ToolInput::DebuggerSnapshot => AccessClass::Query(Sensitivity::Debugger),
-        ToolInput::ProposeEdit(_) => AccessClass::Proposal,
-        ToolInput::RunTask(_) => AccessClass::Privileged(Privilege::Process),
+        let entry = self
+            .ide
+            .capabilities
+            .registry
+            .get(&input.tool)
+            .ok_or_else(|| {
+                ToolError::new(
+                    ToolErrorKind::Unavailable,
+                    format!("`{}` is no longer registered", input.tool),
+                )
+            })?;
+        let class = entry.descriptor.class;
+        let CapabilityHandler::Native(NativeCapability::Query { start, .. }) = entry.handler else {
+            return Err(ToolError::new(
+                ToolErrorKind::Unavailable,
+                format!("`{}` cannot be called", input.tool),
+            ));
+        };
+        self.check_tool(class, approved)?;
+        self.ide.capabilities.admit(caller, now)?;
+        start(self, call, input, limits, approved)
+    }
+
+    /// Finish call `call` later with `poll` (for registered handlers).
+    pub fn pend(&mut self, call: u64, poll: crate::capabilities::PollFn) {
+        self.tools.pending.insert(call, Pending::Native(poll));
     }
 }
 
@@ -195,12 +228,11 @@ impl ToolSession<'_> {
     /// The access check for one tool call, as this run.
     fn check_tool(
         &mut self,
-        input: &ToolInput,
+        class: crate::access::AccessClass,
         approved: Option<&ExecutionPlan>,
     ) -> Result<(), ToolError> {
         use crate::access::{AccessClass, Request, reason};
         let cx = self.tools.context();
-        let class = tool_class(input);
         let request = Request::new(class);
         let decided = if matches!(class, AccessClass::Privileged(_)) {
             let Some(plan) = approved else {
@@ -713,6 +745,9 @@ fn config_fingerprint(config: &TaskConfig) -> u64 {
 }
 
 impl ToolHost for ToolSession<'_> {
+    /// Through the capability registry: the entry the call names, its
+    /// registered class in the access check, the caller's limits, then
+    /// the entry's handler.
     fn start_tool(
         &mut self,
         call: u64,
@@ -720,56 +755,71 @@ impl ToolHost for ToolSession<'_> {
         limits: &ToolLimits,
         approved: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
-        self.ide.sharing_allowed().map_err(unavailable)?;
-        self.check_tool(input, approved)?;
-        let done = |r: Result<ToolOutput, ToolError>| r.map(ToolStart::Done);
-        match input {
-            ToolInput::ReadRange(r) => {
-                done(self.read_range(&r.path, r.start_line, r.end_line, limits))
-            }
-            ToolInput::ListFiles(l) => {
-                self.start_scan(call, l.folder.as_deref(), ScanMode::List, limits)
-            }
-            ToolInput::SearchText(s) => self.start_scan(
-                call,
-                None,
-                ScanMode::Search {
-                    query: s.query.clone(),
-                },
-                limits,
-            ),
-            ToolInput::Definitions(p) => self.locations(call, &p.path, p.line, p.column, false),
-            ToolInput::References(p) => self.locations(call, &p.path, p.line, p.column, true),
-            ToolInput::Diagnostics(d) => done(self.diagnostics(d.path.as_deref(), limits)),
-            ToolInput::ProjectInfo => done(self.project_info(limits)),
-            ToolInput::TaskResults => done(self.task_results(limits)),
-            ToolInput::DebuggerSnapshot => done(self.debugger_snapshot(limits)),
-            ToolInput::ProposeEdit(plan) => self.propose(call, plan),
-            ToolInput::RunTask(task) => {
-                let Some(approved) = approved else {
-                    return Err(ToolError::new(
-                        ToolErrorKind::Denied,
-                        "a task runs only after the user approves it",
-                    ));
-                };
-                let current = self.plan_execution(task)?;
-                if current != *approved {
-                    return Err(ToolError::new(
-                        ToolErrorKind::Stale,
-                        "the task's configuration or the workspace trust changed after approval",
-                    ));
+        let now = Instant::now();
+        let caller = self.tools.context().origin().clone();
+        let result = self
+            .start_registered(call, input, limits, approved, &caller, now)
+            .map(|started| match started {
+                // Every result is bounded by its entry, and marked when cut.
+                ToolStart::Done(output) => {
+                    ToolStart::Done(crate::capabilities::bound(output, limits.max_output_bytes))
                 }
-                let run = self
-                    .ide
-                    .run_task(&TaskId(task.task_id.clone()))
-                    .map_err(|e| ToolError::new(ToolErrorKind::Failed, e))?;
-                self.tools.pending.insert(call, Pending::Task { run });
-                Ok(ToolStart::Pending)
+                pending => pending,
+            });
+        match &result {
+            Ok(ToolStart::Done(output)) => {
+                let output = Ok(output.clone());
+                self.ide
+                    .capabilities
+                    .record(&input.tool, &caller, now, &output);
+            }
+            Ok(ToolStart::Pending) => {
+                self.ide.capabilities.started_pending(&caller);
+                self.tools.started.insert(call, (input.tool.clone(), now));
+            }
+            Err(err) => {
+                let err = Err(err.clone());
+                self.ide
+                    .capabilities
+                    .record(&input.tool, &caller, now, &err);
             }
         }
+        result
     }
 
     fn poll_tool(&mut self, call: u64) -> Option<Result<ToolOutput, ToolError>> {
+        let mut result = self.poll_pending(call)?;
+        if let Some((id, started)) = self.tools.started.remove(&call) {
+            if let (Ok(output), Some(entry)) =
+                (&mut result, self.ide.capabilities.registry.get(&id))
+            {
+                let max =
+                    crate::capabilities::tool_limits(&entry.descriptor.limits).max_output_bytes;
+                *output = crate::capabilities::bound(std::mem::take(output), max);
+            }
+            let caller = self.tools.context().origin().clone();
+            let state = &mut self.ide.capabilities;
+            state.finished_pending(&caller);
+            state.record(&id, &caller, started, &result);
+        }
+        Some(result)
+    }
+
+    fn cancel_tool(&mut self, call: u64) {
+        self.cancel_pending(call);
+        if self.tools.started.remove(&call).is_some() {
+            let caller = self.tools.context().origin().clone();
+            self.ide.capabilities.finished_pending(&caller);
+        }
+    }
+
+    fn plan_execution(&self, input: &ToolInput) -> Result<ExecutionPlan, ToolError> {
+        self.plan_task(input)
+    }
+}
+
+impl ToolSession<'_> {
+    fn poll_pending(&mut self, call: u64) -> Option<Result<ToolOutput, ToolError>> {
         if let Some(result) = self.tools.finished.remove(&call) {
             return Some(result);
         }
@@ -778,18 +828,18 @@ impl ToolHost for ToolSession<'_> {
                 let references = *references;
                 let result = self.ide.take_tool_locations(call)?;
                 self.tools.pending.remove(&call);
-                let limits = ide_ai::tools::ToolRegistry::builtin()
-                    .tools()
-                    .iter()
-                    .find(|t| {
-                        t.id == if references {
-                            "axiom.references"
-                        } else {
-                            "axiom.definitions"
-                        }
-                    })
-                    .map(|t| t.limits)
-                    .expect("built-in tool");
+                let id = if references {
+                    "axiom.references"
+                } else {
+                    "axiom.definitions"
+                };
+                let limits = self
+                    .ide
+                    .capabilities
+                    .registry
+                    .get(id)
+                    .map(|c| crate::capabilities::tool_limits(&c.descriptor.limits))
+                    .unwrap_or_else(|| ide_ai::tools::limits(1024, 16 * 1024, 50, 10));
                 Some(
                     result
                         .map(|items| self.format_locations(items, references, &limits))
@@ -804,6 +854,24 @@ impl ToolHost for ToolSession<'_> {
                 )
             }
             Pending::Proposal(_) => None,
+            Pending::Outline { doc, revision } => {
+                let (doc, revision) = (*doc, *revision);
+                let result = self.outline_result(doc, revision)?;
+                self.tools.pending.remove(&call);
+                Some(result)
+            }
+            Pending::Symbols { generation } => {
+                let generation = *generation;
+                let result = self.symbols_result(generation)?;
+                self.tools.pending.remove(&call);
+                Some(result)
+            }
+            Pending::Native(poll) => {
+                let poll = *poll;
+                let result = poll(self, call)?;
+                self.tools.pending.remove(&call);
+                Some(result)
+            }
             Pending::Scan => {
                 let result = self.ide.take_agent_scan(call)?;
                 self.tools.pending.remove(&call);
@@ -828,17 +896,27 @@ impl ToolHost for ToolSession<'_> {
         }
     }
 
-    fn cancel_tool(&mut self, call: u64) {
+    fn cancel_pending(&mut self, call: u64) {
         self.tools.finished.remove(&call);
         match self.tools.pending.remove(&call) {
             Some(Pending::Locations { .. }) => self.ide.cancel_tool_locations(call),
             Some(Pending::Task { run }) => self.ide.cancel_task(run),
             Some(Pending::Scan) => self.ide.cancel_agent_scan(call),
-            Some(Pending::Proposal(_)) | None => {}
+            Some(Pending::Symbols { generation }) => {
+                if self
+                    .ide
+                    .workspace_symbols()
+                    .is_some_and(|s| s.generation == generation)
+                {
+                    self.ide.clear_workspace_symbols();
+                }
+            }
+            Some(Pending::Proposal(_) | Pending::Outline { .. } | Pending::Native(_)) | None => {}
         }
     }
 
-    fn plan_execution(&self, task: &RunTask) -> Result<ExecutionPlan, ToolError> {
+    fn plan_task(&self, input: &ToolInput) -> Result<ExecutionPlan, ToolError> {
+        let task: RunTask = input.typed()?;
         let config = self
             .ide
             .task_config(&TaskId(task.task_id.clone()))
@@ -1101,5 +1179,401 @@ impl ScanJob {
             }
         }
         Visit::Continue
+    }
+}
+
+// ---- registered handlers (PF-009) ---------------------------------------------------
+//
+// Each built-in query and tool is one function, named in the capability
+// table (`capability_handlers.rs`). They run on the owner thread and only
+// start background work; nothing blocks on a service here.
+
+fn done(result: Result<ToolOutput, ToolError>) -> Result<ToolStart, ToolError> {
+    result.map(ToolStart::Done)
+}
+
+pub(crate) fn start_read_range(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    input: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let r: ReadRange = input.typed()?;
+    done(s.read_range(&r.path, r.start_line, r.end_line, limits))
+}
+
+pub(crate) fn start_list_files(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let l: ListFiles = input.typed()?;
+    s.start_scan(call, l.folder.as_deref(), ScanMode::List, limits)
+}
+
+pub(crate) fn start_search_text(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let q: SearchText = input.typed()?;
+    s.start_scan(call, None, ScanMode::Search { query: q.query }, limits)
+}
+
+pub(crate) fn start_definitions(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let p: SymbolPosition = input.typed()?;
+    s.locations(call, &p.path, p.line, p.column, false)
+}
+
+pub(crate) fn start_references(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let p: SymbolPosition = input.typed()?;
+    s.locations(call, &p.path, p.line, p.column, true)
+}
+
+pub(crate) fn start_diagnostics(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    input: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let d: ide_ai::tools::DiagnosticsInput = input.typed()?;
+    done(s.diagnostics(d.path.as_deref(), limits))
+}
+
+pub(crate) fn start_project_info(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    done(s.project_info(limits))
+}
+
+pub(crate) fn start_task_results(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    done(s.task_results(limits))
+}
+
+pub(crate) fn start_debugger_snapshot(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    done(s.debugger_snapshot(limits))
+}
+
+pub(crate) fn start_propose_edit(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let plan = ide_ai::edit::parse_edit_plan(&input.args.to_string())
+        .map_err(|e| ToolError::new(ToolErrorKind::InvalidInput, e.to_string()))?;
+    s.propose(call, &plan)
+}
+
+pub(crate) fn start_run_task(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    approved: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let Some(approved) = approved else {
+        return Err(ToolError::new(
+            ToolErrorKind::Denied,
+            "a task runs only after the user approves it",
+        ));
+    };
+    let current = s.plan_task(input)?;
+    if current != *approved {
+        return Err(ToolError::new(
+            ToolErrorKind::Stale,
+            "the task's configuration or the workspace trust changed after approval",
+        ));
+    }
+    let run = s
+        .ide
+        .run_task(&TaskId(current.task_id.clone()))
+        .map_err(|e| ToolError::new(ToolErrorKind::Failed, e))?;
+    s.tools.pending.insert(call, Pending::Task { run });
+    Ok(ToolStart::Pending)
+}
+
+pub(crate) fn start_outline(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let p: ide_ai::tools::PathInput = input.typed()?;
+    let doc = s.open_document(&p.path)?;
+    let revision = s
+        .ide
+        .document(doc)
+        .map(|d| d.revision())
+        .ok_or_else(|| ToolError::new(ToolErrorKind::Unavailable, "the document closed"))?;
+    if s.ide.outline(doc).is_none_or(|o| o.revision != revision) {
+        s.ide
+            .request_outline(doc)
+            .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e))?;
+    }
+    s.tools
+        .pending
+        .insert(call, Pending::Outline { doc, revision });
+    Ok(ToolStart::Pending)
+}
+
+pub(crate) fn start_workspace_symbols(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let q: ide_ai::tools::QueryInput = input.typed()?;
+    // The person's own search wins: a background query never replaces
+    // one still arriving.
+    if s.ide.workspace_symbols().is_some_and(|w| w.pending > 0)
+        && !s
+            .tools
+            .pending
+            .values()
+            .any(|p| matches!(p, Pending::Symbols { .. }))
+    {
+        return Err(ToolError::new(
+            ToolErrorKind::Unavailable,
+            "a symbol search is already running; try again when it finishes",
+        ));
+    }
+    let generation = s
+        .ide
+        .request_workspace_symbols(&q.query)
+        .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e))?;
+    s.tools
+        .pending
+        .insert(call, Pending::Symbols { generation });
+    Ok(ToolStart::Pending)
+}
+
+pub(crate) fn start_vcs_status(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let root = s.root()?;
+    let mut text = String::new();
+    let mut items = 0;
+    for repo in s.ide.vcs_repositories() {
+        let shown = repo.root.strip_prefix(&root).map_or_else(
+            |_| repo.root.display().to_string(),
+            |p| p.display().to_string(),
+        );
+        let _ = writeln!(
+            text,
+            "{} repository at {}",
+            repo.provider,
+            if shown.is_empty() { "." } else { &shown }
+        );
+        for (path, status) in s.ide.vcs_changes(&repo.provider, &repo.root) {
+            if items >= limits.max_items {
+                break;
+            }
+            let rel = path.strip_prefix(&root).unwrap_or(&path);
+            let _ = writeln!(text, "  {:?} {}", status, rel.display());
+            items += 1;
+        }
+    }
+    if text.is_empty() {
+        text.push_str("No version-control repository is active.\n");
+    }
+    let (content, cut) = bounded(text, limits.max_output_bytes);
+    done(Ok(ToolOutput {
+        content,
+        items,
+        truncated: cut,
+        ..ToolOutput::default()
+    }))
+}
+
+pub(crate) fn start_vcs_diff(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    input: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let p: ide_ai::tools::PathInput = input.typed()?;
+    let doc = s.open_document(&p.path)?;
+    let changes = s.ide.vcs_document_changes(doc).ok_or_else(|| {
+        ToolError::new(
+            ToolErrorKind::Unavailable,
+            "no version-control base is known for this document yet",
+        )
+    })?;
+    let mut text = format!("{} against {}\n", p.path, changes.base_label);
+    for (hunk, base) in changes
+        .hunks
+        .iter()
+        .zip(&changes.base_lines)
+        .take(limits.max_items)
+    {
+        let _ = writeln!(text, "@@ {:?}", hunk);
+        for line in base {
+            let _ = writeln!(text, "- {line}");
+        }
+    }
+    let (content, cut) = bounded(text, limits.max_output_bytes);
+    done(Ok(ToolOutput {
+        content,
+        items: changes.hunks.len().min(limits.max_items),
+        truncated: cut || changes.hunks.len() > limits.max_items,
+        files: vec![p.path],
+        debugger: None,
+    }))
+}
+
+pub(crate) fn start_toolchain_snapshot(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    s.root()?;
+    let tools = s.ide.known_tools();
+    let mut text = String::new();
+    for (name, detail) in tools.iter().take(limits.max_items) {
+        let _ = writeln!(text, "{name}: {detail}");
+    }
+    if text.is_empty() {
+        text.push_str("No tools are resolved yet.\n");
+    }
+    let (content, cut) = bounded(text, limits.max_output_bytes);
+    done(Ok(ToolOutput {
+        content,
+        items: tools.len().min(limits.max_items),
+        truncated: cut || tools.len() > limits.max_items,
+        ..ToolOutput::default()
+    }))
+}
+
+impl ToolSession<'_> {
+    /// The open document at workspace-relative `path`, if sharing allows.
+    fn open_document(&self, path: &str) -> Result<crate::documents::DocumentId, ToolError> {
+        let root = self.root()?;
+        if let Some(reason) = self.ide.ai_exclusion(path) {
+            return Err(ToolError::new(ToolErrorKind::Denied, reason));
+        }
+        let full = root.join(path);
+        self.ide
+            .documents()
+            .find(|d| d.path == full)
+            .map(|d| d.id)
+            .ok_or_else(|| {
+                ToolError::new(
+                    ToolErrorKind::Unavailable,
+                    "the file is not open in the editor",
+                )
+            })
+    }
+
+    fn outline_result(
+        &self,
+        doc: crate::documents::DocumentId,
+        revision: ide_text::Revision,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        let current = self.ide.document(doc).map(|d| d.revision());
+        if current != Some(revision) {
+            return Some(Err(ToolError::new(
+                ToolErrorKind::Stale,
+                "the document changed before its outline arrived",
+            )));
+        }
+        let outline = self.ide.outline(doc).filter(|o| o.revision == revision)?;
+        let mut text = String::new();
+        for entry in &outline.entries {
+            let _ = writeln!(text, "{entry:?}");
+        }
+        Some(Ok(ToolOutput {
+            content: text,
+            items: outline.entries.len(),
+            truncated: outline.truncated,
+            ..ToolOutput::default()
+        }))
+    }
+
+    fn symbols_result(&mut self, generation: u64) -> Option<Result<ToolOutput, ToolError>> {
+        let Some(search) = self.ide.workspace_symbols() else {
+            return Some(Err(ToolError::new(
+                ToolErrorKind::Stale,
+                "the symbol search was closed",
+            )));
+        };
+        if search.generation != generation {
+            return Some(Err(ToolError::new(
+                ToolErrorKind::Stale,
+                "a newer symbol search replaced this one",
+            )));
+        }
+        if search.pending > 0 {
+            return None;
+        }
+        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+        let mut text = String::new();
+        for item in &search.items {
+            let path = root
+                .as_deref()
+                .and_then(|r| item.path.strip_prefix(r).ok())
+                .map_or_else(
+                    || item.path.display().to_string(),
+                    |p| p.display().to_string(),
+                );
+            let line = item.position.map_or(0, |p| p.line + 1);
+            let _ = writeln!(text, "{} ({}) {path}:{line}", item.name, item.kind);
+        }
+        for error in &search.errors {
+            let _ = writeln!(text, "error: {error}");
+        }
+        let items = search.items.len();
+        let truncated = search.truncated;
+        self.ide.clear_workspace_symbols();
+        Some(Ok(ToolOutput {
+            content: text,
+            items,
+            truncated,
+            ..ToolOutput::default()
+        }))
     }
 }

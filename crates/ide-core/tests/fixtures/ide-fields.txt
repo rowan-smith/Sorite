@@ -48,6 +48,8 @@ history
 resources
 # Subsystem: proposals waiting for review and change journals (PF-008, ADR 0058).
 proposals
+# Subsystem: capability registry, per-caller limits and query calls (PF-009, ADR 0051).
+capabilities
 waker
 syntax
 supporting

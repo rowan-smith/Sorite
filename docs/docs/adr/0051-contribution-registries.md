@@ -53,3 +53,7 @@ The owner approved the four shape-rule additions proposed by the [extension runt
 - **Typed errors.** Failures are data in the contract (`ContractError` and its kinds), not panics, strings to parse or transport failures.
 
 No executable extension runtime is selected by this decision.
+
+## Implementation note (PF-009)
+
+The capabilities registry is built: one registry of queries, AI tools and context sources in the core, with the descriptor as contract data in `ide-contracts`. `ide-ai` declares no tools; the agent and context collection read the host's registry. Details and limits are in the [shared contracts](../architecture/platform/shared-contracts.md#as-built-pf-009) and the [Phase 3A ledger](../roadmap/phase-3a-validation.md#pf-009-capability-registry).

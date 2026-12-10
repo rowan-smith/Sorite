@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::ai::ToolCall;
 use ide_core::ai::host::{AiHost, ContextRequest, HostError};
-use ide_core::ai::tools::{ToolHost, ToolRegistry, ToolStart};
+use ide_core::ai::tools::{ToolHost, ToolStart};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::SaveError;
@@ -75,7 +75,7 @@ fn tool(ide: &mut Ide, id: u64, name: &str, args: serde_json::Value) -> Result<S
         ide,
         tools: &mut tools,
     };
-    let registry = ToolRegistry::builtin();
+    let registry = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = registry
         .parse(&ToolCall {
             id: format!("c{id}"),
