@@ -437,6 +437,8 @@ pub enum OpenRequest {
 }
 
 pub struct Ide {
+    /// What changed since consumers last drained (ADR 0052).
+    pub(crate) invalidations: crate::invalidations::Invalidations,
     paths: ConfigPaths,
     settings: Settings,
     /// Compiled `[files] associations` (explicit language overrides).
@@ -729,6 +731,7 @@ impl Ide {
             vcs,
             jobs: HashMap::new(),
             resave: HashSet::new(),
+            invalidations: Default::default(),
             paths,
             associations: crate::config::Associations::new(&settings.files),
             settings,
@@ -875,6 +878,7 @@ impl Ide {
         );
         self.discovery = Some((id, cancel));
         self.projects = ProjectsState::Discovering;
+        self.mark(crate::invalidations::Invalidation::Tasks);
         Ok(())
     }
 
@@ -929,6 +933,7 @@ impl Ide {
         }
         self.projects = ProjectsState::NotRequested;
         self.stale_projects = None;
+        self.mark(crate::invalidations::Invalidation::Tasks);
     }
 
     /// Manifests changed: discover again when asked, keeping the current
@@ -1278,6 +1283,7 @@ impl Ide {
         let grammar = language.grammar;
         let from_disk = document.fingerprint.is_some();
         self.documents.insert(id, document);
+        self.debug_document_touched();
         self.reconcile_watches();
         if from_disk {
             // A restore point for what was on disk before any edit.
@@ -1335,6 +1341,7 @@ impl Ide {
         }
         self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
+        self.debug_document_touched();
         self.journal.forget(id);
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             self.services.close_document(key, uri);
@@ -1455,6 +1462,7 @@ impl Ide {
         }
         // Any edit makes outstanding answers about this document stale.
         self.semantics_document_changed(id, false);
+        self.debug_document_touched();
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -1633,6 +1641,7 @@ impl Ide {
                 if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
                     self.services.save_document(key, uri);
                 }
+                self.debug_document_touched();
                 if !self.documents[&id].is_dirty() {
                     self.history_capture_document(id, "Saved");
                 }
@@ -1792,6 +1801,7 @@ impl Ide {
             doc.text.mark_saved();
         }
         self.relocate_document(id, resolved);
+        self.debug_document_touched();
         Ok(())
     }
 
@@ -2401,6 +2411,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.tasks_tick();
+        self.terminals_tick();
         self.debug_tick(now, &mut events);
         self.flush_structured();
         self.schema_download_tick(&mut events);
@@ -2590,6 +2601,7 @@ impl Ide {
                     }
                     self.discovery = None;
                     self.stale_projects = None;
+                    self.mark(crate::invalidations::Invalidation::Tasks);
                     self.projects = match result {
                         Ok(report) => {
                             for (provider, message) in &report.failures {
@@ -2746,6 +2758,7 @@ impl Ide {
                 if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
                     self.services.save_document(key, uri);
                 }
+                self.debug_document_touched();
                 events.push(IdeEvent::Saved(id));
                 if !self.documents[&id].is_dirty() {
                     self.history_capture_document(id, "Saved");

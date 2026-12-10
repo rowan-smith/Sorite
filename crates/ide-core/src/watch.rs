@@ -508,6 +508,8 @@ impl Ide {
             return;
         }
         self.watch.status.batches += 1;
+        // A stopped source may have changed on disk.
+        self.debug_document_touched();
         let metadata = self.vcs_metadata_names();
         let manifest_markers = self.manifest_markers();
         let mut refresh: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();

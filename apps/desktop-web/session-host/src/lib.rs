@@ -19,6 +19,8 @@ pub mod editing;
 pub mod extensions;
 pub mod files;
 pub mod history;
+#[cfg(test)]
+mod invalidation_tests;
 pub mod languages;
 pub mod managed;
 pub mod navigation;

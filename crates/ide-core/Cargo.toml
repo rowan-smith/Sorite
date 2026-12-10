@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 ide-text.workspace = true
+ide-contracts.workspace = true
 ide-languages.workspace = true
 ide-schemas.workspace = true
 ide-toolchains.workspace = true
