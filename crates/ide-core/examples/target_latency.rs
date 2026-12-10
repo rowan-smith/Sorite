@@ -41,7 +41,10 @@ fn run(latency: Duration) -> (f64, f64, f64) {
 }
 
 fn main() {
-    for (name, latency) in [("none", Duration::ZERO), ("200 ms", Duration::from_millis(200))] {
+    for (name, latency) in [
+        ("none", Duration::ZERO),
+        ("200 ms", Duration::from_millis(200)),
+    ] {
         let (p50, p95, max) = run(latency);
         println!("latency {name}: keystroke p50 {p50:.3} ms, p95 {p95:.3} ms, max {max:.3} ms");
     }
