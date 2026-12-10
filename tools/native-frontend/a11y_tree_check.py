@@ -232,8 +232,14 @@ def ax_check(pid: int, text: str) -> list[str] | None:
     if node is None:
         return [f"no AXTextArea named after {NAME}"]
     problems: list[str] = []
-    value = attr(node, "AXValue")
-    print(f"editor: AX role {attr(node, 'AXRole')}, {len(value or '')} characters")
+    # AccessKit's macOS adapter answers the text attributes from the text
+    # runs: the character count and strings for ranges (as VoiceOver asks).
+    count = attr(node, "AXNumberOfCharacters") or 0
+    whole = AS.AXValueCreate(AS.kAXValueCFRangeType, AS.CFRange(0, count))
+    err, value = AS.AXUIElementCopyParameterizedAttributeValue(node, "AXStringForRange", whole, None)
+    if err != 0:
+        value = attr(node, "AXValue")
+    print(f"editor: AX role {attr(node, 'AXRole')}, {count} characters")
     check_text(value, text, problems)
     far = offset_of_line(text, FAR_LINE)
     err, line_no = AS.AXUIElementCopyParameterizedAttributeValue(node, "AXLineForIndex", far + 2, None)
