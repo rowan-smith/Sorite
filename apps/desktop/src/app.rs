@@ -821,7 +821,15 @@ impl AxiomApp {
     }
 
     fn process_events(&mut self, ctx: &egui::Context) {
-        for event in self.ide.poll(Instant::now()) {
+        let events = self.ide.poll(Instant::now());
+        if !events.is_empty() {
+            // New highlights (or anything else the core finished): the
+            // editors read colours again for the lines they show.
+            for view in self.views.values() {
+                view.forget_colours();
+            }
+        }
+        for event in events {
             match event {
                 IdeEvent::Notice(notice) => self.notify(notice),
                 IdeEvent::Navigate(doc) => self.show_document(doc),

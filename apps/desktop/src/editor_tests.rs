@@ -12,11 +12,12 @@ use super::*;
 
 /// The application with `doc.txt` holding `text`, open and focused.
 fn editor_with(text: &str, settings: &str) -> (tempfile::TempDir, Harness<'static, AxiomApp>) {
-    editor_in(text, settings, None)
+    editor_in("doc.txt", text, settings, None)
 }
 
 /// [`editor_with`], with an `.editorconfig` in the folder.
 fn editor_in(
+    name: &str,
     text: &str,
     settings: &str,
     editorconfig: Option<&str>,
@@ -30,7 +31,7 @@ fn editor_in(
     if let Some(config) = editorconfig {
         fs::write(root.join(".editorconfig"), config).unwrap();
     }
-    let file = root.join("doc.txt");
+    let file = root.join(name);
     fs::write(&file, text).unwrap();
     let args = Args {
         path: Some(file.clone()),
@@ -43,7 +44,7 @@ fn editor_in(
     wait_until(&mut h, "the file to open", |app| {
         active_path(app).as_deref() == Some(&file)
     });
-    h.get_by_label("Editor: doc.txt").click();
+    h.get_by_label(&format!("Editor: {name}")).click();
     frames(&mut h, 2);
     (dir, h)
 }
@@ -116,7 +117,7 @@ fn typing_vectors_pass_through_the_application_editor() {
     ];
     let mut checked = 0;
     for (name, toml, editorconfig) in settings {
-        let (_dir, mut h) = editor_in("", toml, editorconfig);
+        let (_dir, mut h) = editor_in("doc.txt", "", toml, editorconfig);
         let id = doc_id(&h);
         for v in vectors.iter().filter(|v| v["options"] == name) {
             let text = v["text"].as_str().unwrap();
@@ -471,4 +472,21 @@ fn large_files_and_long_lines_are_edited() {
     let text = active_text(h.state());
     assert_eq!(text.len(), 100_002);
     assert!(text.ends_with("ij!\n"));
+}
+
+/// Highlights arrive after the document opens; the editor colours the
+/// lines it shows once they do (a regression found in a real window).
+#[test]
+fn syntax_colours_arrive_after_opening() {
+    let (_dir, mut h) = editor_in("main.rs", "fn main() {\n    let x = 1;\n}\n", "", None);
+    let keyword = h
+        .state()
+        .ide
+        .theme()
+        .editor
+        .syntax_color(ide_core::languages::HighlightClass::Keyword)
+        .0;
+    wait_until(&mut h, "keyword colour", |app| {
+        app.editor.scene().glyphs.iter().any(|g| g.color == keyword)
+    });
 }

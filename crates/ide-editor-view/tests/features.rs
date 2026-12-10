@@ -375,3 +375,34 @@ fn application_decorations_and_gutter_marks_are_drawn() {
     let (x, y, _) = view.point_of(&mut sh, &src, Pos::new(2, 0)).unwrap();
     assert!(x >= gutter && (y - row_h * 2.0).abs() < 1.0);
 }
+
+/// Colours split a shaped run into several glyph runs; each glyph is still
+/// drawn once, where the uncoloured line draws it (a regression found in
+/// the application's window: coloured lines were drawn several times).
+#[test]
+fn coloured_spans_draw_each_glyph_once() {
+    let text = "fn main() { let s = \"שלום\"; }";
+    let plain = Lines::new(text);
+    let mut coloured = Lines::new(text);
+    let mut deco = LineDeco::default();
+    for (i, r) in [(0..2), (3..7), (12..15), (20..30)].into_iter().enumerate() {
+        deco.spans
+            .push((r, [0x40 + i as u8 * 0x30, 0x80, 0x80, 0xff]));
+    }
+    coloured.deco.push((0, deco));
+    let place = |src: &Lines| {
+        let (_, mut sh, mut view) = setup("");
+        view.set_size(900.0, 100.0);
+        let mut scene = Scene::default();
+        view.paint(&mut sh, src, &mut scene);
+        let mut xs: Vec<(i32, i32)> = scene
+            .glyphs
+            .iter()
+            .filter(|g| g.x > view.gutter_width())
+            .map(|g| (g.x as i32, g.w as i32))
+            .collect();
+        xs.sort_unstable();
+        xs
+    };
+    assert_eq!(place(&coloured), place(&plain));
+}

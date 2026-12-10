@@ -652,6 +652,7 @@ impl Shared {
             if !rows.contains(&index) {
                 continue;
             }
+            let mut clusters = None;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -668,12 +669,27 @@ impl Shared {
                 if wrap.is_none() {
                     // One row: keep the glyphs of clusters that start in
                     // the piece's own text (a ligature across the border
-                    // belongs to the piece where it starts).
+                    // belongs to the piece where it starts). A shaped run
+                    // is split into glyph runs where the style changes;
+                    // each takes the next clusters of its run, as many as
+                    // hold its glyphs.
+                    if clusters.as_ref().is_none_or(|(i, _)| *i != r.index()) {
+                        clusters = Some((r.index(), r.visual_clusters()));
+                    }
+                    let Some((_, visual)) = clusters.as_mut() else {
+                        unreachable!("set above");
+                    };
+                    let want = run.glyphs().count();
                     let (mut pen, baseline) = (run.offset(), run.baseline());
-                    for cluster in r.visual_clusters() {
+                    let mut taken = 0;
+                    while taken < want {
+                        let Some(cluster) = visual.next() else {
+                            break;
+                        };
                         let t = cluster.text_range();
                         let keep = t.start >= own.start && t.start < own.end;
                         for mut g in cluster.glyphs() {
+                            taken += 1;
                             let advance = g.advance;
                             if keep {
                                 g.x += pen;
