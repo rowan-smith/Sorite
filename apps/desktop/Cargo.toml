@@ -15,6 +15,8 @@ path = "src/main.rs"
 [dependencies]
 ide-core.workspace = true
 ide-ai.workspace = true
+ide-editor-view.workspace = true
+ide-workbench.workspace = true
 eframe.workspace = true
 rfd.workspace = true
 log.workspace = true

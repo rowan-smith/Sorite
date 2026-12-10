@@ -448,6 +448,8 @@ dependencies = [
  "env_logger",
  "ide-ai",
  "ide-core",
+ "ide-editor-view",
+ "ide-workbench",
  "log",
  "rfd",
  "serde_json",

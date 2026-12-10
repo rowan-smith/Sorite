@@ -280,3 +280,98 @@ fn an_edit_lays_out_only_the_lines_it_changed() {
     other.paint(&mut sh, &src, &mut scene);
     assert_eq!(other.stats.built, 0);
 }
+
+/// A document with application decorations (NF-003): tinted ranges, wavy
+/// and struck-through text, a line tint and gutter marks.
+struct Marked(Lines);
+const TINT: [u8; 4] = [1, 2, 3, 255];
+const WAVE: [u8; 4] = [4, 5, 6, 255];
+const STRIKE: [u8; 4] = [7, 8, 9, 255];
+const LINE: [u8; 4] = [10, 11, 12, 255];
+const DOT: [u8; 4] = [13, 14, 15, 255];
+impl Source for Marked {
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+    fn len_lines(&self) -> usize {
+        self.0.len_lines()
+    }
+    fn line_len(&self, line: usize) -> usize {
+        self.0.line_len(line)
+    }
+    fn floor_boundary(&self, line: usize, byte: usize) -> usize {
+        self.0.floor_boundary(line, byte)
+    }
+    fn read(&self, line: usize, range: std::ops::Range<usize>, out: &mut String) {
+        self.0.read(line, range, out);
+    }
+    fn decorate(&self, line: usize, _: std::ops::Range<usize>, out: &mut LineDeco) {
+        if line == 0 {
+            out.backgrounds.push((0..5, TINT));
+            out.squiggles.push((6..11, WAVE));
+        }
+        if line == 1 {
+            out.strikes.push((0..6, STRIKE));
+        }
+    }
+    fn marks(&self, line: usize, out: &mut ide_editor_view::LineMarks) {
+        if line == 1 {
+            out.background = Some(LINE);
+            out.gutter.push(ide_editor_view::Mark {
+                shape: ide_editor_view::MarkShape::Dot,
+                color: DOT,
+                column: 0,
+            });
+        }
+    }
+}
+
+#[test]
+fn application_decorations_and_gutter_marks_are_drawn() {
+    let src = Marked(Lines::new("hello world\nsecond\nthird"));
+    let (_, mut sh, mut view) = setup("");
+    view.set_size(600.0, 200.0);
+    view.set_mark_columns(2);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let row_h = sh.style.row_h;
+    let gutter = view.gutter_width();
+    let of = |list: &[ide_editor_view::Rect], c: [u8; 4]| -> Vec<ide_editor_view::Rect> {
+        list.iter().filter(|r| r.color == c).copied().collect()
+    };
+    // The tint is behind the text of "hello", on the first row.
+    let tint = of(&scene.below, TINT);
+    assert_eq!(tint.len(), 1);
+    assert!(tint[0].x >= gutter && tint[0].y < row_h && tint[0].w > sh.char_w * 4.0);
+    // The wave is a run of dashes at two heights under "world".
+    let wave = of(&scene.above, WAVE);
+    assert!(wave.len() > 3);
+    let heights: std::collections::BTreeSet<i32> = wave.iter().map(|r| r.y as i32).collect();
+    assert_eq!(heights.len(), 2);
+    assert!(wave.iter().all(|r| r.x > tint[0].x + tint[0].w));
+    // The strike is through the middle of the second row.
+    let strike = of(&scene.above, STRIKE);
+    assert_eq!(strike.len(), 1);
+    assert!(strike[0].y > row_h + row_h * 0.3 && strike[0].y < row_h * 2.0 - row_h * 0.3);
+    // The line tint spans the view; the dot sits in the gutter's first
+    // column, left of the line number.
+    let line = of(&scene.below, LINE);
+    assert_eq!(line.len(), 1);
+    assert_eq!(line[0].w, 600.0);
+    let dot = of(&scene.above, DOT);
+    assert!(dot.len() > 3);
+    assert!(
+        dot.iter()
+            .all(|r| r.x + r.w <= sh.char_w * 2.0 && r.y > row_h && r.y < row_h * 2.0)
+    );
+    // Pointer queries: the gutter is not text; a point finds its position.
+    assert_eq!(view.line_at(row_h * 1.5), Some(1));
+    let char_w = sh.char_w;
+    let at = view
+        .pos_at(&mut sh, &src, gutter + char_w * 3.0, row_h * 0.5)
+        .unwrap();
+    assert_eq!(at.line, 0);
+    assert!(at.byte >= 1 && at.byte <= 4, "{at:?}");
+    let (x, y, _) = view.point_of(&mut sh, &src, Pos::new(2, 0)).unwrap();
+    assert!(x >= gutter && (y - row_h * 2.0).abs() < 1.0);
+}

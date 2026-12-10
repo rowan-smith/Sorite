@@ -22,7 +22,7 @@ use ide_core::ai_session::{AiOutput, AttachKind, Chat, InlineRefused, Role, Setu
 use ide_core::keybindings::KeyChord;
 
 use super::{AxiomApp, Dialog, to_shortcut};
-use crate::editor::GhostText;
+use crate::editor_host::GhostText;
 use crate::workflows;
 
 /// Largest code block highlighted in a chat answer.
@@ -590,7 +590,7 @@ impl AxiomApp {
     /// for the end of the pause.
     pub(super) fn inline_after_editor(
         &mut self,
-        output: &crate::editor::EditorOutput,
+        output: &crate::editor_host::EditorOutput,
         ctx: &egui::Context,
     ) {
         if output.ghost_accept {
