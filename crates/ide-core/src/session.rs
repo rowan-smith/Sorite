@@ -1029,6 +1029,7 @@ impl Ide {
         // resolving for it is dropped when it finishes (epoch).
         self.close_workspace_state("another folder was opened");
         self.workspace_epoch += 1;
+        self.mark(crate::invalidations::Invalidation::Roots);
         log::info!(
             "opened workspace {} ({:?})",
             workspace.root().display(),

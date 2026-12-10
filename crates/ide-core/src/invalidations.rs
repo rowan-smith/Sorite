@@ -61,6 +61,8 @@ pub struct Invalidations {
     /// Every mark, coalesced or not (diagnostics and tests).
     total: u64,
     overflows: u64,
+    /// File-tree versions at the last drain (see `Ide::flush_explorer`).
+    explorer_seen: u64,
 }
 
 impl Invalidations {
@@ -164,7 +166,21 @@ impl Ide {
     /// A `Resync` means more changed than the set holds: pull everything.
     pub fn take_invalidations(&mut self) -> Vec<Invalidation> {
         self.flush_semantics();
+        self.flush_explorer();
         self.invalidations.take()
+    }
+
+    /// File trees change wherever a listing is stored (owner commands,
+    /// watcher batches, background listings): compare their version
+    /// counters once per drain, O(roots), and mark `Explorer` on a change.
+    fn flush_explorer(&mut self) {
+        let version = self.roots().iter().fold(self.roots_generation(), |acc, r| {
+            acc.wrapping_mul(1_000_003).wrapping_add(r.tree.version())
+        });
+        if version != self.invalidations.explorer_seen {
+            self.invalidations.explorer_seen = version;
+            self.mark(Invalidation::Explorer);
+        }
     }
 
     /// (marks, overflows) since start, for diagnostics.
