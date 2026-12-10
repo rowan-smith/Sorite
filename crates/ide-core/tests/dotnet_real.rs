@@ -686,3 +686,180 @@ fn csharp_ls_serves_the_solution() {
                 .is_some_and(|(line, _)| line == 6)
     });
 }
+
+/// The SDK feature band of the `dotnet` on PATH (`10.0.115` -> 10).
+fn installed_major() -> u32 {
+    let out = std::process::Command::new("dotnet")
+        .arg("--version")
+        .current_dir(std::env::temp_dir())
+        .output()
+        .expect("dotnet on PATH");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .expect("a version")
+}
+
+/// A home with a newer SDK under `~/.dotnet` whose `dotnet` is not on
+/// `PATH` and does not work, as a half-removed `dotnet-install` leaves it.
+#[cfg(unix)]
+fn home_with_stray_dotnet(dir: &std::path::Path, major: u32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let home = dir.join("home");
+    let root = home.join(".dotnet");
+    fs::create_dir_all(root.join(format!("sdk/{major}.0.998"))).unwrap();
+    fs::create_dir_all(root.join(format!("shared/Microsoft.NETCore.App/{major}.0.98"))).unwrap();
+    fs::write(
+        root.join("dotnet"),
+        "#!/bin/sh\necho stray dotnet >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(root.join("dotnet"), fs::Permissions::from_mode(0o755)).unwrap();
+    home
+}
+
+#[cfg(unix)]
+fn ide_with_home(f: &Fixture, home: &std::path::Path) -> Ide {
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    let mut env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    env.insert("HOME".into(), home.display().to_string());
+    env.remove("DOTNET_ROOT");
+    options.toolchain_host = Some(ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(home.to_path_buf()),
+        env,
+    ));
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide
+}
+
+fn toolchains_settled(ide: &mut Ide) -> ide_core::project_requirements::RequirementsView {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(20));
+        let view = ide.project_toolchains();
+        if !view.reading && !view.projects.is_empty() {
+            return view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "toolchains never settled: {view:#?}"
+        );
+    }
+}
+
+/// Regression (Ubuntu 26.04 under WSL, multi-solution monorepo): the SDK
+/// Sorite reports is the one the `dotnet` on PATH uses in each folder,
+/// following nested `global.json` files; a nested pin that cannot be met
+/// shows the host's own reason; a newer SDK under another `dotnet` is
+/// reported, never chosen.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the .NET SDK on PATH"]
+fn nested_global_json_is_resolved_by_the_dotnet_that_runs() {
+    let major = installed_major();
+    let f = fixture(true);
+    f.write(
+        "global.json",
+        &format!("{{ \"sdk\": {{ \"version\": \"{major}.0.100\", \"rollForward\": \"latestFeature\" }} }}\n"),
+    );
+    // A second solution with its own pin, which this machine cannot meet.
+    f.write(
+        "legacy/global.json",
+        &format!("{{ \"sdk\": {{ \"version\": \"{major}.0.999\", \"rollForward\": \"latestPatch\" }} }}\n"),
+    );
+    f.write(
+        "legacy/Legacy.slnx",
+        "<Solution>\n  <Project Path=\"Old/Old.csproj\" />\n</Solution>\n",
+    );
+    f.write(
+        "legacy/Old/Old.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>\n",
+    );
+    f.write("legacy/Old/Program.cs", "System.Console.WriteLine(1);\n");
+    let home = home_with_stray_dotnet(f.dir.path(), major);
+    let mut ide = ide_with_home(&f, &home);
+    discover(&mut ide);
+    let view = toolchains_settled(&mut ide);
+
+    let expected = std::process::Command::new("dotnet")
+        .arg("--version")
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    let expected = String::from_utf8_lossy(&expected.stdout).trim().to_owned();
+    let sdk_of = |root: &std::path::Path| {
+        view.projects
+            .iter()
+            .find(|p| p.root == root)
+            .unwrap_or_else(|| panic!("no project at {}: {view:#?}", root.display()))
+            .resolutions
+            .iter()
+            .find(|r| r.requirement.tool == "dotnet-sdk")
+            .unwrap()
+            .clone()
+    };
+    let main = sdk_of(&f.root);
+    assert_eq!(
+        main.chosen().and_then(|c| c.version.as_deref()),
+        Some(expected.as_str()),
+        "{main:#?}"
+    );
+    assert!(
+        main.explanation.contains("Confirmed"),
+        "{}",
+        main.explanation
+    );
+    assert!(
+        main.problems
+            .iter()
+            .any(|p| p.contains(&format!("{major}.0.998")) && p.contains("is not used")),
+        "{:?}",
+        main.problems
+    );
+
+    let legacy = sdk_of(&f.root.join("legacy"));
+    assert!(legacy.chosen().is_none(), "{legacy:#?}");
+    assert!(
+        legacy
+            .problems
+            .iter()
+            .any(|p| p.contains(&format!("{major}.0.999")) && p.contains("global.json")),
+        "the host's own reason: {:?}",
+        legacy.problems
+    );
+}
+
+/// Regression: tasks run the `dotnet` on PATH, not one beside a newer SDK
+/// somewhere else (which here fails on purpose).
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the .NET SDK on PATH"]
+fn builds_use_the_dotnet_that_runs_in_a_terminal() {
+    let major = installed_major();
+    let f = fixture(true);
+    // No test project: this needs no packages from nuget.org.
+    fs::remove_dir_all(f.root.join("tests")).unwrap();
+    f.write("Shop.slnx", "<Solution>\n  <Project Path=\"src/Shop.Core/Shop.Core.csproj\" />\n  <Project Path=\"src/Shop.App/Shop.App.csproj\" />\n</Solution>\n");
+    for p in [
+        "src/Shop.Core/Shop.Core.csproj",
+        "src/Shop.App/Shop.App.csproj",
+    ] {
+        let text = fs::read_to_string(f.root.join(p)).unwrap();
+        f.write(p, &text.replace("net10.0", &format!("net{major}.0")));
+    }
+    let home = home_with_stray_dotnet(f.dir.path(), major);
+    let mut ide = ide_with_home(&f, &home);
+    discover(&mut ide);
+    toolchains_settled(&mut ide);
+    let (build, state) = run(&mut ide, "build");
+    let out = output(&ide, build);
+    assert!(succeeded(&state), "{state:?}\n{out}");
+    assert!(!out.contains("stray dotnet"), "{out}");
+}

@@ -224,6 +224,11 @@ pub struct Installation {
     /// login shell's), when it is on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_order: Option<u32>,
+    /// The tool whose executable runs this installation (`dotnet` for an
+    /// SDK folder): only the installations of the host that would run are
+    /// eligible ([`crate::requirements::resolve`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 impl Installation {

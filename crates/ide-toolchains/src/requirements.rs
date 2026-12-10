@@ -433,6 +433,11 @@ fn resolve_version(
         }
     }
 
+    // An SDK or runtime folder is only used by its own host: the host
+    // that would run decides which of them count (the `dotnet` first on
+    // `PATH`, not a newer SDK under another `dotnet` it never reads).
+    let (usable, host_note) = owned_by_running_host(requirement, snapshot, usable, &mut problems);
+
     if let Constraint::Unresolved(why) = &requirement.constraint {
         let explanation = format!(
             "{from} asks for {tool} in a way Sorite cannot decide without evaluating it ({why}); select one explicitly."
@@ -457,7 +462,7 @@ fn resolve_version(
                 "{from} asks for {tool} {wanted}; every {tool} found is unusable (see the toolchain diagnostics)."
             )
         } else {
-            format!("{from} asks for {tool} {wanted}, and no installed {tool} fits.")
+            format!("{from} asks for {tool} {wanted}, and no installed {tool} fits{host_note}.")
         };
         let target = match &requirement.constraint {
             Constraint::Exact(v) | Constraint::Prefix(v) => Some(v.as_str()),
@@ -524,7 +529,7 @@ fn resolve_version(
         _ => "the newest that fits".to_owned(),
     };
     let explanation = format!(
-        "{tool} {} from {} ({why}); {from} asks for {wanted}.",
+        "{tool} {} from {} ({why}{host_note}); {from} asks for {wanted}.",
         version_text(best),
         best.origin.describe()
     );
@@ -575,6 +580,59 @@ fn channel_of(i: &Installation) -> Option<String> {
     let first = name.split('-').next()?;
     (!first.is_empty() && !first.starts_with(|c: char| c.is_ascii_digit()))
         .then(|| first.to_ascii_lowercase())
+}
+
+/// The installations of `usable` that the host which would run them owns.
+/// Tools without a host keep every installation. Returns a note for the
+/// explanation, and records a problem for each fitting installation left
+/// out because another host owns it.
+fn owned_by_running_host<'a>(
+    requirement: &Requirement,
+    snapshot: &Snapshot,
+    usable: Vec<&'a Installation>,
+    problems: &mut Vec<String>,
+) -> (Vec<&'a Installation>, String) {
+    let Some(host_tool) = usable.iter().find_map(|i| i.host.clone()) else {
+        return (usable, String::new());
+    };
+    let host_requirement = Requirement {
+        tool: host_tool.clone(),
+        role: requirement.role,
+        constraint: Constraint::Any,
+        source: requirement.source.clone(),
+        architecture: requirement.architecture,
+    };
+    let host = resolve_version(&host_requirement, snapshot, None);
+    let Some(host) = host.chosen() else {
+        return (usable, String::new());
+    };
+    let running = canonical(&host.executable);
+    let (owned, others): (Vec<&Installation>, Vec<&Installation>) = usable
+        .into_iter()
+        .partition(|i| canonical(&i.executable) == running);
+    for other in others
+        .iter()
+        .filter(|i| fits(&requirement.constraint, i))
+        .take(4)
+    {
+        problems.push(format!(
+            "{} {} at {} is not used: it belongs to {}, and the {host_tool} that runs is {}",
+            other.tool,
+            version_text(other),
+            other.root.display(),
+            other.executable.display(),
+            host.executable.display()
+        ));
+    }
+    let note = format!(
+        ", of the {host_tool} that runs: {}",
+        host.executable.display()
+    );
+    (owned, note)
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn pick<'a>(constraint: &Constraint, fitting: &[&'a Installation]) -> &'a Installation {

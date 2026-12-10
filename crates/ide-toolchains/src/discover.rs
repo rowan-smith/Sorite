@@ -631,6 +631,7 @@ impl Run<'_> {
             health,
             shim,
             path_order: None,
+            host: tool.host.clone(),
         }
     }
 

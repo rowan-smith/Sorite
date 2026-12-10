@@ -75,6 +75,16 @@ pub struct ToolProbe {
     /// `{bin}` the executable's folder. Never given to projects.
     #[serde(default)]
     pub environment: std::collections::BTreeMap<String, String>,
+    /// The tool that runs this one (`dotnet` for an SDK or runtime
+    /// folder). An installation is only used through its own host, so one
+    /// whose host is not the host that would run is never picked.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Arguments that make the host print the version it would use in a
+    /// project folder (`dotnet --version` follows `global.json`). The
+    /// host's answer is the authority over the static resolution.
+    #[serde(default)]
+    pub effective_version: Vec<String>,
 }
 
 fn yes() -> bool {
