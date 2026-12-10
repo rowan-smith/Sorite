@@ -47,6 +47,7 @@ use crate::documents::{
     MAX_MAPPED_EDITS, OpenDocument, OpenError, SaveError, Severity, SyntaxState, read_document,
 };
 use crate::profile::Profile;
+use crate::subsystem::{Cx, Subsystem};
 use crate::theme::{self, Theme, ThemeVariant};
 use crate::trust::{Permission, Resolved, TrustStore};
 use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
@@ -245,14 +246,7 @@ pub enum CommandOutcome {
     NotHandledByCore,
 }
 
-/// Proof that work needing a permission was allowed at dispatch. Re-check
-/// it with [`Ide::is_authorized`] before applying results.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Authorization {
-    pub permission: Permission,
-    epoch: u64,
-    root: PathBuf,
-}
+pub use crate::access::Authorization;
 
 /// Options for constructing an [`Ide`].
 pub struct IdeOptions {
@@ -439,6 +433,7 @@ pub enum OpenRequest {
 pub struct Ide {
     /// What changed since consumers last drained (ADR 0052).
     pub(crate) invalidations: crate::invalidations::Invalidations,
+    pub(crate) access: crate::access::AccessState,
     paths: ConfigPaths,
     settings: Settings,
     /// Compiled `[files] associations` (explicit language overrides).
@@ -468,7 +463,7 @@ pub struct Ide {
     theme: Theme,
     decorators: Vec<Box<dyn DecorationProvider>>,
     commands: CommandRegistry,
-    trust: TrustStore,
+    pub(crate) trust: TrustStore,
     /// The workspace's root folders in the user's order (empty: nothing
     /// open). The first is the primary root that single-folder callers see
     /// through [`Ide::workspace`]. See [`roots`].
@@ -509,24 +504,11 @@ pub struct Ide {
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
-    /// Structured analysis of JSON, YAML and TOML documents.
-    structured: ide_languages::structured::StructuredService,
-    /// Outline or folds asked for before an analysis was ready.
-    wanted: supporting::Wanted,
+    /// Structured documents (JSON, YAML, TOML, Markdown) and schemas.
+    supporting: supporting::SupportingState,
     /// Events produced outside a poll (a Markdown link followed from a
     /// command), delivered by the next [`Ide::poll`].
     pub(crate) pending_events: Vec<IdeEvent>,
-    /// Structured documents edited since the last poll.
-    structured_pending: BTreeSet<DocumentId>,
-    /// Compiled `[schemas]` and built-in associations.
-    schema_associations: ide_schemas::Associations,
-    schema_cache: supporting::SchemaCache,
-    /// Project schema associations per workspace folder.
-    project_schemas: supporting::ProjectSchemas,
-    /// The project association file was edited: re-post every structured
-    /// document at the next poll.
-    project_schemas_edited: bool,
-    schema_download: Option<supporting::Download>,
     background: Background,
     /// What each background job was for, to apply or drop its result.
     jobs: HashMap<JobId, PendingJob>,
@@ -663,19 +645,24 @@ impl Ide {
         }
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
-        let git = options.git.clone().or_else(|| {
-            // Through the toolchain service's Git probes (a quick
-            // discovery that runs nothing); the full snapshot follows.
-            let host = options
-                .toolchain_host
-                .clone()
-                .unwrap_or_else(ide_toolchains::Host::current);
-            let overrides = toolchains::user_overrides(&settings, &saved_overrides);
-            ide_vcs::git::command::find_git(&host, &overrides)
-        });
-        let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(
-            ide_vcs::git::GitProvider::new(git, options.global_excludes.clone()),
-        )];
+        let git_provider = match options.git.clone() {
+            Some(git) => ide_vcs::git::GitProvider::new(Some(git), options.global_excludes.clone()),
+            // Through the toolchain service's Git probes (a quick discovery
+            // that runs nothing), the first time version control needs Git:
+            // not at session creation (R-23).
+            None => {
+                let host = options
+                    .toolchain_host
+                    .clone()
+                    .unwrap_or_else(ide_toolchains::Host::current);
+                let overrides = toolchains::user_overrides(&settings, &saved_overrides);
+                ide_vcs::git::GitProvider::lazy(
+                    move || ide_vcs::git::command::find_git(&host, &overrides),
+                    options.global_excludes.clone(),
+                )
+            }
+        };
+        let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(git_provider)];
         vcs_providers.extend(options.vcs_providers);
         let vcs = vcs::VcsState::new(vcs_providers, options.vcs, Arc::clone(&waker));
         for refused in vcs.refused() {
@@ -690,18 +677,20 @@ impl Ide {
                 manager_waker()
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
-            structured: ide_languages::structured::StructuredService::new(
-                ide_languages::structured::Limits::default(),
-                Arc::clone(&waker),
-            ),
-            wanted: supporting::Wanted::default(),
+            supporting: supporting::SupportingState {
+                structured: ide_languages::structured::StructuredService::new(
+                    ide_languages::structured::Limits::default(),
+                    Arc::clone(&waker),
+                ),
+                wanted: supporting::Wanted::default(),
+                structured_pending: BTreeSet::new(),
+                schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
+                schema_cache: supporting::SchemaCache::default(),
+                project_schemas: HashMap::new(),
+                project_schemas_edited: false,
+                schema_download: None,
+            },
             pending_events: Vec::new(),
-            structured_pending: BTreeSet::new(),
-            schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
-            schema_cache: supporting::SchemaCache::default(),
-            project_schemas: HashMap::new(),
-            project_schemas_edited: false,
-            schema_download: None,
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
@@ -732,6 +721,7 @@ impl Ide {
             jobs: HashMap::new(),
             resave: HashSet::new(),
             invalidations: Default::default(),
+            access: Default::default(),
             paths,
             associations: crate::config::Associations::new(&settings.files),
             settings,
@@ -1075,11 +1065,7 @@ impl Ide {
         permission: Permission,
         scope: &Path,
     ) -> Result<Authorization, String> {
-        let authorization = self.authorize_in(permission, scope)?;
-        self.trust
-            .scope_check(&authorization.root, permission)
-            .allows_scope(scope)?;
-        Ok(authorization)
+        self.access_view().scope(permission, scope)
     }
 
     /// Decisions for `permission` around the open workspace, for checks
@@ -1087,18 +1073,6 @@ impl Ide {
     pub(crate) fn scope_check(&self, permission: Permission) -> Option<crate::trust::ScopeCheck> {
         let workspace = self.roots.first()?;
         Some(self.trust.scope_check(workspace.root(), permission))
-    }
-
-    /// Whether an earlier authorisation still holds.
-    pub fn is_authorized(&self, authorization: &Authorization) -> bool {
-        self.roots.iter().any(|w| {
-            w.root() == authorization.root
-                && w.epoch() == authorization.epoch
-                && self
-                    .trust
-                    .resolve(w.root(), authorization.permission)
-                    .is_granted()
-        })
     }
 
     /// Grant or revoke trust (workspace execution) for the open folder.
@@ -1351,7 +1325,7 @@ impl Ide {
             self.services.close_document(key, uri);
         }
         self.syntax.close(id.0);
-        self.structured.close(id.0);
+        self.supporting.structured.close(id.0);
         self.forget_editorconfig(id);
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
@@ -1497,10 +1471,10 @@ impl Ide {
         }
         if let Some(state) = &mut doc.structured {
             // Posted (with its schema decided again) at the next poll.
-            self.structured_pending.insert(id);
+            self.supporting.structured_pending.insert(id);
             if doc.path.ends_with(ide_schemas::PROJECT_FILE) {
                 // Every structured document decides its schema again.
-                self.project_schemas_edited = true;
+                self.supporting.project_schemas_edited = true;
             }
             if let Some(lock) = state.lockfile.filter(|_| !state.warned) {
                 state.warned = true;
@@ -2428,8 +2402,8 @@ impl Ide {
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
         self.semantics_tick(now);
-        self.tasks_tick();
-        self.terminals_tick();
+        self.subsystems_poll(now);
+        self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
         self.flush_structured();
         self.schema_download_tick(&mut events);
@@ -2989,7 +2963,7 @@ impl Ide {
     /// Returns `false` on timeout.
     pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
         self.flush_structured();
-        let done = self.syntax.wait_idle(timeout) & self.structured.wait_idle(timeout);
+        let done = self.syntax.wait_idle(timeout) & self.supporting.structured.wait_idle(timeout);
         self.apply_syntax_updates();
         self.apply_structured_results();
         done
@@ -3178,11 +3152,52 @@ impl Ide {
         id: &str,
         active: Option<DocumentId>,
     ) -> Result<CommandOutcome, String> {
+        self.execute_command_as(&crate::access::user(), id, active)
+    }
+
+    /// The access class of a registered command: one that runs or starts
+    /// tools is a privileged process step in a trusted folder; the rest
+    /// are commands.
+    pub fn command_class(&self, id: &str) -> Option<crate::access::AccessClass> {
+        use crate::access::{AccessClass, Privilege};
+        let descriptor = self.commands.get(id)?;
+        Some(match descriptor.meta.permission {
+            crate::commands::CommandPermission::Trusted => {
+                AccessClass::Privileged(Privilege::Process)
+            }
+            crate::commands::CommandPermission::None => AccessClass::Command,
+        })
+    }
+
+    /// Run command `id` for `cx` (the user, or a caller passing its
+    /// context on). Goes through the access check first.
+    pub fn execute_command_as(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: &str,
+        active: Option<DocumentId>,
+    ) -> Result<CommandOutcome, String> {
         let descriptor = self
             .commands
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown command `{id}`"))?;
+        {
+            use crate::access::{AccessClass, Request, reason};
+            let class = self.command_class(id).unwrap_or(AccessClass::Command);
+            let path = active
+                .and_then(|d| self.documents.get(&d))
+                .map(|d| d.path.clone())
+                .filter(|p| self.owner_root(p).is_some());
+            let mut request = Request::new(class);
+            if let Some(path) = path.as_deref() {
+                request = request.at(path);
+            }
+            if matches!(class, AccessClass::Privileged(_)) {
+                request = request.needs(Permission::WorkspaceExecution);
+            }
+            self.check(cx, request).map_err(|e| reason(&e))?;
+        }
         if let CommandHandler::Action(action) = descriptor.handler {
             return match action {
                 CommandAction::InsertText(text) => {
@@ -3628,8 +3643,7 @@ impl Ide {
     pub fn shutdown(&mut self) {
         self.debug.shutdown();
         self.prediction.shutdown();
-        self.close_all_terminals();
-        self.shutdown_tasks(Duration::from_secs(2));
+        self.subsystems_shutdown();
         self.services.shutdown_all(Duration::from_secs(2));
     }
 
@@ -3647,6 +3661,73 @@ impl Ide {
             .filter(|d| d.is_dirty())
             .map(|d| d.path.clone())
             .collect()
+    }
+}
+
+/// Disjoint borrows of the session: a subsystem's [`Cx`] beside the
+/// subsystems themselves (ADR 0054).
+pub(crate) struct Parts<'a> {
+    pub(crate) cx: Cx<'a>,
+    pub(crate) tasks: &'a mut tasks::TaskState,
+    pub(crate) terminals: &'a mut terminals::TerminalState,
+    pub(crate) vcs: &'a mut vcs::VcsState,
+}
+
+impl Ide {
+    pub(crate) fn parts(&mut self, now: Instant) -> Parts<'_> {
+        Parts {
+            cx: Cx::new(
+                now,
+                crate::access::Access {
+                    roots: &self.roots,
+                    trust: &self.trust,
+                    state: &self.access,
+                },
+                &mut self.invalidations,
+                &mut self.exclusions,
+                &self.waker,
+            ),
+            tasks: &mut self.tasks,
+            terminals: &mut self.terminals,
+            vcs: &mut self.vcs,
+        }
+    }
+
+    /// Every subsystem, in a fixed order. The composition root iterates, so
+    /// a lifecycle step cannot skip one.
+    fn each_subsystem(
+        &mut self,
+        now: Instant,
+        mut step: impl FnMut(&mut dyn Subsystem, &mut Cx<'_>),
+    ) {
+        let Parts {
+            mut cx,
+            tasks,
+            terminals,
+            vcs,
+        } = self.parts(now);
+        let all: [&mut dyn Subsystem; 3] = [tasks, terminals, vcs];
+        for subsystem in all {
+            step(subsystem, &mut cx);
+        }
+    }
+
+    fn subsystems_poll(&mut self, now: Instant) {
+        self.each_subsystem(now, |s, cx| s.poll(cx));
+    }
+
+    /// Trust or sharing changed: every subsystem re-checks its work.
+    pub(crate) fn subsystems_permission_changed(&mut self) {
+        self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
+    }
+
+    /// The set of open folders changed (added, removed, closed).
+    pub(crate) fn subsystems_roots_changed(&mut self) {
+        self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
+    }
+
+    fn subsystems_shutdown(&mut self) {
+        self.each_subsystem(Instant::now(), |s, _| s.shutdown());
     }
 }
 

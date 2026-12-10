@@ -58,10 +58,14 @@ pub const UNINITIALISED: &str = "git.uninitialised";
 /// Submodules declared per repository that are looked at.
 const MAX_SUBMODULES: usize = 1_000;
 
+/// Finds the Git executable the first time the provider needs it.
+type FindGit = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
 /// The Git provider.
-#[derive(Debug)]
 pub struct GitProvider {
-    git: Option<PathBuf>,
+    /// Resolved on first use (`find`), or given at construction.
+    git: std::sync::OnceLock<Option<PathBuf>>,
+    find: Option<FindGit>,
     ignore: Arc<GitIgnore>,
     operations: AtomicU64,
     /// `-c` settings added to operations that use the repository's
@@ -75,7 +79,8 @@ impl GitProvider {
     /// missing.
     pub fn new(git: Option<PathBuf>, global: GlobalExcludes) -> Self {
         Self {
-            git,
+            git: std::sync::OnceLock::from(git),
+            find: None,
             ignore: Arc::new(GitIgnore::new(global)),
             operations: AtomicU64::new(0),
             operation_config: Vec::new(),
@@ -100,13 +105,41 @@ impl GitProvider {
         )
     }
 
+    /// Like [`GitProvider::new`], but Git is looked for (by `find`) only
+    /// when the provider first needs it, not when the session starts.
+    pub fn lazy(
+        find: impl Fn() -> Option<PathBuf> + Send + Sync + 'static,
+        global: GlobalExcludes,
+    ) -> Self {
+        Self {
+            git: std::sync::OnceLock::new(),
+            find: Some(Box::new(find)),
+            ..Self::new(None, global)
+        }
+    }
+
     pub fn git(&self) -> Option<&Path> {
-        self.git.as_deref()
+        self.git
+            .get_or_init(|| self.find.as_ref().and_then(|find| find()))
+            .as_deref()
+    }
+
+    /// Whether Git has been looked for yet.
+    pub fn git_resolved(&self) -> bool {
+        self.git.get().is_some()
     }
 
     /// The ignore rules as their concrete type.
     pub fn git_ignore(&self) -> Arc<GitIgnore> {
         self.ignore.clone()
+    }
+}
+
+impl std::fmt::Debug for GitProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitProvider")
+            .field("git", &self.git.get())
+            .finish_non_exhaustive()
     }
 }
 
@@ -160,8 +193,7 @@ impl VcsProvider for GitProvider {
             return Err(VcsError::Unsupported("status of a bare repository"));
         }
         let git = self
-            .git
-            .as_deref()
+            .git()
             .ok_or_else(|| VcsError::ToolMissing("Git".into()))?;
         let operation = self.operations.fetch_add(1, Ordering::Relaxed);
         let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;
@@ -373,8 +405,7 @@ impl GitProvider {
             return Err(VcsError::NotInitialised);
         }
         let git = self
-            .git
-            .as_deref()
+            .git()
             .ok_or_else(|| VcsError::ToolMissing("Git".into()))?;
         let operation = self.operations.fetch_add(1, Ordering::Relaxed);
         let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;

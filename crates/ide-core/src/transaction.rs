@@ -275,6 +275,15 @@ pub struct SaveReport {
 }
 
 impl Ide {
+    /// The user applies a proposal (after its review): the access check
+    /// for the proposal class.
+    fn check_proposal(&self) -> Result<(), Vec<Conflict>> {
+        let request = crate::access::Request::new(crate::access::AccessClass::Proposal);
+        self.check(&crate::access::user(), request)
+            .map(|_| ())
+            .map_err(|e| vec![Conflict::Stale(crate::access::reason(&e))])
+    }
+
     /// Check a proposal without changing anything.
     pub fn preflight(&self, proposal: &EditProposal) -> Result<(), Vec<Conflict>> {
         self.plan(proposal, &|_, _| true).map(|_| ())
@@ -287,6 +296,7 @@ impl Ide {
         proposal: &EditProposal,
         accepted: Accepted<'_>,
     ) -> Result<TransactionId, Vec<Conflict>> {
+        self.check_proposal()?;
         if !proposal.resources.is_empty() {
             // File operations only run after a review.
             return Err(vec![Conflict::Stale(format!(
@@ -338,6 +348,7 @@ impl Ide {
         reviewed: &[FilePreview],
         reviewed_resources: &[crate::resources::ResourcePreview],
     ) -> Result<(TransactionId, Option<crate::resources::ResourceTxnId>), Vec<Conflict>> {
+        self.check_proposal()?;
         if !proposal.resources.is_empty() {
             let now = self.preview_resources(&proposal.resources)?;
             let same = now.len() == reviewed_resources.len()

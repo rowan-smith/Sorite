@@ -32,6 +32,26 @@ const MAX_PATH_PROPOSALS: usize = 500;
 /// Most folds produced from one analysis.
 const MAX_FOLDS: usize = 5000;
 
+/// The supporting-files state of a session: structured analysis and the
+/// schemas it validates against (one field on `Ide`, PF-006).
+pub(crate) struct SupportingState {
+    /// Structured analysis of JSON, YAML and TOML documents.
+    pub(crate) structured: ide_languages::structured::StructuredService,
+    /// Outline or folds asked for before an analysis was ready.
+    pub(crate) wanted: Wanted,
+    /// Structured documents edited since the last poll.
+    pub(crate) structured_pending: std::collections::BTreeSet<crate::documents::DocumentId>,
+    /// Compiled `[schemas]` and built-in associations.
+    pub(crate) schema_associations: ide_schemas::Associations,
+    pub(crate) schema_cache: SchemaCache,
+    /// Project schema associations per workspace folder.
+    pub(crate) project_schemas: ProjectSchemas,
+    /// The project association file was edited: re-post every structured
+    /// document at the next poll.
+    pub(crate) project_schemas_edited: bool,
+    pub(crate) schema_download: Option<Download>,
+}
+
 /// Structured state of one open document.
 #[derive(Debug, Clone)]
 pub(crate) struct StructuredDoc {
@@ -110,7 +130,7 @@ impl Ide {
     /// Start (or stop) structured analysis after a document's language
     /// was decided.
     pub(crate) fn start_structured(&mut self, id: DocumentId) {
-        self.structured.close(id.0);
+        self.supporting.structured.close(id.0);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -129,16 +149,16 @@ impl Ide {
 
     /// Post every document edited since the last poll.
     pub(crate) fn flush_structured(&mut self) {
-        if std::mem::take(&mut self.project_schemas_edited) {
+        if std::mem::take(&mut self.supporting.project_schemas_edited) {
             let all: Vec<DocumentId> = self
                 .documents
                 .iter()
                 .filter(|(_, d)| d.structured.is_some())
                 .map(|(id, _)| *id)
                 .collect();
-            self.structured_pending.extend(all);
+            self.supporting.structured_pending.extend(all);
         }
-        let ids: Vec<DocumentId> = std::mem::take(&mut self.structured_pending)
+        let ids: Vec<DocumentId> = std::mem::take(&mut self.supporting.structured_pending)
             .into_iter()
             .collect();
         for id in ids {
@@ -178,7 +198,7 @@ impl Ide {
             .unwrap_or_default();
         let root = self.owner_root(&doc.path).map(|w| w.root().to_path_buf());
         let project = root.and_then(|root| self.project_schemas(&root));
-        let association = self.schema_associations.associate_in(
+        let association = self.supporting.schema_associations.associate_in(
             &relative,
             format,
             &head,
@@ -209,7 +229,7 @@ impl Ide {
                 (stamp, None)
             }
         };
-        if let Some((cached, value)) = self.project_schemas.get(root)
+        if let Some((cached, value)) = self.supporting.project_schemas.get(root)
             && *cached == stamp
         {
             return value.clone();
@@ -243,10 +263,13 @@ impl Ide {
                 None
             }
         });
-        if self.project_schemas.len() >= 64 && !self.project_schemas.contains_key(root) {
-            self.project_schemas.clear();
+        if self.supporting.project_schemas.len() >= 64
+            && !self.supporting.project_schemas.contains_key(root)
+        {
+            self.supporting.project_schemas.clear();
         }
-        self.project_schemas
+        self.supporting
+            .project_schemas
             .insert(root.to_path_buf(), (stamp, value.clone()));
         value
     }
@@ -256,16 +279,17 @@ impl Ide {
             SchemaRef::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
             _ => None,
         };
-        if let Some((seen, loaded)) = self.schema_cache.sets.get(reference)
+        if let Some((seen, loaded)) = self.supporting.schema_cache.sets.get(reference)
             && *seen == stamp
         {
             return loaded.clone();
         }
         let loaded = self.read_schema(reference).map(Arc::new);
-        if self.schema_cache.sets.len() >= MAX_LOADED_SCHEMAS {
-            self.schema_cache.sets.clear();
+        if self.supporting.schema_cache.sets.len() >= MAX_LOADED_SCHEMAS {
+            self.supporting.schema_cache.sets.clear();
         }
-        self.schema_cache
+        self.supporting
+            .schema_cache
             .sets
             .insert(reference.clone(), (stamp, loaded.clone()));
         loaded
@@ -382,7 +406,7 @@ impl Ide {
         let Some(state) = &mut doc.structured else {
             return;
         };
-        let posted = self.structured.post(
+        let posted = self.supporting.structured.post(
             id.0,
             state.format,
             doc.text.revision().0,
@@ -444,7 +468,7 @@ impl Ide {
     /// Take finished analyses. Returns `true` if anything visible changed.
     pub(crate) fn apply_structured_results(&mut self) -> bool {
         let mut changed = false;
-        for result in self.structured.take_results() {
+        for result in self.supporting.structured.take_results() {
             let id = DocumentId(result.doc);
             let Some(doc) = self.documents.get_mut(&id) else {
                 continue;
@@ -461,13 +485,13 @@ impl Ide {
                 continue;
             }
             changed |= self.structured_diagnostics(id, result.format, &result.analysis);
-            if self.wanted.outline == Some(id) {
-                self.wanted.outline = None;
+            if self.supporting.wanted.outline == Some(id) {
+                self.supporting.wanted.outline = None;
                 self.fill_structured_outline(id);
                 changed = true;
             }
-            if self.wanted.folds == Some(id) {
-                self.wanted.folds = None;
+            if self.supporting.wanted.folds == Some(id) {
+                self.supporting.wanted.folds = None;
                 self.fill_structured_folds(id);
                 changed = true;
             }
@@ -558,7 +582,7 @@ impl Ide {
         if self.structured_analysis(id).is_some() {
             self.fill_structured_outline(id);
         } else {
-            self.wanted.outline = Some(id);
+            self.supporting.wanted.outline = Some(id);
         }
         true
     }
@@ -570,7 +594,7 @@ impl Ide {
         if self.structured_analysis(id).is_some() {
             self.fill_structured_folds(id);
         } else {
-            self.wanted.folds = Some(id);
+            self.supporting.wanted.folds = Some(id);
         }
         true
     }
@@ -1064,6 +1088,7 @@ impl Ide {
             provenance: association.provenance.describe(),
             problem: loaded.as_ref().err().cloned(),
             downloading: self
+                .supporting
                 .schema_download
                 .as_ref()
                 .is_some_and(|d| Some(&d.url) == downloadable.as_ref()),
@@ -1075,10 +1100,41 @@ impl Ide {
     /// it references. Only after the user confirmed in the host: the
     /// bridge passes `confirmed` from a native dialog.
     pub fn download_schema(&mut self, id: DocumentId, confirmed: bool) -> Result<String, String> {
-        if !confirmed {
+        let cx = crate::access::user();
+        let confirmation = confirmed.then(|| {
+            let path = self.document(id).map(|d| d.path.clone());
+            self.confirm_for_user(&cx, &Self::schema_download_key(id), path.as_deref())
+        });
+        self.download_schema_as(&cx, id, confirmation)
+    }
+
+    /// The operation a confirmation of a schema download names.
+    pub fn schema_download_key(id: DocumentId) -> String {
+        format!("schema.download:{}", id.as_u64())
+    }
+
+    /// [`Ide::download_schema`] with the user's confirmation of exactly
+    /// this download (a network request).
+    pub fn download_schema_as(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: DocumentId,
+        confirmation: Option<crate::access::Confirmation>,
+    ) -> Result<String, String> {
+        if confirmation.is_none() {
             return Err("downloading a schema needs your confirmation".into());
         }
-        if self.schema_download.is_some() {
+        {
+            use crate::access::{AccessClass, Privilege, Request, reason};
+            let path = self.document(id).map(|d| d.path.clone());
+            let mut request = Request::new(AccessClass::Privileged(Privilege::Network));
+            if let Some(path) = path.as_deref().filter(|p| self.owner_root(p).is_some()) {
+                request = request.at(path);
+            }
+            self.check_confirmed(cx, request, &Self::schema_download_key(id), confirmation)
+                .map_err(|e| reason(&e))?;
+        }
+        if self.supporting.schema_download.is_some() {
             return Err("a schema download is already running".into());
         }
         let url = self
@@ -1109,30 +1165,30 @@ impl Ide {
                 waker();
             })
             .map_err(|e| e.to_string())?;
-        self.schema_download = Some(job);
+        self.supporting.schema_download = Some(job);
         Ok(url)
     }
 
     /// Cancel a running schema download.
     pub fn cancel_schema_download(&mut self) {
-        if let Some(d) = &self.schema_download {
+        if let Some(d) = &self.supporting.schema_download {
             d.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
     /// Apply a finished download: reload schemas and recheck documents.
     pub(crate) fn schema_download_tick(&mut self, events: &mut Vec<crate::IdeEvent>) {
-        let Some(job) = &self.schema_download else {
+        let Some(job) = &self.supporting.schema_download else {
             return;
         };
         let Some(outcome) = job.result.lock().unwrap_or_else(|e| e.into_inner()).take() else {
             return;
         };
         let url = job.url.clone();
-        self.schema_download = None;
+        self.supporting.schema_download = None;
         match outcome {
             Ok(stored) => {
-                self.schema_cache.sets.clear();
+                self.supporting.schema_cache.sets.clear();
                 events.push(crate::IdeEvent::Notice(crate::Notice::Info(format!(
                     "Downloaded {} schema file{} from {url}",
                     stored.len(),
@@ -1149,7 +1205,7 @@ impl Ide {
             .filter(|(_, d)| d.structured.is_some())
             .map(|(id, _)| *id)
             .collect();
-        self.structured_pending.extend(ids);
+        self.supporting.structured_pending.extend(ids);
         events.push(crate::IdeEvent::Changed);
     }
 }

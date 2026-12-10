@@ -1347,6 +1347,9 @@ impl AiSession {
         })
     }
 
+    /// The user approved the waiting task (a frontend's approval command):
+    /// the approved plan becomes a one-use confirmation of exactly that
+    /// plan for this run (see `ai_tools::run_task_operation`).
     pub fn agent_approve_task(&mut self, ide: &mut Ide) -> Result<(), String> {
         self.with_agent(ide, |run, service, host, now| {
             run.approve_execution(service, host, now)

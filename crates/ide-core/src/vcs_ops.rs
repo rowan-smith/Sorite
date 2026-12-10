@@ -343,9 +343,9 @@ impl Ide {
         let tx = self.vcs.ops.tx.clone();
         let waker = self.vcs.waker.clone();
         let source = source.to_owned();
-        std::thread::Builder::new()
-            .name("vcs-choices".into())
-            .spawn(move || {
+        self.vcs
+            .pool
+            .spawn(crate::pool::Lane::VcsRead, move || {
                 let result = provider.choices(&repo, &source, &request, &ctx);
                 let _ = tx.send(Message::Choices { id, result });
                 waker();
@@ -444,9 +444,43 @@ impl Ide {
         Ok(Some((view.plan.label.clone(), message)))
     }
 
-    /// Run a reviewed plan (once). `confirmed`: the host confirmed it
-    /// natively; only hosts set it, never page code.
+    /// Run a reviewed plan (once) for the user. `confirmed`: the host
+    /// confirmed it natively; only hosts set it, never page code. A host
+    /// that keeps the confirmation itself uses
+    /// [`Ide::vcs_run_operation_as`].
     pub fn vcs_run_operation(&mut self, plan: u64, confirmed: bool) -> Result<u64, String> {
+        let cx = crate::access::user();
+        let confirmation = confirmed.then(|| {
+            let path = self.vcs_plan_path(plan);
+            self.confirm_for_user(&cx, &Self::vcs_operation_key(plan), path.as_deref())
+        });
+        self.vcs_run_operation_as(&cx, plan, confirmation)
+    }
+
+    /// The operation a confirmation of plan `plan` names.
+    pub fn vcs_operation_key(plan: u64) -> String {
+        format!("vcs.operation:{plan}")
+    }
+
+    /// The folder plan `plan` works in (where its confirmation applies).
+    pub fn vcs_plan_path(&self, plan: u64) -> Option<std::path::PathBuf> {
+        self.vcs
+            .ops
+            .plans
+            .iter()
+            .find(|p| p.view.id == plan)
+            .map(|p| p.view.target.path.clone())
+    }
+
+    /// Run a reviewed plan (once) for `cx`. A plan that needs confirmation
+    /// runs only with the user's confirmation of exactly this plan
+    /// ([`Ide::confirm_for_user`] with [`Ide::vcs_operation_key`]).
+    pub fn vcs_run_operation_as(
+        &mut self,
+        cx: &crate::access::CallContext,
+        plan: u64,
+        confirmation: Option<crate::access::Confirmation>,
+    ) -> Result<u64, String> {
         let index = self
             .vcs
             .ops
@@ -459,8 +493,23 @@ impl Ide {
         if stored.generation != self.vcs.generation {
             return Err("the repositories changed since this was reviewed; review it again".into());
         }
-        if view.needs_confirmation && !confirmed {
+        if view.needs_confirmation && confirmation.is_none() {
             return Err(format!("{} needs confirmation", view.plan.label));
+        }
+        {
+            use crate::access::{AccessClass, Privilege, Request, reason};
+            let class = if view.plan.impact.read_only {
+                AccessClass::Command
+            } else {
+                AccessClass::Privileged(Privilege::UnreviewedWrite)
+            };
+            let request = Request::new(class).at(&view.target.path);
+            let decided = if view.needs_confirmation {
+                self.check_confirmed(cx, request, &Self::vcs_operation_key(plan), confirmation)
+            } else {
+                self.check(cx, request)
+            };
+            decided.map_err(|e| reason(&e))?;
         }
         let (provider, repo) = self.vcs_resolve_target(&view.target)?;
         let impact = view.plan.impact;
@@ -536,9 +585,9 @@ impl Ide {
         };
         let request = stored.request;
         let target = view.target.clone();
-        std::thread::Builder::new()
-            .name("vcs-operation".into())
-            .spawn(move || {
+        self.vcs
+            .pool
+            .spawn(crate::pool::Lane::VcsWrite, move || {
                 let result = match &repo {
                     Some(r) => provider.run_operation(Target::Repository(r), &request, &ctx),
                     None => provider.run_operation(Target::Folder(&target.path), &request, &ctx),
