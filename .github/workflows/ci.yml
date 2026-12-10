@@ -122,6 +122,11 @@ jobs:
             cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
           done
           cargo test --locked -p ide-languages --no-default-features --lib
+      - name: Fonts for the editor view's text tests (Hebrew, CJK, emoji)
+        if: contains(format(' {0} ', env.PACKAGES), ' ide-editor-view ')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji fonts-jetbrains-mono
       - name: Test (${{ needs.plan.outputs.tier }} tier)
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
       - name: Install runtime libraries for a headless launch
