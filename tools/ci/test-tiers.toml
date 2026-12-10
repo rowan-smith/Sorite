@@ -20,7 +20,7 @@ ide-schemas = ["real_files"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
 ide-toolchains = ["discovery", "path_lookups"]
-ide-workbench = ["editing", "keyboard_reference"]
+ide-workbench = ["editing", "keyboard_reference", "workbench_model"]
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]

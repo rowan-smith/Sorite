@@ -1,0 +1,197 @@
+//! How core changes reach views. The core marks typed invalidations
+//! (PF-004, ADR 0052); the host drains them once per turn and passes them
+//! to [`route`], which marks the affected views stale in the [`ViewSet`]
+//! (a hidden view only pulls when shown again) and returns what the shell
+//! itself must refresh. Nothing here compares state to find changes.
+//!
+//! Views with no core event yet are listed in [`WITHOUT_EVENTS`]; they
+//! pull when shown and after their own actions until the core marks them
+//! (requested in the ledger).
+
+use std::collections::BTreeSet;
+
+use ide_core::contracts::{DocumentId, Invalidation, RegistryKind};
+
+use super::views::ViewSet;
+
+/// Views whose data the core does not yet mark when it changes, and why
+/// that is acceptable for now.
+pub const WITHOUT_EVENTS: &[(&str, &str)] = &[
+    (
+        "toolchains",
+        "no invalidation for toolchain discovery or installs; pulls when shown and after its own actions",
+    ),
+    (
+        "output",
+        "no invalidation for output channels; pulls when shown",
+    ),
+    (
+        "locations",
+        "shows the result of a request it made; nothing to invalidate",
+    ),
+];
+
+/// The views an invalidation affects.
+pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
+    match invalidation {
+        Invalidation::Explorer | Invalidation::Roots | Invalidation::Permissions { .. } => {
+            &["explorer"]
+        }
+        Invalidation::Diagnostics { .. } => &["problems"],
+        Invalidation::Semantics { .. } => &["outline"],
+        Invalidation::Tasks => &["tasks"],
+        Invalidation::Debug => &["debug"],
+        Invalidation::Terminals | Invalidation::Terminal { .. } => &["terminal"],
+        Invalidation::Search => &["search"],
+        Invalidation::History => &["history"],
+        // Version control badges are drawn in the Explorer until its own
+        // views arrive (NF-019).
+        Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer"],
+        Invalidation::Ai => &["ai"],
+        _ => &[],
+    }
+}
+
+/// What the shell refreshes besides views.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Effects {
+    /// Views marked stale (built ones only; see [`ViewSet::invalidate`]).
+    pub views: BTreeSet<&'static str>,
+    /// Pull everything again (`Resync`).
+    pub resync: bool,
+    /// The command registry changed: menus and the palette list again.
+    pub commands: bool,
+    /// The presentation registry changed (status items, view titles).
+    pub presentation: bool,
+    /// Status bar: language, connection or extension state.
+    pub status: bool,
+    /// Documents whose text changed: (document, revision). Editors follow
+    /// them through their replica; previews of them refresh.
+    pub documents: Vec<(DocumentId, u64)>,
+    /// Documents the core closed: drop their tabs.
+    pub closed: Vec<DocumentId>,
+}
+
+/// Route one drained batch. Bounded by the batch, which the core bounds.
+pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet) -> Effects {
+    let mut fx = Effects::default();
+    for inv in batch {
+        for id in views_for(&inv) {
+            fx.views.insert(id);
+            views.invalidate(id);
+        }
+        match inv {
+            Invalidation::Resync { .. } => {
+                fx.resync = true;
+                fx.commands = true;
+                fx.presentation = true;
+                fx.status = true;
+                views.invalidate_all();
+            }
+            Invalidation::Registry {
+                registry: RegistryKind::Commands,
+            } => fx.commands = true,
+            Invalidation::Registry {
+                registry: RegistryKind::Presentation,
+            }
+            | Invalidation::Presentation => fx.presentation = true,
+            Invalidation::Language { .. }
+            | Invalidation::Target { .. }
+            | Invalidation::Extensions => fx.status = true,
+            Invalidation::Document { doc, revision } => fx.documents.push((doc, revision)),
+            Invalidation::DocumentClosed { doc } => fx.closed.push(doc),
+            _ => {}
+        }
+    }
+    fx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::views::show_view;
+    use ide_core::config::WorkbenchLayout;
+
+    #[test]
+    fn changes_mark_built_views_and_hidden_ones_pull_once_when_shown() {
+        let mut layout = WorkbenchLayout {
+            panel_visible: true,
+            panel_activity: "problems".into(),
+            ..WorkbenchLayout::default()
+        };
+        let mut set = ViewSet::default();
+        let all = |_: &str| true;
+        set.frame(&layout, &all);
+        let fx = route(
+            [
+                Invalidation::Diagnostics { doc: None },
+                Invalidation::Tasks,
+                Invalidation::Registry {
+                    registry: RegistryKind::Commands,
+                },
+            ],
+            &mut set,
+        );
+        assert!(fx.views.contains("problems") && fx.views.contains("tasks"));
+        assert!(fx.commands && !fx.resync);
+        assert!(!set.is_built("tasks"), "a hidden view builds nothing");
+        assert!(
+            set.frame(&layout, &all)
+                .iter()
+                .any(|s| s.id == "problems" && s.refresh)
+        );
+        show_view(&mut layout, "tasks");
+        let shown = set.frame(&layout, &all);
+        assert!(shown.iter().any(|s| s.id == "tasks" && s.build));
+    }
+
+    #[test]
+    fn resync_pulls_everything_and_closed_documents_are_reported() {
+        let layout = WorkbenchLayout::default();
+        let mut set = ViewSet::default();
+        set.frame(&layout, &|_| true);
+        let doc = DocumentId(7);
+        let fx = route(
+            [
+                Invalidation::DocumentClosed { doc },
+                Invalidation::Document { doc, revision: 3 },
+                Invalidation::Resync {
+                    target: Default::default(),
+                },
+            ],
+            &mut set,
+        );
+        assert!(fx.resync && fx.presentation && fx.status && fx.commands);
+        assert_eq!(fx.closed, [doc]);
+        assert_eq!(fx.documents, [(doc, 3)]);
+        assert!(set.frame(&layout, &|_| true)[0].refresh);
+    }
+
+    #[test]
+    fn every_view_has_an_event_or_a_reason() {
+        let marked: BTreeSet<&str> = [
+            Invalidation::Explorer,
+            Invalidation::Diagnostics { doc: None },
+            Invalidation::Tasks,
+            Invalidation::Debug,
+            Invalidation::Terminals,
+            Invalidation::Search,
+            Invalidation::History,
+            Invalidation::Ai,
+            Invalidation::Semantics { doc: DocumentId(1) },
+        ]
+        .iter()
+        .flat_map(views_for)
+        .copied()
+        .collect();
+        for v in crate::model::views::VIEWS {
+            let reason = WITHOUT_EVENTS.iter().any(|(id, _)| *id == v.id);
+            // The preview follows its document's `Document` invalidation.
+            assert!(
+                marked.contains(v.id) || reason || v.id == "preview",
+                "{} has no event",
+                v.id
+            );
+        }
+    }
+}

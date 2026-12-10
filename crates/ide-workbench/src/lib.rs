@@ -5,6 +5,7 @@
 
 pub mod doc;
 pub mod keys;
+pub mod model;
 pub mod session;
 pub mod slice;
 pub mod term;
