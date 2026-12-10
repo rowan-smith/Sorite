@@ -132,6 +132,30 @@ Cost (release, VM, `cargo run --release -p ide-editor-view --example a11y_cost`)
 
 AccessKit is a push interface: the application sends nodes, and the platform adapters answer screen readers from them. The platforms' own text interfaces (UI Automation's `TextPattern`, AT-SPI `Text`, NSAccessibility text attributes) pull ranges on demand. A provider backed by the document would answer any range of any size without a window. It would mean an adapter of our own beside AccessKit's on each platform (three implementations, each with its own threading and event rules), kept in step with AccessKit's tree for the rest of the window. That is a large, platform-specific piece of work, so it is **not built**. The specification builds it only where a real screen reader shows the window approach is unacceptable; the manual [screen-reader protocol](../testing/screen-reader-protocol.md) is where that is decided (pending verification PV-5).
 
+## Workbench model
+
+Everything the workbench decides, apart from drawing, is a toolkit-free model in `ide_workbench::model`. A host draws its state and forwards input. It keeps none of this state, so the behaviour is tested without a window. The core says what exists (commands now, and views and status items once the presentation registry of PF-010 lands); the model says where it is.
+
+```mermaid
+flowchart LR
+  core[Core: commands, invalidations, WorkbenchState] --> model[ide_workbench::model]
+  model -- views to build or refresh, menus, focus, tabs --> host[Host: egui]
+  host -- clicks, keys, drags --> model
+  model -- command id + where invoked --> core
+```
+
+| Module | What it holds | Bounds |
+|---|---|---|
+| `views` | The view table, the three docks (move, reorder, hide, reset, distraction-free) over the core's `WorkbenchLayout`, and `ViewSet`: a view is built only when first shown, and a change while it is hidden marks it stale once | One flag per view; a never-shown view does nothing |
+| `layouts` | The layout per workspace, loaded and saved through the core's `WorkbenchState`. This is the same file and the same view ids as the WebView workbench, so a layout carries over between the two | The core's limits (64 views, 20 folders, clamped sizes) |
+| `tabs` | Editor groups: pinned tabs first, reorder, drag between groups, split, cycle, reopen closed | 8 groups, 20 closed files |
+| `commands` | The one run path: every surface lists from the core's registry and runs through `execute_command_in`. The core checks the workspace, trust and editor itself and answers `Frontend` for commands the workbench carries out | — |
+| `menus` | The open menu (bar, context or caret popup), the highlighted item, the anchor and placement (flipped and clamped into the window), and keyboard walking | — |
+| `focus` | Focus regions (docks, editor groups, status bar), F6 cycling over visible regions, focus history, and one modal (menu, palette or dialog) that traps focus and returns it | 16 history entries |
+| `events` | Routes the core's typed invalidations (PF-004) to views and to the shell (command list, status, closed documents) | The core's coalesced batch |
+
+Some views have no core event yet: Development Environment, Output, and References (which shows its own request's result). They pull when shown. `events::WITHOUT_EVENTS` lists them, and a test fails if a view has neither an event nor a listed reason. The core does not mark `DocumentClosed` yet, so the workbench forgets tabs of documents it closed itself. Both gaps are requests to the Phase 3 queue (NF-R3 in the [ledger](../roadmap/native-frontend-validation.md#requests-for-shared-crate-changes)).
+
 ## What is not yet here
 
-The workbench around the editor is still the egui application's own (NF-011 replaces it), the workbench model is the experiment's slice model (NF-007 grows it from the core's layout and the WebView's models), and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
+The workbench around the editor is still the egui application's own (NF-011 replaces it), the application does not use the workbench model yet (NF-011 builds the shell on it; the experiment's slice model in `ide_workbench::workbench` goes then), and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
