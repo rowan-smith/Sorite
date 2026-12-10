@@ -12,6 +12,8 @@ Every external program the IDE runs for you (language servers and [tasks](./task
 - **Minimal environment.** Only an allowlist reaches the child: `PATH`, home and temp folders, locale, proxy and certificate settings, and toolchain variables (`CARGO_*`, `RUSTUP_*`, `RUST*`, `DOTNET_*`, `NUGET_*`, Windows system folders). Any variable whose name looks like a secret (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `AUTH`, …) is dropped even if allowlisted. Callers add what a tool needs explicitly.
 - **Owned process tree.** Stopping a process stops everything it started.
 - **Bounded output.** stderr is always drained: by default only the last lines are kept, each truncated, with credential-looking values redacted; a caller that wants the whole stream (the task runner) takes it as a pipe and must drain it within its own bounds. Captured stdout has a byte limit; the rest is drained and dropped, so a noisy child can neither fill memory nor block on a full pipe.
+- **No windows.** Supervised processes are never interactive. On Windows every child starts with `CREATE_NO_WINDOW`: it gets a console without a window, and so do its own children. The integrated terminal is the interactive path (a pseudo console, below), and debug targets are started by their adapters (`internalConsole`).
+- **Counted.** Launches, launch failures, failed exits, processes running and the most at once are counted for the whole application and per owner (`git`, `toolchains`, a server id). Failures are logged with the executable's file name, the owner, the elapsed time, the exit status and the OS error code, at most 20 a minute; arguments are never logged.
 - **Nothing blocks the UI.** `kill` and `terminate` only send signals. A monitor thread per process waits, removes leftovers and reaps; a watchdog enforces deadlines and the forced kill after a graceful stop.
 
 ```mermaid
@@ -36,7 +38,7 @@ sequenceDiagram
 | Platform | Tree ownership | Notes |
 |---|---|---|
 | Linux, macOS, FreeBSD | New process group per child. The root is observed with `waitid(WNOWAIT)` and stays unreaped until the group has been killed, so its id cannot be reused and no unrelated process is ever signalled. | Graceful stop is `SIGTERM`, then `SIGKILL` after the grace period. |
-| Windows | Job object with kill-on-close; closing the job kills every member. | No polite signal: protocol shutdown comes first, then the job is closed after the grace period. A bare program name installed only as a `.cmd` or `.bat` shim (npm's `pyright-langserver`) is found on the absolute `PATH` entries; an `.exe` of the same name wins. |
+| Windows | Job object with kill-on-close; closing the job kills every member. Created with `CREATE_NO_WINDOW`. | No polite signal: protocol shutdown comes first, then the job is closed after the grace period. A bare program name installed only as a `.cmd` or `.bat` shim (npm's `pyright-langserver`) is found on the absolute `PATH` entries; an `.exe` of the same name wins. |
 | OpenBSD and others | Not supported: spawning fails closed. | |
 
 :::warning[What ownership cannot cover]
@@ -45,6 +47,33 @@ sequenceDiagram
 - On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape. Closing this gap needs a suspended start (`CREATE_SUSPENDED` then resume, or `PROC_THREAD_ATTRIBUTE_JOB_LIST`), which needs `unsafe` Win32 calls; the repository forbids `unsafe` and no safe wrapper in use offers it. The gap is accepted and recorded.
 - If waiting for the root fails, no signal is sent to its group any more: the root may already be gone and its id reused.
 - Linux runs every test against the real kernel. macOS and Windows run the full test suites in the extended CI tier, and the real language tools in a manual job ([Phase 2 hardening, task 010](../roadmap/phase-2-hardening.md)); FreeBSD is type-checked only.
+
+:::
+
+## Why no console windows
+
+The released Windows application is a GUI-subsystem program: it has no console. Windows gives a console program started by such a parent a new, visible console window, unless the parent asks for none. With Windows Terminal as the default terminal, each of those windows is a Windows Terminal window that takes focus; a program that has already exited shows `0x800700E8` (the pipe is being closed). Debug builds have a console, so developers never saw it.
+
+Focus coming back to the IDE refreshed every Git status, which started Git again, which opened more windows: a loop. Three things now stop it, so that a window appearing for any reason cannot drive launches:
+
+```mermaid
+flowchart LR
+  F[Window regains focus] -->|at most once per 5 s| R[Status read due]
+  W[Watcher: file changed] -->|debounce, not postponed| R
+  R -->|one read in flight per repository| G[git status]
+  G -->|failed| B[Back-off 2 s, doubling to 5 min]
+  B --> R
+```
+
+- `CREATE_NO_WINDOW` on every supervised child (this page).
+- [Version control](./version-control.md#how-it-runs) folds focus refreshes and backs off after failures.
+- [Toolchain discovery](./toolchains.md) remembers version and registry reads.
+
+The regression test runs supervised programs from a GUI-subsystem helper (`ide-gui-parent`), never from the test runner's console, and asks Windows for the console window of the child and of the child's child: both must be zero.
+
+:::tip[Checking on a Windows machine]
+
+Start the release build from Explorer, open a Git workspace with Python, JavaScript or .NET files, switch windows a few times, save files and open the toolchain view. Do it once with Windows Terminal and once with Console Host as the default terminal (Settings, System, For developers, Terminal). No window should appear and the IDE should keep focus. Then check that the integrated terminal and debugging still work.
 
 :::
 

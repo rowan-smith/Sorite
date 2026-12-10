@@ -30,6 +30,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013C | Sorite-managed tool installations with verified acquisition | Done (limits listed; owner decisions open) |
 | 013D | Development-environment settings and migration of existing providers | Done (limits listed) |
 | 013E | Language compatibility matrices and toolchain checkpoint | Done; stopped for the owner's checkpoint review |
+| P0 fix | Windows console windows and background launch storms | Fixed; check on Windows hardware open |
 | 014 | Java bundled vertical slice | Pending |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
@@ -1334,6 +1335,60 @@ This is a suggestion for the owner's pass. No status was changed.
 - The matrices record what the tests show. A cell is only as current as its data file, and every later language package must update its file in the same commit (the queue rule).
 - The .NET and Python debugging cells rest on CI-runner evidence alone.
 - The PATH-order change was checked with synthetic discovery tests and the real suites locally. CI run 48425807500 on `4e2f69b` confirmed it against the jobs that had failed. The Windows test fix `a353dbd` is checked by the extended run on the close-out commit, which was started when this section was written.
+
+## P0 fix — Windows console windows and background launch storms
+
+**Result:** fixed in the shared process layer, version control and toolchain discovery. Rowan reported many Windows Terminal windows (`git status`, `reg.exe query`, `node --version`, `vswhere`) when opening a workspace and during normal use, with `0x800700E8`.
+
+### Root cause
+
+- **Windows.** `ide-process` set no creation flags on Windows (`prepare()` was empty). The released application is a GUI-subsystem program with no console, so Windows gave every console child a new, visible console window. With Windows Terminal as the default terminal each window is a terminal window that takes focus; a child that had already exited gives `0x800700E8`. Debug builds have a console, which hid the defect from development and CI.
+- **Loop.** Focus returning to the window refreshed every Git status (three Git runs each: filter list, status, filter check). Those runs opened windows, focus left and came back, and the cycle repeated.
+- **Amplifiers.** Focus and watcher events postponed the pending read each time, so a steady stream could also starve refreshes. A read that kept failing or kept finding its configuration changed was retried on every event, with no back-off. Each toolchain rediscovery (one per newly activated ecosystem, and one per version file change) ran every `--version` and registry query again.
+
+### Changes (`762d6e9`, `de699a9`, this commit)
+
+- **Launch policy.** Every supervised child starts with `CREATE_NO_WINDOW` (safe `CommandExt::creation_flags`, no new dependency, no `unsafe`). Job objects, environment filtering, capture and cancellation are unchanged. The audit found no background launch outside `ide-process`: Git, toolchain probes, registry queries, language servers, debug adapters, tasks and the login-shell import all use it. The terminal uses a pseudo console (`portable-pty`), and debug targets use `internalConsole` through their adapters, so both keep their behaviour. The Linux sandbox's `bwrap` launch is Linux-only.
+- **Version control.** Focus refreshes run at most once every 5 seconds; focus changes in between fold into one refresh. A due read is never pushed back. There is one read in flight per repository and two repositories at once (as before). Failed reads back off from 2 seconds, doubling to 5 minutes. Stale reads retry at most 4 times. A refresh by hand retries at once. `Ide::vcs_counters` reports reads, folded requests, retries, held-back reads and give-ups.
+- **Toolchains.** `CachingRunner` reuses what a program printed while its file is unchanged, and reuses failures for 5 minutes. A rediscovery on request and a finished installation clear it (`Ide::toolchains_refresh`).
+- **Diagnostics.** `ide_process::launch_stats()` counts launches, launch failures, failed exits, running and peak processes, in total and per owner. Failures are logged with executable file name, owner, elapsed time, exit status, reason and OS error code, at most 20 a minute; arguments are never logged. Failures in the IDE itself appear where they did before: a repository's failed status, toolchain diagnostics, server state.
+
+### Measured process launches
+
+`cargo run -p ide-core --example process_counts` runs on a real Git workspace with Python, JavaScript and Rust projects, under `strace -f -e trace=execve` (Linux x86_64 VM, one run each; before = `ac92833`, after = this fix). The `feedback` phase models the Windows loop: a focus event every time version control reports a change, for 10 seconds.
+
+| Phase | Before | After |
+|---|---|---|
+| Open (discovery, first status) | 29 | 17 |
+| Focus every 100 ms for 3 s | 3 | 3 |
+| Feedback loop, 10 s | 78 (Git) | 9 (Git: three reads, one per 5 s) |
+| Files written every 50 ms for 3 s | 0 | 0 |
+| Three internal rediscoveries | 66 | 0 |
+
+:::note[What these numbers do and do not show]
+
+Linux shows no console windows, so the feedback phase is a model of the Windows loop, not a recording of it. Before the fix, the steady stream of writes and focus events postponed reads, which is why the edits row is 0 in both columns. That starvation is fixed: reads now run on schedule during a stream. No Windows hardware was available to count windows or launches directly.
+
+:::
+
+### Tests
+
+- `ide-process` `tests/console.rs` runs supervised programs from `ide-gui-parent`, a GUI-subsystem helper. The helper has no console, as in the released application, and does not use the test runner's. On Windows the child and the child's own child report `GetConsoleWindow() == 0`, read through PowerShell so no `unsafe` code is needed. Without the flag, a console child of a GUI parent gets a window. Git (`git --version`) and registry (`reg.exe query`) output are captured from that parent. On every platform the tests also cover a missing program (reported, counted) and cancellation of a tree.
+- `ide-core` `tests/vcs.rs`: a 2-second focus and change storm keeps one read in flight per repository and stays within a bounded number of reads. A failing repository is read about four times in 2 seconds instead of on every event, and a refresh by hand reads at once.
+- `ide-core` `tests/tool_discovery.rs`: three rediscoveries start no program again. A changed program runs again. A refresh runs every probe.
+- `ide-toolchains` unit tests: cache keys, program changes, invalidation and failure cooldown.
+
+### Commands run (Linux x86_64 VM, rustc 1.97.0)
+
+- `cargo test -p ide-process` (with `--test console`), `cargo test -p ide-toolchains --lib`, `cargo test -p ide-core --test vcs --test tool_discovery --test toolchains --test managed_toolchains`: pass.
+- `cargo clippy -p ide-process -p ide-toolchains -p ide-core --all-targets -- -D warnings`: clean. `cargo clippy -p ide-process --all-targets --target x86_64-pc-windows-gnu -- -D warnings` and `RUSTFLAGS="-D warnings" cargo check -p ide-toolchains -p ide-core --tests --target x86_64-pc-windows-gnu`: clean.
+- CI: see the cross-platform results below.
+
+### Limitations and unverified behaviour
+
+- Not verified on physical Windows: an Explorer launch with Windows Terminal set as the default terminal, then with Console Host. The regression test checks the condition that decides both, a child without a console window, but it cannot change the default-terminal setting on a hosted runner. A manual check list is in [process supervision](../architecture/process-supervision.md#why-no-console-windows).
+- A registry change made outside Sorite (a new Python) is seen after a rediscovery on request or a restart, not by automatic rediscovery.
+- Counters are in the API and the logs; the workbench does not show them (WebView feature freeze).
 
 ## Final acceptance
 
