@@ -1765,3 +1765,6 @@ fn notes_text(app: &AxiomApp) -> String {
 
 #[path = "acceptance_tests.rs"]
 mod acceptance;
+
+#[path = "editor_tests.rs"]
+mod editor;

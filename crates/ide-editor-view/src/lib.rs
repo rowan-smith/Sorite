@@ -90,6 +90,13 @@ pub struct Inlay {
 pub struct LineDeco {
     pub spans: Vec<(Range<usize>, Rgba)>,
     pub underlines: Vec<(Range<usize>, Rgba)>,
+    /// Wavy underlines (diagnostics).
+    pub squiggles: Vec<(Range<usize>, Rgba)>,
+    /// Lines through the middle of the text (code that cannot run).
+    pub strikes: Vec<(Range<usize>, Rgba)>,
+    /// Tinted backgrounds behind the text (matches, highlights). Drawn
+    /// under the selection.
+    pub backgrounds: Vec<(Range<usize>, Rgba)>,
     pub inlays: Vec<Inlay>,
 }
 
@@ -97,8 +104,41 @@ impl LineDeco {
     pub fn clear(&mut self) {
         self.spans.clear();
         self.underlines.clear();
+        self.squiggles.clear();
+        self.strikes.clear();
+        self.backgrounds.clear();
         self.inlays.clear();
     }
+}
+
+/// A shape drawn in the gutter beside a line number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkShape {
+    /// A filled disc (a breakpoint).
+    Dot,
+    /// A ring (a breakpoint that is not verified).
+    Ring,
+    /// A triangle pointing at the text (where the debugger is paused).
+    Arrow,
+    /// One character (a predicted step, a failure).
+    Glyph(char),
+}
+
+/// A gutter mark. `column` is the mark column, counted from the left
+/// edge (see [`View::set_mark_columns`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub shape: MarkShape,
+    pub color: Rgba,
+    pub column: u8,
+}
+
+/// What belongs to a whole line rather than to a range of its text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LineMarks {
+    /// Tint across the whole width of the line, over the current line.
+    pub background: Option<Rgba>,
+    pub gutter: Vec<Mark>,
 }
 
 /// What the view reads from the authoritative document. Every read is
@@ -115,6 +155,10 @@ pub trait Source {
     fn read(&self, line: usize, range: Range<usize>, out: &mut String);
     /// Styling that intersects `range` of the line.
     fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco);
+    /// Line-wide tint and gutter marks of a visible line.
+    fn marks(&self, line: usize, out: &mut LineMarks) {
+        let _ = (line, out);
+    }
     /// Visit `range` of the line in order, in pieces, each with its start
     /// in the line; `f` returns `false` to stop. Used for scans over a whole
     /// long line (paragraph direction, direction controls, tab columns) that

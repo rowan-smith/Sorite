@@ -8,7 +8,9 @@ use unicode_bidi::BidiDataSource as _;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::layout::{Context, Laid, Shared};
-use crate::{Change, Inlay, Intent, LineDeco, Pos, Quad, Rect, Scene, Sel, Source};
+use crate::{
+    Change, Inlay, Intent, LineDeco, LineMarks, MarkShape, Pos, Quad, Rect, Scene, Sel, Source,
+};
 
 /// Lines longer than this are laid out in pieces of `PIECE` bytes, and only
 /// the pieces in the viewport are read from the document.
@@ -179,8 +181,11 @@ pub struct View {
     /// measured above it (replacing estimates) do not move what is shown.
     anchor: Option<(usize, usize, f32)>,
     gutter: f32,
+    /// Columns at the left of the gutter for marks (breakpoints).
+    mark_cols: u8,
     buf: String,
     deco: LineDeco,
+    marks: LineMarks,
     pub stats: PaintStats,
 }
 
@@ -217,8 +222,10 @@ impl View {
             piece: PIECE,
             anchor: None,
             gutter: 0.0,
+            mark_cols: 0,
             buf: String::new(),
             deco: LineDeco::default(),
+            marks: LineMarks::default(),
             stats: PaintStats::default(),
         }
     }
@@ -320,6 +327,54 @@ impl View {
         self.preedit.as_deref()
     }
 
+    /// Reserve `columns` character columns at the left of the gutter for
+    /// [`crate::Mark`]s.
+    pub fn set_mark_columns(&mut self, columns: u8) {
+        self.mark_cols = columns;
+    }
+
+    /// Width of the gutter in view pixels, as of the last frame.
+    pub fn gutter_width(&self) -> f32 {
+        self.gutter
+    }
+
+    /// The line painted at `y` (view pixels) by the last frame.
+    pub fn line_at(&self, y: f32) -> Option<usize> {
+        self.slots
+            .iter()
+            .find(|s| y >= s.y && y < s.y + s.h)
+            .map(|s| s.line)
+    }
+
+    /// The document position nearest to a point of the view, on the lines
+    /// of the last frame (for hover and pointer queries; nothing moves).
+    pub fn pos_at(&mut self, sh: &mut Shared, src: &dyn Source, x: f32, y: f32) -> Option<Pos> {
+        if self.slots.is_empty() || self.rev != src.revision() {
+            return None;
+        }
+        Some(self.view_to_pos(sh, src, x, y).0)
+    }
+
+    /// Where `pos` is drawn, in view pixels (x, top, height), when its line
+    /// was painted by the last frame.
+    pub fn point_of(
+        &mut self,
+        sh: &mut Shared,
+        src: &dyn Source,
+        pos: Pos,
+    ) -> Option<(f32, f32, f32)> {
+        if self.rev != src.revision() {
+            return None;
+        }
+        let slot = *self.slots.iter().find(|s| s.line == pos.line)?;
+        let (x, y, h) = self.caret_xy(sh, src, pos, false);
+        Some((
+            self.gutter + Self::pad(sh) - self.scroll_x + x,
+            slot.y + y,
+            h,
+        ))
+    }
+
     pub fn top_line(&self) -> usize {
         self.top
     }
@@ -382,7 +437,7 @@ impl View {
         }
         let lines = src.len_lines().max(1);
         let digits = lines.to_string().len().max(3) as f32;
-        let gutter = ((digits + 2.0) * sh.char_w).round();
+        let gutter = ((digits + 2.0 + f32::from(self.mark_cols)) * sh.char_w).round();
         if gutter != self.gutter {
             self.gutter = gutter;
             self.forget();
@@ -1575,6 +1630,18 @@ impl View {
                     color: colors.current_line,
                 });
             }
+            self.marks.background = None;
+            self.marks.gutter.clear();
+            src.marks(line, &mut self.marks);
+            if let Some(color) = self.marks.background {
+                scene.below.push(Rect {
+                    x: 0.0,
+                    y,
+                    w: self.width,
+                    h,
+                    color,
+                });
+            }
             let n = offs.len();
             for (i, o) in offs.iter().enumerate() {
                 let (ox, oy) = (text_x + o.0, y + o.1);
@@ -1590,6 +1657,18 @@ impl View {
                 stats.pieces += 1;
                 self.max_w = self.max_w.max(o.0 + laid.width);
                 let (a, b) = (laid.base, laid.base + laid.len);
+                for &(bx, by, bw, bh, color) in &laid.back {
+                    let x0 = (ox + bx).max(clip_l);
+                    if ox + bx + bw > x0 {
+                        scene.below.push(Rect {
+                            x: x0,
+                            y: oy + by,
+                            w: ox + bx + bw - x0,
+                            h: bh,
+                            color,
+                        });
+                    }
+                }
                 for s in &sels {
                     let (ss, se) = (s.start(), s.end());
                     if !s.is_empty() && ss.line <= line && se.line >= line {
@@ -1680,7 +1759,12 @@ impl View {
             // Line number, right-aligned in the gutter.
             let number = (line + 1).to_string();
             self.deco.clear();
-            self.deco.spans.push((0..number.len(), colors.gutter_fg));
+            let number_color = if self.sels[0].head.line == line {
+                colors.fg
+            } else {
+                colors.gutter_fg
+            };
+            self.deco.spans.push((0..number.len(), number_color));
             let num = sh.lay(0, &number, &self.deco, None);
             let nx = (self.gutter - sh.char_w - num.width).round();
             for g in &num.glyphs {
@@ -1694,6 +1778,11 @@ impl View {
                     color: g.color,
                 });
             }
+            let marks = std::mem::take(&mut self.marks.gutter);
+            for m in &marks {
+                self.paint_mark(sh, scene, m, y);
+            }
+            self.marks.gutter = marks;
             y += h;
             if y >= self.height {
                 break;
@@ -1703,11 +1792,86 @@ impl View {
                 None => break,
             }
         }
+        if colors.gutter_bg != colors.bg {
+            scene.below.push(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: self.gutter,
+                h: self.height,
+                color: colors.gutter_bg,
+            });
+        }
         self.remember(sh, src);
         stats.glyphs = scene.glyphs.len();
         stats.built = sh.built - built;
         stats.hits = sh.hits - hits;
         self.stats = stats;
+    }
+
+    /// One gutter mark on the first row of a line whose top is at `y`,
+    /// from rectangles and glyphs only.
+    fn paint_mark(&mut self, sh: &mut Shared, scene: &mut Scene, m: &crate::Mark, y: f32) {
+        let row_h = sh.style.row_h;
+        let col = sh.char_w;
+        let cx = (col * (f32::from(m.column) + 0.5) + col * 0.25).round();
+        let cy = y + (row_h * 0.5).round();
+        let r = (row_h * 0.27).min(col * 0.8).round().max(2.0);
+        let mut row = |dy: f32, x0: f32, x1: f32| {
+            if x1 > x0 {
+                scene.above.push(Rect {
+                    x: x0,
+                    y: cy + dy,
+                    w: x1 - x0,
+                    h: 1.0,
+                    color: m.color,
+                });
+            }
+        };
+        match m.shape {
+            MarkShape::Dot | MarkShape::Ring => {
+                let inner = (r - (r / 3.0).round().max(1.5)).max(0.0);
+                let mut dy = -r;
+                while dy < r {
+                    let mid = dy + 0.5;
+                    let half = (r * r - mid * mid).max(0.0).sqrt();
+                    if m.shape == MarkShape::Dot || mid.abs() >= inner {
+                        row(dy, cx - half, cx + half);
+                    } else {
+                        let gap = (inner * inner - mid * mid).max(0.0).sqrt();
+                        row(dy, cx - half, cx - gap);
+                        row(dy, cx + gap, cx + half);
+                    }
+                    dy += 1.0;
+                }
+            }
+            MarkShape::Arrow => {
+                let mut dy = -r;
+                while dy < r {
+                    let mid = dy + 0.5;
+                    let len = (r - mid.abs()) * 1.6;
+                    row(dy, cx - r * 0.8, cx - r * 0.8 + len);
+                    dy += 1.0;
+                }
+            }
+            MarkShape::Glyph(c) => {
+                let text = c.to_string();
+                self.deco.clear();
+                self.deco.spans.push((0..text.len(), m.color));
+                let laid = sh.lay(0, &text, &self.deco, None);
+                let x = (cx - laid.width * 0.5).round();
+                for g in &laid.glyphs {
+                    scene.glyphs.push(Quad {
+                        x: x + g.x,
+                        y: y + g.y,
+                        w: g.slot.w as f32,
+                        h: g.slot.h as f32,
+                        u: g.slot.u as f32,
+                        v: g.slot.v as f32,
+                        color: g.color,
+                    });
+                }
+            }
+        }
     }
 
     /// The text around the caret for assistive technology: the visible

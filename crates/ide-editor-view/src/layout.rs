@@ -123,8 +123,11 @@ pub(crate) struct Laid {
     pub width: f32,
     pub rows: u32,
     pub glyphs: Vec<PGlyph>,
-    /// Underlines: x, y, width, colour.
+    /// Underlines: x, y, width, colour. Squiggles and strikes are drawn
+    /// as runs of these.
     pub under: Vec<(f32, f32, f32, Rgba)>,
+    /// Tinted backgrounds: x, y, width, height, colour.
+    pub back: Vec<(f32, f32, f32, f32, Rgba)>,
     row_h: f32,
     /// The piece ends inside a row: everything read fits on its first row.
     pub(crate) forced: bool,
@@ -413,6 +416,15 @@ impl Shared {
         }
     }
 
+    /// Change the colours. Laid-out text keeps its colours, so the cache
+    /// is dropped when they change.
+    pub fn set_colors(&mut self, colors: Colors) {
+        if colors != self.colors {
+            self.colors = colors;
+            self.cache.clear();
+        }
+    }
+
     /// Start of a frame: age the cache and keep it within its bound.
     pub fn begin_frame(&mut self) {
         self.frame += 1;
@@ -462,9 +474,21 @@ impl Shared {
             &self.style.family,
         )
             .hash(&mut h);
-        for (r, c) in deco.spans.iter().chain(&deco.underlines) {
-            if r.start < end && r.end > base {
-                (r.start, r.end, c).hash(&mut h);
+        for (kind, list) in [
+            &deco.spans,
+            &deco.underlines,
+            &deco.squiggles,
+            &deco.strikes,
+            &deco.backgrounds,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            kind.hash(&mut h);
+            for (r, c) in list {
+                if r.start < end && r.end > base {
+                    (r.start, r.end, c).hash(&mut h);
+                }
             }
         }
         0xffu8.hash(&mut h);
@@ -580,6 +604,7 @@ impl Shared {
             rows: 1,
             glyphs: Vec::new(),
             under: Vec::new(),
+            back: Vec::new(),
             row_h: self.style.row_h,
             forced: false,
         };
@@ -700,6 +725,47 @@ impl Shared {
                 });
             }
         }
+        for (r, color) in &deco.squiggles {
+            if r.start < end && r.end > base {
+                let (a, z) = (
+                    r.start.max(base) - base,
+                    (r.end.min(end) - base).max(r.start.max(base) - base + 1),
+                );
+                laid.range_rects(a, z.min(laid.len), |x, y, w, _| {
+                    // A zigzag of short dashes, alternately one stroke
+                    // higher: bounded by the width of what is shown.
+                    let w = w.max(thick * 4.0);
+                    let step = thick * 2.0;
+                    let base_y = y + row_h - thick - 1.0;
+                    let mut at = 0.0;
+                    let mut up = false;
+                    while at < w {
+                        let dy = if up { thick } else { 0.0 };
+                        under.push((x + at, base_y - dy, step.min(w - at), *color));
+                        up = !up;
+                        at += step;
+                    }
+                });
+            }
+        }
+        for (r, color) in &deco.strikes {
+            if r.start < end && r.end > base {
+                let (a, z) = (r.start.max(base) - base, r.end.min(end) - base);
+                laid.range_rects(a, z.min(laid.len), |x, y, w, h| {
+                    under.push((x, (y + h * 0.5 - thick * 0.5).round(), w, *color));
+                });
+            }
+        }
+        let mut back = Vec::new();
+        for (r, color) in &deco.backgrounds {
+            if r.start < end && r.end > base {
+                let (a, z) = (r.start.max(base) - base, r.end.min(end) - base);
+                laid.range_rects(a, z.min(laid.len), |x, y, w, h| {
+                    back.push((x, y, w, h, *color));
+                });
+            }
+        }
+        laid.back = back;
         for (r, color, underline) in &colored {
             if *underline && r.start >= laid.own.start && r.end <= laid.own.end {
                 laid.disp_rects(r.start, r.end, &mut |x, y, w, _| {

@@ -6,9 +6,10 @@
 
 mod app;
 mod debug_ui;
-mod editor;
+mod editor_host;
 mod explorer;
 mod prediction_ui;
+mod present;
 mod style;
 mod tasks_ui;
 mod workflows;

@@ -48,6 +48,11 @@ pub struct DecoCache {
     /// Hints and other inserted text by line (the experiment's stand-in
     /// for a language server).
     pub inlays: HashMap<usize, Vec<Inlay>>,
+    /// Syntax colours of the host's theme; [`color_of`] when absent.
+    /// Call [`DecoCache::invalidate`] after changing it.
+    pub palette: Option<HashMap<HighlightClass, Rgba>>,
+    /// The host draws diagnostics itself (from the core's decorations).
+    pub skip_diagnostics: bool,
 }
 
 impl DecoCache {
@@ -121,7 +126,11 @@ impl CoreSource<'_> {
             let rope = text.rope();
             let lines = block * BLOCK..((block + 1) * BLOCK).min(rope.len_lines());
             for (range, class) in self.ide.syntax_spans(self.id, lines.clone()) {
-                let color = color_of(class);
+                let color = cache
+                    .palette
+                    .as_ref()
+                    .and_then(|p| p.get(&class).copied())
+                    .unwrap_or_else(|| color_of(class));
                 let (a, b) = (rope.char_to_byte(range.start), rope.char_to_byte(range.end));
                 let first = rope.byte_to_line(a);
                 let last = rope.byte_to_line(b.max(a + 1) - 1).max(first);
@@ -203,7 +212,7 @@ impl Source for CoreSource<'_> {
         let Some(doc) = self.ide.document(self.id) else {
             return;
         };
-        if !doc.diagnostics.is_empty() {
+        if !doc.diagnostics.is_empty() && !self.cache.borrow().skip_diagnostics {
             let rope = doc.text.rope();
             let (start, len) = (rope.line_to_char(line), line_len(&doc.text, line));
             let end = start + doc.text.line(line).map_or(0, |l| l.len_chars());
@@ -246,6 +255,60 @@ fn core_sels(ide: &Ide, id: DocumentId) -> Vec<Sel> {
             )
         })
         .collect()
+}
+
+/// Selections of record as a comparable value: the revision and every
+/// selection as char offsets. A host compares it frame to frame to see
+/// whether something other than the view moved the selections.
+pub fn selection_state(ide: &Ide, id: DocumentId) -> Option<(u64, Vec<(usize, usize)>)> {
+    let doc = ide.document(id)?;
+    Some((
+        doc.revision().0,
+        std::iter::once(&doc.selection)
+            .chain(&doc.secondary_selections)
+            .map(|s| (s.anchor, s.head))
+            .collect(),
+    ))
+}
+
+/// Make the view's selections the selections of record, without an edit:
+/// after the view moved or selected. One selection goes through the core's
+/// own call (which also ends the undo step and tells language features the
+/// caret moved); several go as a replica update without changes.
+pub fn push_selections(ide: &mut Ide, id: DocumentId, view: &View) {
+    let Some(doc) = ide.document(id) else {
+        return;
+    };
+    let sels = view.selections();
+    if core_sels(ide, id)
+        .iter()
+        .map(|s| (s.anchor, s.head))
+        .eq(sels.iter().map(|s| (s.anchor, s.head)))
+    {
+        return;
+    }
+    let text = &doc.text;
+    if sels.len() == 1 {
+        let primary = to_selection(text, &sels[0]);
+        ide.set_selection(id, primary);
+        return;
+    }
+    let utf16 = |p: Pos| text.char_to_utf16_offset(pos_to_char(text, p));
+    let all: Vec<(usize, usize)> = sels
+        .iter()
+        .map(|s| (utf16(s.anchor), utf16(s.head)))
+        .collect();
+    let update = ReplicaUpdate {
+        changes: Vec::new(),
+        hint: EditGroupHint::Standalone,
+        seal_before: true,
+        selection: Some(all[0]),
+        secondary: Some(all[1..].to_vec()),
+    };
+    let base = doc.revision();
+    if let Err(err) = ide.sync_replica(id, base, None, vec![update], ReplicaLimits::default()) {
+        eprintln!("selections refused by the core: {err}");
+    }
 }
 
 /// Give the view the selections of record.

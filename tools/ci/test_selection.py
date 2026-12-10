@@ -148,9 +148,10 @@ class Impact(unittest.TestCase):
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",
                           "ide-languages", "ide-schemas", "ide-workbench"])
         # The native editor view depends on no core crate (ADR 0044): a change
-        # to it tests only itself and the toolkit-free workbench model.
+        # to it tests itself, the toolkit-free workbench model and the egui
+        # application that hosts it (NF-003).
         self.assertEqual(sorted(ci.dependants(WS, {"ide-editor-view"})),
-                         ["ide-editor-view", "ide-workbench"])
+                         ["axiom-desktop", "ide-editor-view", "ide-workbench"])
         self.assertFalse(plan("push", ["crates/ide-editor-view/src/view.rs"], ref="refs/heads/x")["web"],
                          "the WebView build does not use the native editor view")
         self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],

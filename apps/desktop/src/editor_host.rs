@@ -1,0 +1,1210 @@
+//! The editor in the egui application: the host-independent editor view
+//! (`ide-editor-view`) over the core, through `ide-workbench`'s adapter.
+//!
+//! The view owns no text. Each frame this host turns egui input into view
+//! actions, applies the view's intents to the core as one transaction
+//! each, keeps the core's selections of record and the view's in step,
+//! builds the view's scene and hands it to the presenter
+//! ([`crate::present`]). There is no caret blink, so an idle editor costs
+//! no CPU.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align2, Event, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextFormat, Vec2,
+    text::LayoutJob,
+};
+use ide_core::decorations::{Decoration, DecorationKind};
+use ide_core::documents::DocumentId;
+use ide_core::theme::EditorTheme;
+use ide_core::{Ide, Notice};
+use ide_editor_view::{
+    A11yTree, Action, Colors, Inlay, LineDeco, LineMarks, Mark, MarkShape, Motion, Rgba, Scene,
+    Sel, Shared, Source, Style, View,
+};
+use ide_workbench::doc::{self, CoreSource, DecoCache};
+
+use crate::present::{self, Atlas};
+use crate::style::color;
+
+/// Pointer rest before hover information is requested.
+const HOVER_DELAY: f32 = 0.5;
+/// Completion rows visible before the list scrolls.
+const COMPLETION_ROWS: f32 = 10.0;
+/// Lines either side of the caret given to assistive technology besides
+/// the visible ones.
+const A11Y_MARGIN: usize = 200;
+/// Lines per block of core decorations fetched at once (per frame).
+const DECO_BLOCK: usize = 64;
+/// Width of the scroll bar, in points.
+const SCROLLBAR: f32 = 10.0;
+
+/// What every editor of the window shares: fonts, layout cache, glyph
+/// atlas and its texture, the scene being built. Created on first use.
+#[derive(Default)]
+pub struct Host {
+    shared: Option<Shared>,
+    atlas: Atlas,
+    scene: Scene,
+    /// Scenes built since start: a hidden editor adds nothing.
+    pub paints: u64,
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host")
+            .field("shared", &self.shared)
+            .field("paints", &self.paints)
+            .finish()
+    }
+}
+
+/// Per-document view state kept by the app (UI state, not document state).
+#[derive(Debug, Default)]
+pub struct ViewState {
+    pub scroll_to_caret: bool,
+    /// Take keyboard focus on the next frame (Focus Editor).
+    pub request_focus: bool,
+    /// One view per pane showing the document: scroll position and
+    /// selections survive a tab switch.
+    panes: Vec<PaneView>,
+    cache: RefCell<DecoCache>,
+    /// The selections of record when this host last agreed with the core.
+    agreed: Option<(u64, Vec<(usize, usize)>)>,
+    /// Screen position under the completed word (completion, hover at the
+    /// caret) and above the caret line (signature help).
+    popup_below: Option<Pos2>,
+    popup_above: Option<Pos2>,
+    /// The pane that last had keyboard focus: it takes focus requests,
+    /// follows the caret and shows the popups.
+    focused_pane: usize,
+}
+
+#[derive(Debug, Default)]
+struct PaneView {
+    view: View,
+    last_press: Option<(Instant, Pos2, u8)>,
+    /// What assistive technology was last given, to resolve its requests.
+    a11y: Option<A11yTree>,
+    thumb_drag: Option<f32>,
+}
+
+impl ViewState {
+    /// The view of a pane, if it was shown.
+    #[cfg(test)]
+    pub fn view(&self, pane: usize) -> Option<&View> {
+        self.panes.get(pane).map(|p| &p.view)
+    }
+
+    /// The view of a pane, to change it directly.
+    #[cfg(test)]
+    pub fn view_mut(&mut self, pane: usize) -> Option<&mut View> {
+        self.panes.get_mut(pane).map(|p| &mut p.view)
+    }
+
+    /// Forget the second pane's view (the split was closed).
+    pub fn unsplit(&mut self) {
+        self.panes.truncate(1);
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct EditorOutput {
+    pub goto_definition: bool,
+    pub notice: Option<Notice>,
+    /// The user typed text this frame (starts the inline debounce).
+    pub typed: bool,
+    /// The inline suggestion's accept or dismiss key was pressed.
+    pub ghost_accept: bool,
+    pub ghost_dismiss: bool,
+}
+
+/// An inline AI suggestion to draw at `offset` (the caret). It is not part
+/// of the document: drawn in a weak colour, its further lines in a box
+/// with a bar, and only while it matches the document state it was asked
+/// for.
+#[derive(Debug, Clone)]
+pub struct GhostText {
+    pub offset: usize,
+    pub text: String,
+    pub accept: egui::KeyboardShortcut,
+    pub dismiss: egui::KeyboardShortcut,
+}
+
+fn rgba(c: ide_core::theme::Rgba) -> Rgba {
+    c.0
+}
+
+fn tint(c: Rgba, f: f32) -> Rgba {
+    [c[0], c[1], c[2], (f32::from(c[3]) * f).round() as u8]
+}
+
+fn colors_of(theme: &EditorTheme) -> Colors {
+    Colors {
+        bg: rgba(theme.background),
+        fg: rgba(theme.foreground),
+        gutter_bg: rgba(theme.gutter_background),
+        gutter_fg: rgba(theme.gutter_foreground),
+        selection: rgba(theme.selection),
+        caret: rgba(theme.caret),
+        current_line: rgba(theme.line_highlight),
+        hint: rgba(theme.gutter_foreground),
+    }
+}
+
+/// What the app shows besides text and syntax, read once per frame.
+struct Extras {
+    theme: EditorTheme,
+    /// Breakpoints by 1-based line: whether unverified.
+    breakpoints: BTreeMap<u32, bool>,
+    /// 1-based lines.
+    paused: Option<u32>,
+    predicted_next: Option<u32>,
+    predicted_failure: Option<u32>,
+    unreachable: Vec<std::ops::RangeInclusive<u32>>,
+    notes: BTreeMap<u32, (String, bool)>,
+    /// Core decorations by block of lines, for this frame only.
+    blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
+}
+
+impl Extras {
+    fn read(ide: &Ide, id: DocumentId) -> Self {
+        let theme = ide.theme().editor.clone();
+        let mut out = Self {
+            theme,
+            breakpoints: BTreeMap::new(),
+            paused: None,
+            predicted_next: None,
+            predicted_failure: None,
+            unreachable: Vec::new(),
+            notes: BTreeMap::new(),
+            blocks: RefCell::default(),
+        };
+        let Some(doc) = ide.document(id) else {
+            return out;
+        };
+        out.paused = ide
+            .debug_position()
+            .filter(|(path, _)| *path == doc.path)
+            .map(|(_, line)| line);
+        if let Some(lines) = ide.breakpoints().get(&doc.path) {
+            let live = ide.debug_session().is_some_and(|s| s.state().is_live());
+            for &line in lines {
+                let unverified = live
+                    && ide
+                        .breakpoint_status(&doc.path, line)
+                        .is_some_and(|b| !b.verified);
+                out.breakpoints.insert(line, unverified);
+            }
+        }
+        if let Some(result) = ide.prediction().for_path(&doc.path) {
+            out.unreachable = crate::prediction_ui::unreachable(result);
+            for (line, notes) in crate::prediction_ui::notes(result) {
+                let text = notes
+                    .iter()
+                    .map(|n| n.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let failure = notes
+                    .iter()
+                    .any(|n| n.kind == crate::prediction_ui::NoteKind::Failure);
+                out.notes.insert(line, (text, failure));
+            }
+            out.predicted_next = result.next_line();
+            out.predicted_failure = match &result.end {
+                ide_core::languages::predict::PredictEnd::Fails { line, .. } => Some(*line),
+                _ => None,
+            };
+        }
+        out
+    }
+}
+
+/// The core document with everything the application decorates it with.
+struct AppSource<'a> {
+    core: CoreSource<'a>,
+    extras: &'a Extras,
+}
+
+impl AppSource<'_> {
+    fn decorations(&self, line: usize) -> Rc<Vec<Decoration>> {
+        let block = line / DECO_BLOCK;
+        if let Some(b) = self.extras.blocks.borrow().get(&block) {
+            return b.clone();
+        }
+        let lines = block * DECO_BLOCK..(block + 1) * DECO_BLOCK;
+        let decos = Rc::new(self.core.ide.decorations(self.core.id, lines));
+        self.extras.blocks.borrow_mut().insert(block, decos.clone());
+        decos
+    }
+
+    /// Byte range in `line` of a char range of the document, if they meet.
+    fn bytes_in(&self, line: usize, range: &Range<usize>) -> Option<Range<usize>> {
+        let doc = self.core.ide.document(self.core.id)?;
+        let rope = doc.text.rope();
+        let start = rope.line_to_char(line);
+        let len = doc::line_len(&doc.text, line);
+        let lb = rope.line_to_byte(line);
+        let end_char = rope.byte_to_char(lb + len);
+        if range.end < start || range.start > end_char {
+            return None;
+        }
+        let a = rope.char_to_byte(range.start.max(start)) - lb;
+        let b = rope.char_to_byte(range.end.min(end_char)) - lb;
+        Some(a..b)
+    }
+}
+
+impl Source for AppSource<'_> {
+    fn revision(&self) -> u64 {
+        self.core.revision()
+    }
+    fn len_lines(&self) -> usize {
+        self.core.len_lines()
+    }
+    fn line_len(&self, line: usize) -> usize {
+        self.core.line_len(line)
+    }
+    fn floor_boundary(&self, line: usize, byte: usize) -> usize {
+        self.core.floor_boundary(line, byte)
+    }
+    fn read(&self, line: usize, range: Range<usize>, out: &mut String) {
+        self.core.read(line, range, out);
+    }
+    fn scan(&self, line: usize, range: Range<usize>, f: &mut dyn FnMut(usize, &str) -> bool) {
+        self.core.scan(line, range, f);
+    }
+
+    fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco) {
+        self.core.decorate(line, range.clone(), out);
+        let theme = &self.extras.theme;
+        for d in self.decorations(line).iter() {
+            let Some(bytes) = self.bytes_in(line, &d.range) else {
+                continue;
+            };
+            if bytes.start >= range.end.max(range.start + 1) || bytes.end < range.start {
+                continue;
+            }
+            match d.kind {
+                DecorationKind::Background(style) => {
+                    let mut fill = rgba(theme.decoration_color(style));
+                    if fill[3] == 255 {
+                        fill = tint(fill, 0.25);
+                    }
+                    if bytes.start < bytes.end {
+                        out.backgrounds.push((bytes, fill));
+                    }
+                }
+                DecorationKind::Underline(style) => {
+                    let end = bytes.end.max(bytes.start + 1);
+                    out.squiggles
+                        .push((bytes.start..end, rgba(theme.decoration_color(style))));
+                }
+            }
+        }
+        let number = line as u32 + 1;
+        let len = self.core.line_len(line);
+        if self.extras.unreachable.iter().any(|r| r.contains(&number)) && len > 0 {
+            out.backgrounds
+                .push((0..len, tint(rgba(theme.background), 0.6)));
+            out.strikes.push((0..len, rgba(theme.gutter_foreground)));
+        }
+        if range.end == len
+            && let Some((text, failure)) = self.extras.notes.get(&number)
+        {
+            let color = if *failure {
+                theme.error
+            } else {
+                theme.gutter_foreground
+            };
+            out.inlays.push(Inlay {
+                at: len,
+                text: format!("    {text}"),
+                color: rgba(color),
+                caret_before: true,
+                underline: false,
+            });
+        }
+    }
+
+    fn marks(&self, line: usize, out: &mut LineMarks) {
+        let n = line as u32 + 1;
+        let e = &self.extras;
+        let theme = &e.theme;
+        if e.paused == Some(n) {
+            out.background = Some(tint(rgba(theme.warning), 0.25));
+        }
+        if let Some(unverified) = e.breakpoints.get(&n) {
+            out.gutter.push(Mark {
+                shape: if *unverified {
+                    MarkShape::Ring
+                } else {
+                    MarkShape::Dot
+                },
+                color: rgba(theme.error),
+                column: 0,
+            });
+        }
+        // Where the debugger stands, the predicted next statement and the
+        // predicted failure: shapes, not only colour.
+        if e.paused == Some(n) {
+            out.gutter.push(Mark {
+                shape: MarkShape::Arrow,
+                color: rgba(theme.warning),
+                column: 1,
+            });
+        } else if e.predicted_next == Some(n) {
+            out.gutter.push(Mark {
+                shape: MarkShape::Glyph('›'),
+                color: rgba(theme.warning),
+                column: 1,
+            });
+        }
+        if e.predicted_failure == Some(n) {
+            out.gutter.push(Mark {
+                shape: MarkShape::Glyph('×'),
+                color: rgba(theme.error),
+                column: 1,
+            });
+        }
+    }
+}
+
+/// Show the editor of document `id` in `ui`, in `pane` (0, or 1 for the
+/// second pane of a split). `others` are the views of the same document in
+/// other panes, which follow its edits.
+#[allow(clippy::too_many_arguments)]
+pub fn show(
+    ui: &mut egui::Ui,
+    ide: &mut Ide,
+    id: DocumentId,
+    host: &mut Host,
+    state: &mut ViewState,
+    pane: usize,
+    font_size: f32,
+    ghost: Option<&GhostText>,
+) -> EditorOutput {
+    let mut output = EditorOutput::default();
+    let Some(doc) = ide.document(id) else {
+        return output;
+    };
+    let ctx = ui.ctx().clone();
+    let ppp = ctx.pixels_per_point();
+    let accessible_name = format!("Editor: {}", doc.file_name());
+
+    // Shared state follows the zoom, the font size and the theme.
+    let style = Style::new((font_size * ppp).round());
+    let shared = host
+        .shared
+        .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
+    shared.set_style(style);
+    let extras = Extras::read(ide, id);
+    shared.set_colors(colors_of(&extras.theme));
+    {
+        let mut cache = state.cache.borrow_mut();
+        cache.skip_diagnostics = true;
+        let palette: HashMap<_, _> = extras
+            .theme
+            .syntax
+            .iter()
+            .map(|(k, v)| (*k, rgba(*v)))
+            .collect();
+        if cache.palette.as_ref() != Some(&palette) {
+            cache.palette = Some(palette);
+            cache.invalidate();
+        }
+    }
+
+    let full = ui.available_rect_before_wrap();
+    let rect = Rect::from_min_max(full.min, Pos2::new(full.max.x - SCROLLBAR, full.max.y));
+    // The editor is a `Ui` of its own that senses input, so that its id is
+    // at once the focused widget, the text input node of the accessibility
+    // tree and the parent of the text run nodes.
+    let mut ed = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .id_salt(("editor", id, pane))
+            .sense(Sense::click_and_drag()),
+    );
+    ed.expand_to_include_rect(rect);
+    let widget_id = ed.unique_id();
+    let response = ed.response();
+    ui.advance_cursor_after_rect(full);
+
+    if state.request_focus && pane == state.focused_pane {
+        // Kept until it holds: a request made while a dialog is closing is
+        // refused for that frame (the modal layer is still on top).
+        if ctx.memory(|m| m.has_focus(widget_id)) {
+            state.request_focus = false;
+        } else {
+            ctx.memory_mut(|m| m.request_focus(widget_id));
+        }
+    }
+    let has_focus = ctx.memory(|m| m.has_focus(widget_id));
+    if has_focus {
+        state.focused_pane = pane;
+    }
+    let main = pane == state.focused_pane;
+
+    while state.panes.len() <= pane {
+        state.panes.push(PaneView::default());
+    }
+    // The view works in physical pixels, on the pixel grid.
+    let origin = Pos2::new((rect.min.x * ppp).round(), (rect.min.y * ppp).round());
+    let size = Vec2::new((rect.width() * ppp).floor(), (rect.height() * ppp).floor());
+    let to_view = |p: Pos2| (p.x * ppp - origin.x, p.y * ppp - origin.y);
+    let to_screen = |x: f32, y: f32| Pos2::new((origin.x + x) / ppp, (origin.y + y) / ppp);
+
+    let mut view = std::mem::take(&mut state.panes[pane].view);
+    view.set_size(size.x, size.y);
+    view.set_mark_columns(2);
+    let cache = &state.cache;
+    macro_rules! src {
+        () => {
+            AppSource {
+                core: CoreSource { ide, id, cache },
+                extras: &extras,
+            }
+        };
+    }
+
+    // Something other than this view moved the selections of record (find,
+    // a command, undo, another pane): the view takes them.
+    let record = doc::selection_state(ide, id);
+    if record != state.agreed {
+        // The pane the user works in takes them; another pane keeps its own.
+        if main {
+            doc::pull_selections(ide, id, &mut view);
+        } else if let Some(p) = state.panes.get_mut(state.focused_pane) {
+            doc::pull_selections(ide, id, &mut p.view);
+        }
+        state.scroll_to_caret = true;
+        state.agreed = record;
+    }
+    let shared = host.shared.as_mut().expect("created above");
+
+    // Input. Keyboard only while focused.
+    let mut actions: Vec<Action> = Vec::new();
+    let mut copy = None;
+    if has_focus {
+        // While a popup is open, Escape closes it instead of leaving the
+        // editor (egui applies this filter to the next frame's keys).
+        // So does a selection or a second caret, which Escape collapses
+        // first; a second Escape leaves the editor.
+        let popup_open = ide.completion().is_some_and(|c| c.doc == id)
+            || ide.signature_help().is_some_and(|s| s.doc == id)
+            || ide.hover().is_some_and(|h| h.doc == id)
+            || ghost.is_some()
+            || view.selections().len() > 1
+            || !view.selections()[0].is_empty();
+        ctx.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                widget_id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: popup_open,
+                },
+            );
+        });
+        let events = ui.input(|i| i.events.clone());
+        for event in events {
+            match event {
+                Event::Text(t) => {
+                    output.typed = true;
+                    actions.push(Action::Text(t));
+                }
+                Event::Paste(t) => actions.push(Action::Paste(t.replace("\r\n", "\n"))),
+                Event::Copy => copy = Some(false),
+                Event::Cut => copy = Some(true),
+                Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                    actions.push(Action::Preedit(text))
+                }
+                Event::Ime(egui::ImeEvent::Commit(t)) => actions.push(Action::Commit(t)),
+                Event::Ime(_) => actions.push(Action::Preedit(String::new())),
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    // The semantic popups own keys first; then the inline
+                    // suggestion; then the editor.
+                    if popup_key(ide, id, key, modifiers, &mut output).is_some() {
+                        state.scroll_to_caret = true;
+                        continue;
+                    }
+                    if let Some(ghost) = ghost {
+                        if ghost.accept.logical_key == key
+                            && modifiers.matches_exact(ghost.accept.modifiers)
+                        {
+                            output.ghost_accept = true;
+                            continue;
+                        }
+                        if ghost.dismiss.logical_key == key
+                            && modifiers.matches_exact(ghost.dismiss.modifiers)
+                        {
+                            output.ghost_dismiss = true;
+                            continue;
+                        }
+                    }
+                    actions.extend(key_action(key, modifiers));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Scroll bar.
+    let bar = Rect::from_min_max(Pos2::new(rect.max.x, rect.min.y), full.max);
+    let bar_response = ui.interact(bar, widget_id.with("scrollbar"), Sense::click_and_drag());
+    let (top_frac, shown_frac) = view.scroll_fraction(&src!());
+    let lines = ide.document(id).map_or(1, |d| d.text.len_lines()).max(1);
+    if let Some(p) = bar_response.interact_pointer_pos() {
+        let thumb_h = (bar.height() * shown_frac).max(16.0);
+        let pv = &mut state.panes[pane];
+        if bar_response.drag_started() || bar_response.clicked() {
+            let thumb_top = bar.min.y + (bar.height() - thumb_h) * top_frac.min(1.0);
+            pv.thumb_drag = Some(if (thumb_top..thumb_top + thumb_h).contains(&p.y) {
+                p.y - thumb_top
+            } else {
+                thumb_h * 0.5
+            });
+        }
+        if let Some(grab) = pv.thumb_drag {
+            let frac =
+                ((p.y - grab - bar.min.y) / (bar.height() - thumb_h).max(1.0)).clamp(0.0, 1.0);
+            view.scroll_to_line(((lines as f32) * frac * (1.0 - shown_frac)).round() as usize);
+        }
+    }
+    if bar_response.drag_stopped() {
+        state.panes[pane].thumb_drag = None;
+    }
+
+    // Pointer.
+    let (pressed, pointer, mods, scroll) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.interact_pos(),
+            i.modifiers,
+            i.smooth_scroll_delta,
+        )
+    });
+    let mut gutter_click = None;
+    if let Some(p) = pointer {
+        let (x, y) = to_view(p);
+        if pressed && response.contains_pointer() {
+            response.request_focus();
+            if x < view.gutter_width() {
+                gutter_click = view.line_at(y);
+            } else {
+                let pv = &mut state.panes[pane];
+                let clicks = match pv.last_press {
+                    Some((t, at, n))
+                        if t.elapsed() < Duration::from_millis(400) && at.distance(p) < 4.0 =>
+                    {
+                        n % 3 + 1
+                    }
+                    _ => 1,
+                };
+                pv.last_press = Some((Instant::now(), p, clicks));
+                actions.push(Action::Press {
+                    x,
+                    y,
+                    extend: mods.shift,
+                    add: mods.alt,
+                    clicks,
+                });
+                if mods.command && clicks == 1 {
+                    output.goto_definition = true;
+                }
+            }
+        } else if response.dragged() && state.panes[pane].thumb_drag.is_none() {
+            actions.push(Action::Drag { x, y });
+        }
+    }
+    if response.contains_pointer() && scroll != Vec2::ZERO {
+        actions.push(Action::Scroll {
+            dx: -scroll.x * ppp,
+            dy: -scroll.y * ppp,
+        });
+    }
+    if let Some(line) = gutter_click {
+        // A click in the gutter sets or clears a breakpoint.
+        if let Some(path) = ide.document(id).map(|d| d.path.clone())
+            && let Err(err) = ide.toggle_breakpoint(&path, line as u32 + 1)
+        {
+            output.notice = Some(Notice::Warning(err));
+        }
+    }
+
+    // An assistive client moves the caret or the selection, possibly to a
+    // line that is not on screen.
+    let requests: Vec<egui::accesskit::TextSelection> = ui.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::SetTextSelection,
+                    target_node,
+                    data: Some(egui::accesskit::ActionData::SetTextSelection(sel)),
+                    ..
+                }) if *target_node == widget_id.accesskit_id() => Some(*sel),
+                _ => None,
+            })
+            .collect()
+    });
+    if let (Some(sel), Some(tree)) = (requests.last(), &state.panes[pane].a11y) {
+        let resolve = |p: &egui::accesskit::TextPosition| {
+            tree.lines
+                .iter()
+                .find(|l| widget_id.with(("line", l.line)).accesskit_id() == p.node)
+                .map(|l| View::a11y_position(l, p.character_index))
+        };
+        if let (Some(anchor), Some(head)) = (resolve(&sel.anchor), resolve(&sel.focus)) {
+            view.set_selections(vec![Sel::new(anchor, head)]);
+            view.reveal(shared, &src!());
+            doc::push_selections(ide, id, &view);
+        }
+    }
+
+    // Apply: each action is one view step; each intent one core
+    // transaction; selections of record come back.
+    for action in actions {
+        let quiet = matches!(
+            action,
+            Action::Scroll { .. } | Action::Press { .. } | Action::Drag { .. }
+        );
+        let intent = view.act(shared, &src!(), action);
+        match intent {
+            Some(intent) => {
+                let mut others: Vec<&mut View> = state
+                    .panes
+                    .iter_mut()
+                    .enumerate()
+                    .filter(|(i, _)| *i != pane)
+                    .map(|(_, p)| &mut p.view)
+                    .collect();
+                doc::apply_shared(ide, id, &mut view, intent, &mut others);
+            }
+            None => doc::push_selections(ide, id, &view),
+        }
+        if !quiet {
+            view.reveal(shared, &src!());
+        }
+    }
+    if let Some(cut) = copy {
+        doc::push_selections(ide, id, &view);
+        if let Some(text) = ide.selected_text(id) {
+            ctx.copy_text(text);
+            if cut && let Some(intent) = view.act(shared, &src!(), Action::Backspace) {
+                doc::apply(ide, id, &mut view, intent);
+                view.reveal(shared, &src!());
+            }
+        }
+    }
+
+    // Inline suggestion: its first line after the caret, in the view.
+    let head_char = ide.document(id).map_or(0, |d| d.selection.head);
+    let ghost_here = ghost.filter(|g| {
+        g.offset == head_char
+            && view.selections().len() == 1
+            && ide.completion().is_none_or(|c| c.doc != id)
+    });
+    view.set_ghost(ghost_here.map(|g| g.text.lines().next().unwrap_or("").to_owned()));
+
+    if state.scroll_to_caret && main {
+        state.scroll_to_caret = false;
+        view.reveal(shared, &src!());
+    }
+
+    // Paint.
+    view.paint(shared, &src!(), &mut host.scene);
+    host.paints += 1;
+    let caret = view.caret_rect(shared, &src!());
+    let tree = ctx
+        .accesskit_node_builder(widget_id, |_| ())
+        .map(|()| view.a11y_window(shared, &src!(), A11Y_MARGIN));
+    present::present(
+        &ui.painter_at(rect),
+        &mut host.atlas,
+        shared,
+        &host.scene,
+        origin,
+        ppp,
+        has_focus,
+    );
+    if has_focus && let Some((x, y, w, h)) = caret {
+        let cursor_rect = Rect::from_min_size(to_screen(x, y), Vec2::new(w / ppp, h / ppp));
+        ctx.output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
+                rect,
+                cursor_rect,
+                should_interrupt_composition: false,
+            });
+        });
+    }
+    // Scroll bar thumb.
+    let (top_frac, shown_frac) = view.scroll_fraction(&src!());
+    if shown_frac < 1.0 {
+        let thumb_h = (bar.height() * shown_frac).max(16.0);
+        let top = bar.min.y + (bar.height() - thumb_h) * top_frac.min(1.0);
+        let thumb = Rect::from_min_size(
+            Pos2::new(bar.min.x + 2.0, top),
+            Vec2::new(SCROLLBAR - 4.0, thumb_h),
+        );
+        ui.painter()
+            .rect_filled(bar, 0.0, color(extras.theme.gutter_background));
+        ui.painter().rect_filled(
+            thumb,
+            3.0,
+            color(extras.theme.gutter_foreground).gamma_multiply(0.5),
+        );
+    }
+
+    // Popup anchors: the start of the completed word on the caret line.
+    let (below, above) = {
+        let anchor = ide
+            .completion()
+            .filter(|c| c.doc == id)
+            .map_or(head_char, |c| c.anchor);
+        let pos = ide.document(id).map(|d| doc::char_to_pos(&d.text, anchor));
+        match pos.and_then(|p| view.point_of(shared, &src!(), p)) {
+            Some((x, y, h)) => {
+                let x = x.clamp(0.0, size.x);
+                let below = to_screen(x, y + h);
+                let above = to_screen(x, y);
+                (
+                    Some(below).filter(|p| rect.y_range().contains(p.y)),
+                    Some(above).filter(|p| rect.y_range().contains(p.y)),
+                )
+            }
+            None => (None, None),
+        }
+    };
+    if main {
+        state.popup_below = below;
+        state.popup_above = above;
+    }
+
+    // Further lines of the inline suggestion, below the caret line.
+    if let (Some(g), Some((x, y, _, h))) = (ghost_here, caret)
+        && g.text.contains('\n')
+    {
+        paint_ghost_rest(
+            &ui.painter_at(rect),
+            g,
+            to_screen(view.gutter_width(), y + h),
+            to_screen(x, y),
+            font_size,
+            &extras.theme,
+        );
+    }
+
+    // Hover: decoration tooltips, prediction explanations and language
+    // server hover after the pointer rests on a word.
+    if let Some(p) = response.hover_pos() {
+        let (x, y) = to_view(p);
+        if x >= view.gutter_width()
+            && let Some(pos) = view.pos_at(shared, &src!(), x, y)
+        {
+            let d = ide.document(id).expect("open");
+            let offset = doc::pos_to_char(&d.text, pos);
+            let src = src!();
+            let decoration = src
+                .decorations(pos.line)
+                .iter()
+                .rev()
+                .find(|d| d.tooltip.is_some() && d.range.contains(&offset))
+                .and_then(|d| d.tooltip.clone());
+            let prediction = extras
+                .notes
+                .contains_key(&(pos.line as u32 + 1))
+                .then(|| ide.prediction().for_path(&d.path))
+                .flatten()
+                .map(crate::prediction_ui::explanation);
+            let word = d.text.word_range_at(offset);
+            let semantic = ide
+                .hover()
+                .filter(|h| h.doc == id && !word.is_empty() && word.contains(&h.offset))
+                .map(|h| h.text.clone());
+            let rest = ui.input(|i| i.pointer.time_since_last_movement());
+            if semantic.is_none() && !word.is_empty() && !response.dragged() {
+                if rest >= HOVER_DELAY {
+                    // Unsupported servers simply have no hover.
+                    let _ = ide.request_hover(id, word.start);
+                } else {
+                    ctx.request_repaint_after(Duration::from_secs_f32(HOVER_DELAY - rest));
+                }
+            }
+            let text = [decoration, semantic, prediction]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if !text.is_empty() {
+                response.clone().on_hover_text_at_pointer(text);
+            }
+        }
+    } else if ide
+        .hover()
+        .is_some_and(|h| h.doc == id && h.offset != head_char)
+    {
+        ide.clear_hover();
+    }
+
+    // Accessibility: the editor node and one text run per line.
+    if let Some(tree) = &tree {
+        let run_id = |line: usize| widget_id.with(("line", line));
+        let position = |end: Option<(usize, usize)>| {
+            end.map(|(i, ch)| egui::accesskit::TextPosition {
+                node: run_id(tree.lines[i].line).accesskit_id(),
+                character_index: ch,
+            })
+        };
+        let selection = match (position(tree.anchor), position(tree.focus)) {
+            (Some(anchor), Some(focus)) => Some(egui::accesskit::TextSelection { anchor, focus }),
+            (None, Some(focus)) => Some(egui::accesskit::TextSelection {
+                anchor: focus,
+                focus,
+            }),
+            _ => None,
+        };
+        ctx.accesskit_node_builder(widget_id, |node| {
+            node.set_role(egui::accesskit::Role::MultilineTextInput);
+            node.set_label(accessible_name.clone());
+            // The child `Ui` gets its rectangle only when it ends.
+            node.set_bounds(egui::accesskit::Rect {
+                x0: f64::from(rect.min.x),
+                y0: f64::from(rect.min.y),
+                x1: f64::from(rect.max.x),
+                y1: f64::from(rect.max.y),
+            });
+            if let Some(s) = selection {
+                node.set_text_selection(s);
+            }
+        });
+        for line in &tree.lines {
+            let min = to_screen(tree.x, line.y);
+            let line_rect = Rect::from_min_size(
+                Pos2::new(rect.min.x, min.y),
+                Vec2::new(rect.width(), line.height / ppp),
+            );
+            ed.interact(line_rect, run_id(line.line), Sense::hover());
+            ctx.accesskit_node_builder(run_id(line.line), |node| {
+                use egui::accesskit as ak;
+                node.set_role(ak::Role::TextRun);
+                node.set_text_direction(if line.rtl {
+                    ak::TextDirection::RightToLeft
+                } else {
+                    ak::TextDirection::LeftToRight
+                });
+                // Every line ends in a line break character, as AccessKit
+                // expects of a multi-line text input.
+                let mut lengths = line.char_lengths.clone();
+                let mut positions: Vec<f32> = line.char_positions.iter().map(|x| x / ppp).collect();
+                let mut widths: Vec<f32> = line.char_widths.iter().map(|w| w / ppp).collect();
+                lengths.push(1);
+                positions.push(
+                    positions.last().copied().unwrap_or(0.0)
+                        + widths.last().copied().unwrap_or(0.0),
+                );
+                widths.push(0.0);
+                node.set_value(format!("{}\n", line.text));
+                node.set_character_lengths(lengths);
+                if line.visible {
+                    node.set_character_positions(positions);
+                    node.set_character_widths(widths);
+                }
+                node.set_word_starts(line.word_starts.clone());
+                node.set_bounds(ak::Rect {
+                    x0: f64::from(min.x),
+                    y0: f64::from(min.y),
+                    x1: f64::from(rect.max.x),
+                    y1: f64::from(min.y + line.height / ppp),
+                });
+            });
+        }
+    } else {
+        // Without an accessibility consumer (and in UI tests) the editor
+        // still has its name and role.
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &accessible_name)
+        });
+    }
+    state.panes[pane].a11y = tree;
+    state.panes[pane].view = view;
+    state.agreed = doc::selection_state(ide, id);
+
+    if main {
+        let font_id = FontId::monospace(font_size);
+        popups(ui, ide, id, state, &font_id, &mut output);
+    }
+    output
+}
+
+fn key_action(key: Key, m: Modifiers) -> Option<Action> {
+    let word = m.command || m.alt;
+    Some(match key {
+        Key::ArrowUp if m.command && m.alt => Action::AddCaret(false),
+        Key::ArrowDown if m.command && m.alt => Action::AddCaret(true),
+        Key::ArrowLeft => Action::Move(if word { Motion::WordLeft } else { Motion::Left }, m.shift),
+        Key::ArrowRight => Action::Move(
+            if word {
+                Motion::WordRight
+            } else {
+                Motion::Right
+            },
+            m.shift,
+        ),
+        Key::ArrowUp => Action::Move(Motion::Up, m.shift),
+        Key::ArrowDown => Action::Move(Motion::Down, m.shift),
+        Key::Home if m.command => Action::Move(Motion::DocStart, m.shift),
+        Key::End if m.command => Action::Move(Motion::DocEnd, m.shift),
+        Key::Home => Action::Move(Motion::LineStart, m.shift),
+        Key::End => Action::Move(Motion::LineEnd, m.shift),
+        Key::PageUp => Action::Move(Motion::PageUp, m.shift),
+        Key::PageDown => Action::Move(Motion::PageDown, m.shift),
+        Key::Enter => Action::Newline,
+        Key::Backspace if word => Action::DeleteWordBack,
+        Key::Backspace => Action::Backspace,
+        Key::Delete => Action::Delete,
+        Key::Tab if !m.shift => Action::Tab,
+        Key::Escape => Action::Collapse,
+        _ => return None,
+    })
+}
+
+/// Keys for the open completion list (and Escape for signature help and
+/// hover). `Some` means the popup used the key and the editor must not.
+fn popup_key(
+    ide: &mut Ide,
+    id: DocumentId,
+    key: Key,
+    modifiers: Modifiers,
+    output: &mut EditorOutput,
+) -> Option<()> {
+    let completion = ide.completion().filter(|c| c.doc == id);
+    if let Some(completion) = completion
+        && !modifiers.command
+        && !modifiers.alt
+    {
+        let page = COMPLETION_ROWS as isize - 1;
+        match key {
+            Key::ArrowDown => ide.completion_select(1),
+            Key::ArrowUp => ide.completion_select(-1),
+            Key::PageDown => ide.completion_select(page),
+            Key::PageUp => ide.completion_select(-page),
+            Key::Enter | Key::Tab if !completion.entries.is_empty() && !modifiers.shift => {
+                if let Err(err) = ide.completion_accept() {
+                    output.notice = Some(Notice::Warning(err));
+                }
+            }
+            Key::Escape => ide.completion_close(),
+            _ => return None,
+        }
+        return Some(());
+    }
+    if key == Key::Escape && ide.signature_help().is_some_and(|s| s.doc == id) {
+        ide.close_signature_help();
+        return Some(());
+    }
+    if key == Key::Escape && ide.hover().is_some_and(|h| h.doc == id) {
+        ide.clear_hover();
+        return Some(());
+    }
+    None
+}
+
+/// The further lines of an inline suggestion in a box below the caret
+/// line, weak and italic, with a bar on the left so they cannot be taken
+/// for document text.
+fn paint_ghost_rest(
+    painter: &egui::Painter,
+    ghost: &GhostText,
+    left_top: Pos2,
+    _caret: Pos2,
+    font_size: f32,
+    theme: &EditorTheme,
+) {
+    let weak = color(theme.gutter_foreground).gamma_multiply(0.9);
+    let format = TextFormat {
+        font_id: FontId::monospace(font_size),
+        color: weak,
+        italics: true,
+        ..Default::default()
+    };
+    let rest: Vec<&str> = ghost.text.split('\n').skip(1).collect();
+    if rest.is_empty() {
+        return;
+    }
+    let mut job = LayoutJob::default();
+    job.append(&rest.join("\n"), 0.0, format);
+    let galley = painter.layout_job(job);
+    let block = Rect::from_min_size(
+        left_top + Vec2::new(8.0, 0.0),
+        Vec2::new(galley.size().x + 8.0, galley.size().y),
+    );
+    painter.rect_filled(block, 2.0, color(theme.background));
+    painter.rect_filled(
+        Rect::from_min_size(
+            block.min - Vec2::new(4.0, 0.0),
+            Vec2::new(2.0, block.height()),
+        ),
+        0.0,
+        weak,
+    );
+    painter.galley(block.min, galley, weak);
+}
+
+/// Completion list, signature help and keyboard hover, placed at the
+/// caret's word.
+fn popups(
+    ui: &mut egui::Ui,
+    ide: &mut Ide,
+    id: DocumentId,
+    state: &ViewState,
+    font_id: &FontId,
+    output: &mut EditorOutput,
+) {
+    let ctx = ui.ctx().clone();
+    if let Some(above) = state.popup_above
+        && let Some(signature) = ide.signature_help().filter(|s| s.doc == id).cloned()
+    {
+        egui::Area::new(egui::Id::unique(("signature-help", id)))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(above)
+            .interactable(false)
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(600.0);
+                    let mut job = LayoutJob::default();
+                    let normal = TextFormat {
+                        font_id: font_id.clone(),
+                        color: ui.visuals().text_color(),
+                        ..Default::default()
+                    };
+                    let strong = TextFormat {
+                        font_id: font_id.clone(),
+                        color: ui.visuals().strong_text_color(),
+                        underline: Stroke::new(1.0, ui.visuals().strong_text_color()),
+                        ..Default::default()
+                    };
+                    let chars: Vec<char> = signature.label.chars().collect();
+                    let active = signature.active.clone().unwrap_or(0..0);
+                    let part = |r: Range<usize>| chars[r].iter().collect::<String>();
+                    job.append(&part(0..active.start), 0.0, normal.clone());
+                    job.append(&part(active.clone()), 0.0, strong);
+                    job.append(&part(active.end..chars.len()), 0.0, normal);
+                    ui.horizontal(|ui| {
+                        if let Some(overloads) = &signature.overloads {
+                            ui.weak(overloads);
+                        }
+                        ui.label(job);
+                    });
+                    if let Some(doc) = &signature.documentation {
+                        ui.separator();
+                        ui.label(doc);
+                    }
+                });
+            });
+    }
+    // Hover requested from the keyboard, at the caret.
+    if let Some(below) = state.popup_below
+        && let Some(hover) = ide.hover().filter(|h| {
+            h.doc == id
+                && ide
+                    .document(id)
+                    .is_some_and(|d| d.selection.head == h.offset)
+        })
+    {
+        let text = hover.text.clone();
+        egui::Area::new(egui::Id::unique(("hover", id)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(below)
+            .interactable(false)
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(600.0);
+                    ui.label(text);
+                });
+            });
+    }
+    let Some(below) = state.popup_below else {
+        return;
+    };
+    let Some(completion) = ide.completion().filter(|c| c.doc == id) else {
+        return;
+    };
+    let mut clicked = None;
+    egui::Area::new(egui::Id::unique(("completion", id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(below)
+        .show(&ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(260.0);
+                if completion.entries.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.weak("Loading suggestions…");
+                    });
+                    return;
+                }
+                let row = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+                egui::ScrollArea::vertical()
+                    .max_height(row * COMPLETION_ROWS)
+                    .show(ui, |ui| {
+                        for (index, entry) in completion.entries.iter().enumerate() {
+                            let selected = index == completion.selected;
+                            let mut text = egui::RichText::new(&entry.label).font(font_id.clone());
+                            if entry.deprecated {
+                                text = text.strikethrough();
+                            }
+                            let response = ui
+                                .horizontal(|ui| {
+                                    let r = ui.selectable_label(selected, text);
+                                    if let Some(kind) = entry.kind {
+                                        ui.weak(kind);
+                                    }
+                                    if let Some(detail) = &entry.detail {
+                                        ui.weak(detail);
+                                    }
+                                    r
+                                })
+                                .inner;
+                            if selected {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                clicked = Some(index);
+                            }
+                        }
+                    });
+                if let Some(doc) = completion
+                    .entries
+                    .get(completion.selected)
+                    .and_then(|e| e.documentation.as_ref())
+                {
+                    ui.separator();
+                    ui.set_max_width(480.0);
+                    ui.label(doc);
+                }
+                if completion.loading {
+                    ui.weak("Updating…");
+                }
+            });
+        });
+    if let Some(index) = clicked {
+        ide.completion_select(index as isize - completion.selected as isize);
+        if let Err(err) = ide.completion_accept() {
+            output.notice = Some(Notice::Warning(err));
+        }
+    }
+}

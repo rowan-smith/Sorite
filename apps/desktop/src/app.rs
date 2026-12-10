@@ -20,7 +20,7 @@ use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus};
 
 use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
-use crate::editor::{self, ViewState};
+use crate::editor_host::{self, ViewState};
 use crate::explorer::{self, ExplorerAction, ExplorerState};
 use crate::tasks_ui::{
     self, DraftAction, TaskDraft, TasksAction, TasksPanel, TerminalAction, TerminalPanel,
@@ -183,6 +183,10 @@ pub struct AxiomApp {
     tabs: Vec<DocumentId>,
     active: Option<DocumentId>,
     views: HashMap<DocumentId, ViewState>,
+    /// Fonts, layout cache and glyph atlas of the editor views.
+    editor: editor_host::Host,
+    /// The editor shows the active document in two panes.
+    split: bool,
     explorer: ExplorerState,
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
@@ -233,6 +237,8 @@ impl AxiomApp {
             tabs: Vec::new(),
             active: None,
             views: HashMap::new(),
+            editor: editor_host::Host::default(),
+            split: false,
             explorer: ExplorerState::default(),
             notices: Vec::new(),
             dialog: None,
@@ -1484,6 +1490,22 @@ impl AxiomApp {
                         }
                         ui.separator();
                     }
+                    if !self.tabs.is_empty()
+                        && ui
+                            .selectable_label(self.split, "Split")
+                            .on_hover_text("Show the document in two panes side by side")
+                            .clicked()
+                    {
+                        self.split = !self.split;
+                        if let Some(active) = self.active {
+                            self.views.entry(active).or_default().request_focus = true;
+                        }
+                        if !self.split {
+                            for v in self.views.values_mut() {
+                                v.unsplit();
+                            }
+                        }
+                    }
                 });
             });
         if let Some(id) = activate {
@@ -1570,14 +1592,42 @@ impl AxiomApp {
         }
         let font_size = self.ide.settings().font_size;
         let ghost = self.ghost_view();
-        let output = editor::show(
-            ui,
-            &mut self.ide,
-            active,
-            &mut self.views,
-            font_size,
-            ghost.as_ref(),
-        );
+        // One pane, or two side by side showing the same document, each
+        // with its own view (scroll position and carets).
+        let panes = if self.split { 2 } else { 1 };
+        let area = ui.available_rect_before_wrap();
+        let width = area.width() / panes as f32;
+        let mut output = editor_host::EditorOutput::default();
+        for pane in 0..panes {
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(area.min.x + width * pane as f32, area.min.y),
+                egui::vec2(
+                    width - if pane + 1 < panes { 2.0 } else { 0.0 },
+                    area.height(),
+                ),
+            );
+            let mut pane_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .id_salt(("pane", pane)),
+            );
+            let out = editor_host::show(
+                &mut pane_ui,
+                &mut self.ide,
+                active,
+                &mut self.editor,
+                self.views.entry(active).or_default(),
+                pane,
+                font_size,
+                ghost.as_ref(),
+            );
+            output.goto_definition |= out.goto_definition;
+            output.typed |= out.typed;
+            output.ghost_accept |= out.ghost_accept;
+            output.ghost_dismiss |= out.ghost_dismiss;
+            output.notice = output.notice.or(out.notice);
+        }
+        ui.advance_cursor_after_rect(area);
         self.inline_after_editor(&output, &ui.ctx().clone());
         if let Some(notice) = output.notice.clone() {
             self.notify(notice);
