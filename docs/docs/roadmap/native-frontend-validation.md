@@ -5,7 +5,7 @@ sidebar_label: Native frontend validation
 
 # Native frontend validation
 
-:::info[Stopped at checkpoint A]
+:::info[In progress: NF-011 to NF-018]
 
 Evidence for the [native frontend migration](./native-frontend-migration.md) ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), queue `next-impl/native-frontend`. Approved as a coordinated parallel track beside Phase 3A Stage B on 2026-12-10. The WebView workbench stays the production default until the owner approves the switch (NF-027). A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -22,7 +22,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Done (NF-R3 (1) done; toolchain and output events pending PF-011) |
 | NF-008 | Workspace service boundary and remote readiness | Done (exceptions listed) |
 | NF-009 | Test and measurement harness; budget instrumentation | Done (external measurement X11 only, PV-7) |
-| NF-010 | Checkpoint A | Done: stopped for the owner's review |
+| NF-010 | Checkpoint A | Approved by the owner 2026-12-11 (after the checkpoint CI fixes) |
 | NF-011 to NF-029 | Shell, views, parity, switch, hardening | Pending |
 
 ## Entry format
@@ -866,6 +866,37 @@ Both frontends' development builds come from the extended run dispatched on the 
 4. **NF-R3 (2) and (3)**, toolchain and output invalidations: they wait for PF-011. Phase 3A Stage B is stopped for review, so the Development Environment and Output views keep pulling when shown until then (needed by NF-016 and NF-023).
 5. **Hardware and testers:** who runs the kit, the screen-reader protocol and the input-method protocol on physical Windows, macOS and Linux (X11 and Wayland) machines, and when. They are required before NF-027 and wanted before checkpoint B.
 6. **C# real-tool hover** (`acceptance_tests.rs:1143`): it has been open since before NF-006, and the cause is not found. Agree that it is investigated in NF-014 (language features), or earlier if it fails again on the checkpoint run.
+
+### Owner decision, 2026-12-11
+
+The owner approved checkpoint A, subject to green extended CI before NF-011, and decided:
+
+1. Continue with NF-011 to NF-018 and stop at checkpoint B (NF-018) under the existing specification and review gates.
+2. [ADR 0045](../adr/0045-initial-renderer-and-caret.md) is accepted provisionally. The defaults are glow on Linux, wgpu on Windows and macOS, a fallback to the other renderer, the mesh presenter by default, the retained presenter kept for tests and later optimisation, and an automatic caret that stays steady under software rendering. They stay provisional until physical hardware verification (PV-4). No other frontend or rendering framework is evaluated without evidence of a material problem.
+3. NF-002's mixed-direction wrapping defect is deferred to before NF-026. Its failing seeds (48, 196, 205, 268, 289) and tests are kept. It remains a production requirement, not an accepted limitation.
+4. NF-R3 (2) and (3): the pull-on-show adapters stay until PF-011, coordinated with the platform owner. The shared invalidations are consumed when they land, and the adapters are then removed.
+5. Development continues without waiting for hardware or testers. Evidence is gathered progressively, preferably before NF-018. Every PV row stays mandatory before NF-027, and unverified behaviour is never marked verified.
+6. Fix the C# real-tool hover failure at its root without weakening the test, fix the remaining Windows snapshot failure, and get green extended CI on all three systems.
+
+Standing requirements added:
+
+- Unsigned native development builds for the four targets at each checkpoint.
+- The WebView workbench stays the default until NF-027 is approved.
+- The editor view and workbench model stay toolkit-independent; security boundaries, resource bounds and shared-crate ownership stay as they are.
+- Long-line editing performance is tracked in the remaining editor packages (NF-013, NF-014).
+- Historical Axiom names (crate `axiom-desktop`, executable `axiom`, `AXIOM_CONFIG_DIR`) are reconciled with the Sorite branding in NF-027, with packaging and the default switch.
+- The approved UI direction and parity requirements stay.
+- Native and WebView measurements continue to be recorded side by side, and VM figures are never hardware evidence.
+- No merge to main, release, production installer or new major dependency without approval.
+
+### Fixes after the owner's review (checkpoint CI 48572970452)
+
+| Commit | What | Regression test |
+|---|---|---|
+| eae7e49 | The scene summary still depended on the font on Windows (Consolas). The view's width in cells and the ink edge of `{` differed. Rectangles that reach the right edge now say so, and glyphs map to cells by their middle (wider glyphs by their left edge) | `the_scene_snapshot_does_not_depend_on_the_font` |
+| 4ddca58 | **Root cause of the C# hover failure** (since NF-003): a pointer resting on a word asked the language server for hover on every frame, so it kept replacing a Show Hover asked from the keyboard. In the C# test the pointer rested on `s` while the caret was on `Classify`. It now asks once per rest, as the WebView editor asks on pointer movement only. The acceptance test is unchanged | `keyboard_hover_is_not_replaced_by_a_resting_pointer` (fails without the fix) |
+
+Locally, after 4ddca58, `cargo test -p axiom-desktop` passed 64 (4 ignored), and `cargo test -p axiom-desktop acceptance -- --ignored --test-threads=1` passed all four. The versions were .NET SDK 10.0.405, csharp-ls 0.28.0, netcoredbg 3.1.3, rust-analyzer 1.97.0, lldb-dap 18, Pyright 1.1.414, pytest and debugpy.
 
 ### Limitations and unverified behaviour
 
