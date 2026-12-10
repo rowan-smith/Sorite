@@ -865,3 +865,152 @@ fn builds_use_the_dotnet_that_runs_in_a_terminal() {
     assert!(succeeded(&state), "{state:?}\n{out}");
     assert!(!out.contains("stray dotnet"), "{out}");
 }
+
+/// The project targets of the folder's C# project, once discovery is Ready
+/// (empty while it is not).
+fn csharp_targets(ide: &Ide) -> Vec<ide_core::languages::provider::ProjectTarget> {
+    match ide.projects() {
+        ProjectsState::Ready(report) => report
+            .projects
+            .iter()
+            .filter(|p| p.language.as_str() == "csharp")
+            .flat_map(|p| p.targets.clone())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+#[ignore = "requires the .NET SDK on PATH and nuget.org"]
+fn evaluation_resolves_conditions_and_testing_platform_tests_report_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lab");
+    fs::create_dir_all(&root).unwrap();
+    let f = Fixture {
+        root: ide_core::workspace::canonicalize(&root).unwrap(),
+        config: dir.path().join("config"),
+        dir,
+    };
+    f.write(
+        "Lab.slnx",
+        "<Solution>\n  <Project Path=\"App/App.csproj\" />\n  <Project Path=\"Calc.Tests/Calc.Tests.csproj\" />\n</Solution>\n",
+    );
+    // A framework and output type that only MSBuild can tell.
+    f.write(
+        "Directory.Build.props",
+        "<Project><PropertyGroup><LabFramework>net10.0</LabFramework></PropertyGroup></Project>\n",
+    );
+    f.write(
+        "App/App.csproj",
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(LabFramework)' != ''"><TargetFramework>$(LabFramework)</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+</Project>
+"#,
+    );
+    f.write("App/Program.cs", "System.Console.WriteLine(\"hi\");\n");
+    // An MSTest.Sdk project: Microsoft.Testing.Platform, run as a program.
+    f.write(
+        "Calc.Tests/Calc.Tests.csproj",
+        r#"<Project Sdk="MSTest.Sdk/4.0.2">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+</Project>
+"#,
+    );
+    f.write(
+        "Calc.Tests/CalcTests.cs",
+        "using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Calc.Tests;
+
+[TestClass]
+public class CalcTests
+{
+    [TestMethod]
+    public void Adds() => Assert.AreEqual(3, 1 + 2);
+
+    [TestMethod]
+    public void Subtracts()
+    {
+        var difference = 5 - 2;
+        Assert.AreEqual(4, difference);
+    }
+}
+",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    let app = |ide: &Ide| {
+        csharp_targets(ide)
+            .into_iter()
+            .find(|t| t.package.as_deref() == Some("App/App.csproj"))
+    };
+    let before = app(&ide).unwrap();
+    assert!(before.frameworks.is_empty(), "{before:?}");
+    assert_eq!(before.kind, TargetKind::Library);
+    assert!(!before.unresolved.is_empty());
+
+    let (eval, state) = run(&mut ide, "evaluate:App/App.csproj");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, eval));
+    assert!(f.root.join("App/obj/sorite-evaluation-v1.json").is_file());
+    // A successful restore-kind task rediscovers: the evaluated values.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !app(&ide).is_some_and(|t| t.frameworks == ["net10.0"]) {
+        assert!(Instant::now() < deadline, "rediscovery: {:?}", app(&ide));
+        // Discovery runs again on request once the task asked for it.
+        ide.request_projects().unwrap();
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let after = app(&ide).unwrap();
+    assert_eq!(after.kind, TargetKind::Binary);
+    assert!(after.unresolved.is_empty(), "{:?}", after.unresolved);
+    let ids: Vec<String> = ide.task_configs().iter().map(|c| c.id.0.clone()).collect();
+    assert!(
+        ids.iter().any(|id| id.ends_with("#run:App/App.csproj")),
+        "{ids:?}"
+    );
+    assert!(
+        !ids.iter().any(|id| id.contains("#evaluate:App")),
+        "{ids:?}"
+    );
+
+    // `dotnet test` (VSTest mode) refuses the solution's MTP project: the
+    // whole-solution task says so before running anything.
+    let (_, state) = run(&mut ide, "test");
+    assert!(
+        matches!(&state, RunState::Failed(why) if why.contains("Calc.Tests/Calc.Tests.csproj")),
+        "{state:?}"
+    );
+
+    let (tests, state) = run(&mut ide, "test:Calc.Tests/Calc.Tests.csproj");
+    assert!(
+        matches!(state, RunState::Exited { success: false, .. }),
+        "{state:?}\n{}",
+        output(&ide, tests)
+    );
+    let view = ide.task_run(tests).unwrap();
+    let mut results: Vec<(String, TestOutcome)> = view
+        .tests
+        .iter()
+        .map(|t| (t.result.name.clone(), t.result.outcome))
+        .collect();
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        results,
+        [
+            ("Calc.Tests.CalcTests.Adds".into(), TestOutcome::Passed),
+            ("Calc.Tests.CalcTests.Subtracts".into(), TestOutcome::Failed),
+        ],
+        "{}",
+        output(&ide, tests)
+    );
+    let failed = view
+        .tests
+        .iter()
+        .find(|t| t.result.outcome == TestOutcome::Failed)
+        .unwrap();
+    assert_eq!(
+        failed.location.as_deref(),
+        Some(f.root.join("Calc.Tests/CalcTests.cs").as_path())
+    );
+}

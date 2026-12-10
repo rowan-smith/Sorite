@@ -578,7 +578,8 @@ const TRX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
         <Message>Assert.Equal() Failure: Values differ
 Expected: 3
 Actual:   2</Message>
-        <StackTrace>   at Shop.Tests.CartTests.Totals() in /w/tests/Shop.Tests/CartTests.cs:line 14
+        <StackTrace>   at Xunit.Assert.Equal() in /_/src/xunit.assert/Asserts/EqualityAsserts.cs:line 2
+   at Shop.Tests.CartTests.Totals() in /w/tests/Shop.Tests/CartTests.cs:line 14
    at System.RuntimeMethodHandle.InvokeMethod(Object target)</StackTrace>
       </ErrorInfo></Output>
     </UnitTestResult>
@@ -590,7 +591,11 @@ Actual:   2</Message>
 
 #[test]
 fn trx_results_are_read_and_their_folder_removed() {
-    let results = parse_trx(&w(TRX)).unwrap();
+    // Locations are files on this machine (not Source Link paths).
+    let tree = tempfile::tempdir().unwrap();
+    let base = tree.path().to_string_lossy().replace('\\', "/");
+    write(tree.path(), "tests/Shop.Tests/CartTests.cs", "");
+    let results = parse_trx(&TRX.replace("/w/", &format!("{base}/"))).unwrap();
     assert_eq!(results.len(), 3);
     assert_eq!(results[0].outcome, TestOutcome::Passed);
     assert_eq!(results[1].outcome, TestOutcome::Failed);
@@ -603,7 +608,10 @@ fn trx_results_are_read_and_their_folder_removed() {
     );
     assert_eq!(
         results[1].location,
-        Some((PathBuf::from(w("/w/tests/Shop.Tests/CartTests.cs")), 14))
+        Some((
+            PathBuf::from(format!("{base}/tests/Shop.Tests/CartTests.cs")),
+            14
+        ))
     );
     assert_eq!(results[2].outcome, TestOutcome::Skipped);
 
@@ -680,4 +688,251 @@ fn relative_paths_are_normalised_without_the_disk() {
         })
     );
     assert_eq!(parse_task("publish"), None);
+}
+
+#[test]
+fn testing_platform_projects_are_recognised() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "MsTest.csproj",
+            r#"<Project Sdk="MSTest.Sdk/4.0.2"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>"#,
+            true,
+            Some("--report-trx"),
+        ),
+        (
+            "XUnit3.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="xunit.v3" Version="3.2.0" /></ItemGroup></Project>"#,
+            true,
+            Some("--report-xunit-trx"),
+        ),
+        (
+            "TUnit.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="TUnit" Version="1.0.0" /></ItemGroup></Project>"#,
+            true,
+            None,
+        ),
+        (
+            "TUnitTrx.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="TUnit" Version="1.0.0" /><PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.0.2" /></ItemGroup></Project>"#,
+            true,
+            Some("--report-trx"),
+        ),
+        (
+            "Runner.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject><EnableMSTestRunner>true</EnableMSTestRunner></PropertyGroup></Project>"#,
+            true,
+            None,
+        ),
+        (
+            "VsTest.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" /></ItemGroup></Project>"#,
+            false,
+            None,
+        ),
+    ];
+    for (file, text, mtp, trx) in cases {
+        write(dir.path(), file, text);
+        let project = read_csproj(dir.path(), file, false);
+        assert_eq!(project.kind, TargetKind::Test, "{file}");
+        assert_eq!(project.mtp, mtp, "{file}");
+        assert_eq!(project.trx_switch, trx, "{file}");
+    }
+}
+
+#[test]
+fn an_evaluation_newer_than_the_project_resolves_conditions() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Directory.Build.props", "<Project />");
+    write(
+        dir.path(),
+        "a/A.csproj",
+        r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup Condition="'$(X)' == ''"><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup></Project>"#,
+    );
+    let before = read_csproj(dir.path(), "a/A.csproj", true);
+    assert!(before.frameworks.is_empty());
+    assert!(!before.evaluated);
+    assert!(before.unresolved.iter().any(|u| needs_evaluation(u)));
+
+    // The task is offered while there is something to evaluate.
+    let project = DotnetProjects::new()
+        .discover_projects(&snapshot(dir.path()), &CancelToken::new())
+        .unwrap()
+        .remove(0);
+    let provider = DotnetTasks::new();
+    let tasks = provider.tasks(&project).unwrap();
+    let task = tasks
+        .iter()
+        .find(|t| t.id == "evaluate:A.csproj")
+        .unwrap_or_else(|| panic!("{tasks:?}"));
+    assert_eq!(task.action, TaskAction::Restore);
+    let plan = provider.resolve_task(&project, task).unwrap().invocation;
+    let output = dir.path().join("a").join(EVALUATION_FILE);
+    assert!(
+        output.parent().unwrap().is_dir(),
+        "obj is created for MSBuild"
+    );
+    assert_eq!(plan.args[..3], ["msbuild", "A.csproj", "-nologo"]);
+    for property in EVALUATED_PROPERTIES {
+        assert!(plan.args.contains(&format!("-getProperty:{property}")));
+    }
+    assert_eq!(
+        plan.args.last().unwrap(),
+        &format!("-getResultOutputFile:{}", output.display())
+    );
+
+    // What MSBuild writes (`-getResultOutputFile`, SDK 10).
+    std::fs::write(
+        &output,
+        r#"{"Properties":{"TargetFramework":"net10.0","TargetFrameworks":"","OutputType":"Exe","AssemblyName":"Acme.App","IsTestProject":"","IsTestingPlatformApplication":"false","TargetPath":"/x/bin/Debug/net10.0/Acme.App.dll"}}"#,
+    )
+    .unwrap();
+    let after = read_csproj(dir.path(), "a/A.csproj", true);
+    assert!(after.evaluated);
+    assert_eq!(after.frameworks, ["net10.0"]);
+    assert_eq!(after.kind, TargetKind::Binary);
+    assert_eq!(after.name, "Acme.App");
+    assert!(after.unresolved.is_empty(), "{:?}", after.unresolved);
+    let project = DotnetProjects::new()
+        .discover_projects(&snapshot(dir.path()), &CancelToken::new())
+        .unwrap()
+        .remove(0);
+    assert!(
+        !provider
+            .tasks(&project)
+            .unwrap()
+            .iter()
+            .any(|t| t.id.starts_with("evaluate:")),
+        "nothing left to evaluate"
+    );
+
+    // Editing the project makes the evaluation stale: it is not used.
+    let old = std::fs::metadata(&output).unwrap().modified().unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("a/A.csproj"))
+        .unwrap();
+    file.set_modified(old + std::time::Duration::from_secs(5))
+        .unwrap();
+    drop(file);
+    let stale = read_csproj(dir.path(), "a/A.csproj", true);
+    assert!(!stale.evaluated);
+    assert!(stale.frameworks.is_empty());
+    assert!(
+        stale
+            .unresolved
+            .iter()
+            .any(|u| u.contains("evaluate again")),
+        "{:?}",
+        stale.unresolved
+    );
+
+    // Only discovered project files are evaluated.
+    let bad = TaskDescriptor {
+        id: "evaluate:../B.csproj".into(),
+        ..task.clone()
+    };
+    assert!(provider.resolve_task(&project, &bad).is_err());
+}
+
+#[test]
+fn testing_platform_tests_run_as_programs() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Suite.sln",
+        r#"
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "T", "T\T.csproj", "{11111111-1111-1111-1111-111111111111}"
+EndProject
+"#,
+    );
+    write(
+        dir.path(),
+        "T/T.csproj",
+        r#"<Project Sdk="MSTest.Sdk/4.0.2"><PropertyGroup><TargetFrameworks>net9.0;net10.0</TargetFrameworks></PropertyGroup></Project>"#,
+    );
+    let discover = || {
+        DotnetProjects::new()
+            .discover_projects(&snapshot(dir.path()), &CancelToken::new())
+            .unwrap()
+            .remove(0)
+    };
+    let project = discover();
+    let provider = DotnetTasks::new();
+    let tasks = provider.tasks(&project).unwrap();
+    let resolve = |id: &str| {
+        let task = tasks
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap_or_else(|| panic!("{id} in {tasks:?}"));
+        provider.resolve_task(&project, task).map(|p| p.invocation)
+    };
+    let run = resolve("test:T/T.csproj@net10.0").unwrap();
+    assert_eq!(
+        run.args[..7],
+        [
+            "run",
+            "--project",
+            "T/T.csproj",
+            "--framework",
+            "net10.0",
+            "--",
+            "--report-trx"
+        ]
+    );
+    assert_eq!(run.args[7], "--results-directory");
+    assert!(Path::new(&run.args[8]).starts_with(std::env::temp_dir()));
+    // `dotnet test` in VSTest mode refuses MTP projects: say so first.
+    let err = resolve("test").unwrap_err().to_string();
+    assert!(
+        err.contains("T/T.csproj") && err.contains("global.json"),
+        "{err}"
+    );
+
+    // With global.json opting `dotnet test` in to the platform.
+    write(
+        dir.path(),
+        "global.json",
+        r#"{"test": {"runner": "Microsoft.Testing.Platform"}}"#,
+    );
+    let whole = resolve("test").unwrap();
+    assert_eq!(
+        whole.args[..5],
+        [
+            "test",
+            "--solution",
+            "Suite.sln",
+            "--report-trx",
+            "--results-directory"
+        ]
+    );
+    let one = resolve("test:T/T.csproj@net9.0").unwrap();
+    assert_eq!(
+        one.args[..5],
+        ["test", "--project", "T/T.csproj", "--framework", "net9.0"]
+    );
+}
+
+#[test]
+fn trx_results_named_by_method_get_their_class() {
+    // Shape of an MSTest (Microsoft.Testing.Platform) TRX file.
+    let trx = r#"<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results>
+    <UnitTestResult testId="a1" testName="Adds" outcome="Passed" />
+    <UnitTestResult testId="b2" testName="T.Calc.Qualified" outcome="Passed" />
+    <UnitTestResult testId="c3" testName="Orphan" outcome="Passed" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Adds" id="a1"><TestMethod className="T.Calc" name="Adds" /></UnitTest>
+    <UnitTest name="Qualified" id="b2"><TestMethod className="T.Calc" name="Qualified" /></UnitTest>
+  </TestDefinitions>
+</TestRun>"#;
+    let names: Vec<String> = parse_trx(trx)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(names, ["T.Calc.Adds", "T.Calc.Qualified", "Orphan"]);
 }
