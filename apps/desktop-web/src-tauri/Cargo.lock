@@ -1718,6 +1718,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-cpp"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "ide-toolchains",
+ "regex",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-lang-dotnet"
 version = "0.1.0"
 dependencies = [
@@ -1730,6 +1741,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-java"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "ide-toolchains",
+ "regex",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-lang-javascript"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "ide-toolchains",
+ "regex",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-lang-python"
 version = "0.1.0"
 dependencies = [
@@ -1737,6 +1770,7 @@ dependencies = [
  "ide-toolchains",
  "roxmltree",
  "serde_json",
+ "sha2 0.10.9",
  "toml",
  "tree-sitter",
  "tree-sitter-python",
@@ -1770,7 +1804,10 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "ide-contracts",
+ "ide-lang-cpp",
  "ide-lang-dotnet",
+ "ide-lang-java",
+ "ide-lang-javascript",
  "ide-lang-python",
  "ide-lang-rust",
  "ide-language-api",
@@ -1790,7 +1827,10 @@ dependencies = [
  "toml",
  "toml_edit",
  "tree-sitter",
+ "tree-sitter-c",
  "tree-sitter-c-sharp",
+ "tree-sitter-cpp",
+ "tree-sitter-java",
  "tree-sitter-javascript",
  "tree-sitter-json",
  "tree-sitter-md",
@@ -4421,10 +4461,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-c"
+version = "0.24.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9b2eb57a55fed6b00812912e730b7a275cf4fe98bfd6a5d76263d4438371728"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-c-sharp"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b3cdb7aeae9018e60908aa18937708de29338c83ecf3701de534b23d365c30"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-cpp"
+version = "0.23.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-java"
+version = "0.23.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6"
 dependencies = [
  "cc",
  "tree-sitter-language",

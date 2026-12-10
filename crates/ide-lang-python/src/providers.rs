@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
+use crate::environments;
 use crate::read_small_toml;
 use ide_language_api::prelude::{
     CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId, LanguageProvider, LaunchPlan,
@@ -32,6 +33,16 @@ const MAX_XML_NODES: u32 = 500_000;
 /// Largest `pyvenv.cfg` read.
 const MAX_CFG: u64 = 64 * 1024;
 const MAX_TASKS: usize = 100;
+/// Dependencies listed in a package's facts at most.
+const MAX_DEPENDENCY_FACTS: usize = 32;
+/// Lock files of Python project managers, shown in the package's facts.
+const LOCK_FILES: &[&str] = &[
+    "uv.lock",
+    "poetry.lock",
+    "pdm.lock",
+    "Pipfile.lock",
+    "pylock.toml",
+];
 
 fn id(text: &str) -> ProviderId {
     ProviderId::parse(text).expect("bundled provider ids are valid")
@@ -80,21 +91,66 @@ fn python_targets(root: &Path, dir: &str, files: &HashSet<&str>) -> Vec<ProjectT
     let manifest = read_small_toml(&root.join(join(dir, "pyproject.toml")));
     let mut unresolved = Vec::new();
     if let Some(table) = &manifest {
-        if let Some(name) = table
-            .get("project")
-            .and_then(|p| p.get("name"))
-            .and_then(toml::Value::as_str)
-        {
-            let requires = table
-                .get("project")
+        // `[project]`, else Poetry's own `[tool.poetry]` (Poetry 1).
+        let project = table.get("project");
+        let poetry = table.get("tool").and_then(|t| t.get("poetry"));
+        let text = |key: &str| {
+            project
+                .and_then(|p| p.get(key))
+                .or_else(|| poetry.and_then(|p| p.get(key)))
+                .and_then(toml::Value::as_str)
+        };
+        if let Some(name) = text("name") {
+            let mut facts: Vec<String> = Vec::new();
+            if let Some(requires) = project
                 .and_then(|p| p.get("requires-python"))
                 .and_then(toml::Value::as_str)
-                .map(|r| format!("python{r}"));
+            {
+                facts.push(format!("python{requires}"));
+            }
+            if let Some(version) = text("version") {
+                facts.push(format!("version {version}"));
+            }
+            if let Some(backend) = table
+                .get("build-system")
+                .and_then(|b| b.get("build-backend"))
+                .and_then(toml::Value::as_str)
+            {
+                facts.push(format!("backend {backend}"));
+            }
+            for lock in LOCK_FILES {
+                if files.contains(join(dir, lock).as_str()) {
+                    facts.push(format!("lock {lock}"));
+                }
+            }
+            let dependencies = project
+                .and_then(|p| p.get("dependencies"))
+                .and_then(toml::Value::as_array)
+                .map(|deps| {
+                    deps.iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .or_else(|| {
+                    // Poetry 1: `[tool.poetry.dependencies]`, Python itself
+                    // aside.
+                    poetry
+                        .and_then(|p| p.get("dependencies"))
+                        .and_then(toml::Value::as_table)
+                        .map(|deps| deps.keys().filter(|k| *k != "python").cloned().collect())
+                })
+                .unwrap_or_default();
+            let shown = dependencies.len().min(MAX_DEPENDENCY_FACTS);
+            facts.extend(dependencies[..shown].iter().map(|d| format!("depends {d}")));
+            if dependencies.len() > shown {
+                facts.push(format!("depends on {} more", dependencies.len() - shown));
+            }
             targets.push(ProjectTarget {
                 name: name.to_owned(),
                 kind: TargetKind::Package,
                 package: Some(".".into()),
-                frameworks: requires.into_iter().collect(),
+                frameworks: facts,
                 ..Default::default()
             });
         }
@@ -350,6 +406,22 @@ impl PythonToolchain {
     }
 }
 
+/// The project name Poetry uses, when the project uses Poetry (a
+/// `[tool.poetry]` table or a `poetry.lock`).
+fn poetry_project(root: &Path) -> Option<String> {
+    let table = read_small_toml(&root.join("pyproject.toml"))?;
+    let poetry = table.get("tool").and_then(|t| t.get("poetry"));
+    if poetry.is_none() && !root.join("poetry.lock").is_file() {
+        return None;
+    }
+    table
+        .get("project")
+        .and_then(|p| p.get("name"))
+        .or_else(|| poetry.and_then(|p| p.get("name")))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+}
+
 /// Lexically absolute, without resolving links (a venv's `python` is a
 /// link to the base interpreter, and resolving it would leave the venv).
 fn absolute(path: &Path, base: &Path) -> PathBuf {
@@ -407,6 +479,46 @@ impl LanguageProvider for PythonToolchain {
                         },
                         path: venv.python,
                         problem: venv.problem,
+                    });
+                }
+            }
+        }
+        // Environments outside the project that its files name.
+        let mut named = |venv: Venv, label: String, out: &mut Vec<ToolchainCandidate>| {
+            if seen.insert(venv.python.clone()) {
+                out.push(ToolchainCandidate {
+                    label: match &venv.version {
+                        Some(v) => format!("{label} (Python {v})"),
+                        None => label,
+                    },
+                    path: venv.python,
+                    problem: venv.problem,
+                });
+            }
+        };
+        if let Some(venv) = environments::uv_project_env(&project.root) {
+            named(venv, "UV_PROJECT_ENVIRONMENT".into(), &mut out);
+        }
+        if let Some(name) = poetry_project(&project.root) {
+            for venv in environments::poetry_envs(
+                &name,
+                &project.root,
+                &environments::poetry_virtualenv_dirs(),
+            ) {
+                let label = venv
+                    .dir
+                    .file_name()
+                    .map_or_else(String::new, |n| format!("Poetry {}", n.to_string_lossy()));
+                named(venv, label, &mut out);
+            }
+        }
+        if let Some(name) = environments::conda_env_name(&project.root) {
+            for tool in tools.all("python") {
+                if environments::is_conda_env(&tool.path, &name) && seen.insert(tool.path.clone()) {
+                    out.push(ToolchainCandidate {
+                        label: format!("conda {name} (environment.yml)"),
+                        path: tool.path.clone(),
+                        problem: None,
                     });
                 }
             }

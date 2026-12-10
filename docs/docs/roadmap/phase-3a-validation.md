@@ -23,7 +23,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-007 | Command handler registry | Done (limits listed) |
 | PF-008 | Unified plain-data proposals | Done (limits listed) |
 | PF-009 | Capability registry | Done (limits listed) |
-| PF-010 | Presentation registry and declarative views | Done (limits listed) |
+| PF-010 | Presentation registry and declarative views | Done (limits listed). Stage B approved 2026-12-11 (decisions in [Phase 3A](./phase-3a.md#stage-b-checkpoint-2026-12-11)) |
 | PF-011 | Provider header, supervised services and execution targets | Pending |
 | PF-012 | One outbound client and one redaction module | Pending |
 | PF-013 | Manifest format 4 | Pending |
@@ -872,3 +872,21 @@ Hidden contributions cost their descriptors only (about 450 bytes each) and star
 - Status items with query text are registered and listed, but neither frontend draws contributed status items yet; built-in items keep their renderers.
 - The browser audit's Extensions dialog step fails (see Checks run). The real-app AT-SPI check (`a11y_tree_check.py`) was not run locally for this package; it runs in extended CI.
 - Native frontend requests moved to PF-011: invalidations for toolchain discovery and installs, and for output channels.
+
+## Stage B checkpoint (2026-12-11)
+
+The owner approved Stage B (PF-004 to PF-010) subject to green extended CI and the requirements recorded in [Phase 3A](./phase-3a.md#stage-b-checkpoint-2026-12-11) and ADRs 0050 to 0058.
+
+### Contributed views and their contributor's grants
+
+The owner asked to verify that contributed views cannot use the person's permissions beyond their contributor's grants. They could: PF-010 asked for a declarative view's data as the person. Fixed in `pf(fix)` after the checkpoint:
+
+- `Ide::request_view_data` runs the view's query as its contributor (`presentation::contributor_caller`): the person for Sorite's own views, the extension for an extension's, the adapter's extension for an adapter's.
+- Extensions hold no grants yet, so every extension view's query is refused, whether it names the extension's own query or one of Sorite's. The same query in a first-party view is answered, so the refusal is the contributor's.
+- Evidence: `a_contributed_view_gets_only_its_contributors_grants` (core; fails when the call is made as the person), and the host test `a_contributed_tree_arrives_at_once_or_later_and_its_removal_is_announced`, which checks the refusal through the session host.
+- Row actions are not affected: they run a registered command only when the person picks it.
+
+### Extended CI
+
+Run 48573384025 on `96fe0ae`: every job passed except the macOS Rust job, which GitHub never assigned a runner (twice, capacity). Dev builds came from push run 48567536155 for Linux, Windows and Apple silicon; the Intel macOS build was cancelled the same way. Re-run on the commit that follows this section; result recorded below.
+

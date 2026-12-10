@@ -2,8 +2,8 @@
 //! `ide-toolchains` service, which knows no ecosystem. Each file says
 //! where an ecosystem's SDKs, runtimes, compilers, language servers and
 //! debug adapters live on each system. Ecosystems with their own crate
-//! (ADR 0042) carry their file; JavaScript, Java and C++ move with
-//! tasks 014 to 016.
+//! (ADR 0042) carry their file; the native debuggers shared by Rust, C
+//! and C++ stay here.
 
 use std::sync::OnceLock;
 
@@ -17,9 +17,12 @@ pub const PROBE_FILES: &[(&str, &str)] = &[
     ("python", ide_lang_python::PROBES),
     #[cfg(feature = "dotnet")]
     ("dotnet", ide_lang_dotnet::PROBES),
-    ("javascript", include_str!("toolchains/javascript.toml")),
-    ("java", include_str!("toolchains/java.toml")),
-    ("cpp", include_str!("toolchains/cpp.toml")),
+    #[cfg(feature = "java")]
+    ("java", ide_lang_java::PROBES),
+    #[cfg(feature = "javascript")]
+    ("javascript", ide_lang_javascript::PROBES),
+    #[cfg(feature = "cpp")]
+    ("cpp", ide_lang_cpp::PROBES),
     ("native-debug", include_str!("toolchains/native-debug.toml")),
 ];
 

@@ -69,6 +69,11 @@ fn ide(fixture: &Fixture) -> Ide {
             env: Vec::new(),
         }),
     )];
+    // TypeScript's own server is turned off: these tests use it as a
+    // highlighted language with no service.
+    options
+        .server_overrides
+        .push((LanguageId::new("typescript"), None));
     Ide::new(options)
 }
 
@@ -217,7 +222,7 @@ fn trusted_workspace_shares_one_server_and_supports_diagnostics_and_definition()
     assert_eq!(
         ide.services_spawned(),
         0,
-        "TypeScript has no server configured"
+        "TypeScript's server is turned off here"
     );
     assert_eq!(ide.language_status(ts).semantic, SemanticStatus::NoServer);
     assert!(

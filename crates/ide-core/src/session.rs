@@ -128,6 +128,9 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/rust-language/extension.toml"),
     include_str!("../../../extensions/csharp-language/extension.toml"),
     include_str!("../../../extensions/python-language/extension.toml"),
+    include_str!("../../../extensions/java-language/extension.toml"),
+    include_str!("../../../extensions/javascript-language/extension.toml"),
+    include_str!("../../../extensions/cpp-language/extension.toml"),
 ];
 
 /// Folders searched upwards from a file for a project root marker.
@@ -2334,23 +2337,28 @@ impl Ide {
     }
 
     /// The folder a language server for `path` is rooted at: the deepest
-    /// discovered project of `language` that contains the file, else the
-    /// workspace root. One server runs per root, never per file. `None`
-    /// while discovery for a language with a project provider has not
-    /// finished.
+    /// discovered project of `language` (or of a language with the same
+    /// project provider, such as a C file in a C++ project) that contains
+    /// the file, else the workspace root. One server runs per root, never
+    /// per file. `None` while discovery for a language with a project
+    /// provider has not finished.
     pub(crate) fn service_root(&self, path: &Path, language: &LanguageId) -> Option<PathBuf> {
         // The root that owns the file; a server never spans roots.
         let workspace = self.owner_root(path)?;
-        let has_projects = self
+        let project_provider = self
             .languages
             .get(language)
-            .is_some_and(|l| l.providers.get(ProviderRole::Project).is_some());
+            .and_then(|l| l.providers.get(ProviderRole::Project));
+        let has_projects = project_provider.is_some();
         match &self.projects {
             ProjectsState::Ready(report) => Some(
                 report
                     .projects
                     .iter()
-                    .filter(|p| &p.language == language && path.starts_with(&p.root))
+                    .filter(|p| {
+                        (&p.language == language || Some(&p.provider) == project_provider)
+                            && path.starts_with(&p.root)
+                    })
                     .map(|p| p.root.clone())
                     .filter(|root| root.starts_with(workspace.root()))
                     .max_by_key(|root| root.components().count())

@@ -9,6 +9,10 @@ pub struct ServerConfig {
     /// workspace root and id.
     pub id: String,
     pub command: PathBuf,
+    /// Arguments. `{data}` in one is replaced by the host with a folder
+    /// private to this server and workspace folder, under the user's
+    /// configuration (JDT LS keeps its index there), never in the
+    /// workspace.
     pub args: Vec<String>,
     /// Answers to the server's `workspace/configuration` requests, by
     /// dotted section (`python` answers both `python` and
@@ -22,7 +26,8 @@ pub struct ServerConfig {
     /// Tool ids (from the probes) of runtimes the server itself needs,
     /// such as `node` for Pyright or `dotnet-runtime` for csharp-ls. The
     /// host resolves each through the toolchain service, independent of
-    /// any project's choice, and fills [`Self::env`].
+    /// any project's choice, and fills [`Self::env`]. An entry may carry
+    /// a minimum version (`java>=21` for JDT LS).
     pub runtimes: Vec<String>,
     /// Variables set for the server process only (`PATH` with the
     /// runtimes' folders first, `DOTNET_ROOT`…). Filled by the host from

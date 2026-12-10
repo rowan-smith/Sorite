@@ -1,5 +1,4 @@
-# Where Java tools live. Read by ide-toolchains (probe format 1). The
-# language itself arrives in Phase 3 task 014.
+# Where Java tools live. Read by ide-toolchains (probe format 1).
 format = 1
 ecosystem = "java"
 languages = ["java", "kotlin"]
@@ -122,9 +121,24 @@ os = ["linux", "macos"]
 origin = "system"
 roots = ["$MAVEN_HOME", "$M2_HOME"]
 
+[[tool.location]]
+origin = "system"
+roots = ["/usr/share/maven", "/opt/maven", "/opt/apache-maven-*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/maven/libexec", "/usr/local/opt/maven/libexec"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Apache/maven*", "${ProgramFiles}/apache-maven-*"]
+os = ["windows"]
+
 [[tool.version]]
 from = "path"
-pattern = 'maven/([0-9][0-9.]*)'
+pattern = 'maven[/-]([0-9][0-9.]*)'
 
 [[tool]]
 id = "gradle"
@@ -140,11 +154,48 @@ os = ["linux", "macos"]
 origin = "system"
 roots = ["$GRADLE_HOME"]
 
+[[tool.location]]
+origin = "system"
+roots = ["/opt/gradle", "/opt/gradle-*", "/usr/share/gradle"]
+os = ["linux"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/gradle/libexec", "/usr/local/opt/gradle/libexec"]
+os = ["macos"]
+
 [[tool.version]]
 from = "path"
 pattern = 'gradle[/-]([0-9][0-9.]*)'
 
+# Eclipse JDT Language Server (EPL-2.0). Its `bin/jdtls` launcher is a
+# Python 3 script; 1.64 needs a Java 25 runtime to run, which the
+# host resolves separately from the project's JDK.
 [[tool]]
 id = "jdtls"
 kind = "language-server"
 executables = ["jdtls"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$JDTLS_HOME", "~/.local/share/jdtls", "/opt/jdtls", "/usr/share/java/jdtls"]
+os = ["linux"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/jdtls/libexec", "/usr/local/opt/jdtls/libexec"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$JDTLS_HOME", "~/.local/share/jdtls"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["$JDTLS_HOME", "$LOCALAPPDATA/jdtls"]
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = 'jdtls[/-]([0-9][0-9.]*)'

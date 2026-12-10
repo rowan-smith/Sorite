@@ -57,3 +57,7 @@ No executable extension runtime is selected by this decision.
 ## Implementation note (PF-009)
 
 The capabilities registry is built: one registry of queries, AI tools and context sources in the core, with the descriptor as contract data in `ide-contracts`. `ide-ai` declares no tools; the agent and context collection read the host's registry. Details and limits are in the [shared contracts](../architecture/platform/shared-contracts.md#as-built-pf-009) and the [Phase 3A ledger](../roadmap/phase-3a-validation.md#pf-009-capability-registry).
+
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the command, capability and presentation registries as delivered (PF-007, PF-009, PF-010), with one requirement: a contributed view must not use the person's permissions beyond its contributor's grants. A declarative view's data is therefore asked for as its contributor (`ide_core::presentation::contributor_caller`): the person for Sorite's own views, the extension for an extension's, the adapter's extension for an adapter's. Until extensions hold grants, every extension view's query is refused. The same rule applies to any contributed query a frontend runs, such as status item text. A row action runs only when the person picks it, and only a registered command.

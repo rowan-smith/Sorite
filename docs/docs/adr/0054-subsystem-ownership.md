@@ -45,3 +45,6 @@ The owner accepted this record with the following requirements. They are part of
 
 Built as decided: `ide_core::subsystem` (`Cx`, `Subsystem` with `poll`, `permission_changed`, `roots_changed`, `shutdown`), `ide_core::pool` for version control, terminals, tasks and version control migrated, Git looked for on first use. `permission_changed` takes no root, because the trust store does not report which folder changed; subsystems re-check their work. Details and what stays on `impl Ide`: [crate architecture](../architecture/platform/crates.md#as-built-pf-006).
 
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the architecture as delivered in Phase 3A Stage B (see the [Phase 3A validation ledger](../roadmap/phase-3a-validation.md)).

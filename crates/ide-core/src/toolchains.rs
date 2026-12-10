@@ -194,7 +194,7 @@ impl Ide {
         }
     }
 
-    fn language_provider(
+    pub(crate) fn language_provider(
         &self,
         language: &LanguageId,
         role: ProviderRole,
@@ -492,6 +492,14 @@ impl Ide {
             config.command = path.to_path_buf();
         }
         config.env = self.server_runtime_environment(&config.runtimes);
+        if config.args.iter().any(|a| a.contains("{data}")) {
+            let data = server_data_folder(&self.paths.server_data(), &config.id, root);
+            let _ = std::fs::create_dir_all(&data);
+            let data = data.to_string_lossy().into_owned();
+            for arg in &mut config.args {
+                *arg = arg.replace("{data}", &data);
+            }
+        }
         let Some(project) = project else {
             return config;
         };
@@ -563,5 +571,55 @@ impl Ide {
                 server.id
             )));
         }
+    }
+}
+
+/// `<server-data>/<server id>/<folder name>-<hash of its path>`: a
+/// server's private state for one workspace folder. Two folders with
+/// the same name never share it.
+pub(crate) fn server_data_folder(base: &Path, server: &str, root: &Path) -> PathBuf {
+    // FNV-1a over the path: stable across runs and platforms.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in root.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let safe = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(48)
+            .collect()
+    };
+    let name = root
+        .file_name()
+        .map(|n| safe(&n.to_string_lossy()))
+        .unwrap_or_default();
+    base.join(safe(server)).join(format!("{name}-{hash:016x}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_data_is_per_server_and_folder_even_for_equal_names() {
+        let base = Path::new("/cfg/server-data");
+        let a = server_data_folder(base, "jdtls", Path::new("/work/a/app"));
+        let b = server_data_folder(base, "jdtls", Path::new("/work/b/app"));
+        assert_ne!(a, b, "two folders named app never share an index");
+        assert!(a.starts_with("/cfg/server-data/jdtls"));
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with("app-"));
+        assert_eq!(
+            a,
+            server_data_folder(base, "jdtls", Path::new("/work/a/app"))
+        );
+        let odd = server_data_folder(base, "../x", Path::new("/w/../.."));
+        assert!(odd.starts_with(base), "{odd:?}");
     }
 }

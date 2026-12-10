@@ -552,10 +552,20 @@ fn the_last_edit_is_backed_up_without_another_event() {
     ide.set_selection(a, Selection::caret(0));
     ide.edit(a, EditCommand::Type("one ".into()));
     settle(&mut ide);
+    let edited = Instant::now();
     ide.edit(a, EditCommand::Type("two ".into()));
     ide.poll(Instant::now());
-    let due = ide.next_wakeup().expect("a snapshot is due later");
-    assert!(due <= Instant::now() + Duration::from_millis(200));
+    // Normally a snapshot is now due within the debounce. On a slow
+    // runner the debounce can already have passed by this poll, which then
+    // wrote it; the recovery check below covers both.
+    match ide.next_wakeup() {
+        Some(due) => assert!(due <= Instant::now() + Duration::from_millis(200)),
+        None => assert!(
+            edited.elapsed() >= Duration::from_millis(200),
+            "no wakeup although the debounce has not passed: {:?}",
+            ide.wakeup_reasons()
+        ),
+    }
     // Behave like the host: sleep until the next wakeup and poll, until no
     // source wants one. Other sources (late file-system events, the
     // repository refresh that follows them) may wake it first, so this
