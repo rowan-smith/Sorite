@@ -507,11 +507,13 @@ pub fn show(
     let rect = Rect::from_min_max(full.min, Pos2::new(full.max.x - SCROLLBAR, full.max.y));
     // The editor is a `Ui` of its own that senses input, so that its id is
     // at once the focused widget, the text input node of the accessibility
-    // tree and the parent of the text run nodes.
+    // tree and the parent of the text run nodes. Its id does not depend on
+    // where it sits in the window: a panel opening or closing around it
+    // must not change the focused widget (or the editor loses the keyboard).
     let mut ed = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
-            .id_salt(("editor", id, pane))
+            .scope_id(egui::Id::unique(("sorite-editor", id, pane)))
             .sense(Sense::click_and_drag()),
     );
     ed.expand_to_include_rect(rect);

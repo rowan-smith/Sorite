@@ -949,3 +949,43 @@ fn a_jump_to_a_location_focuses_the_editor() {
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()), "one\n", "undo reached the editor");
 }
+
+/// The Problems panel path of the real-tool acceptance tests, with a
+/// problem the core finds itself (a JSON syntax error): type, open
+/// Problems, click the row, close Problems, undo. Regression: the editor's
+/// widget id depended on its place in the window, so closing the panel
+/// changed it and the editor lost the keyboard.
+#[test]
+fn undo_works_after_jumping_from_the_problems_panel() {
+    let (_dir, mut h) = editor_in("data.json", "{\"a\": 1}\n", "", None);
+    caret(&mut h, 8);
+    h.get_by_label("Editor: data.json").type_text(",");
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "{\"a\": 1},\n");
+    wait_until(&mut h, "a problem in data.json", |app| {
+        app.ide.problems().iter().any(|f| !f.problems.is_empty())
+    });
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 3);
+    let problem = h.state().ide.problems()[0].problems[0].clone();
+    let row = format!(
+        "{} {}:{}  {}",
+        format!("{:?}", problem.severity).to_lowercase(),
+        problem.position.line + 1,
+        problem.position.character + 1,
+        problem.message.lines().next().unwrap()
+    );
+    h.get_by_label(&row).click();
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 1);
+    for _ in 0..3 {
+        if active_text(h.state()) == "{\"a\": 1}\n" {
+            break;
+        }
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.step();
+    }
+    assert_eq!(active_text(h.state()), "{\"a\": 1}\n", "undone");
+}
