@@ -203,6 +203,7 @@ impl Ide {
             .root(root)
             .map(|w| w.root().to_path_buf())
             .ok_or("no folder with that id is open")?;
+        self.target_ready(&root).map_err(|e| e.to_string())?;
         // A shell at the root can reach every folder below it.
         let authorization = self.authorize_scope(Permission::WorkspaceExecution, &root)?;
         let parts = self.parts(std::time::Instant::now());

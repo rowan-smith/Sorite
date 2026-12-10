@@ -49,6 +49,8 @@ resources
 waker
 syntax
 supporting
+# Kernel: execution targets of the root folders (PF-006A, ADR 0057).
+targets
 pending_events
 background
 jobs

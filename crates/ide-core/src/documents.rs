@@ -241,6 +241,12 @@ pub enum OpenError {
     IsDirectory { path: PathBuf },
     #[error("{path} is a {kind}, not a regular file")]
     NotRegular { path: PathBuf, kind: &'static str },
+    /// The folder's execution target is not connected (PF-006A).
+    #[error("{path}: {error}")]
+    Target {
+        path: PathBuf,
+        error: ide_contracts::wire::ContractError,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -260,6 +266,13 @@ pub enum SaveError {
     /// now could publish out of order.
     #[error("{path} is still being saved; try again when that save finishes")]
     InProgress { path: PathBuf },
+    /// The folder's execution target is not connected, or the connection
+    /// was lost while saving (PF-006A). The buffer keeps its text.
+    #[error("could not save {path}: {error}")]
+    Target {
+        path: PathBuf,
+        error: ide_contracts::wire::ContractError,
+    },
 }
 
 /// Read and decode a document through the single bounded reader.
