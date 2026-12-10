@@ -24,6 +24,7 @@ ide-lang-rust = { workspace = true, optional = true }
 ide-lang-dotnet = { workspace = true, optional = true }
 ide-lang-python = { workspace = true, optional = true }
 ide-lang-java = { workspace = true, optional = true }
+ide-lang-javascript = { workspace = true, optional = true }
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
@@ -57,11 +58,12 @@ tempfile.workspace = true
 # Language ecosystems compiled in (ADR 0042). A build without one leaves
 # its providers, probes and requirement readers out; the registry still
 # works with what remains.
-default = ["rust", "dotnet", "python", "java"]
+default = ["rust", "dotnet", "python", "java", "javascript"]
 rust = ["dep:ide-lang-rust"]
 dotnet = ["dep:ide-lang-dotnet"]
 python = ["dep:ide-lang-python"]
 java = ["dep:ide-lang-java"]
+javascript = ["dep:ide-lang-javascript"]
 
 [lints]
 workspace = true

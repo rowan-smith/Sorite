@@ -1,0 +1,552 @@
+//! The JavaScript and TypeScript vertical slice against real tools: a
+//! pnpm workspace (a TypeScript library, a web package tested with
+//! Vitest, a JavaScript API tested with Jest) installed, built with the
+//! project's own TypeScript, checked, tested and run; uncaught errors
+//! mapped to TypeScript sources; untrusted folders and a missing Node;
+//! and typescript-language-server diagnostics, completion, hover and
+//! definition across workspace packages.
+//!
+//! The tests need Node.js 20 or newer, pnpm, network access to the npm
+//! registry and, for the language-server test,
+//! `typescript-language-server`. They are opt-in:
+//! `cargo test -p ide-core --test javascript_real -- --ignored --test-threads=1`.
+//! CI runs them in the real-toolchains job.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
+use ide_core::languages::lsp::ServiceState;
+use ide_core::languages::lsp::semantic::CompletionTrigger;
+use ide_core::languages::provider::{OutputStream, TargetKind, TaskSeverity, TestOutcome};
+use ide_core::tasks::{RunId, RunState, TaskId};
+use ide_core::text::{Selection, TextPosition};
+use ide_core::{Ide, IdeEvent, IdeOptions, ProjectsState, SemanticStatus};
+
+const CORE: &str = "/** Adds VAT to a net price. */
+export function addVat(net: number, rate = 0.2): number {
+  return Math.round(net * (1 + rate) * 100) / 100;
+}
+
+export function failing(): never {
+  throw new Error(\"core failed\");
+}
+";
+
+const PRICE: &str = "import { addVat } from \"@shop/core\";
+
+export const label = (net: number): string => `$${addVat(net).toFixed(2)}`;
+";
+
+const PRICE_TEST: &str = "import { describe, expect, it } from \"vitest\";
+import { addVat } from \"../../../packages/core/src/index\";
+
+describe(\"vat\", () => {
+  it(\"adds twenty percent\", () => {
+    expect(addVat(10)).toBe(12);
+  });
+  it(\"is wrong on purpose\", () => {
+    expect(addVat(10)).toBe(13);
+  });
+});
+";
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    config: PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(name);
+        fs::create_dir_all(&root).unwrap();
+        Fixture {
+            root: ide_core::workspace::canonicalize(&root).unwrap(),
+            config: dir.path().join("config"),
+            _dir: dir,
+        }
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// The pnpm version on this machine, pinned in `packageManager` so pnpm
+/// never fetches another one.
+fn pnpm_version() -> String {
+    let out = std::process::Command::new(if cfg!(windows) { "pnpm.cmd" } else { "pnpm" })
+        .arg("--version")
+        .output()
+        .expect("pnpm is installed");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn shop() -> Fixture {
+    let f = Fixture::new("shop");
+    f.write(
+        "package.json",
+        &format!(
+            r#"{{ "name": "shop", "private": true, "packageManager": "pnpm@{}",
+  "devDependencies": {{ "typescript": "5.9.3" }} }}"#,
+            pnpm_version()
+        ),
+    );
+    f.write(
+        "pnpm-workspace.yaml",
+        "packages:\n  - \"packages/*\"\n  - \"apps/*\"\n",
+    );
+    f.write(
+        "tsconfig.json",
+        r#"{ "files": [], "references": [{ "path": "packages/core" }, { "path": "apps/web" }] }"#,
+    );
+    f.write(
+        "packages/core/package.json",
+        r#"{ "name": "@shop/core", "version": "1.0.0", "main": "dist/index.js", "types": "dist/index.d.ts" }"#,
+    );
+    f.write(
+        "packages/core/tsconfig.json",
+        r#"{ "compilerOptions": { "composite": true, "outDir": "dist", "rootDir": "src", "sourceMap": true,
+  "declaration": true, "declarationMap": true, "module": "commonjs", "target": "es2022", "strict": true } }"#,
+    );
+    f.write("packages/core/src/index.ts", CORE);
+    f.write(
+        "apps/web/package.json",
+        r#"{ "name": "@shop/web", "version": "1.0.0", "scripts": { "test": "vitest run" },
+  "dependencies": { "@shop/core": "workspace:*" },
+  "devDependencies": { "vitest": "3.2.4", "typescript": "5.9.3" } }"#,
+    );
+    f.write(
+        "apps/web/tsconfig.json",
+        r#"{ "compilerOptions": { "composite": true, "outDir": "dist", "rootDir": "src", "module": "commonjs",
+  "target": "es2022", "strict": true }, "references": [{ "path": "../../packages/core" }],
+  "include": ["src/**/*.ts"], "exclude": ["src/**/*.test.ts"] }"#,
+    );
+    f.write("apps/web/src/price.ts", PRICE);
+    f.write("apps/web/src/price.test.ts", PRICE_TEST);
+    f.write(
+        "apps/api/package.json",
+        r#"{ "name": "@shop/api", "version": "1.0.0", "main": "src/main.js",
+  "scripts": { "test": "jest" }, "devDependencies": { "jest": "30.2.0" } }"#,
+    );
+    f.write(
+        "apps/api/src/main.js",
+        "const total = (items) => items.reduce((sum, i) => sum + i.price, 0);\n\
+         console.log(\"total\", total([{ price: 2 }, { price: 3 }]));\n\
+         if (process.env.FAIL) require(\"../../../packages/core/dist/index.js\").failing();\n\
+         module.exports = { total };\n",
+    );
+    f.write(
+        "apps/api/src/main.test.js",
+        "const { total } = require(\"./main\");\n\
+         test(\"sums prices\", () => { expect(total([{ price: 1 }])).toBe(1); });\n\
+         test(\"fails on purpose\", () => { expect(total([])).toBe(1); });\n",
+    );
+    f
+}
+
+fn ide(f: &Fixture, trusted: bool) -> Ide {
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    ide.open_workspace(&f.root).unwrap();
+    if trusted {
+        ide.set_workspace_trust(true).unwrap();
+    }
+    ide.request_projects().unwrap();
+    wait(
+        &mut ide,
+        "project discovery",
+        Duration::from_secs(60),
+        |ide| matches!(ide.projects(), ProjectsState::Ready(_)),
+    );
+    ide
+}
+
+const PROJECT: &str = "axiom.javascript/project#.";
+
+fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + limit;
+    loop {
+        ide.poll(Instant::now());
+        if done(ide) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn task(ide: &Ide, suffix: &str) -> TaskId {
+    let ids: Vec<TaskId> = ide.task_configs().iter().map(|c| c.id.clone()).collect();
+    ids.iter()
+        .find(|id| id.0.ends_with(&format!("#{suffix}")))
+        .unwrap_or_else(|| panic!("no task `{suffix}` in {ids:?}"))
+        .clone()
+}
+
+fn run(ide: &mut Ide, suffix: &str) -> (RunId, RunState) {
+    let id = task(ide, suffix);
+    let run = ide.run_task(&id).unwrap();
+    wait(ide, suffix, Duration::from_secs(600), |ide| {
+        !ide.task_run(run).unwrap().state.is_active()
+    });
+    (run, ide.task_run(run).unwrap().state)
+}
+
+fn succeeded(state: &RunState) -> bool {
+    matches!(state, RunState::Exited { success: true, .. })
+}
+
+fn failed(state: &RunState) -> bool {
+    matches!(state, RunState::Exited { success: false, .. })
+}
+
+fn output(ide: &Ide, run: RunId) -> String {
+    format!(
+        "{}\n{}",
+        ide.task_output(run, OutputStream::Stdout).unwrap(),
+        ide.task_output(run, OutputStream::Stderr).unwrap()
+    )
+}
+
+fn results(ide: &Ide, run: RunId) -> Vec<(String, TestOutcome)> {
+    let mut results: Vec<(String, TestOutcome)> = ide
+        .task_run(run)
+        .unwrap()
+        .tests
+        .iter()
+        .map(|t| (t.result.name.clone(), t.result.outcome))
+        .collect();
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    results
+}
+
+fn shape(ide: &Ide, project: &str) -> Vec<(TargetKind, String, String)> {
+    let ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    let p = report
+        .projects
+        .iter()
+        .find(|p| p.id == project)
+        .unwrap_or_else(|| panic!("{:?}", report.projects));
+    p.targets
+        .iter()
+        .map(|t| {
+            (
+                t.kind,
+                t.name.clone(),
+                t.package.clone().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+fn install(ide: &mut Ide) {
+    let (run, state) = run(ide, "install");
+    assert!(succeeded(&state), "{state:?}\n{}", output(ide, run));
+}
+
+#[test]
+#[ignore = "requires Node.js, pnpm and the npm registry"]
+fn a_pnpm_workspace_installs_builds_checks_tests_and_runs() {
+    let f = shop();
+    let mut ide = ide(&f, true);
+    let expected: Vec<(TargetKind, String, String)> = [
+        (TargetKind::Package, "shop", "."),
+        (TargetKind::Package, "@shop/api", "apps/api"),
+        (TargetKind::Binary, "apps/api/src/main.js", "apps/api"),
+        (TargetKind::Test, "@shop/api tests", "apps/api"),
+        (TargetKind::Package, "@shop/web", "apps/web"),
+        (TargetKind::Test, "@shop/web tests", "apps/web"),
+        (TargetKind::Package, "@shop/core", "packages/core"),
+    ]
+    .iter()
+    .map(|(k, n, p)| (*k, (*n).to_owned(), (*p).to_owned()))
+    .collect();
+    assert_eq!(shape(&ide, PROJECT), expected);
+
+    install(&mut ide);
+    assert!(f.root.join("pnpm-lock.yaml").is_file(), "pnpm ran, not npm");
+
+    // The project's own TypeScript builds the references.
+    let (build, state) = run(&mut ide, "tsc:build");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, build));
+    assert!(f.root.join("packages/core/dist/index.js.map").is_file());
+
+    // Vitest: one passes, one fails at its line.
+    let (test, state) = run(&mut ide, "test:apps/web");
+    assert!(failed(&state), "{state:?}");
+    assert_eq!(
+        results(&ide, test),
+        [
+            (
+                "src/price.test.ts > vat > adds twenty percent".into(),
+                TestOutcome::Passed
+            ),
+            (
+                "src/price.test.ts > vat > is wrong on purpose".into(),
+                TestOutcome::Failed
+            ),
+        ],
+        "{}",
+        output(&ide, test)
+    );
+    let view = ide.task_run(test).unwrap();
+    let failure = view
+        .tests
+        .iter()
+        .find(|t| t.result.outcome == TestOutcome::Failed)
+        .unwrap();
+    assert_eq!(
+        failure.result.location,
+        Some((f.root.join("apps/web/src/price.test.ts"), 9)),
+        "{failure:?}"
+    );
+
+    // Jest: the same, from its JSON report.
+    let (test, state) = run(&mut ide, "test:apps/api");
+    assert!(failed(&state), "{state:?}");
+    assert_eq!(
+        results(&ide, test),
+        [
+            ("fails on purpose".into(), TestOutcome::Failed),
+            ("sums prices".into(), TestOutcome::Passed),
+        ],
+        "{}",
+        output(&ide, test)
+    );
+
+    // A type error is a problem at its line and column.
+    f.write(
+        "packages/core/src/index.ts",
+        &CORE.replace(
+            "return Math.round",
+            "const wrong: string = 1;\n  return Math.round",
+        ),
+    );
+    let (check, state) = run(&mut ide, "tsc:check:packages/core");
+    assert!(failed(&state), "{state:?}");
+    let view = ide.task_run(check).unwrap();
+    let problem = view
+        .problems
+        .iter()
+        .find(|p| p.diagnostic.severity == TaskSeverity::Error)
+        .unwrap_or_else(|| panic!("{:?}\n{}", view.problems, output(&ide, check)));
+    assert_eq!(
+        (problem.diagnostic.line, problem.diagnostic.column),
+        (3, Some(9))
+    );
+    assert!(problem.diagnostic.message.contains("TS2322"), "{problem:?}");
+    assert_eq!(
+        problem.location.as_deref(),
+        Some(f.root.join("packages/core/src/index.ts").as_path())
+    );
+    f.write("packages/core/src/index.ts", CORE);
+
+    // Runs: the API prints its total; with FAIL set, the error thrown in
+    // the compiled library points at the TypeScript line.
+    let (main, state) = run(&mut ide, "node:run:apps/api/src/main.js");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, main));
+    assert!(output(&ide, main).contains("total 5"));
+    let id = task(&ide, "node:run:apps/api/src/main.js");
+    let mut config = ide
+        .task_configs()
+        .iter()
+        .find(|c| c.id == id)
+        .unwrap()
+        .clone();
+    config.env.push(ide_core::tasks::EnvOverride {
+        name: "FAIL".into(),
+        value: "1".into(),
+        secret: false,
+    });
+    ide.update_task(config).unwrap();
+    let (main, state) = run(&mut ide, "node:run:apps/api/src/main.js");
+    assert!(failed(&state), "{state:?}");
+    let view = ide.task_run(main).unwrap();
+    let problem = view
+        .problems
+        .iter()
+        .find(|p| p.diagnostic.message.contains("core failed"))
+        .unwrap_or_else(|| panic!("{:?}\n{}", view.problems, output(&ide, main)));
+    assert_eq!(problem.diagnostic.line, 7, "{problem:?}");
+    assert_eq!(
+        problem.location.as_deref(),
+        Some(f.root.join("packages/core/src/index.ts").as_path())
+    );
+}
+
+#[test]
+#[ignore = "requires Node.js"]
+fn untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing() {
+    let f = Fixture::new("scripts");
+    f.write("hello.mjs", "console.log(`node ${process.version}`);\n");
+    let mut ide = ide(&f, false);
+    let hello = task(&ide, "node:run:hello.mjs");
+    let err = ide.run_task(&hello).unwrap_err();
+    assert!(err.contains("trust") || err.contains("restricted"), "{err}");
+    assert!(ide.task_runs().is_empty());
+
+    ide.set_workspace_trust(true).unwrap();
+    let (run_id, state) = run(&mut ide, "node:run:hello.mjs");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, run_id));
+    assert!(output(&ide, run_id).contains("node v"));
+
+    // A Node that is chosen and then removed.
+    let project = "axiom.javascript/project#.";
+    let node = which_node();
+    let gone = f.config.parent().unwrap().join("gone-node/bin");
+    fs::create_dir_all(&gone).unwrap();
+    fs::copy(&node, gone.join("node")).unwrap();
+    ide.select_toolchain(project, Some(&gone.join("node")))
+        .unwrap();
+    fs::remove_dir_all(gone.parent().unwrap()).unwrap();
+    match ide.toolchain_status(project).unwrap() {
+        Ok(ide_core::languages::provider::ToolchainStatus::Missing { guidance, .. }) => {
+            assert!(guidance.contains("no longer exists"), "{guidance}")
+        }
+        other => panic!("{other:?}"),
+    }
+    let err = ide
+        .select_toolchain(project, Some(&f.root.join("hello.mjs")))
+        .unwrap_err();
+    assert!(err.contains("not a node program"), "{err}");
+}
+
+fn which_node() -> PathBuf {
+    let out = std::process::Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .expect("node is installed");
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+}
+
+fn poll_for(ide: &mut Ide, what: &str, mut done: impl FnMut(&mut Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !done(ide) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn caret(ide: &mut Ide, doc: DocumentId, line: usize, column: usize) -> usize {
+    let offset = ide
+        .document(doc)
+        .unwrap()
+        .text
+        .position_to_char(TextPosition::new(line, column));
+    ide.set_selection(doc, Selection::caret(offset));
+    offset
+}
+
+fn diagnostics_on(ide: &Ide, doc: DocumentId, line: usize) -> Vec<String> {
+    let doc = ide.document(doc).unwrap();
+    doc.diagnostics
+        .iter()
+        .filter(|d| doc.text.char_to_position(d.range.start).line == line)
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+#[test]
+#[ignore = "requires Node.js, pnpm, the npm registry and typescript-language-server"]
+fn the_typescript_server_understands_the_workspace_across_packages() {
+    let f = shop();
+    f.write(
+        "apps/web/src/price.ts",
+        &format!("{PRICE}export const wrong: string = addVat(1);\naddV\n"),
+    );
+    let mut ide = ide(&f, true);
+    install(&mut ide);
+    let (build, state) = run(&mut ide, "tsc:build");
+    // `price.ts` has errors on purpose; the library builds first.
+    assert!(failed(&state), "{state:?}\n{}", output(&ide, build));
+    assert!(f.root.join("packages/core/dist/index.d.ts.map").is_file());
+
+    let price = ide
+        .open_file(&f.root.join("apps/web/src/price.ts"))
+        .unwrap();
+    poll_for(&mut ide, "typescript-language-server", |ide| {
+        if let SemanticStatus::Service {
+            state: ServiceState::Failed { message },
+            ..
+        } = ide.language_status(price).semantic
+        {
+            panic!("the server failed to start: {message}");
+        }
+        matches!(
+            ide.language_status(price).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    assert_eq!(ide.service_root_of(price), Some(f.root.as_path()));
+
+    // The type error on line 3 (zero-based).
+    poll_for(&mut ide, "diagnostics", |ide| {
+        !diagnostics_on(ide, price, 3).is_empty()
+    });
+    assert!(
+        diagnostics_on(&ide, price, 3)
+            .iter()
+            .any(|m| m.contains("not assignable to type 'string'")),
+        "{:?}",
+        diagnostics_on(&ide, price, 3)
+    );
+
+    // Completion offers the other package's export.
+    caret(&mut ide, price, 4, 4);
+    poll_for(&mut ide, "completion", |ide| {
+        let _ = ide.request_completion(price, CompletionTrigger::Invoked);
+        for _ in 0..40 {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ide.completion()
+            .is_some_and(|c| c.entries.iter().any(|e| e.label == "addVat"))
+    });
+    ide.completion_close();
+
+    // Hover shows the documentation from `@shop/core`.
+    let at = caret(&mut ide, price, 2, 50);
+    poll_for(&mut ide, "hover", |ide| {
+        let _ = ide.request_hover(price, at);
+        for _ in 0..40 {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ide.hover().is_some_and(|h| h.text.contains("Adds VAT"))
+    });
+
+    // Definition reaches the library's TypeScript source through its
+    // declaration map.
+    caret(&mut ide, price, 2, 50);
+    let mut target = None;
+    poll_for(&mut ide, "definition", |ide| {
+        let _ = ide.goto_definition(price);
+        for _ in 0..60 {
+            for event in ide.poll(Instant::now()) {
+                if let IdeEvent::Navigate(doc) = event {
+                    target = Some(doc);
+                }
+            }
+            if target.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        target.is_some_and(|d| {
+            ide.document(d)
+                .is_some_and(|doc| doc.path.ends_with("packages/core/src/index.ts"))
+        })
+    });
+}

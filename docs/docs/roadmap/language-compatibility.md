@@ -26,18 +26,18 @@ A "Verified" cell lists the platforms it was checked on, and whether that was a 
 
 | Dimension | Rust | C# and .NET | Python | Java | JavaScript and TypeScript | C and C++ |
 |---|---|---|---|---|---|---|
-| Syntax and grammar | Verified | Verified | Verified | Verified | Partial | Planned (016) |
-| Language versions | Partial | Partial | Partial | Partial | Planned (015) | Planned (016) |
-| SDK and compiler versions | Verified | Verified | Verified | Verified | Planned (015) | Planned (016) |
-| Target frameworks and runtimes | Partial | Partial | Partial | Partial | Planned (015) | Planned (016) |
-| Project and build systems | Partial | Partial | Partial | Verified | Planned (015, P4-009) | Planned (016, P4-009) |
-| Semantic capabilities | Verified | Verified | Verified | Verified | Planned (015) | Planned (016) |
-| Refactoring and inspections | Implemented | Implemented | Implemented | Implemented | Planned (015) | Planned (016) |
-| Debugging and testing | Verified | Verified | Verified | Partial | Planned (019, 026) | Planned (019, 026) |
+| Syntax and grammar | Verified | Verified | Verified | Verified | Implemented | Planned (016) |
+| Language versions | Partial | Partial | Partial | Partial | Partial | Planned (016) |
+| SDK and compiler versions | Verified | Verified | Verified | Verified | Implemented | Planned (016) |
+| Target frameworks and runtimes | Partial | Partial | Partial | Partial | Implemented | Planned (016) |
+| Project and build systems | Partial | Partial | Partial | Verified | Verified | Planned (016, P4-009) |
+| Semantic capabilities | Verified | Verified | Verified | Verified | Verified | Planned (016) |
+| Refactoring and inspections | Implemented | Implemented | Implemented | Implemented | Partial | Planned (016) |
+| Debugging and testing | Verified | Verified | Verified | Partial | Partial | Planned (019, 026) |
 | Profiling and coverage | Planned (027, 033) | Planned (027, 032) | Planned (027, 033) | Planned (027, 032) | Planned (027, 033) | Planned (027, 033) |
 | Package management | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) |
-| Framework intelligence | Planned (P4-022) | Planned (P4-020) | Planned (P4-022) | Partial | Planned (P4-021) | Planned (P4-022) |
-| OS and architecture limits | Partial | Partial | Partial | Partial | Planned (015) | Planned (016) |
+| Framework intelligence | Planned (P4-022) | Planned (P4-020) | Planned (P4-022) | Partial | Partial | Planned (P4-022) |
+| OS and architecture limits | Partial | Partial | Partial | Partial | Partial | Planned (016) |
 | Toolchain discovery and provisioning class | Verified | Verified | Verified | Implemented | Implemented | Implemented |
 
 Provisioning class: Rust guided; C# and .NET managed; Python guided; Java discover-only; JavaScript and TypeScript managed; C and C++ guided.
@@ -122,18 +122,18 @@ Delivered by package 015.
 
 | Dimension | Status | What holds | Evidence |
 |---|---|---|---|
-| Syntax and grammar | Partial | TypeScript highlighting only; JavaScript, JSX and TSX planned. | `crates/ide-languages/src/syntax.rs` `highlights_typescript` |
-| Language versions | Planned (015) | Language levels per project. | — |
-| SDK and compiler versions | Planned (015) | SDK or compiler selection per project. | — |
-| Target frameworks and runtimes | Planned (015) | Targets and runtimes per project. | — |
-| Project and build systems | Planned (015, P4-009) | Project and build system import. | — |
-| Semantic capabilities | Planned (015) | Language service. | — |
-| Refactoring and inspections | Planned (015) | Server refactorings and inspections. | — |
-| Debugging and testing | Planned (019, 026) | Debugging and test results. | — |
+| Syntax and grammar | Implemented | Tree-sitter JavaScript, JSX, TypeScript and TSX highlighting in the shared syntax service. | `crates/ide-languages/src/syntax.rs` `highlights_javascript_jsx_and_tsx`; `crates/ide-languages/src/syntax.rs` `highlights_typescript` |
+| Language versions | Partial | The TypeScript each package uses is shown (the workspace's own, or the server's); tsconfig options read as written. A tsconfig that extends a package's configuration is reported as unresolved, not followed. | `crates/ide-lang-javascript/src/providers/tests.rs` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`; `crates/ide-lang-javascript/src/providers/tests.rs` `declared_but_missing_typescript_is_explained` |
+| SDK and compiler versions | Implemented | Node.js chosen per project from the shared probes and validated; the package manager from packageManager, then the lock file. | `crates/ide-lang-javascript/src/providers/tests.rs` `node_is_selected_validated_and_reported_missing`; `crates/ide-core/tests/javascript_real.rs` `untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing` |
+| Target frameworks and runtimes | Implemented | Packages, main entries, development-server scripts, test targets and loose files as targets; workspace and tsconfig references. | `crates/ide-lang-javascript/src/providers/tests.rs` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`; `crates/ide-lang-javascript/src/providers/tests.rs` `loose_sources_and_broken_manifests_are_reported_not_guessed` |
+| Project and build systems | Verified | npm, pnpm and Yarn workspaces found statically; install, scripts, tsc -b and tsc --noEmit with the project's own TypeScript. Builds never use a global TypeScript; scripts run through the workspace's package manager. Platforms: Linux x86_64 (container, Node.js 22, pnpm 10, TypeScript 5.9.3). | `crates/ide-core/tests/javascript_real.rs` `a_pnpm_workspace_installs_builds_checks_tests_and_runs`; `crates/ide-lang-javascript/src/providers/tests.rs` `npm_and_yarn_workspaces_exclude_and_leave_others_alone`; `crates/ide-lang-javascript/src/tasks/tests.rs` `workspace_tasks_use_its_package_manager_and_installed_tools` |
+| Semantic capabilities | Verified | typescript-language-server 5.3.0: diagnostics, completion, hover and definition across workspace packages. It uses the workspace's TypeScript when installed; its Node is a service requirement resolved apart from the project's. Platforms: Linux x86_64 (container, typescript-language-server 5.3.0). | `crates/ide-core/tests/javascript_real.rs` `the_typescript_server_understands_the_workspace_across_packages`; `crates/ide-lang-javascript/src/lib.rs` `the_server_needs_node_and_speaks_stdio` |
+| Refactoring and inspections | Partial | Server rename and code actions through the shared scopes; tsc and ESLint output become problems. Rename is not exercised by the real tests yet. | `crates/ide-lang-javascript/src/tasks/tests.rs` `tsc_and_eslint_problems` |
+| Debugging and testing | Partial | Vitest (JUnit) and Jest (JSON) results with failure locations; Node and browser launch plans on loopback; source maps. No JavaScript debugger until 019. | `crates/ide-core/tests/javascript_real.rs` `a_pnpm_workspace_installs_builds_checks_tests_and_runs`; `crates/ide-lang-javascript/src/tasks/tests.rs` `test_reports_become_results_and_are_removed`; `crates/ide-lang-javascript/src/debug.rs` `only_loopback_endpoints_are_used`; `crates/ide-lang-javascript/src/sourcemap.rs` `generated_positions_map_back_and_forth` |
 | Profiling and coverage | Planned (027, 033) | Coverage (027) and profiling. | — |
 | Package management | Planned (028, 029) | Package views and updates. | — |
-| Framework intelligence | Planned (P4-021) | Framework-aware navigation and inspections. | — |
-| OS and architecture limits | Planned (015) | Platform limits recorded with the package. | — |
+| Framework intelligence | Partial | React, Next.js, Angular, Vue, Nuxt, Svelte, Vite and Express recognised from dependencies; development-server addresses noted; no framework engines. | `crates/ide-lang-javascript/src/providers/tests.rs` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`; `crates/ide-lang-javascript/src/debug.rs` `dev_server_addresses_are_read_from_their_banners` |
+| OS and architecture limits | Partial | Real Node.js, pnpm, Vitest, Jest and typescript-language-server checked on Linux x86_64 only; fixture suites run on macOS and Windows CI runners. | [phase 3 validation](phase-3-validation.md#015--javascript-and-typescript-bundled-vertical-slice) |
 | Toolchain discovery and provisioning class | Implemented | nvm, fnm, Volta, asdf and mise probed; .nvmrc, .node-version, engines and packageManager read. Node.js 26.15.0 installs from nodejs.org with verification when the nodejs source is enabled. | `crates/ide-languages/tests/toolchain_probes.rs` `nested_nvmrc_files_resolve_per_project`; `crates/ide-core/tests/managed_toolchains.rs` `real_installs_from_the_bundled_catalogue`; [phase 3 validation](phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition) |
 
 ## C and C++

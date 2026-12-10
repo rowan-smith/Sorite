@@ -1,8 +1,8 @@
 # Where JavaScript and TypeScript tools live. Read by ide-toolchains
-# (probe format 1). The language itself arrives in Phase 3 task 015.
+# (probe format 1). Owned by the ide-lang-javascript crate (Phase 3 015).
 format = 1
 ecosystem = "javascript"
-languages = ["javascript", "typescript"]
+languages = ["javascript", "typescript", "typescriptreact"]
 watch = [".nvmrc", ".node-version", ".tool-versions", "package.json"]
 
 [[tool]]
@@ -158,10 +158,44 @@ id = "typescript-language-server"
 kind = "language-server"
 executables = ["typescript-language-server"]
 
+# Installed globally with the package manager of a Node installation:
+# next to that node.
+[[tool.location]]
+origin = { version-manager = "nvm" }
+roots = ["$NVM_DIR/versions/node/*", "~/.nvm/versions/node/*"]
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { version-manager = "fnm" }
+roots = ["$FNM_DIR/node-versions/*/installation", "~/.local/share/fnm/node-versions/*/installation", "~/.fnm/node-versions/*/installation"]
+os = ["linux"]
+
+[[tool.location]]
+origin = { version-manager = "volta" }
+roots = ["$VOLTA_HOME", "~/.volta"]
+shim = true
+os = ["linux", "macos"]
+
 [[tool.location]]
 origin = { package-manager = "npm" }
 roots = ["$NPM_CONFIG_PREFIX", "~/.npm-global"]
 os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "pnpm" }
+roots = ["$PNPM_HOME", "~/.local/share/pnpm", "~/Library/pnpm"]
+bin = "."
+os = ["linux", "macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew", "/usr/local"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/local", "/usr"]
+os = ["linux"]
 
 [[tool.location]]
 origin = { package-manager = "npm" }

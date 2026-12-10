@@ -1,0 +1,79 @@
+//! The JavaScript and TypeScript ecosystem (ADR 0042): npm, pnpm and Yarn
+//! workspaces and lone packages, Node.js selection, script, install,
+//! TypeScript, Vitest and Jest tasks with structured results, the
+//! TypeScript language server, source maps, and Node and browser debug
+//! launch plans.
+//!
+//! Everything here implements `ide-language-api`; the registry in
+//! `ide-languages` composes it when its `javascript` feature is on.
+//! Discovery reads `package.json`, workspace and `tsconfig` files as
+//! text: no package manager or compiler runs to discover anything. The
+//! Tree-sitter grammars live in `ide-languages`, because the syntax
+//! service highlights JavaScript and TypeScript before any provider is
+//! active (Markdown fences and HTML injections use them too).
+
+use std::sync::Arc;
+
+use ide_language_api::prelude::{LanguageProvider, ServerConfig};
+
+pub mod debug;
+mod model;
+mod providers;
+mod requirements;
+pub mod sourcemap;
+mod tasks;
+
+pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files, semver_range};
+
+/// Where Node.js, npm, pnpm, Yarn and the TypeScript language server live
+/// (data for the shared toolchain service).
+pub const PROBES: &str = include_str!("probes.toml");
+
+/// typescript-language-server (Apache-2.0), installed by the user with a
+/// package manager; a Node program, so Node.js is an IDE-side service
+/// requirement resolved apart from every project's Node. For semantics it
+/// uses the project's own TypeScript (`node_modules/typescript` of the
+/// workspace folder) when installed, else the TypeScript it was installed
+/// with; the project's package target shows which.
+pub fn typescript_language_server() -> ServerConfig {
+    ServerConfig::new(
+        "typescript-language-server",
+        "typescript-language-server",
+        &["--stdio"],
+    )
+    .inheriting(&["NODE_OPTIONS", "TSS_"])
+    .needing(&["node"])
+}
+
+/// The JavaScript and TypeScript providers.
+pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
+    vec![
+        Arc::new(providers::JsProjects::new()),
+        Arc::new(providers::NodeToolchain::new()),
+        Arc::new(providers::TsSemantic::new()),
+        Arc::new(tasks::JsTasks::new()),
+    ]
+}
+
+/// Largest manifest or configuration file read.
+const MAX_FILE_READ: u64 = 1024 * 1024;
+
+fn read_small(path: &std::path::Path) -> Option<String> {
+    ide_language_api::support::read_small_file(path, MAX_FILE_READ)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_server_needs_node_and_speaks_stdio() {
+        let server = super::typescript_language_server();
+        assert_eq!(server.runtimes, ["node"]);
+        assert_eq!(server.args, ["--stdio"]);
+    }
+
+    #[test]
+    fn the_probes_parse() {
+        let probes = ide_toolchains::Probes::parse(super::PROBES).unwrap();
+        assert_eq!(probes.ecosystem(), "javascript");
+    }
+}

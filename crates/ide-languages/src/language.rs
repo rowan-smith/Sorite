@@ -92,45 +92,12 @@ impl LanguageRegistry {
         }
     }
 
-    /// Registry with the languages that are always present: plain text,
-    /// TypeScript and JavaScript. Rust, C# and Python are bundled extensions
-    /// so they can be turned off independently.
+    /// Registry with the languages that are always present: plain text
+    /// and the supporting file formats. Programming languages (Rust, C#,
+    /// Python, Java, JavaScript and TypeScript) are bundled extensions so
+    /// they can be turned off independently.
     pub fn with_builtins() -> Self {
         let mut registry = Self::empty();
-        let builtins = [
-            (
-                "typescript",
-                "TypeScript",
-                &["ts", "mts", "cts"][..],
-                GrammarId::TypeScript,
-            ),
-            (
-                "typescriptreact",
-                "TypeScript JSX",
-                &["tsx"][..],
-                GrammarId::Tsx,
-            ),
-            (
-                "javascript",
-                "JavaScript",
-                &["js", "mjs", "cjs", "jsx"][..],
-                GrammarId::JavaScript,
-            ),
-        ];
-        for (id, name, extensions, grammar) in builtins {
-            registry
-                .register(LanguageDefinition {
-                    id: LanguageId::new(id),
-                    name: name.into(),
-                    extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
-                    file_names: Vec::new(),
-                    grammar: Some(grammar),
-                    server: None,
-                    providers: LanguageProviders::default(),
-                    source: DefinitionSource::BuiltIn,
-                })
-                .expect("built-in languages do not conflict");
-        }
         for (id, name, grammar) in SUPPORTING {
             let extensions = formats::EXTENSIONS
                 .iter()
@@ -247,13 +214,58 @@ impl LanguageRegistry {
 mod tests {
     use super::*;
 
+    /// The built-ins plus JavaScript and TypeScript as the bundled
+    /// extension contributes them.
+    fn with_web() -> LanguageRegistry {
+        let mut registry = LanguageRegistry::with_builtins();
+        for (id, name, extensions, grammar) in [
+            (
+                "typescript",
+                "TypeScript",
+                &["ts", "mts", "cts"][..],
+                GrammarId::TypeScript,
+            ),
+            (
+                "typescriptreact",
+                "TypeScript JSX",
+                &["tsx"][..],
+                GrammarId::Tsx,
+            ),
+            (
+                "javascript",
+                "JavaScript",
+                &["js", "mjs", "cjs", "jsx"][..],
+                GrammarId::JavaScript,
+            ),
+        ] {
+            registry
+                .register(LanguageDefinition {
+                    id: LanguageId::new(id),
+                    name: name.into(),
+                    extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
+                    file_names: Vec::new(),
+                    grammar: Some(grammar),
+                    server: None,
+                    providers: LanguageProviders::default(),
+                    source: DefinitionSource::Extension("axiom.javascript".into()),
+                })
+                .unwrap();
+        }
+        registry
+    }
+
     #[test]
-    fn detects_builtin_languages_and_falls_back_to_plain_text() {
-        let registry = LanguageRegistry::with_builtins();
+    fn programming_languages_are_extensions_and_text_is_the_fallback() {
+        let bare = LanguageRegistry::with_builtins();
         assert!(
-            registry.detect(Path::new("src/main.rs")).id.is_plain_text(),
+            bare.detect(Path::new("src/main.rs")).id.is_plain_text(),
             "Rust is a bundled extension, not a built-in"
         );
+        assert!(
+            bare.detect(Path::new("a.ts")).id.is_plain_text(),
+            "TypeScript is a bundled extension too"
+        );
+        let registry = with_web();
         assert_eq!(
             registry.detect(Path::new("a/b.TS")).id.as_str(),
             "typescript"
@@ -277,7 +289,7 @@ mod tests {
 
     #[test]
     fn rejects_conflicting_registrations() {
-        let mut registry = LanguageRegistry::with_builtins();
+        let mut registry = with_web();
         let mut def = registry.plain_text().clone();
         def.id = LanguageId::new("other");
         def.extensions = vec!["TS".into()];
@@ -319,7 +331,7 @@ mod tests {
 
     #[test]
     fn supporting_formats_are_built_in_and_detected() {
-        let registry = LanguageRegistry::with_builtins();
+        let registry = with_web();
         let id = |p: &str| registry.detect(Path::new(p)).id.as_str().to_owned();
         assert_eq!(id("package.json"), "json");
         assert_eq!(id("tsconfig.json"), "jsonc");
