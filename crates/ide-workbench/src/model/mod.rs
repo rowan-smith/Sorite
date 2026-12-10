@@ -1,0 +1,21 @@
+//! The workbench model of the native frontend (NF-007): which views exist
+//! and where they are docked, editor groups and tabs, the one command
+//! path, menus and popups, keyboard focus, and how core changes reach
+//! views. Toolkit-free: a host renders this state and forwards input; it
+//! keeps none of it, so every behaviour is tested without a window.
+//!
+//! The core says what exists (commands, and later the presentation
+//! registry of PF-010); this model says where it is. Pieces that stand in
+//! for a core contract not built yet are marked "adapter" with the
+//! package that replaces them; the ledger lists them.
+
+pub mod commands;
+pub mod events;
+pub mod focus;
+pub mod geometry;
+pub mod layouts;
+pub mod menus;
+pub mod tabs;
+pub mod views;
+
+pub use geometry::{Point, Rect, Size};
