@@ -27,6 +27,8 @@ The status bar shows the language, the syntax provider (Tree-sitter) and the sem
 
 ## Keyboard shortcuts
 
+The main ones are below; every default shortcut is in the [keyboard shortcuts reference](../guides/keyboard.md).
+
 | Action | Shortcut | Command id |
 |---|---|---|
 | New file (untitled) | Ctrl+N | `file.new` |
