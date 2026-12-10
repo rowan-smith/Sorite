@@ -926,3 +926,26 @@ fn files_dropped_on_the_window_open() {
     });
     assert_eq!(active_text(h.state()), "dropped\n");
 }
+
+/// A jump to a location (a problem row, a task's error, a definition)
+/// gives the editor keyboard focus, as the WebView workbench's reveal
+/// does, so undo after the jump edits the document (regression: the
+/// real-tool acceptance tests undid nothing after clicking a problem).
+#[test]
+fn a_jump_to_a_location_focuses_the_editor() {
+    let (_dir, mut h) = editor_with("one\n", "");
+    caret(&mut h, 0);
+    h.get_by_label("Editor: doc.txt").type_text("x");
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "xone\n");
+    // Focus leaves the editor for the explorer row (marked unsaved).
+    h.get_by_label("  doc.txt •").click();
+    frames(&mut h, 2);
+    let id = doc_id(&h);
+    h.state_mut()
+        .handle_ide_events(vec![ide_core::IdeEvent::Navigate(id)]);
+    frames(&mut h, 3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "one\n", "undo reached the editor");
+}
