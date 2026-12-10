@@ -213,6 +213,12 @@ mod tests {
             .unwrap();
         rx.recv_timeout(Duration::from_secs(2))
             .expect("the write lane is not held up by status reads");
+        // So does a read the person asked for (a diff, history).
+        let (tx, rx) = channel();
+        pool.spawn(Lane::VcsRead, move || tx.send(()).unwrap())
+            .unwrap();
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("the read lane is not held up by status reads");
         for _ in 0..(workers + queue + 10) {
             let _ = release_tx.send(());
         }
