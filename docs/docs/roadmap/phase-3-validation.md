@@ -33,7 +33,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | P0 fix | Windows console windows and background launch storms | Fixed; check on Windows hardware open |
 | WSL fix | .NET, C# server and WebView issues found under WSL2/WSLg | Partly fixed; causes confirmed separately from hypotheses; owner details awaited |
 | 014 | Java bundled vertical slice | Done (limits listed) |
-| 015 | JavaScript and TypeScript bundled vertical slice | Pending |
+| 015 | JavaScript and TypeScript bundled vertical slice | Done (limits listed) |
 | 016 | C and C++ bundled vertical slice | Pending |
 | 017 | Rust, .NET and Python integration improvements | Pending |
 | 018 | Persistent run/debug profiles and global execution toolbar | Pending |
@@ -1422,6 +1422,75 @@ Catalogue entries need the 013C licence review and the owner's maintainer decisi
 - No Java debugger (019), bytecode viewer (023), coverage or packages (027 to 029).
 - JDT LS needs Python 3 for its launcher; a JDT LS older than 1.64 runs on 21 but still gets a Java 25 preferred.
 - Generated sources are left to JDT LS; Sorite does not mark them as generated.
+
+## 015 — JavaScript and TypeScript bundled vertical slice
+
+**Result:** done (limits listed). JavaScript and TypeScript live in their own crate, `ide-lang-javascript` ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), behind the default-on feature `javascript`, and became the bundled extension `axiom.javascript` (they were built-in languages without providers). npm, pnpm and Yarn workspaces are discovered statically; Node.js comes from the shared toolchain service; scripts, install, TypeScript builds and checks, Vitest and Jest report problems and test results; typescript-language-server gives the language features across packages. There is no JavaScript debugger yet (019): Node and browser launch plans and source maps exist. Design and set-up: [languages, JavaScript and TypeScript](../architecture/languages.md#javascript-and-typescript).
+
+**Commit:** `phase3(015)`.
+
+### What was built
+
+- **Crate.** `crates/ide-lang-javascript`: `providers.rs` (projects, Node selection, the language server), `model.rs` (`package.json`, `pnpm-workspace.yaml`, `tsconfig.json`/`jsconfig.json` with comments and trailing commas, workspace globs, package-manager decision), `tasks.rs` (tasks and the output parser), `sourcemap.rs` (revision 3 maps, file or inline, bounded), `debug.rs` (Node and browser launch plans, loopback checks, development-server addresses), `requirements.rs` (moved from `ide-languages` with `semver_range`) and `probes.toml` (moved; typescript-language-server locations added). Dependencies: `ide-language-api`, `ide-toolchains`, `serde_json`, `roxmltree`, `regex`; the dependency-rule test still passes.
+- **Grammars** stay in `ide-languages` (the syntax service highlights before activation; Markdown fences use them). The JavaScript query's catch-all `(identifier) @variable` now moves to the end, as for C#, Python and Java: function names in JavaScript, TypeScript and TSX were highlighted as variables before.
+- **Languages.** `typescript`, `typescriptreact` and `javascript` are contributed by `extensions/javascript-language/extension.toml` instead of being built in, so they can be turned off like the other ecosystems.
+- **Discovery.** A workspace (`workspaces` in `package.json`, or `pnpm-workspace.yaml`; `*`, `**` and `!` patterns) is one project with its member packages; other packages are projects of their own; loose files outside any package form a project per folder. Targets: packages (frameworks, test runners, the TypeScript in use and the package manager), `main` entries, development-server scripts and test targets. Workspace dependencies and `tsconfig` references become references; a `tsconfig` that extends a package, a reference outside the project or a broken manifest is reported as unresolved. `node_modules` is never scanned.
+- **Node.js.** Selection tool `node`; a `node` program or a Node folder is accepted. A selected Node that disappears is reported missing.
+- **Tasks.** `install` and every script through the workspace's package manager (`packageManager`, else lock file, else npm); `tsc -b` at the root and `tsc --noEmit` per package with the project's TypeScript only; Vitest with a JUnit report and Jest with a JSON report (temporary files, read and removed); `node` runs of entries and loose files (`--enable-source-maps`; TypeScript through the project's `tsx` or Node's type stripping). Task ids name only discovered packages, scripts and files. The parser reads `tsc` (plain and pretty), ESLint's default format, uncaught errors (first project frame, mapped through source maps), and notes a development server's loopback address.
+- **Server.** `typescript-language-server --stdio`, with Node as a service requirement resolved apart from the project's Node. It uses the workspace's TypeScript when installed (its own resolution); the package target shows which TypeScript applies.
+
+### Shared changes
+
+- `LanguageRegistry::with_builtins` no longer registers JavaScript and TypeScript; `ide-core`'s `session` test turns TypeScript's server off where it uses TypeScript as a language without a service.
+- No new commands, settings or invalidations: tasks, projects and toolchains use the existing registries (`Tasks`, `Projects`).
+
+### Decisions and findings
+
+- **The project's TypeScript, never a global one,** for builds and checks: a project pins its compiler. When it is declared but not installed, tasks say to run the install; nothing is installed by Sorite itself.
+- **pnpm fetches the version `packageManager` names.** The real fixture pins the installed pnpm's version so a test never downloads another pnpm.
+- **The root `tsconfig.json` of a solution** usually has `"files": []`; it gets `tsc -b`, not a separate `--noEmit` check.
+
+### Provider, version and licence records
+
+| Component | Version tested | Licence | Bundled | Catalogue (013C) |
+|---|---|---|---|---|
+| `tree-sitter-javascript`, `tree-sitter-typescript` | 0.25.0, 0.23.2 (unchanged) | MIT | yes (crates, already present) | — |
+| typescript-language-server | 5.3.0 | Apache-2.0 | no, user installs | deferred: `typescript-language-server` |
+| TypeScript | 5.9.3 | Apache-2.0 | no (the project's) | — |
+| Node.js | 22 | MIT | no | Node.js 26.15.0 (013C) |
+| pnpm, Vitest, Jest | 10, 3.2.4, 30.2.0 | MIT | no | — |
+| js-debug (DAP adapter) | — | MIT | no | deferred to 019 |
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| JS/JSX/TS/TSX, package.json, tsconfig/jsconfig references, monorepo workspaces | `ide-lang-javascript` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`, `npm_and_yarn_workspaces_exclude_and_leave_others_alone`, `loose_sources_and_broken_manifests_are_reported_not_guessed`; `ide-languages` `highlights_javascript_jsx_and_tsx` |
+| Node selection, package managers, requirement readers | `node_is_selected_validated_and_reported_missing`, `package_manager_field_then_lock_files`, `ranges_parse_like_npm`, `ide-languages` requirement table (Node rows) |
+| Scripts, development servers, build/run/test, structured outputs | `workspace_tasks_use_its_package_manager_and_installed_tools`, `tsc_and_eslint_problems`, `test_reports_become_results_and_are_removed`, `a_development_server_address_is_noted_once`; real: `a_pnpm_workspace_installs_builds_checks_tests_and_runs` |
+| npm/pnpm/Yarn invocation fixtures | `workspace_tasks_use_its_package_manager_and_installed_tools`, `npm_without_lock_and_typescript_files_with_and_without_tsx`, `npm_and_yarn_workspaces_exclude_and_leave_others_alone` |
+| Missing runtime and trust | `missing_tools_are_explained_and_never_installed`, `declared_but_missing_typescript_is_explained`; real `untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing` |
+| Completion and cross-project navigation | real `the_typescript_server_understands_the_workspace_across_packages` (diagnostics, completion, hover, definition into the library's source through its declaration map) |
+| Source-map launch plan, Node launch/attach, browser workflow | `sourcemap.rs` tests (a real `tsc` map), `uncaught_errors_point_at_the_source_through_source_maps`, `debug.rs` tests; real run maps a compiled library's error to its TypeScript line |
+| React/Angular/Vue recognition | discovery tests (frameworks from dependencies); no framework engines |
+| Ids cannot smuggle commands | `ids_cannot_name_anything_discovery_did_not_find` |
+| Test tiers and selection | `tools/ci/test-tiers.toml` (`javascript_real` opt-in), `test_selection.py`, CI feature loop builds `ide-languages` with `javascript` alone |
+
+### Commands run (Linux x86_64 VM; Node.js 22.23, pnpm 10.0.0, TypeScript 5.9.3, Vitest 3.2.4, Jest 30.2.0, typescript-language-server 5.3.0)
+
+- `cargo test -p ide-lang-javascript`: 28 pass. `cargo test -p ide-languages -p ide-language-api`: pass (ide-languages lib 97). `cargo test -p ide-languages --no-default-features --features javascript --lib`: 77 pass.
+- `cargo test -p ide-core --no-fail-fast`: 422 pass, 0 fail, 29 ignored (opt-in).
+- `cargo test -p ide-core --test javascript_real -- --ignored --test-threads=1`: 3 pass in 19 s (installs from the npm registry).
+- `cargo clippy --workspace --all-targets -- -D warnings`; `ide-languages` with no ecosystem and with `javascript` alone: clean. `python3 -m unittest discover -s tools/ci`: 29 pass; `selection.py check-tiers`: pass. `tools/docs/language_matrix.py --check`: pass. Docs build: pass.
+
+### Limitations
+
+- Real tools checked on Linux only; CI runs the real suite on Ubuntu with pnpm 10.34.10 and typescript-language-server 5.3.0.
+- No JavaScript debugger (019): launch plans and source maps only. Browser debugging is a plan (temporary profile, loopback port), never run here.
+- Frameworks are recognised from dependencies; development servers run as scripts. No Angular, Vue or React language features beyond what the TypeScript server gives (P4-021).
+- Yarn Plug'n'Play, Bun and Deno projects are not recognised as such.
+- Rename and code actions come from the server and are not exercised by the real tests.
+- Running a TypeScript file without `tsx` needs Node 22.6 or newer (type stripping).
 
 ## P0 fix — Windows console windows and background launch storms
 

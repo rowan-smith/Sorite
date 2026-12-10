@@ -12,6 +12,7 @@ members = [
     "crates/ide-lang-dotnet",
     "crates/ide-lang-python",
     "crates/ide-lang-java",
+    "crates/ide-lang-javascript",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -33,6 +34,7 @@ default-members = [
     "crates/ide-lang-dotnet",
     "crates/ide-lang-python",
     "crates/ide-lang-java",
+    "crates/ide-lang-javascript",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -61,6 +63,7 @@ ide-lang-rust = { path = "crates/ide-lang-rust" }
 ide-lang-dotnet = { path = "crates/ide-lang-dotnet" }
 ide-lang-python = { path = "crates/ide-lang-python" }
 ide-lang-java = { path = "crates/ide-lang-java" }
+ide-lang-javascript = { path = "crates/ide-lang-javascript" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 ide-languages = { path = "crates/ide-languages" }

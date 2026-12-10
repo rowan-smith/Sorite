@@ -21,7 +21,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 
 Detection looks only at the path, never at contents, and falls back to plain text. Registrations that would steal an existing extension or id are rejected, so an extension cannot silently take over `.rs`.
 
-Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text) Python (`py`, `pyi`, `pyw`) and Java (`java`) are bundled extensions, so each can be turned off on its own.
+Built in: plain text and the supporting formats (JSON, YAML, TOML, Markdown, Git files and others). Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text), Python (`py`, `pyi`, `pyw`), Java (`java`), and TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`) and JavaScript (`js`, `mjs`, `cjs`, `jsx`) are bundled extensions, so each can be turned off on its own. (JavaScript and TypeScript were built in until task 015.)
 
 ## Providers
 
@@ -134,6 +134,27 @@ Limits: running one module of a Maven reactor resolves its sibling modules from 
 OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3 and JDT LS 1.64.0 on Linux. CI installs Temurin 17 and 25, Gradle 8.14.3 and JDT LS 1.64.0 (checksum pinned) for the real-toolchain tests.
 :::
 
+## JavaScript and TypeScript
+
+npm, pnpm and Yarn workspaces, lone packages and loose files (crate `ide-lang-javascript`). Nothing runs when a folder opens: `package.json`, `pnpm-workspace.yaml` and `tsconfig.json` are read as text, so no package manager or compiler runs to discover anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter JavaScript (with JSX), TypeScript and TSX grammars, in the shared syntax service | Nothing |
+| Projects | One project per workspace (a `package.json` with `workspaces`, or a `pnpm-workspace.yaml`, and its member packages), per lone package, or per folder of loose files. Targets: each package (with recognised frameworks and the TypeScript it uses), its `main` entry, its development-server scripts (`dev`, `start`, `serve`, `preview`) and its tests (Vitest, Jest or a `test` script). Workspace dependencies and `tsconfig` references link packages. A `tsconfig` that extends a package's configuration is shown as unresolved | Nothing (works before trust) |
+| Node.js | Found by the shared probes (nvm, fnm, Volta, asdf, mise, Homebrew, system installs). Chosen per project as a `node` program or a Node folder. `.nvmrc`, `.node-version`, `engines` and `packageManager` are requirements. The package manager is the one `packageManager` names, else the one whose lock file is present, else npm | — |
+| Tasks | `install` and every `package.json` script through the workspace's package manager; `tsc -b` and `tsc --noEmit` with the project's own TypeScript (never a global one); Vitest and Jest with their JUnit or JSON reports; single files with `node` (TypeScript through the project's `tsx`, else Node's type stripping). Problems from `tsc`, ESLint's default output and uncaught errors (mapped through source maps to the TypeScript line); test results with failure locations; a development server's address is noted | Trust, Node.js, the package manager, installed packages |
+| Semantic | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) (Apache-2.0): diagnostics, completion, hover, definition, references, formatting, rename and code actions. It uses the workspace's own TypeScript when installed; its Node is resolved separately from the project's | Trust, `typescript-language-server` |
+| Debug | Not yet: task 019. Node launch plans (inspector paused on loopback, source maps on), browser plans for a development server (debugging port on loopback, a temporary profile) and source-map reading exist; attaching anywhere but loopback is refused | — |
+
+Set up: install Node.js and the package manager the project uses, run its install (the `install` task does it once the folder is trusted), and install `typescript-language-server` globally (`npm install --global typescript-language-server typescript`).
+
+Limits: Sorite never installs packages by itself. Yarn Plug'n'Play and Bun are not recognised (Bun projects with a `package.json` are treated as npm). Running a TypeScript file without `tsx` needs a Node with type stripping (22.6 or newer).
+
+:::info Tested versions
+Node.js 22, pnpm 10, TypeScript 5.9.3, Vitest 3.2.4, Jest 30.2.0 and typescript-language-server 5.3.0 on Linux. CI installs pnpm 10.34.10, TypeScript 5.9.3 and typescript-language-server 5.3.0 for the real-toolchain tests.
+:::
+
 ## The capability contract
 
 ```rust
@@ -163,8 +184,8 @@ enum ProviderKind { Syntax, Semantic }
 Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):
 
 - `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models, `ServerConfig`, `ResolvedTools`, and small support helpers. It depends only on `ide-contracts`.
-- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), and later `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
-- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
+- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), `ide-lang-javascript` (015), and later `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
+- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, `java`, `javascript`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
 - Providers never search `PATH`: the host passes the installations the toolchain service resolved (`ResolvedTools`); see [toolchains](./toolchains.md#consumers-as-built-013d).
 
 All crates are statically linked; there is no dynamic loading of language modules. Lower memory and faster startup still come from lazy activation and bounded caches, not from the split.

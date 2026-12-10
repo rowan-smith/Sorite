@@ -156,31 +156,34 @@ impl GrammarId {
                 tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned(),
             ),
             // TypeScript queries extend the JavaScript ones; TypeScript-specific
-            // patterns come first so they take precedence.
+            // patterns come first so they take precedence. The JavaScript
+            // query opens with a catch-all `(identifier) @variable`, moved
+            // to the end as for the grammars below (else function and
+            // constructor names would show as variables).
             GrammarId::TypeScript => (
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}",
                     tree_sitter_typescript::HIGHLIGHTS_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             GrammarId::Tsx => (
                 tree_sitter_typescript::LANGUAGE_TSX.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}\n{}",
                     tree_sitter_typescript::HIGHLIGHTS_QUERY,
                     tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             GrammarId::JavaScript => (
                 tree_sitter_javascript::LANGUAGE.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}",
                     tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             // These queries open with a catch-all `(identifier) @variable`
             // for editors where later patterns win; here the first match
@@ -1049,6 +1052,40 @@ mod tests {
             vec![HighlightClass::Comment]
         );
         assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+    }
+
+    #[test]
+    fn highlights_javascript_jsx_and_tsx() {
+        let doc = Document::from_text(
+            "// n\nexport function total(items) {\n  return <List items={items} />;\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::JavaScript).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "function"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        let doc = Document::from_text(
+            "interface Props { n: number }\nexport const App = (p: Props) => <p>{p.n}</p>;\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Tsx).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "interface"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "Props"),
+            vec![HighlightClass::Type]
+        );
     }
 
     #[test]

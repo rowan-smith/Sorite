@@ -12,19 +12,27 @@ fn a_build_without_ecosystems_has_only_the_generic_markers() {
         feature = "rust",
         feature = "dotnet",
         feature = "python",
-        feature = "java"
+        feature = "java",
+        feature = "javascript"
     ));
     let none = cfg!(not(any(
         feature = "rust",
         feature = "dotnet",
         feature = "python",
-        feature = "java"
+        feature = "java",
+        feature = "javascript"
     )));
     if none {
         assert_eq!(ids, ["axiom.generic"]);
     }
     if all {
-        for owner in ["axiom.rust", "axiom.csharp", "axiom.python", "axiom.java"] {
+        for owner in [
+            "axiom.rust",
+            "axiom.csharp",
+            "axiom.python",
+            "axiom.java",
+            "axiom.javascript",
+        ] {
             assert!(ids.iter().any(|o| o == owner), "{owner} missing: {ids:?}");
         }
     }

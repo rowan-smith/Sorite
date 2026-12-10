@@ -96,7 +96,7 @@ Arrows point down only. A crate may depend on its own layer only where an arrow 
 | `ide-contracts` | **Addition** | One home for types that four leaves currently duplicate (cancellation exists four times; ids three; see audit A-5). Needed on the wire by any isolated extension and by a remote host. | PF-002 |
 | `ide-language-api` | **Extraction** from `ide-languages` | ADR 0042: the provider contract becomes a crate boundary. Amended: cancellation, ids and the capability header come from `ide-contracts` instead of living in a language-named crate. | 013D |
 | `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python` | **Extraction** from `ide-languages::provider` | ADR 0042: one crate per ecosystem, statically linked. Amended: named server constructors (`ServerConfig::rust_analyzer` and others) move here. | 013D |
-| `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp` | **Addition** | ADR 0042: new ecosystems are written in their own crates. `ide-lang-java` exists (014). | 014 to 016 |
+| `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp` | **Addition** | ADR 0042: new ecosystems are written in their own crates. `ide-lang-java` (014) and `ide-lang-javascript` (015) exist. | 014 to 016 |
 | `ide-toolchains` | **Existing** since 013A | Becomes a dependency of the core and of the ecosystem crates. | 013D |
 | `ide-languages` | **Narrowed** | Keeps the registry, bundled composition (one Cargo feature per ecosystem), the LSP client, syntax and structured documents. | 013D |
 | `ide-lsp`, `ide-syntax`, `ide-structured` | **Deferred extraction** | Only when a consumer needs the part without the rest, as ADR 0042 says. `ide-schemas` needing `structured` is the first candidate; 013D measures and decides. | Open |

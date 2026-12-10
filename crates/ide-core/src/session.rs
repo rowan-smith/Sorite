@@ -129,6 +129,7 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/csharp-language/extension.toml"),
     include_str!("../../../extensions/python-language/extension.toml"),
     include_str!("../../../extensions/java-language/extension.toml"),
+    include_str!("../../../extensions/javascript-language/extension.toml"),
 ];
 
 /// Folders searched upwards from a file for a project root marker.
