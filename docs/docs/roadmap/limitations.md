@@ -26,13 +26,16 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 ### egui fallback
 
-- One caret and one selection; no multi-cursor, line operations or bracket-match highlighting; find highlights only the current match.
-- Right-to-left text, ligatures and complex script shaping are not handled. The bundled fonts cover Latin, Greek and Cyrillic; CJK characters and emoji are drawn as boxes. The IME composition preview is not drawn inline.
-- The editor area has an accessible name but does not expose its text to screen readers.
+The egui app now edits through the native editor view (NF-003), so it has several carets (Ctrl+Alt+Up/Down), a split view, shaping of complex scripts, right-to-left text, emoji from system fonts and inline IME composition. Its accessibility tree exposes the text: the visible lines and 200 lines either side of the caret. What is still missing next to the WebView:
+
+- No line operations, bracket-match highlighting, folding or rectangular selection; find highlights only the current match.
+- Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
+- No soft wrap toggle and no caret blink yet (NF-004).
+- Fonts come from the system (`JetBrains Mono`, then the system monospace font); there is no font family setting.
 
 ### Native workbench in progress
 
-The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. Nothing users see has changed: the WebView workbench is the default and the egui app is unchanged. Its editor view lays long lines out in pieces that shape, order and wrap as the whole line. Wrapped lines of heavily nested mixed-direction text can still break one row differently (an open defect), and the [stated bounds](../architecture/native-frontend.md#long-lines) apply. Progress: [validation ledger](./native-frontend-validation.md).
+The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. The WebView workbench is the default. The egui app already edits through the native editor view (see above). The editor view lays long lines out in pieces that shape, order and wrap as the whole line. Wrapped lines of heavily nested mixed-direction text can still break one row differently (an open defect), and the [stated bounds](../architecture/native-frontend.md#long-lines) apply. Progress: [validation ledger](./native-frontend-validation.md).
 
 ## Workspace and files
 

@@ -15,7 +15,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 |---|---|---|
 | NF-001 | Promote the view and model crates; queue, ledger and CI | Done (limits listed) |
 | NF-002 | Editor view text correctness | Done (one open defect, limits listed) |
-| NF-003 | The native application uses the editor view | Pending |
+| NF-003 | The native application uses the editor view | Done (limits listed) |
 | NF-004 | Rendering: presenters, renderer choice, retained surface, caret | Pending |
 | NF-005 | Accessibility foundation and document-relative text | Pending |
 | NF-006 | Input: input methods, key maps, clipboard, drag and drop | Pending |
@@ -36,6 +36,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | Id | What | Why pending | Evidence so far | Needed | Blocks |
 |---|---|---|---|---|---|
 | PV-1 | The promoted editor view's shaping, bidirectional caret movement and emoji on Windows and macOS system fonts | No physical Windows or macOS machine | Tests pass on Linux (Ubuntu 24.04 container); Windows and macOS CI runners run the same tests in the extended tier | A physical Windows 11 and macOS machine, `cargo test -p ide-editor-view` and a visual check of the `shot` example output | NF-027 |
+| PV-3 | The application's editor with a real input method (IBus, Fcitx, Windows IME, macOS input sources) and a real screen reader (Orca, NVDA, Narrator, VoiceOver) | No physical machine or assistive technology here | Injected IME events and the AccessKit tree in the app's tests (NF-003); window check under Xvfb with the X keyboard | NF-005 and NF-006 scripts on physical machines with the named tools | NF-027 |
 | PV-2 | Everything the feasibility ledgers measured on a virtual machine (memory, start-up, key-to-pixels, idle CPU) | No physical hardware | VM-only figures in [Stage C](./frontend-feasibility-stage-c.md) | The NF-009 harness on physical machines of the three platforms | NF-027 |
 
 ## Requests for shared-crate changes
@@ -194,6 +195,111 @@ None (the native application does not use the view yet: NF-003).
 - Stated bounds: context 32 bytes, lookahead 65,536 bytes and 1,024 stand-ins, a reordered run longer than 16,384 bytes is cut, a wrapped row longer than 16,384 bytes without a break opportunity is cut, at most 63 open brackets per level (as UAX #9), embedding depth 125.
 - The bidi stand-ins approximate two rare cases: an empty embedding (UAX #9 X9 removes it, so no new level run starts), and the start of a sequence (sos) where a lower level follows a higher one.
 - Fonts: as PV-1 (Linux system fonts only so far).
+
+## NF-003: The native application uses the editor view
+
+The egui application (`axiom`) now opens, edits, saves, splits and closes documents through the editor view and `ide-workbench`'s core adapter. Its own editor widget (`apps/desktop/src/editor.rs`) is deleted. How it fits together: [native frontend structure, editor in the application](../architecture/native-frontend.md#editor-in-the-application).
+
+### Changed files
+
+- `apps/desktop/src/editor_host.rs` (new): input to view actions, intents to the core, selections kept in step both ways, the application's decorations (`AppSource`), popups, the rest of an inline suggestion, hover, the scroll bar, AccessKit nodes and IME output.
+- `apps/desktop/src/present.rs` (new): the presenter. One call draws a scene as one egui mesh over the glyph atlas texture.
+- `apps/desktop/src/app.rs`: the host and per-document view state, a Split button in the tab bar (two panes), colours read again after core events. `ai_ui.rs`, `main.rs`, `Cargo.toml`: the new modules and dependencies. `apps/desktop/src/editor.rs`: deleted.
+- `crates/ide-editor-view`: `LineDeco` gains `backgrounds`, `squiggles` and `strikes`; `Source::marks` gives a line tint and gutter marks (`Mark`, `MarkShape`). `View` gains `set_mark_columns`, `gutter_width`, `line_at`, `pos_at` and `point_of`, and draws the gutter background and the current line's number in the text colour. `Shared::set_colors`. Fix: where colours split a shaped run, each glyph is drawn once (NF-002's faster width pass drew every cluster of the run for each glyph run).
+- `crates/ide-workbench/src/doc.rs`: the theme's syntax palette, a switch for diagnostics the host draws itself, `selection_state` and `push_selections`.
+- Tests: `apps/desktop/src/editor_tests.rs` (new, 11 tests), two new tests in `crates/ide-editor-view/tests/features.rs`. `tools/ci/test_selection.py`: `axiom-desktop` now depends on the editor view.
+- Docs: architecture page, ADR 0002 note, limitations, this section; raw data `data/native-frontend-nf003.json`.
+
+### Decisions
+
+- **The application keeps its own `Ide`.** `axiom` owns the core and many panels around it. It uses `ide-workbench`'s adapter (`doc`: `CoreSource`, `apply`, `apply_shared`, selection sync), which is what `Session` is built on, rather than moving the whole application into `Session`. The workbench shell that replaces the application's panels is NF-011.
+- **The core stays the selection of record.** The old widget moved the caret through the core; the experiment kept moves in the view. A move is now sent to the core at once (one caret: `Ide::set_selection`; several: a replica update without changes). This keeps hover, completion, go to definition and every command that reads the caret correct. When something else moves the selections, the focused pane takes them in the next frame.
+- **No core change.** Several carets reach the core through the existing replica API. Nothing was asked of the Phase 3 owner.
+- **Colours after core events.** The application drops cached syntax colours whenever the core's poll returns events, as the experiment's session did. This is not a fingerprint; a typed invalidation for highlights does not exist yet (PF-004 lists document and language state as not yet marked).
+- **No caret blink** (as the old widget): an idle editor draws nothing. NF-004 adds the bounded blink.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Open, edit, save, split, close through the view | `editor_tests`: typing, `split_panes_show_one_document_and_keep_their_own_carets`; existing `ui_tests` (open, save, close); window check: real X keyboard typed and saved (`xdotool`, Xvfb) |
+| Typing vectors through the application's editor | `typing_vectors_pass_through_the_application_editor`: 1,232 of 1,232 (four option sets; `tabs` through `.editorconfig`) |
+| Two views of one document | `ide-workbench` `editing` property test (two views, 6 seeds × 1,500 steps); the split test in the application |
+| Selections, multi-caret, undo and redo through the core | `moves_reach_the_core_and_core_moves_reach_the_view`, `several_carets_type_as_one_undo_step` |
+| Decorations: diagnostics, breakpoints, ghost text | `application_decorations_and_gutter_marks_are_drawn`, `a_click_in_the_gutter_sets_and_clears_a_breakpoint`; ghost text: `ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated` (existing) |
+| Syntax colours | `syntax_colours_arrive_after_opening`, `coloured_spans_draw_each_glyph_once` (both failed before their fixes; found in the window check) |
+| Popups, hover, go to definition, find | Existing `ui_tests`: `semantic_features_through_the_real_ui`, `editing_workflows_through_the_real_ui` pass unchanged |
+| Scroll and caret restore per tab | One view per document and pane, kept in the application's view state; `tabs`/`tabsrandom` workloads |
+| IME and AccessKit from the experiment | `ime_preedit_is_inline_and_only_a_commit_reaches_the_document`, `a_cancelled_composition_leaves_no_trace`, `the_accessibility_tree_has_lines_caret_and_selection`, `assistive_technology_reaches_text_outside_the_viewport` |
+| Existing tests unchanged in intent | 25 `ui_tests` pass with no assertion changed. The editor node is now a multi-line text input, so it needed explicit bounds (kittest clicked at a NaN point without them) |
+| 900 K file and a 100,000-character line | `large_files_and_long_lines_are_edited`; `large` and `longline` workloads |
+| One presenter call | `present::present`, called once per shown pane |
+| A hidden view builds nothing | The split test counts scenes: one per shown pane per frame, two with a split, one after it closes. Inactive tabs build none |
+| Bounds | Core decorations: per 64-line block and per line, for one frame. Syntax colours: 32 blocks per document. Accessibility: visible lines and 200 either side. Two panes at most. Layout and atlas caches as before |
+| No synchronous wait on services | Hover, completion and signature help stay asynchronous core requests, as before |
+| Old widget removed | `apps/desktop/src/editor.rs` deleted; nothing else draws text editing |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check` | Pass |
+| `cargo clippy --locked --all-targets -p ide-editor-view -p ide-workbench -p axiom-desktop -- -D warnings` | Pass |
+| `cargo test --locked -p ide-editor-view -p ide-workbench -p axiom-desktop` | All pass: `axiom` 36 (25 existing, 11 new) with 4 ignored; editor view 39; workbench 7 |
+| `cargo test -p axiom-desktop -- --ignored` (real-tool acceptance) | Not run: needs `lldb-dap`, `csharp-ls`, Pyright and debugpy, not installed here. CI's real-toolchains job runs them on dispatch |
+| `python3 -m unittest test_selection` (tools/ci) | Pass |
+| Window check: release `axiom` under Xvfb, `xdotool` click, type, Ctrl+S | Text typed and saved; Hebrew, CJK and emoji drawn in order (the old widget drew Hebrew left to right) |
+| `cd docs && npm run build` | Success |
+
+### Measurements
+
+Advisory. Virtual machine: cloud container, Xvfb 1920 × 1080 × 24 at scale 1, eframe 0.38 with glow on Mesa llvmpipe 25.2.8 (software GL), no physical display. Release builds of the old widget (7070d59) and the editor view (84afa95). Raw data: `data/native-frontend-nf003.json`.
+
+Startup, idle memory and typing, both builds run in the same session, a 200-line Rust file:
+
+| | Old widget | Editor view |
+|---|---|---|
+| First frame presented (median of 5) | 106.8 ms | 116.0 ms |
+| Idle PSS after 10 s (2 runs) | 93.9, 93.7 MiB | 99.0, 98.8 MiB |
+| Frames drawn in 10 s idle | 34, 36 | 8, 8 |
+| Typing, application's frame time, median / p95 (3 runs × 200 keys) | 0.43 / 0.54 ms | 0.90 / 1.04 ms |
+| Typing, eframe frame CPU incl. software GL, median / p95 | 1.56 / 2.09 ms | 1.95 / 2.43 ms |
+
+Workloads (`apps/desktop-web/scripts/workloads.py --runs 3`, medians of step medians, old / new). Peak memory is not compared: the old build's runs were an hour earlier, and its idle PSS moved by 22 MiB between sessions on this VM.
+
+| Workload | Passed | Steps (ms, old / new) |
+|---|---|---|
+| open50, open100 | 3/3, 3/3 | open 19.9 / 17.7, 19.1 / 17.4 |
+| tabs, tabsrandom | 3/3, 3/3 | switch 8.6 / 7.6, 8.3 / 7.3 |
+| cycles | 3/3 | open 18.1 / 15.2, close 7.2 / 6.9 |
+| workspace | 3/3 | switch 5.7 / 5.2 |
+| scroll | 3/3 | open 39.7 / 47.4, page 9.0 / 8.2 |
+| large (900 KB) | 3/3 | open 54.0 / 62.3, type 9.7 / 8.1 |
+| longline (1 MB line) | 3/3 | open 18.6 / 27.9, to end 7.9 / 13.9, type 7.3 / 13.6 |
+| files: minified JS / JSON | 3/3 | type 8.2 / 18.6, 9.0 / 17.7 |
+| files: log, lock, 50 MB, Unicode | 3/3 | type 11.1 / 8.4, 10.0 / 8.6, 10.2 / 8.4, 11.7 / 7.9 |
+| terminal, ai | 3/3, 3/3 | flood 343 / 306, stream 278 / 260 |
+
+Reading: ordinary editing, tab switches and scrolling cost the same or less. Startup is about 9 ms later and idle memory about 5 MiB higher (fonts and layout through Parley). Long single lines cost more to type at their end: 7 → 14 ms (1 MB line) and 8–9 → 18 ms (minified files). The old widget drew only the first 10,000 characters of a line, so its figure is not like for like. The likely cause, not yet profiled, is the direction scan the view repeats from the line start after each edit: it keeps no scan state from before the edited byte. This is recorded as an open item below.
+
+### Parity lines closed
+
+None in the parity list (it lists the WebView's commands and views). Behaviour gained against the old widget: several carets, split panes, complex-script shaping and right-to-left text, emoji, inline IME composition, and the editor's text exposed to assistive technology.
+
+### Pending verification
+
+PV-3 added (real input methods and screen readers with the application's editor).
+
+### Limitations and unverified behaviour
+
+- **Open item, long-line typing cost:** typing at the end of a 1 MB line costs about 14 ms per key on this VM, twice the old widget (which did not draw past 10,000 characters). Keeping direction scan state from before an edit should remove most of it. It is not yet done.
+- Differences from the old widget: row height is 1.45 × the font size (was egui's row height). Fonts come from the system (JetBrains Mono, then the system monospace font), not egui's bundled fonts. Escape first clears a selection or extra carets, then leaves the editor. The scroll bar is the editor's own. Diagnostics are wavy lines made of short dashes.
+- Inline AI suggestion: the first line is drawn in the text; further lines are an overlay box (as before).
+- The 4 real-tool acceptance tests were not run here (tools not installed).
+- The window check ran under Xvfb with software GL; nothing on physical hardware (PV-2, PV-3).
+- NF-002's open defect (wrapped mixed-direction rows) is unchanged.
 
 ## Test inventory
 

@@ -48,6 +48,37 @@ A line of up to 4,096 bytes is laid out whole. A longer line is laid out in piec
 
 Tests compare pieces with the unbroken line: `crates/ide-editor-view/tests/text_correctness.rs`. Limits and the open defect: [validation ledger, NF-002](../roadmap/native-frontend-validation.md#nf-002-editor-view-text-correctness).
 
+## Editor in the application
+
+Since NF-003 the egui application (`axiom`) edits through the editor view. Its own editor widget is gone.
+
+```mermaid
+sequenceDiagram
+  participant E as egui input
+  participant H as apps/desktop editor_host
+  participant V as View (ide-editor-view)
+  participant A as doc adapter (ide-workbench)
+  participant C as core document
+  E->>H: keys, text, IME, pointer, AccessKit requests
+  H->>V: Action
+  V-->>H: Intent (or a move)
+  H->>A: apply / push selections
+  A->>C: one transaction, or selections only
+  A-->>V: selections of record
+  H->>V: paint
+  V-->>H: Scene
+  H->>H: present (one mesh)
+```
+
+- **One transaction per intent.** Typing, deleting and pasting with one caret go through the core's own typing rules. Several carets go as one replica update, so undo takes them back in one step.
+- **Selections of record.** The core holds the selections. A move or a click in the view goes to the core at once, so features that read the caret (hover, completion, go to definition, commands) agree with what is on screen. When something else moves them (find, a command, undo), the view takes them back in the next frame and scrolls to the caret.
+- **What the application adds to the text.** Syntax colours from the theme, the core's decorations (tinted ranges and wavy underlines with tooltips), breakpoints and the debugger's position in the gutter, and the debugger's predictions: notes after a line, struck-through code that cannot run, and marks for the next step and a failure. The view draws these from `LineDeco` and `LineMarks` and knows nothing of what they mean.
+- **One presenter call.** `present.rs` turns a scene into one egui mesh over the view's glyph atlas. Changing the renderer (NF-004) changes this file only.
+- **Popups** (completion, signature help, keyboard hover) and the further lines of an inline suggestion are egui overlays placed at points the view reports.
+- **Split.** The tab bar's Split button shows the active document in two panes, each with its own view (scroll position and carets). An edit in one pane carries the other pane's carets through it.
+- **Accessibility and input method.** The editor is one AccessKit text input named "Editor: *file*" with one text run per line. The runs cover the visible lines and 200 lines either side of the caret, and follow the caret when an assistive client moves it. Pre-edit text is shown inline at the caret; only a commit reaches the document.
+- **Bounds and idle cost.** There is no caret blink yet (NF-004 adds a bounded one), so an idle editor draws nothing. Only shown panes build a scene. Core decorations are read per 64-line block and kept for one frame only. Layout and atlas caches are bounded as before.
+
 ## What is not yet here
 
-As of NF-001 the egui application does not use the editor view yet (NF-003), the workbench model is the experiment's slice model (NF-007 grows it from the core's layout and the WebView's models), and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
+The workbench around the editor is still the egui application's own (NF-011 replaces it), the workbench model is the experiment's slice model (NF-007 grows it from the core's layout and the WebView's models), and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
