@@ -247,7 +247,7 @@ Forgetting one of these calls for a new subsystem is a security or leak bug, so 
 ## Frontend and session host boundary
 
 - The core exposes commands, queries, proposals and invalidations. It never renders.
-- `sorite-session-host` is an adapter: it validates untrusted input, converts to wire types and forwards events. It stops deriving state: its sixteen fingerprint reporters are replaced by core invalidations (PF-004).
+- `sorite-session-host` is an adapter: it validates untrusted input, converts to wire types and forwards events. It stops deriving state: since PF-004 the core's invalidations replace its fingerprint reporters for every area the core marks; the remainder is listed in the Phase 3A ledger.
 - AI orchestration moves from the frontends into the core session (PF-015), so each frontend only renders it.
 - View, status and command metadata come from the core's presentation registry. **The core says what exists** (descriptors, availability, origin); **the workbench model says where it is** (docks, tabs, focus, layout), as ADR 0044 defines for `ide-workbench`. The WebView page keeps working from the same registry until the default switch.
 - After the 013E parity freeze the WebView workbench and its session host receive fixes only. Phase 3A changes to them are limited to keeping them building and behaving identically when a core interface changes.

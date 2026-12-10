@@ -730,9 +730,23 @@ impl Ide {
 
     /// A held document's text changed: its semantic state (offsets,
     /// revision) is pulled again.
+    /// On the typing path: only sets a flag, without allocating.
     pub(crate) fn semantics_text_changed(&mut self, id: DocumentId) {
-        if self.semantic.shown.contains(&id) || self.semantic_documents().contains(&id) {
-            self.semantics_touched();
+        let s = &self.semantic;
+        let held = s.shown.contains(&id)
+            || s.completion.as_ref().is_some_and(|c| c.doc == id)
+            || s.hover.as_ref().is_some_and(|h| h.doc == id)
+            || s.signature.as_ref().is_some_and(|x| x.doc == id)
+            || s.code_actions.as_ref().is_some_and(|m| m.doc == id)
+            || s.outline.as_ref().is_some_and(|o| o.doc == id)
+            || s.occurrences.as_ref().is_some_and(|o| o.doc == id)
+            || s.folds.as_ref().is_some_and(|f| f.doc == id)
+            || s.hints.as_ref().is_some_and(|h| h.doc == id)
+            || s.tokens.as_ref().is_some_and(|t| t.doc == id)
+            || s.lenses.as_ref().is_some_and(|l| l.doc == id)
+            || s.snippet.as_ref().is_some_and(|f| f.doc == id);
+        if held {
+            self.semantic.touched = true;
         }
     }
 

@@ -16,7 +16,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-001 | Baseline, reconciliation and ledger | Done (limits listed) |
 | PF-002 | The `ide-contracts` crate | Done (limits listed) |
 | PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected). Stage A approved 2026-12-10; the four contract rules are in ADR 0051 |
-| PF-004 | Typed invalidation events from the core | Pending |
+| PF-004 | Typed invalidation events from the core | Done (remaining reporters listed) |
 | PF-005 | Caller identity and access classification | Pending |
 | PF-006 | Subsystem ownership and lifecycle | Pending |
 | PF-006A | Execution-target foundation and remote-readiness test target | Pending |
@@ -282,3 +282,77 @@ Written package: the close-out commit only. No product code, no dependency, no m
 - No candidate and no OS mechanism was exercised for Sorite; the only existing evidence is WebKitGTK's bubblewrap sandbox and Windows job-object tree ownership.
 - Not verified: Landlock kernel releases for ABIs after 1, Ubuntu's default for the user-namespace restriction per release, the status of macOS `sandbox_init`, AppContainer for unpackaged desktop helpers, cgroup use without systemd, V8's own licence, WebAssembly debugging per platform, componentisation toolchains for JavaScript, Python, .NET and Go.
 - No licensing question has an answer; the page marks which conclusions depend on them.
+
+## PF-004: Typed invalidation events from the core
+
+Commits `2472f6b` (the set; tasks, terminals, debugger), `a4ca52f` (search, diagnostics, semantics), `e622cbc` (version control, history, roots, explorer) and the close-out commit. Environment as in PF-001 (the same virtual machine class: 4 vCPU, Linux, no physical display).
+
+### What was built
+
+- `ide-core/src/invalidations.rs`: a bounded, coalescing set of `ide_contracts::wire::Invalidation` values per session. `Ide::mark` (crate-internal), `Ide::take_invalidations` (drain), `Ide::invalidation_counts` (marks, overflows), `Invalidations::take_marked` (a non-empty-since flag for frontends that only repaint). Capacity 256 distinct values. Coalescing: identical values merge; `Document` keeps the latest revision; `VcsDiff` merges document lists (over 256 documents it becomes `Vcs`); on overflow the whole set becomes one `Resync { target: Local }` until drained.
+- Marks at the point of change: tasks (run threads set a shared flag; the owner turns it into `Tasks`), terminals (version or exit per terminal), debugger (`ide-debug` `Session::version`, documents touched while a session is active), search and workspace symbols, diagnostics (store, documents, structured analysis, roots, reloads, language changes), semantics (a flag set wherever popup, outline, folds, hints, tokens, lenses or snippet state may change, turned into `Semantics { doc }` for current and previously shown documents when the set is drained; the typing path only sets the flag), version control and local history (where their version counters move), roots (epoch and generation), explorer (file-tree versions compared once per drain, O(roots)).
+- Session host: `Owner::report_invalidations` maps each value to its existing wire event; `Resync` announces every area. The fingerprint reporters for tasks, terminals, debugger, search, diagnostics and semantics, and the counter reporters for version control, history, roots and explorer, are deleted. Wire events and payloads are unchanged; the page was not touched.
+
+### Decisions
+
+- **Semantics are flagged, then marked at drain time.** Semantic state has more than forty mutation sites, many with early returns. Each mutating function sets one flag on entry; the drain turns it into per-document marks. A mark only means "pull again", so marking an unchanged document is harmless, and the set of documents is at most eleven.
+- **Explorer is compared at drain time.** File trees are plain data changed by owner commands, watcher batches and background listings; giving the tree access to the session to mark would widen its interface. Comparing per-root version counters at drain is O(roots), independent of open documents.
+- **The old fingerprints are kept as test oracles only** (`#[cfg(test)]`). Property tests drive random operation sequences and require every fingerprint change to be marked in the same poll or, for worker races, the next one. Removing a mark makes the matching test fail (checked for tasks, debugger, structured diagnostics, semantic responses and history).
+- **`IdeEvent::Changed` is unchanged.** The session host forwards it to the page as `changed`; deriving it from every mark would add page refreshes, and egui ignores it (it repaints on input). `take_marked` is there for a frontend that wants it (NF-007).
+- **Diagnostics oracle skips documents with no diagnostics.** Opening a document is announced by its own events, and the page shows nothing for an empty list.
+
+### Remaining reporters
+
+| Reporter (session host) | Why it stays in this package | Removed by |
+|---|---|---|
+| AI (`report_ai_changes`, `AiSession` version) | `AiSession` is owned by the host beside `Ide`, so the core cannot mark it | PF-015 (AI platform registries move AI state behind the core) |
+| Locations list (`check_locations`) | No contract variant for a global locations list; hash is over the list only, independent of open documents | PF-010 (the list becomes a registered view) |
+| Version-control operations, toolchains, managed toolchains (version counters) | O(1) counters with no contract variant; a variant needs a contract version change | PF-006 (version control becomes a subsystem) and PF-011 (toolchains as providers) |
+| VCS diff, history and merge change queues (`vcs_take_*`) | Already filled at the point of change and drained; they carry ids (comparisons, views, paths) that `Invalidation` cannot name | PF-006 |
+| Per-document disk state, language status, closed or moved documents, background revisions | Compared per open document each turn; language status has many inputs (services, schemas, EditorConfig, profile, trust) and needs its own property test | P4-040 (remaining subsystem migration); the residual per-document cost is the measurement below |
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| `mark` internal, `take_invalidations` public, fixed capacity, documented coalescing | `invalidations.rs` module documentation; unit tests `identical_values_merge_and_documents_keep_the_latest_revision`, `vcs_diff_lists_merge` |
+| Overflow collapses to `Resync`, never drops silently | `a_storm_stays_bounded_and_overflow_becomes_one_resync` (10,000 marks: one `Resync`, counts (10000, 1)) |
+| A consumer pulling on `Resync` ends like one that saw every value | `pulling_on_resync_matches_seeing_every_value` (drains every 997 steps, must overflow) |
+| Every converted subsystem misses no change | `session-host/src/invalidation_tests.rs`: tasks, terminals, debugger (fake adapter), search, structured diagnostics, semantics plus server diagnostics (fake language server), explorer plus roots plus version control plus history |
+| Fingerprint reporters deleted; bridge tests unchanged | Reporters removed from `owner.rs`, `tasks.rs`, `terminal.rs`, `debug.rs`, `search.rs`, `diagnostics.rs`, `semantics.rs`, `vcs.rs`, `history.rs`, `files.rs`; `src-tauri` tests pass without edits |
+| Remainder listed with reasons and packages | Table above |
+| Rule for new subsystems | AGENTS.md engineering rules; [shared contracts](../architecture/platform/shared-contracts.md#3-typed-invalidation-events); [desktop WebView](../architecture/desktop-web.md) |
+| 64 events per turn | Unchanged: the host's per-turn bound applies after mapping |
+| Wire events unchanged; no page change | No change under `apps/desktop-web/src` |
+| Typing path only sets flags | `after_changes`: diagnostics and debugger marks, semantics flag; no allocation added (B-1 below) |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo fmt --check` in `session-host` | Clean |
+| `cargo clippy --all-targets -- -D warnings` for `ide-core`, `ide-debug`; in `session-host` | Clean |
+| `cargo test --workspace --locked` (root) | 906 passed, 0 failed, 27 ignored (PF-002: 877; 013E close-out raised it) |
+| `cargo test --lib` in `session-host` (includes the property tests) | 9 passed |
+| `cargo test` in `src-tauri` (Xvfb) | 25 suites, all passed (3 acceptance tests ignored as before) |
+
+### Measurements
+
+Release builds, same virtual machine as the PF-001 baseline, five runs each; advisory only.
+
+| Budget | Layer | Workload | Before (PF-001) | After |
+|---|---|---|---|---|
+| B-5 | Platform | Owner turn, no-op job, 100 open documents (`owner_turns --runs 5`) | p50 136 µs (79 to 141), p95 182 µs | p50 75 µs (75 to 135), p95 94 to 168 µs |
+| B-5 | Platform | Owner turn, one typed character, 100 open documents | p50 574 µs (358 to 691), p95 897 µs (561 to 969) | p50 248 µs (243 to 322), p95 326 to 662 µs |
+| B-5 | Platform | Owner turn, one typed character, 10 open documents | p50 107 µs (84 to 125) | p50 73 µs (73 to 111) |
+| B-5 | Platform | Owner turn, no-op job, 0 open documents | p50 28 µs (24 to 32) | p50 25 µs (24 to 26) |
+| B-1 | Core document | Keystroke, 100 KB Rust file (`axiom-perf --json`, 500 per run) | median 0.037 ms, p95 0.063 ms | median 0.030 ms (0.029 to 0.032), p95 0.042 to 0.051 ms |
+| B-1 | Core document | Keystroke, 900 KB Rust file | median 0.048 ms, p95 0.077 ms | median 0.033 to 0.038 ms, p95 0.047 to 0.057 ms |
+
+The owner turn still grows with open documents (25 µs at 0, 75 µs at 100, no-op job): that is the per-document reporters listed above, mainly language status. B-5's "independent of open documents" is therefore **not yet met**; it moves with P4-040.
+
+### Limitations and unverified behaviour
+
+- Pulls for documents and semantic state carry revisions; tasks, debugger, search and the explorer return current state without one. The owner thread serialises drains and pulls, so an older result cannot overtake a newer one in the WebView; a remote consumer needs revisions there (PF-006A).
+- The 64-event bound is unchanged and still counts mapped wire events, not invalidations.
+- macOS and Windows run in the extended CI tier only.
