@@ -504,24 +504,11 @@ pub struct Ide {
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
-    /// Structured analysis of JSON, YAML and TOML documents.
-    structured: ide_languages::structured::StructuredService,
-    /// Outline or folds asked for before an analysis was ready.
-    wanted: supporting::Wanted,
+    /// Structured documents (JSON, YAML, TOML, Markdown) and schemas.
+    supporting: supporting::SupportingState,
     /// Events produced outside a poll (a Markdown link followed from a
     /// command), delivered by the next [`Ide::poll`].
     pub(crate) pending_events: Vec<IdeEvent>,
-    /// Structured documents edited since the last poll.
-    structured_pending: BTreeSet<DocumentId>,
-    /// Compiled `[schemas]` and built-in associations.
-    schema_associations: ide_schemas::Associations,
-    schema_cache: supporting::SchemaCache,
-    /// Project schema associations per workspace folder.
-    project_schemas: supporting::ProjectSchemas,
-    /// The project association file was edited: re-post every structured
-    /// document at the next poll.
-    project_schemas_edited: bool,
-    schema_download: Option<supporting::Download>,
     background: Background,
     /// What each background job was for, to apply or drop its result.
     jobs: HashMap<JobId, PendingJob>,
@@ -658,19 +645,24 @@ impl Ide {
         }
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
-        let git = options.git.clone().or_else(|| {
-            // Through the toolchain service's Git probes (a quick
-            // discovery that runs nothing); the full snapshot follows.
-            let host = options
-                .toolchain_host
-                .clone()
-                .unwrap_or_else(ide_toolchains::Host::current);
-            let overrides = toolchains::user_overrides(&settings, &saved_overrides);
-            ide_vcs::git::command::find_git(&host, &overrides)
-        });
-        let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(
-            ide_vcs::git::GitProvider::new(git, options.global_excludes.clone()),
-        )];
+        let git_provider = match options.git.clone() {
+            Some(git) => ide_vcs::git::GitProvider::new(Some(git), options.global_excludes.clone()),
+            // Through the toolchain service's Git probes (a quick discovery
+            // that runs nothing), the first time version control needs Git:
+            // not at session creation (R-23).
+            None => {
+                let host = options
+                    .toolchain_host
+                    .clone()
+                    .unwrap_or_else(ide_toolchains::Host::current);
+                let overrides = toolchains::user_overrides(&settings, &saved_overrides);
+                ide_vcs::git::GitProvider::lazy(
+                    move || ide_vcs::git::command::find_git(&host, &overrides),
+                    options.global_excludes.clone(),
+                )
+            }
+        };
+        let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(git_provider)];
         vcs_providers.extend(options.vcs_providers);
         let vcs = vcs::VcsState::new(vcs_providers, options.vcs, Arc::clone(&waker));
         for refused in vcs.refused() {
@@ -685,18 +677,20 @@ impl Ide {
                 manager_waker()
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
-            structured: ide_languages::structured::StructuredService::new(
-                ide_languages::structured::Limits::default(),
-                Arc::clone(&waker),
-            ),
-            wanted: supporting::Wanted::default(),
+            supporting: supporting::SupportingState {
+                structured: ide_languages::structured::StructuredService::new(
+                    ide_languages::structured::Limits::default(),
+                    Arc::clone(&waker),
+                ),
+                wanted: supporting::Wanted::default(),
+                structured_pending: BTreeSet::new(),
+                schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
+                schema_cache: supporting::SchemaCache::default(),
+                project_schemas: HashMap::new(),
+                project_schemas_edited: false,
+                schema_download: None,
+            },
             pending_events: Vec::new(),
-            structured_pending: BTreeSet::new(),
-            schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
-            schema_cache: supporting::SchemaCache::default(),
-            project_schemas: HashMap::new(),
-            project_schemas_edited: false,
-            schema_download: None,
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
             symbols: symbols::SymbolState::default(),
@@ -1331,7 +1325,7 @@ impl Ide {
             self.services.close_document(key, uri);
         }
         self.syntax.close(id.0);
-        self.structured.close(id.0);
+        self.supporting.structured.close(id.0);
         self.forget_editorconfig(id);
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
@@ -1477,10 +1471,10 @@ impl Ide {
         }
         if let Some(state) = &mut doc.structured {
             // Posted (with its schema decided again) at the next poll.
-            self.structured_pending.insert(id);
+            self.supporting.structured_pending.insert(id);
             if doc.path.ends_with(ide_schemas::PROJECT_FILE) {
                 // Every structured document decides its schema again.
-                self.project_schemas_edited = true;
+                self.supporting.project_schemas_edited = true;
             }
             if let Some(lock) = state.lockfile.filter(|_| !state.warned) {
                 state.warned = true;
@@ -2969,7 +2963,7 @@ impl Ide {
     /// Returns `false` on timeout.
     pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
         self.flush_structured();
-        let done = self.syntax.wait_idle(timeout) & self.structured.wait_idle(timeout);
+        let done = self.syntax.wait_idle(timeout) & self.supporting.structured.wait_idle(timeout);
         self.apply_syntax_updates();
         self.apply_structured_results();
         done

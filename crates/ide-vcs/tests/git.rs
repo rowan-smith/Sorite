@@ -537,3 +537,25 @@ fn filter_discovery_failures_and_late_filters_are_refused() {
     fs::write(&config, good).unwrap();
     provider().status(&repo, &c).expect("status after the fix");
 }
+
+/// PF-006 (R-23): a session does not look for Git until version control
+/// first needs it.
+#[test]
+fn a_lazy_provider_looks_for_git_on_first_use_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let provider = GitProvider::lazy(
+        move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            None
+        },
+        GlobalExcludes::None,
+    );
+    assert!(!provider.git_resolved());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(provider.git().is_none());
+    assert!(provider.git().is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "looked for once");
+    assert!(provider.git_resolved());
+}
