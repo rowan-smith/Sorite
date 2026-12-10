@@ -11,6 +11,8 @@
 //! Windows: the child is assigned to a job object configured to kill every
 //! member when the job is closed. Closing the job kills the tree. A child
 //! that starts a grandchild in the instant before assignment could escape.
+//! Every child is created without a console window (`CREATE_NO_WINDOW`):
+//! supervised processes are never interactive.
 
 use std::process::{Child, Command, ExitStatus};
 
@@ -121,7 +123,20 @@ mod imp {
         job: Mutex<Option<Job>>,
     }
 
-    pub(crate) fn prepare(_command: &mut Command) {}
+    /// `CREATE_NO_WINDOW`: a console program gets a console without a
+    /// window. Without it, a console program started by a GUI-subsystem
+    /// parent (the release application has no console) gets a new, visible
+    /// console window, which with Windows Terminal as the default terminal
+    /// opens a terminal window that takes focus. Descendants inherit the
+    /// hidden console, so they stay windowless too. GUI programs ignore the
+    /// flag. Interactive sessions never come through here: the integrated
+    /// terminal uses a pseudo console (`ide-terminal`).
+    pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    pub(crate) fn prepare(command: &mut Command) {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
 
     impl Tree {
         pub(crate) fn adopt(child: &Child) -> std::io::Result<Self> {

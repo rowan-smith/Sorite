@@ -494,7 +494,7 @@ impl Ide {
             self.managed.version += 1;
         }
         if finished {
-            self.toolchains_rediscover();
+            self.toolchains_refresh();
         }
     }
 

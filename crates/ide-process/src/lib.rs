@@ -14,6 +14,14 @@
 //!   reap; `kill` and `terminate` only signal. Output pipes are always
 //!   drained and kept within fixed bounds.
 //!
+//! - **No windows.** Supervised processes are never interactive: on Windows
+//!   they start without a console window (`CREATE_NO_WINDOW`). The
+//!   integrated terminal is the interactive path (`ide-terminal`, a pseudo
+//!   console), and debug targets are started by their adapters.
+//! - **Counted.** Launches, failures and concurrency are counted process
+//!   wide ([`launch_stats`]); failures are logged, rate limited, by
+//!   executable name and owner only.
+//!
 //! The supervisor does not decide *whether* something may run: callers
 //! check workspace trust before calling [`Supervisor::spawn`].
 
@@ -21,6 +29,7 @@ pub mod framing;
 mod output;
 mod platform;
 pub mod session;
+mod stats;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -32,6 +41,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use output::redact;
+pub use stats::{LaunchStats, ProviderCounts, launch_stats};
 
 /// Who a process belongs to, for status, logs and clean-up.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -308,7 +318,10 @@ impl Supervisor {
         command.stderr(Stdio::piped());
         platform::prepare(&mut command);
 
+        let executable = stats::executable_name(resolved.as_deref().unwrap_or(&spec.program));
+        let started_at = Instant::now();
         let mut child = command.spawn().map_err(|source| {
+            stats::could_not_start(&spec.owner.provider, &executable, &source);
             if source.kind() == std::io::ErrorKind::NotFound {
                 SpawnError::NotFound {
                     program: program.clone(),
@@ -326,6 +339,7 @@ impl Supervisor {
                 // Fail closed: a process we cannot own is not left running.
                 let _ = child.kill();
                 let _ = child.wait();
+                stats::could_not_start(&spec.owner.provider, &executable, &err);
                 return Err(SpawnError::Containment {
                     program,
                     message: err.to_string(),
@@ -383,6 +397,7 @@ impl Supervisor {
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         lock(&self.registry).live.insert(id, Arc::clone(&shared));
+        stats::started(&spec.owner.provider, &executable);
 
         // Watchdog: deadlines and the forced kill after a graceful stop.
         {
@@ -413,6 +428,19 @@ impl Supervisor {
                 {
                     let mut state = lock(&shared.state);
                     let reason = state.kill_reason.unwrap_or(ExitReason::Exited);
+                    let success = status.as_ref().is_some_and(|s| s.success());
+                    let described = status
+                        .as_ref()
+                        .map_or_else(|| "unknown status".into(), platform::describe);
+                    stats::ended(
+                        &shared.owner.provider,
+                        shared.owner.operation,
+                        &executable,
+                        started_at.elapsed(),
+                        success && reason == ExitReason::Exited,
+                        &described,
+                        reason,
+                    );
                     state.report = Some(ExitReport {
                         reason,
                         code: status.as_ref().and_then(|s| s.code()),

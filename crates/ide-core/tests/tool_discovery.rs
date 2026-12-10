@@ -283,3 +283,52 @@ fn folder_override_files_apply_only_where_programs_may_run() {
     let broken = wait_for_snapshot(&mut ide, Some(&snap));
     assert!(broken.diagnostics.iter().any(|d| d.tool == "overrides"));
 }
+
+/// Regression (Windows process storms): rediscovery did not remember what
+/// programs printed, so every run (each newly activated ecosystem, each
+/// version file change) started every `--version` and registry query
+/// again. Now an unchanged program is not run again; asking to rediscover
+/// runs everything.
+#[test]
+fn rediscovery_reuses_version_reads_until_asked_to_refresh() {
+    let m = Machine::new();
+    let mut ide = m.ide("", &[]);
+    ide.toolchains_activate_languages(&["python"]);
+    let first = wait_for_snapshot(&mut ide, None);
+    let (_, ran) = ide.toolchains_probe_counts();
+    assert!(ran >= 1, "the system python was run once");
+
+    let mut last = first;
+    for _ in 0..3 {
+        ide.toolchains_rediscover();
+        last = wait_for_snapshot(&mut ide, Some(&last));
+    }
+    let (hits, again) = ide.toolchains_probe_counts();
+    assert_eq!(again, ran, "no program was started again");
+    assert!(hits >= 3, "answered from memory: {hits}");
+    assert_eq!(
+        last.of("python")
+            .iter()
+            .find(|i| i.executable.starts_with(&m.system))
+            .and_then(|i| i.version.as_deref()),
+        Some("3.11.7")
+    );
+
+    // A changed program is run again.
+    script(&m.system.join("python3"), "echo Python 3.11.10");
+    ide.toolchains_rediscover();
+    last = wait_for_snapshot(&mut ide, Some(&last));
+    assert_eq!(ide.toolchains_probe_counts().1, ran + 1);
+    assert_eq!(
+        last.of("python")
+            .iter()
+            .find(|i| i.executable.starts_with(&m.system))
+            .and_then(|i| i.version.as_deref()),
+        Some("3.11.10")
+    );
+
+    // Asking to rediscover runs every probe.
+    ide.toolchains_refresh();
+    wait_for_snapshot(&mut ide, Some(&last));
+    assert_eq!(ide.toolchains_probe_counts().1, ran + 1 + ran);
+}
