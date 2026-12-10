@@ -195,10 +195,11 @@ impl Retained {
             let Some(d) = self.clip(&r) else { continue };
             if on {
                 let px = self.px(r.color);
+                let a = u32::from(r.color[3]);
                 for y in d.y..d.y + d.h {
                     let row = ((y * self.width + d.x) * 4) as usize;
                     for p in self.front[row..row + (d.w * 4) as usize].chunks_exact_mut(4) {
-                        p.copy_from_slice(&px);
+                        blend(p, px, a);
                     }
                 }
             } else {
@@ -267,10 +268,11 @@ impl Retained {
         let Some(d) = self.clip(r) else { return };
         let (ya, yb) = (d.y.max(clip.y), (d.y + d.h).min(clip.y + clip.h));
         let px = self.px(r.color);
+        let a = u32::from(r.color[3]);
         for y in ya..yb {
             let row = ((y * self.width + d.x) * 4) as usize;
             for p in self.base[row..row + (d.w * 4) as usize].chunks_exact_mut(4) {
-                p.copy_from_slice(&px);
+                blend(p, px, a);
             }
         }
     }
@@ -315,6 +317,20 @@ impl Retained {
                 o[3] = 255;
             }
         }
+    }
+}
+
+/// Source-over of an unpremultiplied colour with alpha `a` onto an opaque
+/// pixel. Opaque colours are copied.
+pub(crate) fn blend(p: &mut [u8], px: [u8; 4], a: u32) {
+    if a >= 255 {
+        p.copy_from_slice(&px);
+    } else if a > 0 {
+        let inv = 255 - a;
+        for k in 0..3 {
+            p[k] = ((u32::from(px[k]) * a + u32::from(p[k]) * inv + 127) / 255) as u8;
+        }
+        p[3] = 255;
     }
 }
 

@@ -93,7 +93,8 @@ pub fn rasterize(
         );
         for yy in y0..y1 {
             for xx in x0..x1 {
-                out[(yy * width + xx) * 4..][..4].copy_from_slice(&c);
+                let p = &mut out[(yy * width + xx) * 4..][..4];
+                crate::raster::blend(p, [c[0], c[1], c[2], 255], u32::from(c[3]));
             }
         }
     };

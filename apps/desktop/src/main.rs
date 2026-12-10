@@ -5,11 +5,13 @@
 //! trust decisions live in `ide-core` and below.
 
 mod app;
+mod caret;
 mod debug_ui;
 mod editor_host;
 mod explorer;
 mod prediction_ui;
 mod present;
+mod renderer;
 mod style;
 mod tasks_ui;
 mod workflows;
@@ -35,6 +37,12 @@ pub struct Args {
     /// Configuration directory; `None` uses `AXIOM_CONFIG_DIR` or the
     /// platform default (tests pass a temporary one).
     pub config: Option<PathBuf>,
+    /// Renderer, presenter and caret asked for on the command line.
+    pub renderer: Option<renderer::Choice>,
+    pub presenter: Option<present::Kind>,
+    pub caret: Option<caret::Mode>,
+    /// What was chosen before the window, and why (diagnostics).
+    pub renderer_note: String,
     /// Language servers to use instead of the configured ones (UI tests).
     #[cfg(test)]
     pub language_servers: Vec<(
@@ -54,11 +62,17 @@ Options:
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print frame timings, exit (no save)
   --perf-workload <NAME>    Run one benchmark workload in FOLDER (apps/desktop-web/scripts/workloads.py), exit
+  --renderer <R>            Window renderer: auto (default), glow (OpenGL) or wgpu
+  --presenter <P>           Editor presenter: mesh (default) or retained (software surface)
+  --caret <C>               Caret: blink (10 s after input, then steady; default) or steady
   -h, --help                Show this help
   -V, --version             Show the version
 
 Environment:
   AXIOM_CONFIG_DIR          Configuration directory (default: platform config dir/axiom)
+  SORITE_RENDERER           As --renderer (the command line wins)
+  SORITE_PRESENTER          As --presenter
+  SORITE_CARET              As --caret
   RUST_LOG                  Log filter, e.g. info or ide_languages=debug
 ";
 
@@ -78,6 +92,18 @@ fn parse_args() -> Result<Args, String> {
             Some("--profile") => {
                 let value = iter.next().ok_or("--profile needs a value")?;
                 args.profile = Some(value.to_string_lossy().into_owned());
+            }
+            Some("--renderer") => {
+                let value = iter.next().ok_or("--renderer needs a value")?;
+                args.renderer = Some(value.to_string_lossy().parse()?);
+            }
+            Some("--presenter") => {
+                let value = iter.next().ok_or("--presenter needs a value")?;
+                args.presenter = Some(value.to_string_lossy().parse()?);
+            }
+            Some("--caret") => {
+                let value = iter.next().ok_or("--caret needs a value")?;
+                args.caret = Some(value.to_string_lossy().parse()?);
             }
             Some("--perf-startup") => args.perf_startup = true,
             Some("--perf-idle-memory") => {
@@ -147,7 +173,7 @@ fn install_panic_hint() {
 fn main() -> std::process::ExitCode {
     let process_start = Instant::now();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let args = match parse_args() {
+    let mut args = match parse_args() {
         Ok(args) => args,
         Err(message) => {
             eprintln!("{message}");
@@ -156,23 +182,61 @@ fn main() -> std::process::ExitCode {
     };
 
     install_panic_hint();
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Sorite")
-            .with_app_id("axiom")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([480.0, 320.0]),
-        renderer: eframe::Renderer::Glow,
-        ..Default::default()
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let asked = renderer::Asked {
+        cli_renderer: args.renderer,
+        env_renderer: env("SORITE_RENDERER"),
+        // `[native] renderer` in settings.toml: pending in the core (NF-R2).
+        settings_renderer: None,
+        cli_presenter: args.presenter,
+        env_presenter: env("SORITE_PRESENTER"),
     };
-    let result = eframe::run_native(
-        "Sorite",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::AxiomApp::new(cc, args, process_start)))),
-    );
-    match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(err) => {
+    let decision = renderer::decide(&asked, renderer::probe(), renderer::WGPU_BUILT);
+    if args.caret.is_none() {
+        args.caret = env("SORITE_CARET").and_then(|v| v.parse().ok());
+    }
+    log::info!("{}", decision.reason);
+    args.presenter = Some(decision.presenter);
+    args.renderer_note = decision.reason.clone();
+    // The app is created once, by whichever renderer starts.
+    let args = std::rc::Rc::new(std::cell::RefCell::new(Some(args)));
+    let created = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut late_error = None;
+    let result = renderer::start(&decision, |backend| {
+        let options = eframe::NativeOptions {
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_title("Sorite")
+                .with_app_id("axiom")
+                .with_inner_size([1280.0, 800.0])
+                .with_min_inner_size([480.0, 320.0]),
+            renderer: backend.eframe(),
+            ..Default::default()
+        };
+        let (args, made) = (args.clone(), created.clone());
+        let result = eframe::run_native(
+            "Sorite",
+            options,
+            Box::new(move |cc| {
+                made.set(true);
+                let mut args = args.borrow_mut().take().expect("created once");
+                args.renderer_note =
+                    format!("{} [running: {}]", args.renderer_note, backend.name());
+                Ok(Box::new(app::AxiomApp::new(cc, args, process_start)))
+            }),
+        );
+        match result {
+            // Failed before the window: the other renderer may work.
+            Err(err) if !created.get() => Err(err.to_string()),
+            Err(err) => {
+                late_error = Some(err.to_string());
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
+    });
+    match (result, late_error) {
+        (Ok(_), None) => std::process::ExitCode::SUCCESS,
+        (Ok(_), Some(err)) | (Err(err), _) => {
             eprintln!("axiom: could not start the window: {err}");
             std::process::ExitCode::FAILURE
         }

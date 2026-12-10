@@ -93,3 +93,31 @@ fn a_frame_costs_what_changed_and_a_blink_costs_the_caret() {
         &rasterize(&scene, &sh.atlas, w as usize, h as usize, true)
     ));
 }
+
+#[test]
+fn translucent_rectangles_blend_and_an_unchanged_scene_redraws_nothing() {
+    let src = Lines::new("one\ntwo\nthree\nfour\n");
+    let mut sh = Shared::new(Style::new(15.0), Colors::default());
+    let mut view = View::new();
+    let (w, h) = (300u32, 120u32);
+    view.set_size(w as f32, h as f32);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    scene.above.push(ide_editor_view::Rect {
+        x: 0.0,
+        y: 10.0,
+        w: 300.0,
+        h: 20.0,
+        color: [255, 200, 0, 64],
+    });
+    let mut surface = Retained::new(Order::Rgba, sh.style.row_h as u32);
+    surface.update(&scene, &sh.atlas, w, h, true);
+    let reference = rasterize(&scene, &sh.atlas, w as usize, h as usize, true);
+    assert!(same(surface.front(), &reference));
+    // Blended, not copied: the tint is neither the background nor the
+    // rectangle's colour.
+    let p = &surface.front()[((20 * w + 290) * 4) as usize..][..4];
+    assert!(p[0] > 0x1e && p[0] < 255 && p[2] < 0x40, "{p:?}");
+    assert!(surface.update(&scene, &sh.atlas, w, h, true).is_empty());
+    assert_eq!(surface.last_pixels, 0);
+}

@@ -12,6 +12,10 @@ publish.workspace = true
 name = "axiom"
 path = "src/main.rs"
 
+[features]
+# The wgpu window renderer besides glow (NF-004; chosen at run time).
+wgpu = ["eframe/wgpu"]
+
 [dependencies]
 ide-core.workspace = true
 ide-ai.workspace = true

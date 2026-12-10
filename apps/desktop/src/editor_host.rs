@@ -5,8 +5,8 @@
 //! actions, applies the view's intents to the core as one transaction
 //! each, keeps the core's selections of record and the view's in step,
 //! builds the view's scene and hands it to the presenter
-//! ([`crate::present`]). There is no caret blink, so an idle editor costs
-//! no CPU.
+//! ([`crate::present`]). The caret blinks for ten seconds after input and
+//! then stays on ([`crate::caret`]), so an idle editor costs no CPU.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -28,7 +28,7 @@ use ide_editor_view::{
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 
-use crate::present::{self, Atlas};
+use crate::present::{self, Presenter, Target};
 use crate::style::color;
 
 /// Pointer rest before hover information is requested.
@@ -45,16 +45,46 @@ const SCROLLBAR: f32 = 10.0;
 
 /// What every editor of the window shares: fonts, layout cache, glyph
 /// atlas and its texture, the scene being built. Created on first use.
-#[derive(Default)]
 pub struct Host {
     shared: Option<Shared>,
-    atlas: Atlas,
+    presenter: Box<dyn Presenter>,
+    /// Caret phase (blink after input).
+    pub caret: crate::caret::Caret,
     scene: Scene,
     /// Scenes built since start: a hidden editor adds nothing.
     pub paints: u64,
 }
 
+impl Default for Host {
+    fn default() -> Self {
+        Self::new(present::Kind::default())
+    }
+}
+
 impl Host {
+    pub fn new(kind: present::Kind) -> Self {
+        Self::with(kind, crate::caret::Mode::default())
+    }
+
+    pub fn with(kind: present::Kind, caret: crate::caret::Mode) -> Self {
+        Self {
+            shared: None,
+            presenter: present::new(kind),
+            caret: crate::caret::Caret::new(caret),
+            scene: Scene::default(),
+            paints: 0,
+        }
+    }
+
+    pub fn presenter(&self) -> present::Kind {
+        self.presenter.kind()
+    }
+
+    /// Bytes of CPU surfaces held by the presenter.
+    pub fn presenter_bytes(&self) -> usize {
+        self.presenter.bytes()
+    }
+
     /// The scene last built.
     #[cfg(test)]
     pub fn scene(&self) -> &Scene {
@@ -66,6 +96,7 @@ impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Host")
             .field("shared", &self.shared)
+            .field("presenter", &self.presenter.kind())
             .field("paints", &self.paints)
             .finish()
     }
@@ -703,6 +734,10 @@ pub fn show(
         }
     }
 
+    if has_focus && !actions.is_empty() {
+        host.caret.input(Instant::now());
+    }
+
     // Apply: each action is one view step; each intent one core
     // transaction; selections of record come back.
     for action in actions {
@@ -754,20 +789,27 @@ pub fn show(
     }
 
     // Paint.
+    let (caret_on, next_phase) = host.caret.phase(Instant::now());
+    if has_focus && let Some(next) = next_phase {
+        ctx.request_repaint_after(next);
+    }
     view.paint(shared, &src!(), &mut host.scene);
     host.paints += 1;
     let caret = view.caret_rect(shared, &src!());
     let tree = ctx
         .accesskit_node_builder(widget_id, |_| ())
         .map(|()| view.a11y_window(shared, &src!(), A11Y_MARGIN));
-    present::present(
+    host.presenter.present(
         &ui.painter_at(rect),
-        &mut host.atlas,
         shared,
         &host.scene,
-        origin,
-        ppp,
-        has_focus,
+        Target {
+            origin,
+            size: [size.x as u32, size.y as u32],
+            ppp,
+            slot: pane,
+        },
+        has_focus && caret_on,
     );
     if has_focus && let Some((x, y, w, h)) = caret {
         let cursor_rect = Rect::from_min_size(to_screen(x, y), Vec2::new(w / ppp, h / ppp));
