@@ -146,7 +146,7 @@ fn typing_vectors_pass_through_the_application_editor() {
 
 #[test]
 fn moves_reach_the_core_and_core_moves_reach_the_view() {
-    let (_dir, mut h) = editor_with("one two\nthree\n", "");
+    let (_dir, mut h) = editor_with("abcdef\nabcdef\n", "");
     caret(&mut h, 0);
     assert_eq!(view_heads(&h, 0), [Pos::new(0, 0)]);
     // The view moves; the core's selection of record follows at once, so
@@ -155,16 +155,17 @@ fn moves_reach_the_core_and_core_moves_reach_the_view() {
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
     frames(&mut h, 1);
     assert_eq!(core_selection(&h), (0, 2));
+    // Lines of the same characters: the column is kept whatever the font.
     h.key_press(Key::ArrowDown);
     frames(&mut h, 1);
-    assert_eq!(core_selection(&h).1, 10);
+    assert_eq!(core_selection(&h).1, 9);
     // Undo through the app's command goes to the core; the view follows.
     h.event(egui::Event::Text("X".into()));
     frames(&mut h, 1);
-    assert_eq!(active_text(h.state()), "one two\nthXree\n");
+    assert_eq!(active_text(h.state()), "abcdef\nabXcdef\n");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     frames(&mut h, 2);
-    assert_eq!(active_text(h.state()), "one two\nthree\n");
+    assert_eq!(active_text(h.state()), "abcdef\nabcdef\n");
     assert_eq!(view_heads(&h, 0), [Pos::new(1, 2)]);
 }
 
