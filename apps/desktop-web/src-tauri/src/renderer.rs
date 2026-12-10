@@ -22,6 +22,13 @@
 //! next start on.
 //! `gpu` and `software` override everything; WebKit's own environment
 //! variables still apply on top.
+//!
+//! WSL2 (WSLg) has no DRM render node: Mesa reaches the Windows GPU through
+//! `/dev/dxg` (the `d3d12` driver). That device counts as a render node,
+//! and a web process holding it open counts as rendering on the GPU.
+//! Render nodes that exist but this user cannot open are reported in the
+//! decision's reason (the usual fix is the `render` group), because Mesa's
+//! own warnings about them do not say what to do.
 
 use std::path::{Path, PathBuf};
 
@@ -87,6 +94,51 @@ pub fn find_render_node(dri: &Path, sys_drm: &Path) -> Option<RenderNode> {
     })
 }
 
+/// WSL2's GPU device (`/dev/dxg`), when this user can open it: Mesa's
+/// `d3d12` driver renders on the Windows GPU through it.
+pub fn find_dxg(dxg: &Path) -> Option<RenderNode> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dxg)
+        .ok()?;
+    Some(RenderNode {
+        name: "dxg".into(),
+        driver: Some("dxg".into()),
+    })
+}
+
+/// The best GPU device: a DRM render node, else WSL2's `/dev/dxg`.
+pub fn find_gpu(dri: &Path, sys_drm: &Path, dxg: &Path) -> Option<RenderNode> {
+    find_render_node(dri, sys_drm).or_else(|| find_dxg(dxg))
+}
+
+/// Render nodes in `dri` that exist but this user cannot open (names).
+pub fn inaccessible_render_nodes(dri: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dri) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("renderD"))
+        })
+        .filter(|p| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(p)
+                .is_err()
+        })
+        .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    out.sort();
+    out.truncate(8);
+    out
+}
+
 /// Whether a WebGL `UNMASKED_RENDERER_WEBGL` string names a software
 /// rasteriser.
 pub fn is_software_renderer(renderer: &str) -> bool {
@@ -144,8 +196,10 @@ pub fn web_process_uses_render_node(proc_dir: &Path, root: u32) -> Option<bool> 
             continue;
         };
         let uses = fds.flatten().any(|fd| {
-            std::fs::read_link(fd.path())
-                .is_ok_and(|t| t.to_string_lossy().starts_with("/dev/dri/renderD"))
+            std::fs::read_link(fd.path()).is_ok_and(|t| {
+                let t = t.to_string_lossy();
+                t.starts_with("/dev/dri/renderD") || t == "/dev/dxg"
+            })
         });
         found = Some(found.unwrap_or(false) || uses);
     }
@@ -301,6 +355,27 @@ mod tests {
         }
     }
 
+    /// Regression (Ubuntu under WSLg): WSL2 has no DRM render node, only
+    /// `/dev/dxg`; without it the GPU was taken as missing.
+    #[test]
+    fn wsl_gpu_device_counts_as_a_gpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let dri = dir.path().join("dri");
+        let sys = dir.path().join("sys");
+        let dxg = dir.path().join("dxg");
+        assert_eq!(find_gpu(&dri, &sys, &dxg), None);
+        std::fs::write(&dxg, b"").unwrap();
+        let found = find_gpu(&dri, &sys, &dxg).unwrap();
+        assert_eq!(found.name, "dxg");
+        let decision = decide(Renderer::Auto, Some(&found), None);
+        assert!(!decision.software && decision.probe, "{decision:?}");
+        // A DRM render node wins when there is one.
+        std::fs::create_dir_all(&dri).unwrap();
+        std::fs::write(dri.join("renderD128"), b"").unwrap();
+        assert_eq!(find_gpu(&dri, &sys, &dxg), Some(node(None)));
+        assert!(inaccessible_render_nodes(&dri).is_empty());
+    }
+
     // `/proc` and device links are Linux concepts.
     #[cfg(unix)]
     #[test]
@@ -325,6 +400,16 @@ mod tests {
             mk(13, 11, "WebKitWebProces", &["/dev/dri/renderD128"]);
             assert_eq!(web_process_uses_render_node(proc_dir, 10), Some(true));
         }
+        // WSLg: the web process renders through /dev/dxg.
+        let wsl = tempfile::tempdir().unwrap();
+        let p = wsl.path().join("20");
+        std::fs::create_dir_all(p.join("fd")).unwrap();
+        std::fs::write(p.join("stat"), "20 (sorite-web) S 1 1 1").unwrap();
+        let w = wsl.path().join("21");
+        std::fs::create_dir_all(w.join("fd")).unwrap();
+        std::fs::write(w.join("stat"), "21 (WebKitWebProces) S 20 1 1").unwrap();
+        std::os::unix::fs::symlink("/dev/dxg", w.join("fd/0")).unwrap();
+        assert_eq!(web_process_uses_render_node(wsl.path(), 20), Some(true));
     }
 
     #[test]

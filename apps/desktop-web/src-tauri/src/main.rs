@@ -160,7 +160,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use sorite_web::app::{Args, DialogAnswer, DialogRequest, EngineReport, Host};
-    use sorite_web::renderer::{ProbeCache, decide, find_render_node};
+    use sorite_web::renderer::{ProbeCache, decide, find_gpu, inaccessible_render_nodes};
     use sorite_web::sandbox::{self, SandboxState};
     use tauri::Manager;
 
@@ -182,7 +182,11 @@ mod linux {
                 sandbox::DISABLE_ENV
             );
         }
-        let node = find_render_node(Path::new("/dev/dri"), Path::new("/sys/class/drm"));
+        let node = find_gpu(
+            Path::new("/dev/dri"),
+            Path::new("/sys/class/drm"),
+            Path::new("/dev/dxg"),
+        );
         let config = args
             .config
             .clone()
@@ -198,6 +202,33 @@ mod linux {
             disable_hardware_acceleration: renderer.software,
         })
         .map_err(|_| "engine options were already set".to_owned())?;
+        let locked = inaccessible_render_nodes(Path::new("/dev/dri"));
+        if !locked.is_empty() {
+            renderer.reason.push_str(&format!(
+                "; {} exist but this user cannot open them (membership of the `render` group is the usual fix; Mesa's DRM and EGL permission warnings come from these)",
+                locked.join(", ")
+            ));
+        }
+        // One line a user can act on, next to Mesa's and GTK's own
+        // warnings (which name no cause or fix).
+        eprintln!(
+            "sorite: renderer {} ({}); GPU device {}; display {}",
+            if renderer.software {
+                "software compositing"
+            } else {
+                "GPU compositing"
+            },
+            renderer.reason,
+            node.as_ref().map_or_else(
+                || "none".to_owned(),
+                |n| format!(
+                    "{} ({})",
+                    n.name,
+                    n.driver.as_deref().unwrap_or("driver unknown")
+                )
+            ),
+            display_kind()
+        );
         log::info!(
             "sandbox {state:?}; renderer software={} ({})",
             renderer.software,
@@ -209,6 +240,29 @@ mod linux {
             node,
         };
         Ok(())
+    }
+
+    /// Wayland or X11 (and WSLg), for the renderer line.
+    fn display_kind() -> String {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let x11 = std::env::var_os("DISPLAY").is_some();
+        let backend = std::env::var("GDK_BACKEND").ok();
+        let wsl = std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .is_ok_and(|r| r.to_ascii_lowercase().contains("microsoft"));
+        let mut kind = match (wayland, x11) {
+            (true, true) => "Wayland (X11 also available)".to_owned(),
+            (true, false) => "Wayland".to_owned(),
+            (false, true) => "X11".to_owned(),
+            (false, false) => "none".to_owned(),
+        };
+        if let Some(b) = backend {
+            kind.push_str(&format!(", GDK_BACKEND={b}"));
+        }
+        if wsl {
+            kind.push_str(", WSL");
+        }
+        kind
     }
 
     /// Print `message` and show it in a dialog when a display is available,
