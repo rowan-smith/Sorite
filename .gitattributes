@@ -1,0 +1,3 @@
+# Test oracles compared byte for byte with generated text: LF on every OS.
+crates/ide-core/tests/fixtures/*.txt text eol=lf
+crates/ide-core/tests/fixtures/*.json text eol=lf

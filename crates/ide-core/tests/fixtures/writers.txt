@@ -1,0 +1,24 @@
+# Core modules that write files or change a document's text directly
+# (PF-008). Reviewed: none of them is reachable by an agent or extension
+# except through a proposal. Regenerate with UPDATE_WRITERS=1 and review.
+# config: settings files the user edits. fileops: the user's own Explorer
+# operations. fsio: saving (the user saves). history: the local history
+# store. linefiles: EditorConfig and formatting of the user's document.
+# proposals: the change journal. recovery: crash copies and recovering
+# them. resources: file operations of a reviewed proposal or the user.
+# search: the user's replace. transaction: the commit function's text
+# step. trust: the trust store. vcs_merge: the user's merge choices.
+# workspace: workspace definition files.
+config.rs disk
+fileops.rs disk
+fsio.rs disk
+history.rs disk
+linefiles.rs text
+proposals.rs disk
+recovery.rs disk text
+resources.rs disk
+search.rs text
+transaction.rs text
+trust.rs disk
+vcs_merge.rs text
+workspace.rs disk

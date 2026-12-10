@@ -18,11 +18,11 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected). Stage A approved 2026-12-10; the four contract rules are in ADR 0051 |
 | PF-004 | Typed invalidation events from the core | Done (remaining reporters listed) |
 | PF-005 | Caller identity and access classification | Done (limits listed) |
-| PF-006 | Subsystem ownership and lifecycle | Pending |
-| PF-006A | Execution-target foundation and remote-readiness test target | Pending |
-| PF-007 | Command handler registry | Pending |
-| PF-008 | Unified plain-data proposals | Pending |
-| PF-009 | Capability registry | Pending |
+| PF-006 | Subsystem ownership and lifecycle | Done (limits listed) |
+| PF-006A | Execution-target foundation and remote-readiness test target | Done (limits listed) |
+| PF-007 | Command handler registry | Done (limits listed) |
+| PF-008 | Unified plain-data proposals | Done (limits listed) |
+| PF-009 | Capability registry | Done (limits listed) |
 | PF-010 | Presentation registry and declarative views | Pending |
 | PF-011 | Provider header, supervised services and execution targets | Pending |
 | PF-012 | One outbound client and one redaction module | Pending |
@@ -646,3 +646,150 @@ Native dispatch is within noise of the previous direct call. The first run after
 - Typed command arguments (shared-contracts §2) are not built; no command takes arguments yet.
 - Declarative handlers are still the two manifest actions; command sequences and settings changes arrive with manifest format 4 (PF-013).
 - The WebView was not run by hand. The page change only removes the appended list, which the `src-tauri` test checks is now supplied by the host in the same shape and order.
+
+## PF-008: Unified plain-data proposals
+
+Commits `pf(008)` (two: the engine, then the tests, docs and close-out). Environment as in PF-001 (Linux virtual machine, Rust 1.97.0).
+
+### What was built
+
+- **One commit function**, `Ide::commit_proposal` (`crates/ide-core/src/proposals.rs`). It runs the access check for the approver, then the text engine's checks (and, after a review, that nothing moved since), then the text as one transaction, then the file operations as one journalled resource transaction. `apply_proposal`, `apply_reviewed` and `apply_reviewed_with_resources` keep their signatures and call it.
+- **Plain-data submission.** `submit_proposal`, `review_proposal`, `approve_proposal`, `reject_proposal` and `expire_proposals`, with `ProposalSource::Caller` for the proposer. `proposal_from_contract` converts the `ide-contracts` `Proposal`. Pending proposals are a subsystem (`ProposalStore`): they expire as time passes and are dropped when their folder closes.
+- **Order, journal and rollback** (`resources.rs`). Proposal operations run in ADR 0058 order (`commit_order`). A journal entry in `<config>/recovery/changes/` is flushed before the first step and marked after each. A failure triggers a rollback job that runs every undo step newest first and records each result. Undoing a committed proposal undoes its text too.
+- **Interrupted changes.** `interrupted_changes` and `resolve_interrupted_change` (roll back or keep), with a notice at start.
+- **Fault injection** (`testing` feature): `set_proposal_fault_hook` makes any step fail, or stop as if the process died.
+- **Fix found by the property test.** A text edit that changes nothing left no undo step, but it was still recorded in the transaction. Undoing the transaction then undid an older change. Such documents are no longer recorded.
+- **Audit outcomes.** `AuditOutcome::Outcome` records proposals committed, rejected and expired.
+
+### What already satisfied the rules
+
+- The four sources the audit named already built the one core `EditProposal`: AI edits (`proposal_from_plan`), local-history restore, version-control ignore rules, and language-server edits with resource operations. No conversion was needed, only the single apply path.
+- The resource transaction already had a simulated preview, stamps re-checked on the worker, a stop at the first failure, and undo that leaves changed results alone. Its undo is reused as the rollback step.
+- The recovery store's session locks are reused to tell an interrupted change (its session is gone) from a running one.
+- Path checks (inside a root, never the root, links never followed, no overwrite) are the engines' own, so no validation code was duplicated. The contract type's structural checks (`Proposal::validate`) run first.
+
+### Decisions
+
+- **Closed files are not written.** A commit opens a closed file as an unsaved buffer, as before. The step "replace closed files by temporary file and rename" therefore has nothing to do, and no commit writes text to disk.
+- **Deletions keep their local-history copy.** They are not moved into a recovery area, so the existing Explorer behaviour and its tests are unchanged. A rollback reports a deletion as not rolled back. Deletions run last, so this happens only when a later deletion fails or the process stops during deletions.
+- **Order is kept when operations touch the same path.** A language server may delete and recreate a file in a stated order, and that order is a dependency.
+- **Approval.** Only `Caller::User` with no delegates may approve, so an agent, an extension or a chain through either is refused. No grant covers any kind of proposal yet, so every agent and extension proposal is reviewed. Extensions cannot submit at all yet, because they have no grants (PF-005).
+- **Explorer operations are unchanged.** The user's own Explorer operations do not roll back automatically; they report and offer undo as before.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| One commit function for all sources | `Ide::commit_proposal`; the three public apply functions call it. `ai_session` (inline suggestions), `semantics`, `search`, `templates`, `history` and `vcs` reach it through them |
+| Plain data, no references into the core | `proposal_from_contract` takes the `ide-contracts` `Proposal` (ids, relative paths, positions, versions) |
+| Validation: bounds, overlap, root-relative paths, links, access per path | `bad_proposals_are_refused_before_review` (escaping paths, a link, overlapping edits, oversized, extension denied) |
+| Stale returns `Stale` with current state; nothing applied | Same test (changed file with its current version, wrong document revision, source changed between review and approval) |
+| Approval by the person only; no self-approval | `only_the_person_approves_and_never_through_a_delegate` |
+| Pending bounded per caller, explicit expiry, audited | `pending_proposals_are_bounded_per_caller_and_expire`; audit entries asserted in two tests |
+| Fixed order; journal before the first step; removed on completion | `an_agents_proposal_is_reviewed_and_committed_in_adr_order` |
+| Property: text-only commits whole or not at all, undo is exact, stale never commits | `text_only_proposals_commit_whole_and_undo_exactly` (6 seeds × 150 random proposals over three open documents) |
+| Fault injection at every step (injected failure such as a full disk or denied permission, file changed underneath, target exists) | `a_failure_at_any_step_rolls_back_and_reports_every_operation`: outcomes match the tree, which is back to its prior state apart from what the fault wrote; text undone; journal gone |
+| Rollback never clobbers changed content | `rollback_leaves_content_that_changed_after_the_step` |
+| Crash after each journal marker; recovery choices | `an_interrupted_change_is_offered_at_the_next_start` (crash before each of the 4 steps and after the last; both choices) |
+| Undo of a committed mixed proposal as one step | `a_committed_mixed_proposal_undoes_as_one_step` |
+| Writer enumeration | `writers_are_enumerated_and_agents_only_propose` with `tests/fixtures/writers.txt` (reviewed list; the AI modules write nothing directly) |
+| Existing proposal tests unchanged | `transactions`, `resources`, `semantics`, `history`, `ai*` and the `src-tauri` suites pass with no test edited |
+| No atomicity claim | Module docs, shared contracts, history page, limitations and ADR 0058 note say "not atomic" |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --no-fail-fast` | All passed (10 new in `proposals`, fast tier) |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` and `src-tauri` | Clean |
+| `cargo test` in `src-tauri` (Xvfb) | 25 suites, 93 tests pass, 0 failed |
+| Docs build | Success |
+
+Extended CI on three operating systems runs at the Stage B checkpoint; platform differences in rename semantics are recorded there.
+
+### Measurements
+
+None were taken; this package sets no performance budget. Validation is linear in the number of changes and edits (one sort per text change) and bounded by `MAX_CHANGES` and `MAX_EDITS`. The commit's text step is the existing engine's.
+
+### Limitations and unverified behaviour
+
+- Neither workbench has a view for interrupted changes. The person sees a notice at start, and the choices exist in the core API.
+- Pending proposals have no bridge command or review panel. Agents in the product still build core proposals through the AI host; the submission path is for the extension and agent protocols to come.
+- A deletion is never rolled back from disk.
+- The rename and no-clobber guarantees differ by platform (no-clobber renames on Linux only; see the limitations page). Fault injection ran on Linux only.
+- Extensions cannot submit proposals until they have grants (PF-013).
+
+## PF-009: Capability registry
+
+Commit `pf(009)`. Environment as in PF-001 (Linux virtual machine, Rust 1.97.0).
+
+### What was built
+
+- **Descriptor as contract data** (`ide-contracts`, `CapabilityDescriptor`): id and version, contract id, description, output, JSON Schema of the input, access class, cost hints, limits (`Budget`), origin, whether it is offered as a tool, and a context role with a priority.
+- **The registry** (`crates/ide-core/src/capabilities.rs`). Entries in registration order with an index by id. Handlers are the same four kinds as commands; only native handlers run, the other three are refused at registration. Registration also refuses duplicates (naming both origins), bad ids, and inconsistent roles (a context source must be a query and not a tool; an entry that is not a tool must be a query; every entry declares an output bound and a time limit). It is a subsystem (ADR 0054) and marks `Registry{Capabilities}` when it changes.
+- **Three views.** `tools()` is the whole tool list an agent sees; `context_sources()` is what context collection asks, in priority order; `list(filter)` and `Ide::call_capability` serve any caller with access.
+- **The built-in table** (`capability_handlers.rs`): the 11 AI tools with the same ids, descriptions, schemas and limits; 5 shared read-only queries (`sorite.outline`, `sorite.workspace_symbols`, `sorite.vcs_status`, `sorite.vcs_diff`, `sorite.toolchain_snapshot`); the 11 context sources (`sorite.context.*`). Each handler is one function.
+- **One call path.** An agent's call (`ToolSession::start_tool`) and a query (`Ide::call_capability`) both look the entry up, run the access check with the entry's class, apply the caller's limits, then call the handler. Results are cut to the entry's output bound and marked `[truncated]`. Calls have a deadline (the caller's or the entry's, whichever is sooner); cancelling the caller's token ends a call; a result for an older document revision or permission epoch is returned as `Stale`; unregistering an entry ends its calls as unavailable.
+- **Per-caller limits** for background callers (agents and extensions): 4 calls in flight and 120 calls a minute by default, refused with a typed `Limit` error. The person is not limited.
+- **User-first scans.** The scan pool has a second queue for background callers' scans. A worker takes from it only when none of the person's scans is waiting.
+- **Counters** by origin and by caller: calls, denials, failures, time and bytes, bounded to 64 keys plus `other`, for the resource monitor (Phase 3 030).
+- **`ide-ai` declares no tools.** `ToolDef` names its validator; `ToolInput` is the tool id, the validated arguments, a summary and the paths. The agent takes its tools from the host (`AiHost::ai_tools`) and filters them by the run's grants for each turn. Context collection asks only the sources the host registered.
+- **Line endings.** Core test fixtures are checked out with LF on every system (`.gitattributes`), fixing the Windows failures another branch reported for `access-classes.txt` and `commands.txt`.
+
+### Decisions
+
+- **Context requests keep their typed form.** `ContextRequest` is the argument vocabulary the frontends already send; each variant names one registered source (`ContextRequest::source`). Collection asks only registered sources, in their registered priority. Generic arguments for sources contributed by extensions wait for a runtime or adapter (PF-014, PF-015).
+- **Tool validators stay in `ide-ai`.** They are pure functions next to the typed inputs, and the host names one per tool. The list itself is only the registry.
+- **A query cannot propose or act.** Proposal and privileged entries are refused as queries; they are reached only as agent tools, with their review or approval.
+- **The tool list is filtered per turn.** The debugger snapshot is offered only while the run holds the debugger grant. Every call is still checked when made.
+- **Workspace symbols share one slot with Quick Open.** A background query is refused while the person's own search is still arriving, and a search the person starts replaces it (the background call ends as stale).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| No fixed tool list in `ide-ai` or `ide-core`; the list is the registry | `ToolRegistry::new` only; `generated_tool_specifications_are_unchanged` compares `Ide::ai_tools` with `tests/fixtures/tool-specs.json`, dumped from the code before this package |
+| Migrated tools behave the same | `ai_tools`, `agent_scans`, `ai`, `search_scope`, `nested_trust`, `hardening_acceptance`, `multi_root` and the `ide-ai` suites pass. Two test edits: the inputs are built by the validator instead of enum variants, and one agent test now checks the grant-filtered list |
+| Registered shared queries | `queries_answer_through_the_registry`; classes in `access-classes.txt` |
+| Context collection iterates registered sources | `context_comes_from_registered_sources_only` |
+| Access matrix per capability | `access_matrix_follows_the_registered_class` (3 callers × 3 folder states × every entry) and the reviewed `access-classes.txt` |
+| Grants checked per call | `a_tool_unregistered_mid_run_is_refused_per_call`; per-call check in `start_registered` |
+| Limits and flood (I-10) | `a_flood_from_a_background_caller_is_limited_and_the_person_is_not`; `the_persons_scans_run_before_queued_background_scans` (unit test of the scan queue) |
+| Stale results dropped (I-9) | `a_late_result_for_an_older_revision_is_stale` |
+| Cancellation and deadline | `cancelling_or_passing_the_deadline_ends_a_call_mid_way` |
+| Bounded output with a marker | `an_oversized_result_is_cut_and_marked` |
+| Synthetic second registrant, slow and oversized | The `acme.*` entries in `tests/capabilities.rs` |
+| Registration rules | `registration_refuses_duplicates_bad_ids_foreign_handlers_and_bad_roles` |
+| Counters | Asserted in the flood and oversized tests |
+| Tool output framed as untrusted, existing redaction | Unchanged agent path (`frame_output`, `context::redact`); `output_is_framed_as_data` |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-ai -p ide-contracts --no-fail-fast` | 58 suites: 509 passed, 23 ignored, 1 failed: `session::missing_language_server_degrades_gracefully` (a notice count under load). It passed alone and in two more runs of its suite; it does not touch this package's code |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` and `src-tauri` | Clean |
+| `cargo test` in `src-tauri` (Xvfb); `session-host` library tests | 25 suites, 93 tests pass; 9 pass |
+
+### Measurements (B-6, B-7)
+
+`cargo run --release -p ide-core --example capability_dispatch`, 20,000 calls a round, five rounds (min to max of the round medians and 95th percentiles), Linux virtual machine. Advisory only.
+
+| Measure | p50 µs | p95 µs |
+|---|---|---|
+| Direct call: `known_tools` | 3.69 to 3.82 | 3.98 to 5.84 |
+| Registry: `sorite.toolchain_snapshot` (validate, access check, limits, handler, bound, count, poll) | 5.84 to 5.88 | 6.99 to 9.19 |
+| Lookup with 10, 1,000 and 10,000 entries | 0.06 | 0.06 |
+
+The registry call adds about 2 µs over the direct call, which also includes formatting the text the direct call does not. Lookup does not grow with the number of entries. Registering 10,000 entries took 9.5 ms.
+
+### Limitations and unverified behaviour
+
+- Extension and adapter capabilities are not executed (no runtime); only native handlers are registered.
+- The shared queries return text, like the tools. Typed result schemas for first-party callers are not built; features keep calling their `Ide` methods.
+- Context size estimates exist for files and open documents only; collection does not use them yet (budget allocation across sources is PF-015).
+- Calls are polled; there is no push of finished results to callers other than through `Ide::poll`.
+- The per-caller limits are fixed defaults with a setter; there is no setting for them yet.
+- Workspace symbols share one slot with Quick Open (see Decisions).

@@ -12,6 +12,8 @@ mod ai_host;
 pub mod ai_session;
 pub mod ai_tools;
 mod background;
+pub mod capabilities;
+mod capability_handlers;
 mod command_handlers;
 pub mod commands;
 pub mod config;
@@ -26,6 +28,7 @@ pub mod keybindings;
 pub mod metrics;
 pub mod pool;
 pub mod profile;
+pub mod proposals;
 mod session;
 mod subsystem;
 pub mod targets;
@@ -50,6 +53,7 @@ pub use session::{
 };
 
 pub use ide_ai as ai;
+pub use ide_contracts as contracts;
 pub use ide_extensions as extensions;
 pub use ide_languages as languages;
 pub use ide_schemas as schemas;

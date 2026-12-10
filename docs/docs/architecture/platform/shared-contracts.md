@@ -96,6 +96,14 @@ Delivery is bounded per consumer. On overflow a consumer's pending entries colla
 - Each registry can be listed with filters (by contract, origin, class, language, target). The frontend receives the table in `hello` (Existing); AI agents and extensions receive only the entries their caller may use.
 - Providers negotiate what they offer (`CapabilitySet`, `Offer`: Existing). A missing capability is an explicit `Unsupported`, never a silent no-op.
 
+### As built (PF-009)
+
+- `CapabilityRegistry` (`ide-core/src/capabilities.rs`) holds every query, tool and context source with a `CapabilityDescriptor` (`ide-contracts`): id, version, contract, schema, access class, cost hints, limits and origin. Only native handlers run; declarative, frontend and endpoint handlers are refused at registration until a runtime or adapter is approved.
+- The built-in entries are a table in `ide-core/src/capability_handlers.rs`: the 11 AI tools (unchanged ids, schemas and limits), 5 shared queries (outline, workspace symbols, version-control status and diff, resolved tools) and the 11 context sources.
+- Three views of the same entries: the tool list an agent run sees (filtered by its grants each turn), the context sources collection asks in priority order, and `Ide::call_capability` for any caller with access. A proposal or privileged entry is never callable as a query.
+- One call path for every caller: look up, access check with the registered class, the caller's limits, handler. Results are bounded and marked when cut; every call has a deadline and can be cancelled; a result for an older revision or permission epoch is returned as `Stale`.
+- Background callers (agents, extensions) are held to calls in flight and calls per minute, and their scans queue behind the person's (I-10). Counters by origin and caller record calls, denials, failures, time and bytes.
+
 ## 5. Caller identity and access classification
 
 Every registry call carries a **caller**:
@@ -177,6 +185,18 @@ Unchanged: preflight against expected revisions and file versions, review before
 ### Mixed text and filesystem proposals
 
 Accepted with ADR 0058, which has the full rules. In short: such a proposal is **not atomic** and is never described as atomic. Operations run in a fixed order (validate, journal, create, move and copy, text edits as one undo group, file replacements each by temporary file and rename, deletions last). Each file replacement is atomic; the whole is not. On failure the commit stops, completed steps are rolled back in reverse where that is safe, and every operation is reported as applied, not applied, rolled back or could not be rolled back. A bounded journal written before the first filesystem step lets the next start show an interrupted change to the user, who decides; nothing is replayed automatically.
+
+### As built (PF-008)
+
+- **One commit function.** `Ide::commit_proposal` takes the approving caller, the proposal, the accepted edits and the review. Every writer's proposal ends there: language-server edits and renames, AI edits and inline suggestions, local-history restore, version-control ignore rules, replace-all and templates. They already built the one core `EditProposal`, so their constructors stay and only the apply path moved.
+- **Plain-data proposals.** `Ide::submit_proposal` converts the `ide-contracts` `Proposal`: root id and relative path to a path inside that root, UTF-16 positions, expected revisions and file versions checked now. A stale base is refused with `ContractError::Stale` and the current revisions and versions. Each path also passes the access check for the caller.
+- **Review lifecycle.** A proposal is pending, then approved, rejected or expired. At most 4 are pending per caller and 16 in all, each for 30 minutes. Only `Caller::User` with no delegates may approve, so a proposer never approves its own proposal; no grant covers any kind of proposal yet. Submission, approval, rejection and expiry are in the access audit log.
+- **Order.** File operations run created, then moved and copied, then deleted, in the given order within each kind. When two operations touch the same path (a language server may delete and recreate a file), the given order is kept because it is a dependency.
+- **Closed files.** A commit never writes a file's text to disk. A closed file it edits becomes an unsaved buffer, as before, so there is no "replace a closed file" step.
+- **Journal.** The entry lives in `<config>/recovery/changes/`. It is written and flushed before the first operation and marked after each one, with what each step did (so it can be undone) and, for deletions, whether local history keeps a copy. It is removed when the change completes or its rollback has run.
+- **Failure and rollback.** The commit stops at the first failure. Completed operations are rolled back newest first, each only if what it made is unchanged, and the text transaction is undone. A deletion cannot be rolled back from disk (local history keeps a copy when on). Every operation ends as applied, not applied, rolled back, or not rolled back with the reason.
+- **Interrupted changes.** At the next start the person sees a notice, and `Ide::interrupted_changes` lists each change with its per-operation state. `resolve_interrupted_change` rolls back or keeps; nothing happens without that choice.
+- **Undo.** Undoing a committed mixed proposal undoes its text and its operations together.
 
 ## 9. Subsystem lifecycle management
 

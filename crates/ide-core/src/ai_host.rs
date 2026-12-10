@@ -56,192 +56,19 @@ impl AiHost for Ide {
         Err(HostError::Denied(first_error.unwrap_or_default()))
     }
 
+    /// Answered by the registered context source the request names
+    /// (PF-009); a source that is not registered answers nothing.
     fn ai_context(&self, request: &ContextRequest) -> Result<ContextItem, HostError> {
         self.sharing_allowed()?;
-        match request {
-            ContextRequest::Selection { document } => {
-                let id = DocumentId(*document);
-                let doc = self
-                    .document(id)
-                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
-                self.share_path(&doc.path)?;
-                let text = self
-                    .selected_text(id)
-                    .ok_or_else(|| HostError::Unavailable("select some text first".into()))?;
-                let range = doc.selection.range();
-                let first = doc.text.char_to_line(range.start);
-                let last = doc
-                    .text
-                    .char_to_line(range.end.saturating_sub(1).max(range.start));
-                Ok(ContextItem {
-                    file_name: Some(doc.file_name()),
-                    path: Some(doc.path.clone()),
-                    language: self.language_status(id).language,
-                    text,
-                    revision: doc.revision().0,
-                    lines: Some((line_number(first), line_number(last))),
-                })
-            }
-            ContextRequest::Document {
-                document,
-                around_line,
-            } => {
-                let id = DocumentId(*document);
-                let doc = self
-                    .document(id)
-                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
-                self.share_path(&doc.path)?;
-                let total = u32::try_from(doc.text.len_lines())
-                    .unwrap_or(u32::MAX)
-                    .max(1);
-                let center = around_line.unwrap_or_else(|| {
-                    line_number(doc.text.char_to_line(doc.selection.range().start))
-                });
-                let first = center.saturating_sub(DOCUMENT_WINDOW_LINES).max(1);
-                let last = center.saturating_add(DOCUMENT_WINDOW_LINES).min(total);
-                Ok(ContextItem {
-                    file_name: Some(doc.file_name()),
-                    path: Some(doc.path.clone()),
-                    language: self.language_status(id).language,
-                    text: rope_lines(&doc.text, first, last),
-                    revision: doc.revision().0,
-                    lines: Some((first, last)),
-                })
-            }
-            ContextRequest::SymbolAt { document, line } => {
-                let id = DocumentId(*document);
-                let doc = self
-                    .document(id)
-                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
-                self.share_path(&doc.path)?;
-                let status = self.language_status(id);
-                // The language's grammar, whether or not the background
-                // highlighter has parsed the document yet.
-                let grammar = status
-                    .grammar
-                    .or_else(|| self.languages().detect(&doc.path).grammar)
-                    .ok_or_else(|| {
-                        HostError::Unavailable("this language has no syntax tree".into())
-                    })?;
-                // Parsing runs on the caller's thread: only documents small
-                // enough to parse quickly are parsed (and copied); larger
-                // ones get the lines around the caret, from the rope.
-                if doc.text.len_bytes() > SYMBOL_PARSE_BYTES {
-                    let total = u32::try_from(doc.text.len_lines().max(1)).unwrap_or(u32::MAX);
-                    let line = (*line).clamp(1, total);
-                    let (first, last) = (
-                        line.saturating_sub(TOP_LEVEL_LINES).max(1),
-                        line.saturating_add(TOP_LEVEL_LINES).min(total),
-                    );
-                    return Ok(ContextItem {
-                        file_name: Some(doc.file_name()),
-                        path: Some(doc.path.clone()),
-                        language: status.language,
-                        text: rope_lines(&doc.text, first, last),
-                        revision: doc.revision().0,
-                        lines: Some((first, last)),
-                    });
-                }
-                let text = doc.text.text();
-                // Top-level code (a script, C# top-level statements) has no
-                // enclosing definition: the lines around it stand in.
-                let (first, last) = ide_languages::syntax::enclosing_definition(
-                    grammar,
-                    &text,
-                    *line,
-                    SYNTAX_LIMIT_BYTES,
-                )
-                .unwrap_or_else(|| {
-                    let total = u32::try_from(text.lines().count().max(1)).unwrap_or(u32::MAX);
-                    let line = (*line).clamp(1, total);
-                    (
-                        line.saturating_sub(TOP_LEVEL_LINES).max(1),
-                        line.saturating_add(TOP_LEVEL_LINES).min(total),
-                    )
-                });
-                Ok(ContextItem {
-                    file_name: Some(doc.file_name()),
-                    path: Some(doc.path.clone()),
-                    language: status.language,
-                    text: lines_of(&text, first, last),
-                    revision: doc.revision().0,
-                    lines: Some((first, last)),
-                })
-            }
-            ContextRequest::Caret { document, offset } => {
-                let id = DocumentId(*document);
-                let doc = self
-                    .document(id)
-                    .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
-                self.share_path(&doc.path)?;
-                if *offset > doc.text.len_chars() {
-                    return Err(HostError::Unavailable("the caret moved".into()));
-                }
-                let line = doc.text.char_to_line(*offset);
-                let first = line.saturating_sub(INLINE_LINES_BEFORE);
-                let last = (line + INLINE_LINES_AFTER).min(doc.text.len_lines().saturating_sub(1));
-                let start = doc.text.line_to_char(first);
-                let end = if last + 1 < doc.text.len_lines() {
-                    doc.text.line_to_char(last + 1)
-                } else {
-                    doc.text.len_chars()
-                };
-                let mut text = doc.text.slice_to_string(start..*offset);
-                text.push_str(ide_ai::inline::CURSOR_MARKER);
-                text.push_str(&doc.text.slice_to_string(*offset..end));
-                Ok(ContextItem {
-                    file_name: Some(doc.file_name()),
-                    path: Some(doc.path.clone()),
-                    language: self.language_status(id).language,
-                    text,
-                    revision: doc.revision().0,
-                    lines: Some((line_number(first), line_number(last))),
-                })
-            }
-            ContextRequest::File { path } => self.file_context(path),
-            ContextRequest::Diagnostics { document } => self.diagnostics_context(*document),
-            ContextRequest::SearchResults => self.search_context(),
-            ContextRequest::DebugSnapshot => self.debugger_context(),
-            ContextRequest::GitChanges => Err(HostError::Unavailable(
-                "this version has no version-control integration".into(),
-            )),
-            ContextRequest::TaskResult { run } => {
-                let snapshot = self
-                    .task_result_snapshot(crate::tasks::RunId(*run))
-                    .ok_or_else(|| HostError::Unavailable("that task run is gone".into()))?;
-                if !self.roots().iter().any(|w| w.root() == snapshot.workspace) {
-                    return Err(HostError::Unavailable(
-                        "the task ran in another folder".into(),
-                    ));
-                }
-                if let Some(cwd) = &snapshot.cwd {
-                    self.share_path(cwd)?;
-                }
-                Ok(ContextItem {
-                    file_name: Some(format!("task: {}", snapshot.task)),
-                    path: None,
-                    language: "task-result".into(),
-                    text: snapshot.to_text(),
-                    revision: *run,
-                    lines: None,
-                })
-            }
-            ContextRequest::Projects => {
-                let crate::ProjectsState::Ready(report) = self.projects() else {
-                    return Err(HostError::Unavailable(
-                        "projects have not been discovered yet".into(),
-                    ));
-                };
-                Ok(ContextItem {
-                    file_name: Some("projects".into()),
-                    path: None,
-                    language: "project-graph".into(),
-                    text: self.project_graph_text(report),
-                    revision: self.permission_epoch(),
-                    lines: None,
-                })
-            }
-        }
+        self.capabilities.fetch_context(self, request)
+    }
+
+    fn context_sources(&self) -> Vec<ide_ai::host::ContextSourceInfo> {
+        self.capabilities.registry.context_sources()
+    }
+
+    fn ai_tools(&self) -> Vec<ide_ai::tools::ToolDef> {
+        self.capabilities.registry.tools()
     }
 }
 
@@ -318,7 +145,305 @@ fn lines_of(text: &str, first: u32, last: u32) -> String {
     text.split_inclusive('\n').skip(skip).take(take).collect()
 }
 
+/// Size of a context request whose answer is a whole file: the file's
+/// size, from its metadata (bounded by what one call returns).
 impl Ide {
+    pub(crate) fn file_estimate(&self, request: &ContextRequest) -> Option<u64> {
+        let ContextRequest::File { path } = request else {
+            return None;
+        };
+        std::fs::metadata(path)
+            .ok()
+            .map(|m| m.len().min(MAX_FILE_BYTES))
+    }
+
+    /// Requests answered from an open document: at most its length.
+    pub(crate) fn document_estimate(&self, request: &ContextRequest) -> Option<u64> {
+        let document = match request {
+            ContextRequest::Selection { document }
+            | ContextRequest::Document { document, .. }
+            | ContextRequest::SymbolAt { document, .. }
+            | ContextRequest::Caret { document, .. } => *document,
+            _ => return None,
+        };
+        self.document(DocumentId(document))
+            .map(|d| d.text.len_bytes() as u64)
+    }
+
+    /// Sources whose size is only known by reading them.
+    pub(crate) fn no_estimate(&self, _: &ContextRequest) -> Option<u64> {
+        None
+    }
+}
+
+/// A request routed to a source that does not answer it.
+fn wrong_source() -> HostError {
+    HostError::Unavailable("this context source does not answer that request".into())
+}
+
+impl Ide {
+    /// Context source `sorite.context.selection`.
+    pub(crate) fn selection_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::Selection { document } = request else {
+            return Err(wrong_source());
+        };
+        let id = DocumentId(*document);
+        let doc = self
+            .document(id)
+            .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+        self.share_path(&doc.path)?;
+        let text = self
+            .selected_text(id)
+            .ok_or_else(|| HostError::Unavailable("select some text first".into()))?;
+        let range = doc.selection.range();
+        let first = doc.text.char_to_line(range.start);
+        let last = doc
+            .text
+            .char_to_line(range.end.saturating_sub(1).max(range.start));
+        Ok(ContextItem {
+            file_name: Some(doc.file_name()),
+            path: Some(doc.path.clone()),
+            language: self.language_status(id).language,
+            text,
+            revision: doc.revision().0,
+            lines: Some((line_number(first), line_number(last))),
+        })
+    }
+
+    /// Context source `sorite.context.document`.
+    pub(crate) fn document_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::Document {
+            document,
+            around_line,
+        } = request
+        else {
+            return Err(wrong_source());
+        };
+        let id = DocumentId(*document);
+        let doc = self
+            .document(id)
+            .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+        self.share_path(&doc.path)?;
+        let total = u32::try_from(doc.text.len_lines())
+            .unwrap_or(u32::MAX)
+            .max(1);
+        let center = around_line
+            .unwrap_or_else(|| line_number(doc.text.char_to_line(doc.selection.range().start)));
+        let first = center.saturating_sub(DOCUMENT_WINDOW_LINES).max(1);
+        let last = center.saturating_add(DOCUMENT_WINDOW_LINES).min(total);
+        Ok(ContextItem {
+            file_name: Some(doc.file_name()),
+            path: Some(doc.path.clone()),
+            language: self.language_status(id).language,
+            text: rope_lines(&doc.text, first, last),
+            revision: doc.revision().0,
+            lines: Some((first, last)),
+        })
+    }
+
+    /// Context source `sorite.context.symbol`.
+    pub(crate) fn symbol_source(&self, request: &ContextRequest) -> Result<ContextItem, HostError> {
+        let ContextRequest::SymbolAt { document, line } = request else {
+            return Err(wrong_source());
+        };
+        let id = DocumentId(*document);
+        let doc = self
+            .document(id)
+            .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+        self.share_path(&doc.path)?;
+        let status = self.language_status(id);
+        // The language's grammar, whether or not the background
+        // highlighter has parsed the document yet.
+        let grammar = status
+            .grammar
+            .or_else(|| self.languages().detect(&doc.path).grammar)
+            .ok_or_else(|| HostError::Unavailable("this language has no syntax tree".into()))?;
+        // Parsing runs on the caller's thread: only documents small
+        // enough to parse quickly are parsed (and copied); larger
+        // ones get the lines around the caret, from the rope.
+        if doc.text.len_bytes() > SYMBOL_PARSE_BYTES {
+            let total = u32::try_from(doc.text.len_lines().max(1)).unwrap_or(u32::MAX);
+            let line = (*line).clamp(1, total);
+            let (first, last) = (
+                line.saturating_sub(TOP_LEVEL_LINES).max(1),
+                line.saturating_add(TOP_LEVEL_LINES).min(total),
+            );
+            return Ok(ContextItem {
+                file_name: Some(doc.file_name()),
+                path: Some(doc.path.clone()),
+                language: status.language,
+                text: rope_lines(&doc.text, first, last),
+                revision: doc.revision().0,
+                lines: Some((first, last)),
+            });
+        }
+        let text = doc.text.text();
+        // Top-level code (a script, C# top-level statements) has no
+        // enclosing definition: the lines around it stand in.
+        let (first, last) =
+            ide_languages::syntax::enclosing_definition(grammar, &text, *line, SYNTAX_LIMIT_BYTES)
+                .unwrap_or_else(|| {
+                    let total = u32::try_from(text.lines().count().max(1)).unwrap_or(u32::MAX);
+                    let line = (*line).clamp(1, total);
+                    (
+                        line.saturating_sub(TOP_LEVEL_LINES).max(1),
+                        line.saturating_add(TOP_LEVEL_LINES).min(total),
+                    )
+                });
+        Ok(ContextItem {
+            file_name: Some(doc.file_name()),
+            path: Some(doc.path.clone()),
+            language: status.language,
+            text: lines_of(&text, first, last),
+            revision: doc.revision().0,
+            lines: Some((first, last)),
+        })
+    }
+
+    /// Context source `sorite.context.caret`.
+    pub(crate) fn caret_source(&self, request: &ContextRequest) -> Result<ContextItem, HostError> {
+        let ContextRequest::Caret { document, offset } = request else {
+            return Err(wrong_source());
+        };
+        let id = DocumentId(*document);
+        let doc = self
+            .document(id)
+            .ok_or_else(|| HostError::Unavailable("the document is closed".into()))?;
+        self.share_path(&doc.path)?;
+        if *offset > doc.text.len_chars() {
+            return Err(HostError::Unavailable("the caret moved".into()));
+        }
+        let line = doc.text.char_to_line(*offset);
+        let first = line.saturating_sub(INLINE_LINES_BEFORE);
+        let last = (line + INLINE_LINES_AFTER).min(doc.text.len_lines().saturating_sub(1));
+        let start = doc.text.line_to_char(first);
+        let end = if last + 1 < doc.text.len_lines() {
+            doc.text.line_to_char(last + 1)
+        } else {
+            doc.text.len_chars()
+        };
+        let mut text = doc.text.slice_to_string(start..*offset);
+        text.push_str(ide_ai::inline::CURSOR_MARKER);
+        text.push_str(&doc.text.slice_to_string(*offset..end));
+        Ok(ContextItem {
+            file_name: Some(doc.file_name()),
+            path: Some(doc.path.clone()),
+            language: self.language_status(id).language,
+            text,
+            revision: doc.revision().0,
+            lines: Some((line_number(first), line_number(last))),
+        })
+    }
+
+    /// Context source `sorite.context.file`.
+    pub(crate) fn file_source(&self, request: &ContextRequest) -> Result<ContextItem, HostError> {
+        let ContextRequest::File { path } = request else {
+            return Err(wrong_source());
+        };
+        self.file_context(path)
+    }
+
+    /// Context source `sorite.context.diagnostics`.
+    pub(crate) fn diagnostics_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::Diagnostics { document } = request else {
+            return Err(wrong_source());
+        };
+        self.diagnostics_context(*document)
+    }
+
+    /// Context source `sorite.context.search`.
+    pub(crate) fn search_source(&self, request: &ContextRequest) -> Result<ContextItem, HostError> {
+        let ContextRequest::SearchResults = request else {
+            return Err(wrong_source());
+        };
+        self.search_context()
+    }
+
+    /// Context source `sorite.context.debugger`.
+    pub(crate) fn debugger_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::DebugSnapshot = request else {
+            return Err(wrong_source());
+        };
+        self.debugger_context()
+    }
+
+    /// Context source `sorite.context.vcs_changes`.
+    pub(crate) fn vcs_changes_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::GitChanges = request else {
+            return Err(wrong_source());
+        };
+        Err(HostError::Unavailable(
+            "this version has no version-control integration".into(),
+        ))
+    }
+
+    /// Context source `sorite.context.task_result`.
+    pub(crate) fn task_result_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::TaskResult { run } = request else {
+            return Err(wrong_source());
+        };
+        let snapshot = self
+            .task_result_snapshot(crate::tasks::RunId(*run))
+            .ok_or_else(|| HostError::Unavailable("that task run is gone".into()))?;
+        if !self.roots().iter().any(|w| w.root() == snapshot.workspace) {
+            return Err(HostError::Unavailable(
+                "the task ran in another folder".into(),
+            ));
+        }
+        if let Some(cwd) = &snapshot.cwd {
+            self.share_path(cwd)?;
+        }
+        Ok(ContextItem {
+            file_name: Some(format!("task: {}", snapshot.task)),
+            path: None,
+            language: "task-result".into(),
+            text: snapshot.to_text(),
+            revision: *run,
+            lines: None,
+        })
+    }
+
+    /// Context source `sorite.context.projects`.
+    pub(crate) fn projects_source(
+        &self,
+        request: &ContextRequest,
+    ) -> Result<ContextItem, HostError> {
+        let ContextRequest::Projects = request else {
+            return Err(wrong_source());
+        };
+        let crate::ProjectsState::Ready(report) = self.projects() else {
+            return Err(HostError::Unavailable(
+                "projects have not been discovered yet".into(),
+            ));
+        };
+        Ok(ContextItem {
+            file_name: Some("projects".into()),
+            path: None,
+            language: "project-graph".into(),
+            text: self.project_graph_text(report),
+            revision: self.permission_epoch(),
+            lines: None,
+        })
+    }
+
     /// Whether content at `path` may be shared: inside the open folder and
     /// the nearest sharing decision for it (a restricted nested folder
     /// included) allows it.
