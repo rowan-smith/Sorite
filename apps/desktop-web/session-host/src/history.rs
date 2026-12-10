@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::FileOpReply;
 use crate::owner::Owner;
-use crate::protocol::{BridgeError, Event};
+use crate::protocol::BridgeError;
 
 /// Operations one request may carry (the core allows more for its own
 /// callers; the page never needs them).
@@ -181,15 +181,6 @@ fn wire_entry(entry: &HistoryEntry) -> WireHistoryEntry {
 }
 
 impl Owner {
-    /// `historyChanged` when local history or the file operations changed.
-    pub(crate) fn report_history_changes(&mut self) {
-        let seen = (self.ide.history_version(), self.ide.resources_version());
-        if seen != self.history_seen {
-            self.history_seen = seen;
-            self.emit(Event::HistoryChanged);
-        }
-    }
-
     /// The open root folder `folder` names ("" for a single folder).
     fn history_root(&self, folder: &str) -> Result<PathBuf, BridgeError> {
         let path = self.workspace_path(folder)?;
@@ -238,7 +229,7 @@ impl Owner {
         self.ide
             .set_history_enabled(&root, enabled)
             .map_err(BridgeError::Refused)?;
-        self.report_history_changes();
+        self.report_invalidations();
         Ok(())
     }
 
@@ -298,7 +289,7 @@ impl Owner {
     pub fn clear_history(&mut self, folder: &str) -> Result<(), BridgeError> {
         let root = self.history_root(folder)?;
         self.ide.clear_history(Some(&root));
-        self.report_history_changes();
+        self.report_invalidations();
         Ok(())
     }
 
@@ -353,7 +344,7 @@ impl Owner {
         });
         match self.ide.apply_resources(title, &core_ops, None) {
             Ok(_) => {
-                self.report_history_changes();
+                self.report_invalidations();
                 Ok(FileOpReply::Started {
                     path: last.map(|p| self.wire_path(&p)).unwrap_or_default(),
                 })
@@ -449,7 +440,7 @@ impl Owner {
         self.ide
             .undo_resources(ResourceTxnId(id))
             .map_err(|conflicts| self.resource_refusal(&conflicts))?;
-        self.report_history_changes();
+        self.report_invalidations();
         Ok(())
     }
 }

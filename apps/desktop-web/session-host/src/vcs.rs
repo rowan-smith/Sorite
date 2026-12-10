@@ -18,7 +18,7 @@ use ide_vcs::{Change, Label};
 use serde::Serialize;
 
 use crate::owner::Owner;
-use crate::protocol::{BridgeError, Event};
+use crate::protocol::BridgeError;
 
 /// Changes returned by one `vcs_changes` call.
 const MAX_WIRE_CHANGES: usize = 5_000;
@@ -259,7 +259,7 @@ impl Owner {
             return Err(BridgeError::NoWorkspace);
         }
         self.ide.vcs_refresh();
-        self.report_vcs_changes();
+        self.report_invalidations();
         Ok(())
     }
 
@@ -346,16 +346,5 @@ impl Owner {
             .map_err(BridgeError::Refused)?;
         self.start_review(proposal);
         Ok(())
-    }
-
-    /// `vcsChanged` (and `explorerChanged`, for the badges) when
-    /// repositories or statuses changed.
-    pub(crate) fn report_vcs_changes(&mut self) {
-        let seen = self.ide.vcs_version();
-        if seen != self.vcs_seen {
-            self.vcs_seen = seen;
-            self.emit(Event::VcsChanged);
-            self.emit(Event::ExplorerChanged);
-        }
     }
 }

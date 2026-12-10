@@ -418,6 +418,11 @@ pub(crate) struct DiagnosticStore {
 }
 
 impl DiagnosticStore {
+    /// Whether any file has stored problems.
+    pub(crate) fn has_files(&self) -> bool {
+        !self.files.is_empty()
+    }
+
     fn publish(
         &mut self,
         server: &str,
@@ -475,6 +480,13 @@ pub(crate) struct SemanticState {
     pub(crate) diagnostics: DiagnosticStore,
     /// Finished locations requests made for AI tool calls, by call.
     tool_locations: HashMap<u64, Result<Vec<LocationItem>, String>>,
+    /// Documents that held semantic state at the last
+    /// [`Ide::semantics_touched`], so a popup that closes still invalidates
+    /// the document it was shown on.
+    shown: Vec<DocumentId>,
+    /// Set where semantic state may change; turned into marks by
+    /// [`Ide::flush_semantics`] before invalidations are drained.
+    touched: bool,
 }
 
 /// Results that depend on where the caret is.
@@ -605,6 +617,7 @@ impl Ide {
         request: SemanticRequest,
         purpose: Purpose,
     ) -> Result<(), String> {
+        self.semantic.touched = true;
         let op = request.op();
         let (key, uri) = self.semantic_target(id, op)?;
         self.cancel_semantic(op);
@@ -637,6 +650,7 @@ impl Ide {
     }
 
     fn cancel_semantic(&mut self, op: SemanticOp) {
+        self.semantic.touched = true;
         if let Some(pending) = self.semantic.pending.remove(&op) {
             self.services.cancel(&pending.key, pending.ticket.id);
             if let Purpose::Tool(call) = pending.purpose {
@@ -658,11 +672,82 @@ impl Ide {
         }
         let diagnostics = std::mem::take(&mut self.semantic.diagnostics);
         let tool_locations = std::mem::take(&mut self.semantic.tool_locations);
+        let shown = std::mem::take(&mut self.semantic.shown);
         self.semantic = super::SemanticState {
             diagnostics,
             tool_locations,
+            shown,
             ..Default::default()
         };
+        self.semantics_touched();
+    }
+
+    /// The documents that hold semantic state (popups, outline, folds,
+    /// hints, tokens, lenses, snippet fields), current or not.
+    fn semantic_documents(&self) -> Vec<DocumentId> {
+        let s = &self.semantic;
+        let held = [
+            s.completion.as_ref().map(|c| c.doc),
+            s.hover.as_ref().map(|h| h.doc),
+            s.signature.as_ref().map(|x| x.doc),
+            s.code_actions.as_ref().map(|m| m.doc),
+            s.outline.as_ref().map(|o| o.doc),
+            s.occurrences.as_ref().map(|o| o.doc),
+            s.folds.as_ref().map(|f| f.doc),
+            s.hints.as_ref().map(|h| h.doc),
+            s.tokens.as_ref().map(|t| t.doc),
+            s.lenses.as_ref().map(|l| l.doc),
+            s.snippet.as_ref().map(|f| f.doc),
+        ];
+        let mut docs = Vec::new();
+        for id in held.into_iter().flatten() {
+            if !docs.contains(&id) {
+                docs.push(id);
+            }
+        }
+        docs
+    }
+
+    /// Semantic state changed: invalidate every document that holds some
+    /// now or held some at the last call (a closed popup). Marks only say
+    /// "pull again", so over-marking a document that is unchanged is safe;
+    /// the set is at most a dozen documents.
+    pub(crate) fn flush_semantics(&mut self) {
+        if std::mem::take(&mut self.semantic.touched) {
+            self.semantics_touched();
+        }
+    }
+
+    pub(crate) fn semantics_touched(&mut self) {
+        let now = self.semantic_documents();
+        let before = std::mem::replace(&mut self.semantic.shown, now.clone());
+        for id in before.into_iter().chain(now) {
+            self.mark(crate::invalidations::Invalidation::Semantics {
+                doc: crate::invalidations::document(id),
+            });
+        }
+    }
+
+    /// A held document's text changed: its semantic state (offsets,
+    /// revision) is pulled again.
+    /// On the typing path: only sets a flag, without allocating.
+    pub(crate) fn semantics_text_changed(&mut self, id: DocumentId) {
+        let s = &self.semantic;
+        let held = s.shown.contains(&id)
+            || s.completion.as_ref().is_some_and(|c| c.doc == id)
+            || s.hover.as_ref().is_some_and(|h| h.doc == id)
+            || s.signature.as_ref().is_some_and(|x| x.doc == id)
+            || s.code_actions.as_ref().is_some_and(|m| m.doc == id)
+            || s.outline.as_ref().is_some_and(|o| o.doc == id)
+            || s.occurrences.as_ref().is_some_and(|o| o.doc == id)
+            || s.folds.as_ref().is_some_and(|f| f.doc == id)
+            || s.hints.as_ref().is_some_and(|h| h.doc == id)
+            || s.tokens.as_ref().is_some_and(|t| t.doc == id)
+            || s.lenses.as_ref().is_some_and(|l| l.doc == id)
+            || s.snippet.as_ref().is_some_and(|f| f.doc == id);
+        if held {
+            self.semantic.touched = true;
+        }
     }
 
     /// A document changed or closed: requests about it are stale.
@@ -712,11 +797,13 @@ impl Ide {
                 self.semantic.signature = None;
             }
         }
+        self.semantics_text_changed(id);
     }
 
     /// The caret moved (not by typing): caret-bound results are stale and
     /// the completion and signature popups close.
     pub(crate) fn semantics_caret_moved(&mut self, id: DocumentId) {
+        self.semantic.touched = true;
         let stale: Vec<SemanticOp> = self
             .semantic
             .pending
@@ -787,9 +874,11 @@ impl Ide {
         self.semantic
             .diagnostics
             .publish(&key.server_id, path, version, diagnostics.to_vec());
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
     }
 
     pub(crate) fn clear_stored_diagnostics(&mut self, server: &str) {
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.semantic.diagnostics.clear_server(server);
     }
 
@@ -797,6 +886,7 @@ impl Ide {
 
     /// Called after a typing command was applied to `id`.
     pub(crate) fn semantics_typed(&mut self, id: DocumentId, typed: Option<&str>, deleted: bool) {
+        self.semantic.touched = true;
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
@@ -877,6 +967,7 @@ impl Ide {
         id: DocumentId,
         trigger: CompletionTrigger,
     ) -> Result<(), String> {
+        self.semantic.touched = true;
         if let Some((typed, after_quote, items)) = self.structured_completions(id) {
             self.start_structured_completion(id, typed, after_quote, items);
             return Ok(());
@@ -940,6 +1031,7 @@ impl Ide {
         after_quote: bool,
         items: Vec<crate::session::supporting::StructuredCompletion>,
     ) {
+        self.semantic.touched = true;
         self.cancel_semantic(SemanticOp::CompletionResolve);
         let doc = &self.documents[&id];
         let caret = doc.selection.head;
@@ -1027,6 +1119,7 @@ impl Ide {
     }
 
     pub fn completion_close(&mut self) {
+        self.semantic.touched = true;
         self.semantic.completion = None;
         self.semantic.completion_due = None;
         self.cancel_semantic(SemanticOp::Completion);
@@ -1035,6 +1128,7 @@ impl Ide {
 
     /// Move the selection in the completion list (wraps around).
     pub fn completion_select(&mut self, delta: isize) {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_mut() else {
             return;
         };
@@ -1049,6 +1143,7 @@ impl Ide {
     /// Insert the selected completion. Edits are checked against the
     /// current text; stale or overlapping edits are refused, not guessed.
     pub fn completion_accept(&mut self) -> Result<(), String> {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_ref() else {
             return Ok(());
         };
@@ -1073,6 +1168,7 @@ impl Ide {
     }
 
     fn resolve_selected_completion(&mut self) {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_ref() else {
             return;
         };
@@ -1123,6 +1219,7 @@ impl Ide {
     }
 
     fn completion_refilter(&mut self) {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_mut() else {
             return;
         };
@@ -1160,6 +1257,7 @@ impl Ide {
     }
 
     fn insert_completion(&mut self, index: usize) -> Result<(), String> {
+        self.semantic.touched = true;
         let session = self.semantic.completion.take().expect("checked by caller");
         self.semantic.completion_due = None;
         self.cancel_semantic(SemanticOp::Completion);
@@ -1310,6 +1408,7 @@ impl Ide {
         caret: usize,
         fields: Vec<Vec<Range<usize>>>,
     ) {
+        self.semantic.touched = true;
         let fields = snippet_session(fields, caret, base);
         let Some(doc) = self.documents.get_mut(&doc_id) else {
             return;
@@ -1350,6 +1449,7 @@ impl Ide {
 
     /// Ask for hover information at a char offset (pointer rest).
     pub fn request_hover(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
+        self.semantic.touched = true;
         if self.serves_structure(id) {
             self.semantic.hover = self.structured_hover(id, offset).map(|text| HoverInfo {
                 doc: id,
@@ -1422,11 +1522,13 @@ impl Ide {
 
     /// Store an outline produced by the core itself (structured files).
     pub(crate) fn semantic_set_outline(&mut self, outline: Outline) {
+        self.semantic.touched = true;
         self.semantic.outline = Some(outline);
     }
 
     /// Store folds produced by the core itself (structured files).
     pub(crate) fn semantic_set_folds(&mut self, folds: Folds) {
+        self.semantic.touched = true;
         self.semantic.folds = Some(folds);
     }
 
@@ -1451,6 +1553,7 @@ impl Ide {
 
     /// Ask for the occurrences of the symbol at a char offset.
     pub fn request_occurrences(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
+        self.semantic.touched = true;
         let doc = self.documents.get(&id).ok_or("no document")?;
         let revision = doc.revision();
         if self
@@ -1518,6 +1621,7 @@ impl Ide {
         id: DocumentId,
         range: Range<usize>,
     ) -> Result<(), String> {
+        self.semantic.touched = true;
         if self
             .inlay_hints(id)
             .is_some_and(|h| h.range.start <= range.start && range.end <= h.range.end)
@@ -1653,6 +1757,7 @@ impl Ide {
     /// Run lens `index`: only allowlisted client commands (a location
     /// list); anything else is refused, never sent back to the server.
     pub fn run_code_lens(&mut self, id: DocumentId, index: usize) -> Result<(), String> {
+        self.semantic.touched = true;
         let revision = self.documents.get(&id).ok_or("no document")?.revision();
         let held = self
             .semantic
@@ -1737,6 +1842,7 @@ impl Ide {
 
     /// Resolve the next lens without a command, one request at a time.
     fn resolve_next_lens(&mut self, id: DocumentId) {
+        self.semantic.touched = true;
         let Some(held) = self.semantic.lenses.as_mut().filter(|l| l.doc == id) else {
             return;
         };
@@ -1787,6 +1893,7 @@ impl Ide {
 
     /// Ask for the whole token set again (a delta could not be applied).
     fn retry_full_tokens(&mut self, id: DocumentId) {
+        self.semantic.touched = true;
         if let Some(t) = &mut self.semantic.tokens
             && t.doc == id
         {
@@ -1811,6 +1918,7 @@ impl Ide {
     }
 
     pub fn clear_hover(&mut self) {
+        self.semantic.touched = true;
         self.semantic.hover = None;
         self.cancel_semantic(SemanticOp::Hover);
     }
@@ -1839,6 +1947,7 @@ impl Ide {
     }
 
     pub fn close_signature_help(&mut self) {
+        self.semantic.touched = true;
         self.semantic.signature = None;
         self.cancel_semantic(SemanticOp::SignatureHelp);
     }
@@ -1848,6 +1957,7 @@ impl Ide {
     /// Request the definition of the symbol at the caret. One result
     /// navigates; several open a [`LocationList`].
     pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
+        self.semantic.touched = true;
         let head = self.documents.get(&id).ok_or("no document")?.selection.head;
         if self.serves_structure(id) && self.structured_definition(id) {
             return Ok(());
@@ -1913,6 +2023,7 @@ impl Ide {
     }
 
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
+        self.semantic.touched = true;
         if self.serves_structure(id) {
             if let Some(list) = self.structured_references(id) {
                 self.semantic.locations = Some(list);
@@ -2350,6 +2461,7 @@ impl Ide {
     }
 
     pub fn close_code_actions(&mut self) {
+        self.semantic.touched = true;
         self.semantic.code_actions = None;
         self.cancel_semantic(SemanticOp::CodeActionResolve);
     }
@@ -2357,6 +2469,7 @@ impl Ide {
     /// Choose a code action: its edit is proposed for review. Actions that
     /// only run a server command are refused.
     pub fn choose_code_action(&mut self, index: usize) -> Result<Vec<IdeEvent>, String> {
+        self.semantic.touched = true;
         let menu = self
             .semantic
             .code_actions
@@ -2405,6 +2518,7 @@ impl Ide {
         mut actions: Vec<CodeActionOrCommand>,
         events: &mut Vec<IdeEvent>,
     ) {
+        self.semantic.touched = true;
         actions.retain(|a| scope.admits(a));
         let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
         if actions.is_empty() {
@@ -2550,6 +2664,8 @@ impl Ide {
     /// the inspection settings changed). Documents whose diagnostics are
     /// for another version wait for the server's next publication.
     pub(crate) fn reapply_inspections(&mut self) {
+        // Problems of closed files use the inspection settings too.
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         let mut again = Vec::new();
         for doc in self.documents.values() {
             let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
@@ -2669,6 +2785,7 @@ impl Ide {
         result: Result<SemanticResponse, String>,
         events: &mut Vec<IdeEvent>,
     ) {
+        self.semantic.touched = true;
         if op == SemanticOp::WorkspaceSymbols {
             self.finish_symbols(tag, generation, result, events);
             return;

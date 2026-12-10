@@ -35,7 +35,7 @@ flowchart LR
 
 ## Session owner
 
-`Ide` has a single-owner `&mut` API. The host starts one owner thread that holds it and processes commands from a bounded channel in arrival order; each command carries a reply slot. Background work in the core wakes the owner through `IdeOptions::waker`; the owner calls `Ide::poll` and emits events. A full channel answers `busy` instead of queueing without limit.
+`Ide` has a single-owner `&mut` API. The host starts one owner thread that holds it and processes commands from a bounded channel in arrival order; each command carries a reply slot. Background work in the core wakes the owner through `IdeOptions::waker`; the owner calls `Ide::poll`, drains the core's invalidations (`Ide::take_invalidations`) and maps each to its wire event (`tasksChanged`, `semanticChanged`, `vcsChanged` and so on). The host does not hash state to find out what changed; a new area adds an invalidation in the core, never a fingerprint in the host. A full channel answers `busy` instead of queueing without limit.
 
 Requests are bounded in bytes as well as in number:
 

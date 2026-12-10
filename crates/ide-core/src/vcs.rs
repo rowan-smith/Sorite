@@ -639,6 +639,7 @@ impl Ide {
         self.vcs.merges.clear();
         self.exclusions.set_boundaries(Vec::new());
         self.vcs.version += 1;
+        self.mark(crate::invalidations::Invalidation::Vcs);
     }
 
     /// Processes the subsystem still owns (tests: clean-up).
@@ -678,6 +679,7 @@ impl Ide {
             self.vcs.discovering = None;
         }
         self.vcs.version += 1;
+        self.mark(crate::invalidations::Invalidation::Vcs);
     }
 
     /// From the watcher: these paths changed. Marks the repositories whose
@@ -826,6 +828,7 @@ impl Ide {
                 self.vcs.merges.clear();
                 self.vcs.generation += 1;
                 self.vcs.version += 1;
+                self.mark(crate::invalidations::Invalidation::Vcs);
                 events.push(super::IdeEvent::Changed);
                 return;
             }
@@ -1003,6 +1006,7 @@ impl Ide {
         changed |= self.vcs_merge_tick();
         if changed {
             self.vcs.version += 1;
+            self.mark(crate::invalidations::Invalidation::Vcs);
             events.push(super::IdeEvent::Changed);
         }
     }

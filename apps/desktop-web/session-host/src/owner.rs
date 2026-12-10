@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::{ConfigPaths, WorkbenchState};
 use ide_core::documents::DocumentId;
+use ide_core::invalidations::Invalidation;
 use ide_core::trust::Permission;
-use ide_core::{Ide, IdeEvent, IdeOptions, Notice};
+use ide_core::{Ide, IdeOptions, Notice};
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{BridgeError, Event, NoticeLevel};
@@ -176,25 +177,15 @@ impl OwnerHandle {
                     sink: None,
                     known: HashMap::new(),
                     paths: HashMap::new(),
-                    tree_seen: 0,
-                    history_seen: (0, 0),
-                    vcs_seen: 0,
                     toolchains_seen: 0,
                     managed_seen: 0,
                     vcs_ops_seen: 0,
                     roots_seen: (0, 0),
-                    search_seen: 0,
-                    tasks_seen: 0,
-                    debug_seen: 0,
                     ai,
                     ai_seen: 0,
                     inline_doc: None,
-                    terminals_seen: Default::default(),
                     disk_seen: HashMap::new(),
                     language_seen: HashMap::new(),
-                    diagnostics_seen: 0,
-                    semantic_seen: 0,
-                    semantic_docs: Vec::new(),
                     nav: Default::default(),
                     quit: false,
                     shut_down: false,
@@ -212,11 +203,9 @@ impl OwnerHandle {
                 }
                 // The page reads the tree when it starts; only later
                 // changes are announced.
-                owner.tree_seen = owner.tree_version();
                 owner.roots_seen = (owner.ide.workspace_epoch(), owner.ide.roots_generation());
-                owner.search_seen = owner.search_fingerprint();
-                owner.tasks_seen = owner.tasks_fingerprint();
-                owner.debug_seen = owner.debug_fingerprint();
+                // The same holds for what the core marked while opening.
+                let _ = owner.ide.take_invalidations();
                 let _ = ready_tx.send(());
                 owner.run(rx);
             })
@@ -378,34 +367,19 @@ pub struct Owner {
     /// Path of each open document as last reported, to notice the core
     /// moving (rename) or closing (delete) it (`files`).
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
-    /// Explorer tree version last reported (`explorerChanged`).
-    pub(crate) tree_seen: u64,
     /// Digest of the generated command contract, for `hello`.
     contract_digest: Option<String>,
-    /// Local history and resource transaction versions last reported
-    /// (`historyChanged`).
-    pub(crate) history_seen: (u64, u64),
-    /// The version control version last reported.
-    pub(crate) vcs_seen: u64,
     /// The toolchain snapshot version last reported.
     pub(crate) toolchains_seen: u64,
     pub(crate) managed_seen: u64,
     pub(crate) vcs_ops_seen: u64,
     /// Workspace epoch and roots generation last reported.
     pub(crate) roots_seen: (u64, u64),
-    /// Search and quick-open state last reported (`searchChanged`).
-    pub(crate) search_seen: u64,
-    /// Fingerprint of what the tasks panel shows (`tasksChanged`).
-    pub(crate) tasks_seen: u64,
-    /// Fingerprint of what the Debug panel shows (`debugChanged`).
-    pub(crate) debug_seen: u64,
     /// Chat, previews, inline suggestions and the agent (`aiChanged`).
     pub(crate) ai: ide_core::ai_session::AiSession,
     pub(crate) ai_seen: u64,
     /// The document automatic inline suggestions follow.
     pub(crate) inline_doc: Option<DocumentId>,
-    /// Terminals announced, and each screen's version.
-    pub(crate) terminals_seen: (Vec<crate::terminal::WireTerminal>, HashMap<u64, u64>),
     /// Disk state of each open document as last reported (`diskChanged`).
     pub(crate) disk_seen: HashMap<DocumentId, Option<crate::disk::WireDiskState>>,
     /// Last language status announced per open document.
@@ -424,13 +398,6 @@ pub struct Owner {
     pub(crate) config: ConfigPaths,
     /// Layout and recent folders (`workbench.toml`).
     pub(crate) workbench: WorkbenchState,
-    /// What the frontend was last told about diagnostics (see
-    /// [`Owner::diagnostics_fingerprint`]).
-    diagnostics_seen: u64,
-    /// The same for completion, hover and signature help.
-    semantic_seen: u64,
-    /// Documents with a popup at the last `semanticChanged`.
-    semantic_docs: Vec<DocumentId>,
     /// Location list and pending review (`navigation`).
     pub(crate) nav: crate::navigation::NavState,
 }
@@ -607,44 +574,112 @@ impl Owner {
     /// Poll the core and forward what the frontend needs.
     pub(crate) fn pump(&mut self) {
         let events = self.ide.poll(Instant::now());
-        // Diagnostics arrive with `Changed`; compare only then.
-        if events.contains(&IdeEvent::Changed) {
-            let fingerprint = self.diagnostics_fingerprint();
-            if fingerprint != self.diagnostics_seen {
-                self.diagnostics_seen = fingerprint;
-                self.emit(Event::DiagnosticsChanged);
-            }
-        }
-        // Popups change after any job (typing, closing) or answer.
-        let fingerprint = self.semantic_fingerprint();
-        if fingerprint != self.semantic_seen {
-            self.semantic_seen = fingerprint;
-            self.emit_semantic_changed();
-        }
         self.handle_ide_events(events);
+        self.report_invalidations();
         self.check_locations();
         for notice in self.ide.take_notices() {
             self.emit_notice(&notice);
         }
         self.finish_opens();
-        self.report_root_changes();
         self.report_file_changes();
-        self.report_history_changes();
-        self.report_vcs_changes();
         self.report_vcs_diff_changes();
         self.report_vcs_operation_changes();
         self.report_vcs_history_changes();
         self.report_vcs_merge_changes();
         self.report_toolchains_changes();
         self.report_managed_changes();
-        self.report_search_changes();
         self.report_disk_changes();
         self.report_language_changes();
-        self.report_task_changes();
-        self.report_terminal_changes();
-        self.report_debug_changes();
         self.report_ai_changes();
         self.report_backend_changes();
+    }
+
+    /// Forward what the core said changed (ADR 0052) as the page's
+    /// events. `Resync` means more changed than the core's set holds: every
+    /// converted area is announced.
+    pub(crate) fn report_invalidations(&mut self) {
+        let values = self.ide.take_invalidations();
+        let resync = values
+            .iter()
+            .any(|v| matches!(v, Invalidation::Resync { .. }));
+        // Roots first: a replaced workspace is read again from scratch, so
+        // nothing else from this drain is announced.
+        let mut roots_changed = false;
+        if resync || values.contains(&Invalidation::Roots) {
+            let before = self.roots_seen;
+            if self.report_root_changes() {
+                return;
+            }
+            roots_changed = self.roots_seen != before;
+        }
+        let mut explorer = false;
+        for value in values {
+            match value {
+                Invalidation::Tasks => {
+                    self.emit(Event::TasksChanged);
+                }
+                Invalidation::Terminals => {
+                    self.emit(Event::TerminalsChanged);
+                }
+                Invalidation::Terminal { id } => {
+                    self.emit(Event::TerminalChanged { id: id.to_string() });
+                }
+                Invalidation::Debug => {
+                    self.emit(Event::DebugChanged);
+                }
+                Invalidation::Search => {
+                    self.emit(Event::SearchChanged);
+                }
+                Invalidation::Diagnostics { .. } => {
+                    self.emit(Event::DiagnosticsChanged);
+                }
+                Invalidation::Semantics { doc } => {
+                    self.emit(Event::SemanticChanged {
+                        doc: doc.0.to_string(),
+                    });
+                }
+                Invalidation::History => {
+                    self.emit(Event::HistoryChanged);
+                }
+                Invalidation::Vcs => {
+                    // Badges in the tree come from version control.
+                    self.emit(Event::VcsChanged);
+                    explorer = true;
+                }
+                // `RootsChanged` already makes the page read the tree.
+                Invalidation::Explorer => explorer |= !roots_changed,
+                Invalidation::Resync { .. } => {
+                    self.announce_everything();
+                    explorer = true;
+                }
+                _ => {}
+            }
+        }
+        if explorer {
+            self.emit(Event::ExplorerChanged);
+        }
+    }
+
+    /// After `Resync`: every area the core marks, as if all had changed.
+    fn announce_everything(&mut self) {
+        self.emit(Event::TasksChanged);
+        self.emit(Event::DebugChanged);
+        self.emit(Event::SearchChanged);
+        self.emit(Event::DiagnosticsChanged);
+        self.emit(Event::TerminalsChanged);
+        self.emit(Event::HistoryChanged);
+        self.emit(Event::VcsChanged);
+        let docs: Vec<u64> = self.ide.documents().map(|d| d.id.as_u64()).collect();
+        for doc in docs {
+            self.emit(Event::SemanticChanged {
+                doc: doc.to_string(),
+            });
+        }
+        for (id, _) in self.ide.terminals() {
+            self.emit(Event::TerminalChanged {
+                id: id.0.to_string(),
+            });
+        }
     }
 
     /// Tell the frontend about documents whose revision moved without a
@@ -664,40 +699,6 @@ impl Owner {
             let _ = self.emit(Event::DocumentChanged {
                 doc: doc.to_string(),
                 revision: revision.to_string(),
-            });
-        }
-    }
-
-    fn emit_semantic_changed(&mut self) {
-        let docs = [
-            self.ide.completion().map(|c| c.doc),
-            self.ide.hover().map(|h| h.doc),
-            self.ide.signature_help().map(|s| s.doc),
-            self.ide.code_actions_document(),
-            self.ide.outline_document(),
-            self.ide.occurrences_document(),
-            self.ide.folds_document(),
-            self.ide.hints_document(),
-            self.ide.tokens_document(),
-            self.ide.lenses_document(),
-        ];
-        let mut current = Vec::new();
-        for id in docs.into_iter().flatten() {
-            if !current.contains(&id) {
-                current.push(id);
-            }
-        }
-        // A popup that closed belongs to a document the frontend heard
-        // about before: tell it too.
-        let mut sent = std::mem::replace(&mut self.semantic_docs, current.clone());
-        for id in current {
-            if !sent.contains(&id) {
-                sent.push(id);
-            }
-        }
-        for id in sent {
-            let _ = self.emit(Event::SemanticChanged {
-                doc: id.as_u64().to_string(),
             });
         }
     }
@@ -944,10 +945,8 @@ impl Owner {
         self.paths.clear();
         self.disk_seen.clear();
         self.language_seen.clear();
-        self.tree_seen = self.tree_version();
-        self.search_seen = self.search_fingerprint();
-        self.tasks_seen = self.tasks_fingerprint();
-        self.debug_seen = self.debug_fingerprint();
+        // The page reads everything again after `workspaceChanged`.
+        let _ = self.ide.take_invalidations();
         self.initial_file = None;
     }
 

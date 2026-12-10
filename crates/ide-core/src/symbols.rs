@@ -97,6 +97,7 @@ impl Ide {
     /// the query's generation; results arrive through [`Ide::poll`] as
     /// [`IdeEvent::Changed`].
     pub fn request_workspace_symbols(&mut self, query: &str) -> Result<u64, String> {
+        self.mark(crate::invalidations::Invalidation::Search);
         self.cancel_workspace_symbols();
         if self.roots.is_empty() {
             return Err("Open a folder first".into());
@@ -148,6 +149,7 @@ impl Ide {
 
     /// Stop the current symbol query; what arrived stays.
     pub fn cancel_workspace_symbols(&mut self) {
+        self.mark(crate::invalidations::Invalidation::Search);
         for (tag, (key, _)) in std::mem::take(&mut self.symbols.outstanding) {
             self.services.cancel(&key, tag);
         }
@@ -158,6 +160,7 @@ impl Ide {
 
     /// Forget the query and its results (the view closed).
     pub fn clear_workspace_symbols(&mut self) {
+        self.mark(crate::invalidations::Invalidation::Search);
         self.cancel_workspace_symbols();
         self.symbols.search = None;
     }
@@ -204,6 +207,7 @@ impl Ide {
         let Some((key, asked_generation)) = self.symbols.outstanding.remove(&tag) else {
             return false;
         };
+        self.mark(crate::invalidations::Invalidation::Search);
         if self.symbols.epoch != self.permission_epoch {
             // The workspace or its permissions changed: nothing is shown.
             self.clear_workspace_symbols();

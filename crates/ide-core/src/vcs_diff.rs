@@ -366,6 +366,7 @@ impl Ide {
             },
         );
         self.vcs.version += 1;
+        self.mark(crate::invalidations::Invalidation::Vcs);
         (self.vcs.waker)();
         Ok(id)
     }

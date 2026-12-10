@@ -13,6 +13,7 @@ pub use ide_terminal::{
 };
 
 use super::Ide;
+use crate::invalidations::Invalidation;
 use crate::trust::Permission;
 
 /// Terminals open at once.
@@ -27,6 +28,8 @@ pub(crate) struct TerminalState {
     /// The root folder each terminal runs in.
     roots: Vec<(TerminalId, std::path::PathBuf)>,
     next: u64,
+    /// Screen version and whether it had exited, as last announced.
+    seen: Vec<(TerminalId, u64, bool)>,
 }
 
 impl fmt::Debug for TerminalState {
@@ -80,6 +83,7 @@ impl Ide {
         );
         self.terminals.open.push((id, name, terminal));
         self.terminals.roots.push((id, authorization.root));
+        self.mark(Invalidation::Terminals);
         Ok(id)
     }
 
@@ -104,11 +108,45 @@ impl Ide {
     pub fn close_terminal(&mut self, id: TerminalId) {
         self.terminals.open.retain(|(t, ..)| *t != id);
         self.terminals.roots.retain(|(t, _)| *t != id);
+        self.terminals.seen.retain(|(t, ..)| *t != id);
+        self.mark(Invalidation::Terminals);
     }
 
     pub(crate) fn close_all_terminals(&mut self) {
+        if !self.terminals.open.is_empty() {
+            self.mark(Invalidation::Terminals);
+        }
         self.terminals.open.clear();
         self.terminals.roots.clear();
+        self.terminals.seen.clear();
+    }
+
+    /// From `poll`: a terminal's screen moves on its reader thread (and on
+    /// resize or scroll through `&Terminal`); its version counter says so.
+    /// At most [`MAX_TERMINALS`] atomic reads.
+    pub(crate) fn terminals_tick(&mut self) {
+        let mut marks = Vec::new();
+        for (id, _, term) in &self.terminals.open {
+            let now = (term.version(), term.exit().is_some());
+            match self.terminals.seen.iter_mut().find(|(t, ..)| t == id) {
+                Some((_, version, exited)) => {
+                    if now.0 != *version {
+                        marks.push(Invalidation::Terminal { id: id.0 });
+                    }
+                    if now.1 != *exited {
+                        marks.push(Invalidation::Terminals);
+                    }
+                    (*version, *exited) = now;
+                }
+                None => {
+                    self.terminals.seen.push((*id, now.0, now.1));
+                    marks.push(Invalidation::Terminal { id: id.0 });
+                }
+            }
+        }
+        for mark in marks {
+            self.mark(mark);
+        }
     }
 
     /// The root folder of a terminal.

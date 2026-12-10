@@ -570,6 +570,7 @@ impl Ide {
         });
         self.vcs.ops.version += 1;
         self.vcs.version += 1;
+        self.mark(crate::invalidations::Invalidation::Vcs);
         Ok(run)
     }
 

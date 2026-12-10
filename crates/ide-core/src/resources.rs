@@ -712,6 +712,7 @@ impl Ide {
             self.resources.records.remove(0);
         }
         self.resources.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         self.resources.records.push(ResourceRecord {
             id,
             title: title.to_owned(),
@@ -816,6 +817,7 @@ impl Ide {
             record.running = true;
         }
         self.resources.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         Ok(())
     }
 
@@ -833,6 +835,7 @@ impl Ide {
             self.follow_done(done, undo);
         }
         self.resources.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) else {
             return;
         };
