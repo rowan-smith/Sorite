@@ -16,7 +16,9 @@ mod view;
 
 pub use atlas::Atlas;
 pub use layout::{Colors, Shared, Style};
-pub use view::{A11yLine, A11yTree, Action, Motion, PaintStats, View};
+pub use view::{
+    A11Y_BLOCK, A11Y_RUN_CHARS, A11yLimits, A11yLine, A11yTree, Action, Motion, PaintStats, View,
+};
 
 use std::ops::Range;
 

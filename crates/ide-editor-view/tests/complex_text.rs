@@ -163,5 +163,5 @@ fn cjk_and_emoji_fall_back_to_other_fonts() {
     // Arabic joins: fewer glyph boxes with gaps than letters is hard to
     // assert portably; the line is right-to-left for assistive technology.
     let tree = view.a11y(&mut sh, &src);
-    assert!(tree.lines[4].rtl && !tree.lines[0].rtl);
+    assert!(tree.runs[4].rtl && !tree.runs[0].rtl);
 }
