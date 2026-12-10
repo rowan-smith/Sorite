@@ -1498,8 +1498,14 @@ impl AxiomApp {
             match event {
                 IdeEvent::Notice(notice) => self.notify(notice),
                 IdeEvent::Navigate(doc) => {
+                    // A jump the user asked for (a problem, a location)
+                    // lands in the editor with keyboard focus, as the
+                    // WebView workbench's reveal does: editor shortcuts
+                    // such as undo then apply there.
                     self.show_document(doc);
-                    self.views.entry(doc).or_default().scroll_to_caret = true;
+                    let view = self.views.entry(doc).or_default();
+                    view.scroll_to_caret = true;
+                    view.request_focus = true;
                 }
                 IdeEvent::Review(proposal) => self.review(*proposal),
                 _ => {}
