@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
+mod environments;
 mod predict;
 mod providers;
 mod requirements;

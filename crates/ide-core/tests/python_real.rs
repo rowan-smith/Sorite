@@ -525,3 +525,83 @@ fn pyright_follows_the_chosen_interpreter() {
                 .is_some_and(|(line, _)| line == 1)
     });
 }
+
+/// Removes the Poetry environments of a project folder when dropped.
+struct PoetryEnvs(PathBuf);
+
+impl Drop for PoetryEnvs {
+    fn drop(&mut self) {
+        let _ = Command::new("poetry")
+            .args(["env", "remove", "--all"])
+            .current_dir(&self.0)
+            .status();
+    }
+}
+
+#[test]
+#[ignore = "requires python3 and poetry on PATH"]
+fn a_poetry_environment_outside_the_project_is_offered_and_used() {
+    let f = fixture();
+    f.write(
+        "pyproject.toml",
+        &format!("{PYPROJECT}\n[tool.poetry]\npackage-mode = false\n"),
+    );
+    f.write("poetry.lock", "");
+    let _cleanup = PoetryEnvs(f.root.clone());
+    // Explicit test setup: Poetry creates the environment in its cache.
+    let created = Command::new("poetry")
+        .args(["env", "use", python3()])
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let path = Command::new("poetry")
+        .args(["env", "info", "--path"])
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    let venv = PathBuf::from(String::from_utf8(path.stdout).unwrap().trim());
+    assert!(!venv.starts_with(&f.root), "outside the project: {venv:?}");
+    let python = venv_python(&venv);
+    let site = Command::new(&python)
+        .args([
+            "-c",
+            "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+        ])
+        .output()
+        .unwrap();
+    let site = PathBuf::from(String::from_utf8(site.stdout).unwrap().trim());
+    fs::write(site.join("envmarker.py"), "NAME = 'poetry'\n").unwrap();
+
+    let mut ide = ide(&f, true);
+    let ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    let facts = &report.projects[0].targets[0];
+    assert_eq!(facts.kind, TargetKind::Package);
+    assert_eq!(
+        facts.frameworks,
+        ["python>=3.10", "version 1.0", "lock poetry.lock"]
+    );
+    // Offered by its computed name, without running Poetry or Python.
+    let candidates = ide.toolchain_candidates(PROJECT);
+    let offered = candidates
+        .iter()
+        .find(|c| c.path == python)
+        .unwrap_or_else(|| panic!("{python:?} in {candidates:?}"));
+    let folder = venv.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        offered
+            .label
+            .starts_with(&format!("Poetry {folder} (Python 3.")),
+        "{offered:?}"
+    );
+    ide.select_toolchain(PROJECT, Some(&python)).unwrap();
+    let (main, state) = run(&mut ide, "run:shop");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, main));
+    assert!(
+        output(&ide, main).contains("total=12.0 env=poetry"),
+        "{}",
+        output(&ide, main)
+    );
+}
