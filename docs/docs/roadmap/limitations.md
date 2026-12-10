@@ -33,11 +33,11 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 - No soft wrap toggle.
 - The caret does not blink when the window is drawn in software (Linux without a GPU device), and elsewhere it blinks only for 10 s after input. Both editors blink for 10 s after input or a focus change; the WebView's also blinks with software rendering. Set `[native] caret = "blink"` or `"steady"` to choose ([native rendering](../architecture/native-rendering.md#caret)).
 - The window renderer is glow (OpenGL) on Linux and wgpu on Windows and macOS, chosen before the window opens. These defaults are not yet measured on hardware ([ADR 0045](../adr/0045-initial-renderer-and-caret.md), proposed).
-- Fonts come from the system (`JetBrains Mono`, then the system monospace font); there is no font family setting.
+- Fonts come from the system (`JetBrains Mono`, then Menlo, Consolas, DejaVu Sans Mono or Liberation Mono, then the system monospace font); there is no font family setting.
 
 ### Native workbench in progress
 
-The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. The WebView workbench is the default. The egui app already edits through the native editor view (see above). The editor view lays long lines out in pieces that shape, order and wrap as the whole line. Wrapped lines of heavily nested mixed-direction text can still break one row differently (an open defect), and the [stated bounds](../architecture/native-frontend.md#long-lines) apply. Progress: [validation ledger](./native-frontend-validation.md).
+The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. The WebView workbench is the default. The egui app already edits through the native editor view (see above). The editor view lays long lines out in pieces that shape, order and wrap as the whole line. Wrapped lines of heavily nested mixed-direction text can still break one row differently (an open defect), and the [stated bounds](../architecture/native-frontend.md#long-lines) apply. Screen readers read a document over 5,000 lines or 256 KiB through a window around the caret and the screen, and lines off screen of such a document only up to their first 4,096 bytes ([accessibility bounds](../architecture/native-frontend.md#bounds)); inlay hints and inline suggestions are not read (in the WebView workbench they are page elements inside the editor, which a screen reader may read). No real screen reader has used the native editor yet. Progress: [validation ledger](./native-frontend-validation.md).
 
 ## Workspace and files
 

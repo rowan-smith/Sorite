@@ -76,8 +76,44 @@ sequenceDiagram
 - **One presenter.** `present.rs` puts each shown pane's scene on the window: by default as one egui mesh over the view's glyph atlas, or through the retained software surface. See [native rendering](./native-rendering.md).
 - **Popups** (completion, signature help, keyboard hover) and the further lines of an inline suggestion are egui overlays placed at points the view reports.
 - **Split.** The tab bar's Split button shows the active document in two panes, each with its own view (scroll position and carets). An edit in one pane carries the other pane's carets through it.
-- **Accessibility and input method.** The editor is one AccessKit text input named "Editor: *file*" with one text run per line. The runs cover the visible lines and 200 lines either side of the caret, and follow the caret when an assistive client moves it. Pre-edit text is shown inline at the caret; only a commit reaches the document.
+- **Accessibility and input method.** The editor is one AccessKit text input named "Editor: *file*" whose text runs carry the document's own text at document positions ([accessibility model](#accessibility-model)). Status notices are live regions. Pre-edit text is shown inline at the caret; only a commit reaches the document.
 - **Bounds and idle cost.** The caret blinks for 10 s after input, and not at all with software rendering ([native rendering](./native-rendering.md#caret)), so an idle editor draws nothing. Only shown panes build a scene. Core decorations are read per 64-line block and kept for one frame only. Layout and atlas caches are bounded as before.
+
+## Accessibility model
+
+Screen readers get the document's text, not the drawn text, at positions that mean the same thing however much of the document is exposed.
+
+- **Runs.** The editor node's children are text runs. A run is part of one line, identified by (line, start byte), so its identity and offsets survive scrolling and edits elsewhere. A run holds at most 250 characters (AccessKit counts word starts in a byte). The line break counts as the last character of a line's last run.
+- **Characters.** A character is a grapheme cluster (a cluster longer than 255 bytes is cut at character boundaries). Word starts follow a change of class between white space, word characters and punctuation.
+- **Display text and document text.** Inlay hints, inline AI suggestions and pre-edit text are drawn but not exposed. A tab's padding is part of the tab's character width. Folded lines stay in the tree (their text is in the document). `ide_editor_view::View::a11y_position` turns a run and character index back into a document position; selection requests use it.
+- **Rectangles.** Runs on screen carry character positions and widths, measured from the laid-out clusters (right to left from the right edge). A client asking to scroll an off-screen run into view gets the view scrolled there; the run then has rectangles.
+- **Notifications.** Caret, selection, text and focus changes reach clients as tree updates. Notices are live regions: errors assertive, others polite.
+
+```mermaid
+flowchart LR
+  doc[Document in the core] -- read per frame, bounded --> tree[View::a11y_tree]
+  tree -- runs, selection --> host[editor_host]
+  host -- AccessKit nodes --> at[AT-SPI / UI Automation / AX]
+  at -- SetTextSelection, ScrollIntoView --> host
+  host -- a11y_position --> doc
+```
+
+### Bounds
+
+Nothing is kept between frames: the description is read from the document each frame while an assistive client is connected, and not at all otherwise.
+
+| What | Exposed | Default limit (`A11yLimits`) |
+|---|---|---|
+| Small document | Whole text | At most 5,000 lines and 256 KiB |
+| Larger document | Visible lines, 200 lines either side of the caret, the selection anchor's line | `margin` 200 |
+| The caret's line | Whole; beyond the limit, a window around the caret in 64 KiB blocks | 64 KiB |
+| Other lines of a larger document | Their first bytes | 4,096 bytes |
+
+Cost (release, VM, `cargo run --release -p ide-editor-view --example a11y_cost`): about 3 ms for 4,999 lines of ASCII, 7.5 ms for 2,000 mixed-script lines, under 0.5 ms for the window of a 100,000-line document or a 1 MB line.
+
+### A platform text provider
+
+AccessKit is a push interface: the application sends nodes, and the platform adapters answer screen readers from them. The platforms' own text interfaces (UI Automation's `TextPattern`, AT-SPI `Text`, NSAccessibility text attributes) pull ranges on demand. A provider backed by the document would answer any range of any size without a window. It would mean an adapter of our own beside AccessKit's on each platform (three implementations, each with its own threading and event rules), kept in step with AccessKit's tree for the rest of the window. That is a large, platform-specific piece of work, so it is **not built**. The specification builds it only where a real screen reader shows the window approach is unacceptable; the manual [screen-reader protocol](../testing/screen-reader-protocol.md) is where that is decided (pending verification PV-5).
 
 ## What is not yet here
 

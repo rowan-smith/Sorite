@@ -90,7 +90,7 @@ module.exports = {
     {
       type: 'category',
       label: 'Testing',
-      items: ['testing/index', 'testing/ci-strategy'],
+      items: ['testing/index', 'testing/ci-strategy', 'testing/screen-reader-protocol'],
     },
     {
       type: 'category',
