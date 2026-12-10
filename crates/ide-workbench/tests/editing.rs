@@ -1,0 +1,285 @@
+//! B3: editing goes through the core, and the view never diverges from it.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
+use ide_core::{Ide, IdeOptions};
+use ide_editor_view::{Action, Colors, Motion, Pos, Scene, Sel, Shared, Source, Style, View};
+use ide_workbench::doc::{self, CoreSource, DecoCache};
+
+struct Rig {
+    ide: Ide,
+    id: DocumentId,
+    shared: Shared,
+    cache: RefCell<DecoCache>,
+    _dir: PathBuf,
+}
+
+fn rig(name: &str, text: &str, settings: &str) -> Rig {
+    let dir = std::env::temp_dir().join(format!("sorite-exp-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    std::fs::write(dir.join("config/settings.toml"), settings).unwrap();
+    let file = dir.join("doc.txt");
+    std::fs::write(&file, text).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.join("config"))));
+    let id = ide.open_file(Path::new(&file)).unwrap();
+    Rig {
+        ide,
+        id,
+        shared: Shared::new(Style::new(14.0), Colors::default()),
+        cache: RefCell::default(),
+        _dir: dir,
+    }
+}
+
+impl Rig {
+    fn act(&mut self, view: &mut View, action: Action, others: &mut [&mut View]) {
+        let src = CoreSource {
+            ide: &self.ide,
+            id: self.id,
+            cache: &self.cache,
+        };
+        if let Some(intent) = view.act(&mut self.shared, &src, action) {
+            doc::apply_shared(&mut self.ide, self.id, view, intent, others);
+        }
+    }
+
+    fn text(&self) -> String {
+        self.ide.document(self.id).unwrap().text.text()
+    }
+
+    fn select(&mut self, view: &mut View, anchor: usize, head: usize) {
+        let t = &self.ide.document(self.id).unwrap().text;
+        view.set_selections(vec![Sel::new(
+            doc::char_to_pos(t, anchor),
+            doc::char_to_pos(t, head),
+        )]);
+    }
+
+    fn chars(&self, view: &View) -> Vec<(usize, usize)> {
+        let t = &self.ide.document(self.id).unwrap().text;
+        view.selections()
+            .iter()
+            .map(|s| (doc::pos_to_char(t, s.anchor), doc::pos_to_char(t, s.head)))
+            .collect()
+    }
+}
+
+/// The vectors that pin the WebView editor to the core's typing rules.
+/// Here the core executes the command itself, so they hold by construction;
+/// the test proves the path from a key press to the core and back.
+#[test]
+fn typing_vectors_pass_through_the_view() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/desktop-web/tests/typing-vectors.json");
+    let vectors: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(vectors.len() > 900);
+    let settings = [
+        ("default", ""),
+        (
+            "plain",
+            "[editor]\nauto_indent = false\nauto_close_brackets = false\n",
+        ),
+        (
+            "closeOnly",
+            "[editor]\nauto_indent = false\nauto_close_brackets = true\n",
+        ),
+        ("tabs", "[editor]\ninsert_spaces = false\n"),
+    ];
+    let mut checked = 0;
+    for (name, toml) in settings {
+        let mut rig = rig(&format!("vectors-{name}"), "", toml);
+        let mut view = View::new();
+        for v in vectors.iter().filter(|v| v["options"] == name) {
+            let text = v["text"].as_str().unwrap();
+            rig.act(&mut view, Action::SelectAll, &mut []);
+            rig.act(&mut view, Action::Paste(text.into()), &mut []);
+            assert_eq!(rig.text(), text);
+            let sel = (
+                v["selection"][0].as_u64().unwrap() as usize,
+                v["selection"][1].as_u64().unwrap() as usize,
+            );
+            rig.select(&mut view, sel.0, sel.1);
+            let action = match v["command"].as_str().unwrap() {
+                "newline" => Action::Newline,
+                "backspace" => Action::Backspace,
+                t => Action::Text(t.into()),
+            };
+            rig.act(&mut view, action, &mut []);
+            assert_eq!(rig.text(), v["result"].as_str().unwrap(), "{v}");
+            let after = (
+                v["after"][0].as_u64().unwrap() as usize,
+                v["after"][1].as_u64().unwrap() as usize,
+            );
+            assert_eq!(rig.chars(&view), vec![after], "{v}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, vectors.len());
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+const SAMPLE: &str = "fn main() {\n\tlet s = \"שלום עולם\";\n    let e = \"e\u{301} 日本語 😀👍🏽\";\n\n    call(a, b);\n}\nlast line without newline";
+
+fn random_action(rng: &mut Rng) -> Action {
+    let motions = [
+        Motion::Left,
+        Motion::Right,
+        Motion::Up,
+        Motion::Down,
+        Motion::WordLeft,
+        Motion::WordRight,
+        Motion::LineStart,
+        Motion::LineEnd,
+        Motion::DocStart,
+        Motion::DocEnd,
+        Motion::PageDown,
+        Motion::PageUp,
+    ];
+    let texts = ["a", " ", "(", "}", "\"", "é", "日", "😀", "ש", "xy"];
+    match rng.below(20) {
+        0..=5 => Action::Move(motions[rng.below(12) as usize], rng.below(4) == 0),
+        6..=10 => Action::Text(texts[rng.below(10) as usize].into()),
+        11 => Action::Newline,
+        12 | 13 => Action::Backspace,
+        14 => Action::Delete,
+        15 => Action::Tab,
+        16 => Action::AddCaret(rng.below(2) == 0),
+        17 => Action::Collapse,
+        18 => Action::Paste("p1\np2".into()),
+        _ => Action::Press {
+            x: rng.below(600) as f32,
+            y: rng.below(300) as f32,
+            extend: rng.below(5) == 0,
+            add: rng.below(4) == 0,
+            clicks: 1 + rng.below(3) as u8,
+        },
+    }
+}
+
+/// Random input through two views of one document. After every step the
+/// view's selections are the core's, what it would draw is the core's
+/// text, and the other view still points inside the text.
+#[test]
+fn view_and_core_never_diverge() {
+    for seed in 1..=6u64 {
+        let mut rig = rig(&format!("prop-{seed}"), SAMPLE, "");
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut a = View::new();
+        let mut b = View::new();
+        a.set_size(700.0, 320.0);
+        b.set_size(500.0, 200.0);
+        b.set_wrap(true);
+        let mut scene = Scene::default();
+        let mut edits = 0;
+        for step in 0..1500 {
+            let action = random_action(&mut rng);
+            let before = rig.text();
+            if step % 5 == 4 {
+                rig.act(&mut b, action.clone(), &mut [&mut a]);
+            } else {
+                rig.act(&mut a, action.clone(), &mut [&mut b]);
+            }
+            if rig.text() != before {
+                edits += 1;
+            }
+            let src = CoreSource {
+                ide: &rig.ide,
+                id: rig.id,
+                cache: &rig.cache,
+            };
+            let t = &rig.ide.document(rig.id).unwrap().text;
+            for view in [&mut a, &mut b] {
+                view.paint(&mut rig.shared, &src, &mut scene);
+                // Every position is a char boundary inside its line.
+                for s in view.selections() {
+                    for p in [s.anchor, s.head] {
+                        assert!(
+                            p.line < src.len_lines(),
+                            "seed {seed} step {step} {action:?}"
+                        );
+                        assert!(p.byte <= src.line_len(p.line));
+                        assert_eq!(
+                            src.floor_boundary(p.line, p.byte),
+                            p.byte,
+                            "seed {seed} step {step} {action:?}"
+                        );
+                        assert_eq!(doc::char_to_pos(t, doc::pos_to_char(t, p)), p);
+                    }
+                }
+                // What the view lays out is what the core holds.
+                let tree = view.a11y(&mut rig.shared, &src);
+                for line in &tree.lines {
+                    let mut want = String::new();
+                    src.read(line.line, 0..src.line_len(line.line), &mut want);
+                    if !want.contains('\t') {
+                        assert_eq!(
+                            line.text, want,
+                            "seed {seed} step {step} line {}",
+                            line.line
+                        );
+                    }
+                    assert_eq!(
+                        line.char_lengths.iter().map(|l| *l as usize).sum::<usize>(),
+                        line.text.len()
+                    );
+                }
+            }
+        }
+        assert!(edits > 200, "seed {seed}: only {edits} edits");
+        // The history belongs to the core: undo everything, then redo.
+        let end = rig.text();
+        for _ in 0..4000 {
+            rig.act(&mut a, Action::Undo, &mut [&mut b]);
+        }
+        assert_eq!(rig.text(), SAMPLE, "seed {seed}");
+        for _ in 0..4000 {
+            rig.act(&mut a, Action::Redo, &mut [&mut b]);
+        }
+        assert_eq!(rig.text(), end, "seed {seed}");
+    }
+}
+
+#[test]
+fn several_carets_edit_as_one_transaction() {
+    let mut rig = rig("multi", "aaa\nbbb\nccc\n", "");
+    let mut view = View::new();
+    let mut other = View::new();
+    other.set_selections(vec![Sel::caret(Pos::new(2, 3))]);
+    rig.act(&mut view, Action::AddCaret(true), &mut []);
+    rig.act(&mut view, Action::AddCaret(true), &mut []);
+    assert_eq!(view.selections().len(), 3);
+    rig.act(&mut view, Action::Text("x".into()), &mut [&mut other]);
+    rig.act(&mut view, Action::Text("y".into()), &mut [&mut other]);
+    assert_eq!(rig.text(), "xyaaa\nxybbb\nxyccc\n");
+    assert_eq!(view.selections().len(), 3);
+    assert!(
+        view.selections()
+            .iter()
+            .all(|s| s.head.byte == 2 && s.is_empty())
+    );
+    // The second view's caret stayed at the end of "ccc".
+    assert_eq!(other.selections()[0].head, Pos::new(2, 5));
+    rig.act(&mut view, Action::Backspace, &mut [&mut other]);
+    assert_eq!(rig.text(), "xaaa\nxbbb\nxccc\n");
+    rig.act(&mut view, Action::Undo, &mut [&mut other]);
+    rig.act(&mut view, Action::Undo, &mut [&mut other]);
+    assert_eq!(rig.text(), "aaa\nbbb\nccc\n");
+    assert_eq!(other.selections()[0].head, Pos::new(2, 3));
+}

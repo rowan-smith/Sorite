@@ -30,6 +30,10 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 - Right-to-left text, ligatures and complex script shaping are not handled. The bundled fonts cover Latin, Greek and Cyrillic; CJK characters and emoji are drawn as boxes. The IME composition preview is not drawn inline.
 - The editor area has an accessible name but does not expose its text to screen readers.
 
+### Native workbench in progress
+
+The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. Nothing users see has changed: the WebView workbench is the default and the egui app is unchanged. Its editor view's own limits until NF-002 are those of the feasibility experiment: a joined run longer than 256 bytes can change letter forms at a piece border, direction controls are not carried across piece borders, and line direction is taken from the first 1,024 bytes. Progress: [validation ledger](./native-frontend-validation.md).
+
 ## Workspace and files
 
 - The [watcher](../architecture/files-and-search.md#watching) covers folders that are open or loaded; folders beyond its budgets (2048 watched, 256 polled), and polled folders between checks (5 s), are caught when the window regains focus. A change made while a file is being opened is caught by that focus check, not by the watcher. Saves still compare content.

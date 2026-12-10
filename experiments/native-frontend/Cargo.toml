@@ -1,5 +1,8 @@
 # Frontend feasibility experiment (docs/docs/roadmap/frontend-feasibility.md).
 # Its own workspace: not part of the product, its lockfile or required CI.
+# Frozen record since NF-001 (2026-12-10): editor-view and core-bridge were
+# promoted to crates/ide-editor-view and crates/ide-workbench, where all
+# further changes go. This copy is kept as the evidence the gates relied on.
 [workspace]
 resolver = "3"
 members = ["editor-view", "core-bridge", "host-egui", "host-direct", "host-iced", "host-slint", "xlatency"]

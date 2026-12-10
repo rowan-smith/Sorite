@@ -93,3 +93,20 @@ The executable-extension evaluation looked at these crates on 2026-12-09. **None
 5. Explain the choice in the pull request; significant ones get an ADR.
 
 Duplicate versions of transitive crates (mostly from the windowing stack) are reported as warnings, not errors.
+
+## Native frontend
+
+Dependencies of the native workbench and editor view ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), reviewed in NF-001 on 2026-12-10. Sizes are of the compressed source package; maintenance is the last release on crates.io at review time.
+
+| Crate | Used by | Licence | Maintenance | Size | Notes |
+|---|---|---|---|---|---|
+| `parley` 0.14.0 (pinned `=`) | `ide-editor-view` | Apache-2.0 OR MIT | Linebender; 0.14.0 released 2026-12-02 | 140 KiB | Text layout: shaping, bidirectional runs, line breaking, font fallback. Pinned exactly because its layout API changes between minor releases; upgrades are recorded here. 0.12.0 removed its AccessKit feature, so accessibility is built in the view (NF-005). Pulls in `fontique`, `harfrust`, `skrifa`, `read-fonts`, `icu_segmenter` (Unicode-3.0, about 4.3 MiB of segmentation data) |
+| `fontique` 0.14.0 | through Parley | Apache-2.0 OR MIT | Same project as Parley | 64 KiB | System font enumeration and fallback. Fonts are never loaded from a workspace. Named directly with `fontconfig-dlopen`: egui's system font provider loads fontconfig at run time, and the shared `yeslogic-fontconfig-sys` cannot be linked for one and loaded for the other in one build |
+| `swash` 0.2.10 | `ide-editor-view` | Apache-2.0 OR MIT | Last release 2026-07-17 | 236 KiB | Glyph scaling and rasterisation into the view's atlas, including colour emoji bitmaps (straight alpha) |
+| `unicode-bidi` 0.3.18 | `ide-editor-view` | MIT OR Apache-2.0 | Servo project; last release 2024-12-16, stable algorithm | 60 KiB | Bidirectional paragraph levels for caret movement. Its age is acceptable: the Unicode algorithm changes rarely; review at each Unicode version |
+| `unicode-segmentation` 1.13 | `ide-editor-view`, `ide-text` | MIT OR Apache-2.0 | unicode-rs | 112 KiB | Grapheme clusters for caret movement (already in the tree) |
+| `accesskit` 0.25 | `apps/desktop` through eframe | MIT OR Apache-2.0 | Last release 2026-10-25 | 44 KiB | Platform accessibility trees (AT-SPI, UI Automation, NSAccessibility). Already in the tree through eframe; NF-005 builds the editor's text nodes on it |
+| `softbuffer` 0.4.8 | Not yet used | MIT OR Apache-2.0 | rust-windowing; last release 2025-12-13 | — | Presents a CPU-rendered surface to a window. Used by the experiment's direct host; enters the product only if NF-004 chooses the retained software presenter for a window, and is reviewed again then |
+
+Duplicates: egui 0.38's system font provider uses `fontique` 0.13, `skrifa` 0.44 and `harfrust` 0.15, while Parley 0.14 uses `fontique` 0.14, `skrifa` 0.49 and `harfrust` 0.16. `cargo deny` reports them as warnings. They go away when the workbench's labels are shaped by the editor view's layout (NF-011) or when egui moves to the same releases.
+

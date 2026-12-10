@@ -9,8 +9,8 @@ import selection as ci
 
 WS = ci.load_workspace()
 EVERY = sorted(WS)
-TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text"]
-AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core"]
+TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-workbench"]
+AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-workbench"]
 
 
 def plan(event, changed, **kw):
@@ -131,22 +131,28 @@ class Impact(unittest.TestCase):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-debug", "ide-lang-dotnet",
                           "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
-                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs"])
+                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-workbench"])
         self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-contracts", "ide-core",
                           "ide-extensions", "ide-lang-dotnet", "ide-lang-python", "ide-lang-rust",
-                          "ide-language-api", "ide-languages", "ide-schemas", "ide-vcs"])
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-vcs", "ide-workbench"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-dotnet",
                           "ide-lang-python", "ide-lang-rust", "ide-language-api",
-                          "ide-languages", "ide-schemas"])
+                          "ide-languages", "ide-schemas", "ide-workbench"])
         # An ecosystem crate affects only the registry and what sits above it.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",
-                          "ide-languages", "ide-schemas"])
+                          "ide-languages", "ide-schemas", "ide-workbench"])
+        # The native editor view depends on no core crate (ADR 0044): a change
+        # to it tests only itself and the toolkit-free workbench model.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-editor-view"})),
+                         ["ide-editor-view", "ide-workbench"])
+        self.assertFalse(plan("push", ["crates/ide-editor-view/src/view.rs"], ref="refs/heads/x")["web"],
+                         "the WebView build does not use the native editor view")
         self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
                         "ide-core depends on ide-contracts")
 
