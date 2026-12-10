@@ -429,3 +429,73 @@ The check is constant: it reads no registry. The command lookup an execution nee
 - Command lookup is the registry's existing linear search (see B-7); PF-007's handler registry replaces it.
 - The confirmations of the egui frontend and of the core's own tests come through the `bool` wrappers; only the WebView host mints its own.
 - Elevations are recorded once per session, not per run, to keep the log useful.
+
+## PF-006: Subsystem ownership and lifecycle inside the core
+
+Commits `pf(006)` (six, each revertable alone: pool, context and terminals, tasks, version control, lazy start and tests, close-out). Environment as in PF-001.
+
+### What was built
+
+- `crates/ide-core/src/subsystem.rs`: `Cx` borrows only the access check, the invalidation set, the exclusion service, the waker and the clock. `Subsystem` is the four lifecycle steps of ADR 0054. `Ide::parts()` splits the session into a `Cx` beside the subsystems, and `Ide` runs every lifecycle step over all of them.
+- `access.rs`: the check now runs over a borrowed `Access` view (folders, trust table, audit), so a `Cx` can carry it. The `Ide` methods forward to it.
+- **Terminals** own open, close, list and poll, and are closed through the lifecycle on revocation, folder removal and shutdown.
+- **Tasks** own poll, cancellation, revocation, folder removal, workspace close and shutdown.
+- **Version control** owns discovery, status scheduling, back-off, focus folding and status results. It follows folder changes through `roots_changed`, which replaces a per-turn comparison of counters, and cancels its reads and operations at shutdown.
+- `pool.rs`: three bounded lanes for version control: `vcs-status` (2 workers, 32 queued), `vcs-read` (2, 64) and `vcs-write` (2, 16). All 14 version-control thread spawns now use it.
+- `GitProvider::lazy` looks for Git on first use. `SupportingState` gathers eight supporting-file fields into one.
+
+### Decisions
+
+- **Trait shape from the accepted ADR.** The task file proposed `workspace_changed` and `suspend`; ADR 0054 (accepted) and the interface page say `permission_changed` and `roots_changed`, so those were built. `permission_changed` has no root argument, because the trust store does not report which folder changed. Nothing calls for `suspend` today.
+- **What stays on `impl Ide`.** Feature operations that read documents or several kernel parts stay as `impl Ide` methods over the subsystem's state:
+  - task launch and queue start, because a provider run may need project discovery;
+  - version-control diff, history, operation and merge results.
+
+  The rule now in AGENTS.md is that a subsystem changed materially is migrated in that change. P4-040 finishes the rest.
+- **Pool held by version control.** The lanes serve only the migrated subsystem, as the non-goal requires. The kernel's file-work pool is unchanged and still starts with the session, because changing product-wide background coordination is out of scope.
+- **Fewer `Ide` fields** came from grouping supporting-file state (a trivial migration), because the three subsystems already had one field each.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| `Cx`, trait and pool, minimal | `subsystem.rs`, `pool.rs`; `Cx` has only what the three subsystems use |
+| Three subsystems migrated, public API unchanged | Terminals, tasks and version control commits; all existing tests pass unedited; session host and `src-tauri` build without edits |
+| Version control on a bounded pool, documented limits, never blocks the owner thread | `pool::tests` (lazy workers, refusal without blocking, a panicking job keeps its worker, drop does not wait); no `thread::Builder` left in `vcs*.rs` |
+| Pool saturation with user jobs served first | `a_full_lane_refuses_at_once_and_user_work_is_not_delayed` (read and write lanes served while status is saturated) |
+| Cancellation during shutdown | `subsystems::shutdown_cancels_a_running_version_control_read` |
+| Workspace change during a running job | `subsystems::a_read_finishing_after_the_workspace_changed_is_dropped` |
+| Deferred start-up work (R-23) | `lazy_start::version_control_workers_start_on_first_use`; `ide-vcs` `a_lazy_provider_looks_for_git_on_first_use_only` |
+| Field allow-list; no cross-subsystem imports (fast tier) | `subsystems::ide_gains_no_field_outside_the_allow_list`, `no_subsystem_imports_another`; `subsystems` and `lazy_start` in `test-tiers.toml` fast tier |
+| Fewer fields than the baseline | 69 now; 73 at `5c05155` (PF-001) |
+| Rule recorded | AGENTS.md; ADR 0054 implementation note; crate architecture "As built (PF-006)" |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-vcs` | All passed (new: 2 pool tests changed or added, 4 in `subsystems`, 1 in `lazy_start`, 1 in `ide-vcs`) |
+| `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` in `session-host` | Clean; 9 passed |
+| `cargo test` in `src-tauri` (Xvfb) | 25 suites, all passed, no test edited |
+| Docs build (`npm run build`) | Success |
+| `python3 -m unittest discover -s tools/ci` | OK |
+
+### Measurements
+
+`axiom-perf --json`, release builds of `99b1d35` (before, end of PF-005) and of this package, three runs each, alternating, on the same virtual machine. Advisory only.
+
+| Budget | Layer | Workload | Before (median, 3 runs) | After |
+|---|---|---|---|---|
+| B-1 | Core document | Keystroke, 100 KB Rust file | 0.033 to 0.039 ms (p95 0.058 to 0.076) | 0.034 to 0.035 ms (p95 0.055 to 0.063) |
+| B-1 | Core document | Keystroke, 900 KB Rust file | 0.042 to 0.046 ms | 0.042 to 0.044 ms |
+| B-2 | Platform | New session plus opening the 500-file sample | 2.40 to 3.36 ms (p95 2.96 to 5.32) | 2.30 to 2.37 ms (p95 3.52 to 6.13) |
+| B-3 | Core document | Core PSS after opening the sample folder, no documents | 13.14 to 13.22 MiB | 13.11 to 13.34 MiB |
+
+Session creation is within this VM's spread, and the lazy Git lookup gives no measurable gain here. That lookup runs no process; it only checks probe folders and `PATH`, which are warm in this container. Memory is unchanged.
+
+### Limitations and unverified behaviour
+
+- Remaining subsystems, and the feature operations of tasks and version control that read documents, are still `impl Ide` blocks (P4-040).
+- The kernel's file-work pool starts with the session; it is not part of this package.
+- The thread-name test (`lazy_start`) runs on Linux only.
