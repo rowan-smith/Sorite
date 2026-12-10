@@ -588,7 +588,20 @@ pub fn show(
                     output.typed = true;
                     actions.push(Action::Text(t));
                 }
-                Event::Paste(t) => actions.push(Action::Paste(t.replace("\r\n", "\n"))),
+                Event::Paste(t) => {
+                    // Line breaks as the document holds them; nothing over
+                    // the document size limit (the core's bound).
+                    let t = crate::clipboard::from_system(&t);
+                    let size = ide.document(id).map_or(0, |d| d.text.len_bytes());
+                    if size + t.len() > ide_core::text::MAX_DOCUMENT_BYTES {
+                        output.notice = Some(Notice::Warning(format!(
+                            "Paste refused: the document would exceed {} MiB",
+                            ide_core::text::MAX_DOCUMENT_BYTES >> 20
+                        )));
+                    } else {
+                        actions.push(Action::Paste(t));
+                    }
+                }
                 Event::Copy => copy = Some(false),
                 Event::Cut => copy = Some(true),
                 Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
@@ -797,12 +810,13 @@ pub fn show(
     }
     if let Some(cut) = copy {
         doc::push_selections(ide, id, &view);
-        if let Some(text) = ide.selected_text(id) {
-            ctx.copy_text(text);
-            if cut && let Some(intent) = view.act(shared, &src!(), Action::Backspace) {
-                doc::apply(ide, id, &mut view, intent);
-                view.reveal(shared, &src!());
-            }
+        // Every selection, or the carets' lines when all are empty.
+        let (clip, _) = view.copy(&src!());
+        shared.linewise_clip = clip.linewise.then(|| clip.text.clone());
+        ctx.copy_text(crate::clipboard::to_system(&clip.text));
+        if cut && let Some(intent) = view.cut(shared, &src!()) {
+            doc::apply(ide, id, &mut view, intent);
+            view.reveal(shared, &src!());
         }
     }
 

@@ -429,6 +429,10 @@ pub struct Shared {
     pub hits: u64,
     /// Bound of the layout cache, in pieces.
     pub capacity: usize,
+    /// The text of the last line-wise copy (an empty selection copies its
+    /// line), for every view of the window: pasting exactly that text
+    /// inserts it above the caret's line ([`crate::View::copy`]).
+    pub linewise_clip: Option<String>,
 }
 
 impl Shared {
@@ -444,6 +448,7 @@ impl Shared {
             char_w: 8.0,
             built: 0,
             hits: 0,
+            linewise_clip: None,
             capacity: 600,
         };
         shared.measure();

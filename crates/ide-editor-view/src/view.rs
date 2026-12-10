@@ -9,7 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::layout::{Context, Laid, Shared};
 use crate::{
-    Change, Inlay, Intent, LineDeco, LineMarks, MarkShape, Pos, Quad, Rect, Scene, Sel, Source,
+    Change, Clip, Inlay, Intent, LineDeco, LineMarks, MarkShape, Pos, Quad, Rect, Scene, Sel,
+    Source,
 };
 
 /// Lines longer than this are laid out in pieces of `PIECE` bytes, and only
@@ -920,27 +921,37 @@ impl View {
         let head_here = head.line == line
             && head.byte >= a
             && (head.byte < b || (head.byte == b && (b == len || ctx.row_cut.is_some())));
-        if head_here {
-            if let Some(p) = &self.preedit {
+        if let Some(p) = &self.preedit {
+            // The composition is shown at every caret: a commit inserts it
+            // at each of them.
+            let here = |at: Pos| {
+                at.line == line
+                    && at.byte >= a
+                    && (at.byte < b || (at.byte == b && (b == len || ctx.row_cut.is_some())))
+            };
+            for s in self.sels.iter().filter(|s| here(s.head)) {
                 self.deco.inlays.push(Inlay {
-                    at: head.byte,
+                    at: s.head.byte,
                     text: p.clone(),
                     color: sh.colors.fg,
                     caret_before: false,
                     underline: true,
                 });
-            } else if let Some(g) = &self.ghost
-                && self.sels.len() == 1
-                && self.sels[0].is_empty()
-            {
-                self.deco.inlays.push(Inlay {
-                    at: head.byte,
-                    text: g.lines().next().unwrap_or("").to_owned(),
-                    color: sh.colors.hint,
-                    caret_before: true,
-                    underline: false,
-                });
             }
+        }
+        if head_here
+            && self.preedit.is_none()
+            && let Some(g) = &self.ghost
+            && self.sels.len() == 1
+            && self.sels[0].is_empty()
+        {
+            self.deco.inlays.push(Inlay {
+                at: head.byte,
+                text: g.lines().next().unwrap_or("").to_owned(),
+                color: sh.colors.hint,
+                caret_before: true,
+                underline: false,
+            });
         }
         if b == len && self.folds.iter().any(|r| r.start == line + 1) {
             self.deco.inlays.push(Inlay {
@@ -1390,6 +1401,126 @@ impl View {
         (!out.is_empty()).then_some(Intent::Changes(out))
     }
 
+    /// The text of `from..to` (positions in order).
+    fn text_between(src: &dyn Source, from: Pos, to: Pos, out: &mut String) {
+        for line in from.line..=to.line {
+            let a = if line == from.line { from.byte } else { 0 };
+            let b = if line == to.line {
+                to.byte
+            } else {
+                src.line_len(line)
+            };
+            src.read(line, a..b, out);
+            if line != to.line {
+                out.push('\n');
+            }
+        }
+    }
+
+    /// What a copy takes, as the WebView editor does: the text of every
+    /// non-empty selection, in document order, joined by line breaks; when
+    /// every selection is empty, the whole lines of the carets (once per
+    /// line), marked line-wise. Also returns the ranges a cut removes (a
+    /// line-wise cut takes the line break too).
+    pub fn copy(&self, src: &dyn Source) -> (Clip, Vec<(Pos, Pos)>) {
+        let mut sels = self.sels.clone();
+        sels.sort_by_key(|s| s.start());
+        let mut parts = Vec::new();
+        let mut ranges = Vec::new();
+        for s in sels.iter().filter(|s| !s.is_empty()) {
+            let mut text = String::new();
+            Self::text_between(src, s.start(), s.end(), &mut text);
+            parts.push(text);
+            ranges.push((s.start(), s.end()));
+        }
+        let linewise = parts.is_empty();
+        if linewise {
+            let last = src.len_lines().saturating_sub(1);
+            let mut upto = None;
+            for s in &sels {
+                let line = s.head.line;
+                if upto.is_some_and(|u| line <= u) {
+                    continue;
+                }
+                upto = Some(line);
+                let mut text = String::new();
+                src.read(line, 0..src.line_len(line), &mut text);
+                parts.push(text);
+                let end = if line < last {
+                    Pos::new(line + 1, 0)
+                } else {
+                    Pos::new(line, src.line_len(line))
+                };
+                ranges.push((Pos::new(line, 0), end));
+            }
+        }
+        (
+            Clip {
+                text: parts.join("\n"),
+                linewise,
+            },
+            ranges,
+        )
+    }
+
+    /// The edit of a cut: the ranges [`View::copy`] took.
+    pub fn cut(&mut self, sh: &mut Shared, src: &dyn Source) -> Option<Intent> {
+        self.sync(sh, src);
+        let (clip, ranges) = self.copy(src);
+        sh.linewise_clip = clip.linewise.then(|| clip.text.clone());
+        let changes: Vec<Change> = ranges
+            .into_iter()
+            .filter(|(a, b)| a != b)
+            .map(|(start, end)| Change {
+                start,
+                end,
+                text: String::new(),
+            })
+            .collect();
+        (!changes.is_empty()).then_some(Intent::Changes(changes))
+    }
+
+    /// A paste, as the WebView editor does: the text of a line-wise copy
+    /// goes above each caret's line; text with one line per selection is
+    /// spread over the selections; otherwise every selection gets it all
+    /// (one selection: the core's paste).
+    fn paste(&mut self, sh: &Shared, src: &dyn Source, text: String) -> Option<Intent> {
+        let mut sels = self.sels.clone();
+        sels.sort_by_key(|s| s.start());
+        if sh.linewise_clip.as_deref() == Some(text.as_str()) && sels.iter().all(|s| s.is_empty()) {
+            let mut changes: Vec<Change> = Vec::new();
+            for s in &sels {
+                let at = Pos::new(s.head.line, 0);
+                if changes.last().is_some_and(|c| c.start == at) {
+                    continue;
+                }
+                changes.push(Change {
+                    start: at,
+                    end: at,
+                    text: format!("{text}\n"),
+                });
+            }
+            return Some(Intent::Changes(changes));
+        }
+        if sels.len() > 1 {
+            let lines: Vec<&str> = text.split('\n').collect();
+            if lines.len() == sels.len() {
+                let changes = sels
+                    .iter()
+                    .zip(lines)
+                    .map(|(s, line)| Change {
+                        start: s.start(),
+                        end: s.end(),
+                        text: line.to_owned(),
+                    })
+                    .collect();
+                return Some(Intent::Changes(changes));
+            }
+            return self.changes(src, &text, None);
+        }
+        Some(Intent::Paste(text))
+    }
+
     /// Handle input. Motions and scrolling change the view; an edit is
     /// returned for the host to apply to the core.
     pub fn act(&mut self, sh: &mut Shared, src: &dyn Source, action: Action) -> Option<Intent> {
@@ -1406,13 +1537,7 @@ impl View {
                     Some(Intent::Type(t))
                 }
             }
-            Action::Paste(t) => {
-                if multi {
-                    self.changes(src, &t, None)
-                } else {
-                    Some(Intent::Paste(t))
-                }
-            }
+            Action::Paste(t) => self.paste(sh, src, t),
             Action::Newline if multi => self.changes(src, "\n", None),
             Action::Newline => Some(Intent::Newline),
             Action::Backspace if multi => self.changes(src, "", Some(false)),

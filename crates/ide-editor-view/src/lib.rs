@@ -182,6 +182,15 @@ pub trait Source {
     }
 }
 
+/// What a copy puts on the clipboard ([`View::copy`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clip {
+    pub text: String,
+    /// The whole lines of empty selections: pasting the same text inserts
+    /// it above the caret's line.
+    pub linewise: bool,
+}
+
 /// One replacement, in positions of the text before the edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
