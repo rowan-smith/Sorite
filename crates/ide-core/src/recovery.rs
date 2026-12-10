@@ -461,6 +461,21 @@ impl Ide {
         &self.recovery.available
     }
 
+    /// The recovery store's directory.
+    pub(crate) fn recovery_dir(&self) -> &Path {
+        &self.recovery.dir
+    }
+
+    /// This instance's name in the recovery store.
+    pub(crate) fn recovery_session(&self) -> &str {
+        &self.recovery.session
+    }
+
+    /// Whether the instance named `session` is still running.
+    pub(crate) fn recovery_session_is_live(&self, session: &str) -> bool {
+        self.recovery.is_live(Some(session))
+    }
+
     /// Re-read the store for the current folder.
     pub(super) fn scan_recovery(&mut self) {
         // Records of every open root: a record keeps the root its file

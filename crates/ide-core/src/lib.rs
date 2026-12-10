@@ -26,6 +26,7 @@ pub mod keybindings;
 pub mod metrics;
 pub mod pool;
 pub mod profile;
+pub mod proposals;
 mod session;
 mod subsystem;
 pub mod targets;

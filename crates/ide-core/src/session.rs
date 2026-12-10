@@ -393,7 +393,7 @@ enum PendingJob {
     /// A resource transaction (or its undo).
     Resources {
         id: resources::ResourceTxnId,
-        undo: bool,
+        mode: resources::Mode,
         epoch: u64,
     },
 }
@@ -501,6 +501,8 @@ pub struct Ide {
     history: history::HistoryState,
     /// File operation transactions.
     resources: resources::ResourceState,
+    /// Proposals waiting for review, change journals (PF-008).
+    pub(crate) proposals: crate::proposals::ProposalStore,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -523,7 +525,7 @@ pub struct Ide {
     /// Bumped only when another folder is opened.
     workspace_epoch: u64,
     next_tag: u64,
-    notices: Vec<Notice>,
+    pub(crate) notices: Vec<Notice>,
     /// EditorConfig properties per open document (read on open, again on
     /// save, and dropped when an `.editorconfig` is saved).
     pub(crate) editorconfigs:
@@ -700,6 +702,7 @@ impl Ide {
             symbols: symbols::SymbolState::default(),
             history: history::HistoryState::default(),
             resources: resources::ResourceState::default(),
+            proposals: crate::proposals::ProposalStore::default(),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -771,6 +774,7 @@ impl Ide {
             agent_scans: AgentScans::default(),
         };
         ide.rebuild_contributions();
+        ide.scan_interrupted_changes();
         ide
     }
 
@@ -2765,8 +2769,8 @@ impl Ide {
                 (PendingJob::History { read }, Outcome::History(outcome)) => {
                     self.finish_history(read, outcome, events);
                 }
-                (PendingJob::Resources { id, undo, epoch }, Outcome::Resources(outcome)) => {
-                    self.finish_resources(id, undo, epoch, outcome, events);
+                (PendingJob::Resources { id, mode, epoch }, Outcome::Resources(outcome)) => {
+                    self.finish_resources(id, mode, epoch, outcome, events);
                 }
 
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),
@@ -3752,6 +3756,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) tasks: &'a mut tasks::TaskState,
     pub(crate) terminals: &'a mut terminals::TerminalState,
     pub(crate) vcs: &'a mut vcs::VcsState,
+    pub(crate) proposals: &'a mut crate::proposals::ProposalStore,
 }
 
 impl Ide {
@@ -3771,6 +3776,7 @@ impl Ide {
             tasks: &mut self.tasks,
             terminals: &mut self.terminals,
             vcs: &mut self.vcs,
+            proposals: &mut self.proposals,
         }
     }
 
@@ -3786,8 +3792,9 @@ impl Ide {
             tasks,
             terminals,
             vcs,
+            proposals,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 3] = [tasks, terminals, vcs];
+        let all: [&mut dyn Subsystem; 4] = [tasks, terminals, vcs, proposals];
         for subsystem in all {
             step(subsystem, &mut cx);
         }
