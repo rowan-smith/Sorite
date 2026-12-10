@@ -42,7 +42,7 @@ pub const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RECORDS: usize = 32;
 
 /// One file or folder operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ResourceOp {
     /// An empty file.
     CreateFile {
@@ -83,7 +83,7 @@ impl ResourceOp {
 }
 
 /// The version of an entry a check saw: kind, size and modification time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stamp {
     is_dir: bool,
     len: u64,
@@ -113,8 +113,18 @@ pub struct ResourcePreview {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResourceTxnId(pub u64);
 
-/// What a completed step created, to check before undoing it.
+/// What a resource job does.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Do,
+    /// The user's undo of a finished transaction.
+    Undo,
+    /// A proposal's rollback: step index to operation index.
+    Rollback(Vec<usize>),
+}
+
+/// What a completed step created, to check before undoing it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Done {
     Created {
         path: PathBuf,
@@ -147,6 +157,20 @@ pub struct ResourceRecord {
     pub running: bool,
     pub undone: bool,
     done: Vec<Done>,
+    /// Set when the operations belong to a proposal (ADR 0058): a failure
+    /// rolls back what was done, and every operation reports its outcome.
+    pub(crate) proposal: Option<ProposalLink>,
+    /// Per operation, for a proposal's operations (empty otherwise).
+    pub outcomes: Vec<crate::proposals::OpOutcome>,
+}
+
+/// How a resource transaction belongs to a proposal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProposalLink {
+    /// The text part, undone too when the operations roll back.
+    pub(crate) text: Option<crate::transaction::TransactionId>,
+    /// The journal entry in the recovery store.
+    pub(crate) journal: Option<PathBuf>,
 }
 
 impl ResourceRecord {
@@ -178,15 +202,35 @@ pub(crate) enum Step {
     Undo(Done),
 }
 
-#[derive(Debug)]
 pub(crate) struct ResourceJob {
     steps: Vec<Step>,
+    /// Run every step whatever earlier ones did (a rollback); otherwise
+    /// stop at the first failure.
+    keep_going: bool,
+    /// The proposal's journal entry: a progress marker is written after
+    /// each step.
+    journal: Option<crate::proposals::JournalWriter>,
+    /// Test fault injection: called before each step; an error fails it.
+    hook: Option<crate::proposals::FaultHook>,
+}
+
+impl std::fmt::Debug for ResourceJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResourceJob")
+            .field("steps", &self.steps)
+            .field("keep_going", &self.keep_going)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct ResourceOutcome {
     pub(crate) done: Vec<Done>,
     pub(crate) failed: Option<(usize, String)>,
+    /// Every step's result, in order (all of them for `keep_going`).
+    pub(crate) results: Vec<Result<(), String>>,
+    /// The job stopped without finishing (test: a simulated crash).
+    pub(crate) abandoned: bool,
 }
 
 fn describe(err: &io::Error) -> String {
@@ -196,18 +240,55 @@ fn describe(err: &io::Error) -> String {
 impl ResourceJob {
     pub(crate) fn run(self) -> ResourceOutcome {
         let mut done = Vec::new();
+        let mut failed = None;
+        let mut results = Vec::new();
+        let mut journal = self.journal;
         for (index, step) in self.steps.into_iter().enumerate() {
-            match run_step(step) {
-                Ok(d) => done.push(d),
+            let injected = match &self.hook {
+                Some(hook) => match hook(index, self.keep_going) {
+                    crate::proposals::Fault::None => None,
+                    crate::proposals::Fault::Fail(message) => Some(message),
+                    crate::proposals::Fault::Crash => {
+                        // The process "dies" here: no marker, no report.
+                        return ResourceOutcome {
+                            done,
+                            failed: None,
+                            results,
+                            abandoned: true,
+                        };
+                    }
+                },
+                None => None,
+            };
+            let result = match injected {
+                Some(message) => Err(message),
+                None => run_step(step),
+            };
+            if let Some(journal) = journal.as_mut() {
+                journal.step(index, &result);
+            }
+            match result {
+                Ok(d) => {
+                    done.push(d);
+                    results.push(Ok(()));
+                }
                 Err(message) => {
-                    return ResourceOutcome {
-                        done,
-                        failed: Some((index, message)),
-                    };
+                    results.push(Err(message.clone()));
+                    if failed.is_none() {
+                        failed = Some((index, message));
+                    }
+                    if !self.keep_going {
+                        break;
+                    }
                 }
             }
         }
-        ResourceOutcome { done, failed: None }
+        ResourceOutcome {
+            done,
+            failed,
+            results,
+            abandoned: false,
+        }
     }
 }
 
@@ -347,7 +428,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<Vec<(PathBuf, Stamp)>, String> {
     }
 }
 
-fn undo_step(done: &Done) -> Result<(), String> {
+pub(crate) fn undo_step(done: &Done) -> Result<(), String> {
     let changed = |p: &Path| format!("{} changed since; it was left as it is", p.display());
     match done {
         Done::Created { path, stamp: s } => {
@@ -693,6 +774,17 @@ impl Ide {
                 stale
             });
         }
+        self.start_resources(title, previews, None, None)
+    }
+
+    /// Start the checked steps of `previews` as a new record.
+    fn start_resources(
+        &mut self,
+        title: &str,
+        previews: Vec<ResourcePreview>,
+        proposal: Option<ProposalLink>,
+        text: Option<String>,
+    ) -> Result<ResourceTxnId, Vec<Conflict>> {
         let steps: Vec<Step> = previews
             .iter()
             .map(|p| Step::Do {
@@ -706,13 +798,48 @@ impl Ide {
             .collect();
         self.resources.next += 1;
         let id = ResourceTxnId(self.resources.next);
-        self.submit_resources(id, steps, false)
-            .map_err(|e| vec![Conflict::TooLarge(e.to_string())])?;
+        let mut proposal = proposal;
+        let journal = match proposal.as_mut() {
+            Some(link) => {
+                let kept: Vec<bool> = steps
+                    .iter()
+                    .map(|s| {
+                        matches!(
+                            s,
+                            Step::Do {
+                                history: Some(_),
+                                ..
+                            }
+                        )
+                    })
+                    .collect();
+                let writer = self
+                    .create_journal(id, title, &previews, &kept, text)
+                    .map_err(|e| {
+                        vec![Conflict::Unreadable {
+                            target: title.to_owned(),
+                            message: e,
+                        }]
+                    })?;
+                link.journal = Some(writer.path().to_path_buf());
+                Some(writer)
+            }
+            None => None,
+        };
+        let hook = proposal.as_ref().and_then(|_| self.fault_hook());
+        let journal_path = proposal.as_ref().and_then(|l| l.journal.clone());
+        if let Err(e) = self.submit_job(id, steps, Mode::Do, journal, hook) {
+            if let Some(path) = journal_path {
+                self.remove_journal(&path, true);
+            }
+            return Err(vec![Conflict::TooLarge(e.to_string())]);
+        }
         if self.resources.records.len() >= MAX_RECORDS {
             self.resources.records.remove(0);
         }
         self.resources.version += 1;
         self.mark(crate::invalidations::Invalidation::History);
+        let count = previews.len();
         self.resources.records.push(ResourceRecord {
             id,
             title: title.to_owned(),
@@ -722,24 +849,121 @@ impl Ide {
             running: true,
             undone: false,
             done: Vec::new(),
+            outcomes: if proposal.is_some() {
+                vec![crate::proposals::OpOutcome::Pending; count]
+            } else {
+                Vec::new()
+            },
+            proposal,
         });
         Ok(id)
     }
 
-    fn submit_resources(
+    /// A proposal's operations (ADR 0058), checked by the caller against
+    /// the review: journalled, and rolled back on failure.
+    pub(crate) fn start_linked_resources(
+        &mut self,
+        title: &str,
+        ops: &[ResourceOp],
+        reviewed: &[ResourcePreview],
+        text: crate::transaction::TransactionId,
+        text_summary: Option<String>,
+    ) -> Result<ResourceTxnId, Vec<Conflict>> {
+        let previews = self.preview_resources(ops)?;
+        // The text edits may have opened documents under these paths since
+        // the review; the operations and their sources must be the same.
+        let same = previews.len() == reviewed.len()
+            && previews
+                .iter()
+                .zip(reviewed)
+                .all(|(a, b)| a.op == b.op && a.basis == b.basis);
+        if !same {
+            return Err(vec![Conflict::Stale(title.to_owned())]);
+        }
+        self.start_resources(
+            title,
+            previews,
+            Some(ProposalLink {
+                text: Some(text),
+                journal: None,
+            }),
+            text_summary,
+        )
+    }
+
+    /// Roll back the `applied` steps (operation index, what it did) of an
+    /// interrupted change, newest first, marking the journal at `journal`.
+    pub(crate) fn start_rollback(
+        &mut self,
+        title: &str,
+        ops: Vec<ResourceOp>,
+        applied: Vec<(usize, Done)>,
+        journal: &Path,
+    ) -> Result<ResourceTxnId, String> {
+        let mut map = Vec::new();
+        let mut steps = Vec::new();
+        let mut outcomes =
+            vec![crate::proposals::OpOutcome::NotApplied("not run".into()); ops.len()];
+        for (index, done) in applied.iter().rev() {
+            outcomes[*index] = crate::proposals::OpOutcome::Applied;
+            if matches!(done, Done::Deleted { .. }) {
+                outcomes[*index] = crate::proposals::OpOutcome::NotRolledBack(
+                    "deleted; recover it from local history".into(),
+                );
+                continue;
+            }
+            map.push(*index);
+            steps.push(Step::Undo(done.clone()));
+        }
+        self.resources.next += 1;
+        let id = ResourceTxnId(self.resources.next);
+        let writer = self.rollback_journal(journal, map.clone());
+        let hook = self.fault_hook();
+        self.submit_job(id, steps, Mode::Rollback(map), writer, hook)
+            .map_err(|e| e.to_string())?;
+        if self.resources.records.len() >= MAX_RECORDS {
+            self.resources.records.remove(0);
+        }
+        self.resources.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
+        self.resources.records.push(ResourceRecord {
+            id,
+            title: title.to_owned(),
+            ops,
+            completed: 0,
+            failed: None,
+            running: true,
+            undone: false,
+            done: applied.into_iter().map(|(_, d)| d).collect(),
+            outcomes,
+            proposal: Some(ProposalLink {
+                text: None,
+                journal: Some(journal.to_path_buf()),
+            }),
+        });
+        Ok(id)
+    }
+
+    fn submit_job(
         &mut self,
         id: ResourceTxnId,
         steps: Vec<Step>,
-        undo: bool,
+        mode: Mode,
+        journal: Option<crate::proposals::JournalWriter>,
+        hook: Option<crate::proposals::FaultHook>,
     ) -> Result<(), Busy> {
-        let job = self
-            .background
-            .submit(Job::Resources(ResourceJob { steps }))?;
+        let keep_going = matches!(mode, Mode::Rollback(_));
+        let job = self.background.submit(Job::Resources(ResourceJob {
+            steps,
+            keep_going,
+            journal,
+            hook,
+        }))?;
         self.jobs.insert(
             job,
             PendingJob::Resources {
                 id,
-                undo,
+                mode,
                 epoch: self.workspace_epoch,
             },
         );
@@ -811,7 +1035,7 @@ impl Ide {
                 steps.push(Step::Undo(done.clone()));
             }
         }
-        self.submit_resources(id, steps, true)
+        self.submit_job(id, steps, Mode::Undo, None, None)
             .map_err(|e| vec![Conflict::TooLarge(e.to_string())])?;
         if let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) {
             record.running = true;
@@ -822,6 +1046,239 @@ impl Ide {
     }
 
     pub(crate) fn finish_resources(
+        &mut self,
+        id: ResourceTxnId,
+        mode: Mode,
+        epoch: u64,
+        outcome: ResourceOutcome,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        let linked = self
+            .resources
+            .records
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.proposal.clone());
+        match (mode, linked) {
+            (Mode::Undo, _) => self.finish_plain(id, true, epoch, outcome, events),
+            (Mode::Do, None) => self.finish_plain(id, false, epoch, outcome, events),
+            (Mode::Do, Some(link)) => self.finish_linked(id, link, epoch, outcome, events),
+            (Mode::Rollback(map), link) => {
+                self.finish_rollback(id, map, link, epoch, outcome, events);
+            }
+        }
+    }
+
+    /// A proposal's operations finished: done, failed (then roll back
+    /// what was done, the text too), or abandoned (a simulated crash:
+    /// the journal stays for the next start).
+    fn finish_linked(
+        &mut self,
+        id: ResourceTxnId,
+        link: ProposalLink,
+        epoch: u64,
+        outcome: ResourceOutcome,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        use crate::proposals::OpOutcome;
+        for done in &outcome.done {
+            self.follow_done(done, false);
+        }
+        self.resources.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
+        if outcome.abandoned {
+            if let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) {
+                record.running = false;
+                record.completed = outcome.done.len();
+                record.done = outcome.done;
+                record.failed = Some((record.completed, "interrupted".into()));
+            }
+            return;
+        }
+        let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) else {
+            return;
+        };
+        record.completed = outcome.done.len();
+        record.done = outcome.done.clone();
+        record.failed = outcome.failed.clone();
+        let total = record.ops.len();
+        let title = record.title.clone();
+        let Some((failed_at, message)) = outcome.failed else {
+            record.running = false;
+            record.outcomes = vec![OpOutcome::Applied; total];
+            if let Some(path) = &link.journal {
+                self.remove_journal(path, true);
+            }
+            self.refresh_after_resources(epoch);
+            events.push(IdeEvent::Changed);
+            return;
+        };
+        record.outcomes = (0..total)
+            .map(|i| match i.cmp(&failed_at) {
+                std::cmp::Ordering::Less => OpOutcome::Applied,
+                std::cmp::Ordering::Equal => OpOutcome::NotApplied(message.clone()),
+                std::cmp::Ordering::Greater => {
+                    OpOutcome::NotApplied("not run: an earlier step failed".into())
+                }
+            })
+            .collect();
+        // Roll back, newest first: the operations on the worker, the text
+        // here (it was applied before them).
+        let mut map = Vec::new();
+        let mut steps = Vec::new();
+        for (index, done) in outcome.done.iter().enumerate().rev() {
+            if matches!(done, Done::Deleted { .. }) {
+                record.outcomes[index] =
+                    OpOutcome::NotRolledBack("deleted; recover it from local history".into());
+                continue;
+            }
+            map.push(index);
+            steps.push(Step::Undo(done.clone()));
+        }
+        let text_note = match link.text {
+            Some(text) => match self.undo_transaction(text) {
+                Ok(()) => " The text edits were undone.".to_owned(),
+                Err(conflicts) => format!(
+                    " The text edits were not undone: {}.",
+                    conflicts
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+            },
+            None => String::new(),
+        };
+        events.push(IdeEvent::Notice(Notice::Error(format!(
+            "{title}: step {} of {total} failed: {message}. Rolling back what was done.{text_note}",
+            failed_at + 1
+        ))));
+        let writer = link
+            .journal
+            .as_deref()
+            .and_then(|p| self.rollback_journal(p, map.clone()));
+        let hook = self.fault_hook();
+        if steps.is_empty() {
+            if let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) {
+                record.running = false;
+            }
+            if let Some(path) = &link.journal {
+                self.remove_journal(path, true);
+            }
+            self.refresh_after_resources(epoch);
+            events.push(IdeEvent::Changed);
+            return;
+        }
+        if let Err(err) = self.submit_job(id, steps, Mode::Rollback(map), writer, hook) {
+            // The journal stays: the next start offers the rollback.
+            events.push(IdeEvent::Notice(Notice::Error(format!(
+                "{title}: could not start the rollback ({err}); it will be offered at the next start"
+            ))));
+            if let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) {
+                record.running = false;
+            }
+        }
+        self.refresh_after_resources(epoch);
+        events.push(IdeEvent::Changed);
+    }
+
+    /// A rollback finished: each undone step is rolled back or not, with
+    /// the reason. The journal entry goes (the rollback ran).
+    fn finish_rollback(
+        &mut self,
+        id: ResourceTxnId,
+        map: Vec<usize>,
+        link: Option<ProposalLink>,
+        epoch: u64,
+        outcome: ResourceOutcome,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        use crate::proposals::OpOutcome;
+        let Some(record) = self.resources.records.iter().find(|r| r.id == id) else {
+            return;
+        };
+        let undone: Vec<Done> = map
+            .iter()
+            .zip(&outcome.results)
+            .filter(|(_, r)| r.is_ok())
+            .filter_map(|(i, _)| record.done.get(*i).cloned())
+            .collect();
+        for done in &undone {
+            self.follow_done(done, true);
+        }
+        self.resources.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
+        if outcome.abandoned {
+            if let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) {
+                record.running = false;
+            }
+            return;
+        }
+        let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) else {
+            return;
+        };
+        record.running = false;
+        let mut failed = Vec::new();
+        for (op, result) in map.iter().zip(&outcome.results) {
+            if let Some(slot) = record.outcomes.get_mut(*op) {
+                *slot = match result {
+                    Ok(()) => OpOutcome::RolledBack,
+                    Err(message) => {
+                        failed.push(format!("{}: {message}", record.ops[*op].describe()));
+                        OpOutcome::NotRolledBack(message.clone())
+                    }
+                };
+            }
+        }
+        record.done = record
+            .done
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                !map.iter()
+                    .zip(&outcome.results)
+                    .any(|(m, r)| m == i && r.is_ok())
+            })
+            .map(|(_, d)| d.clone())
+            .collect();
+        record.undone = failed.is_empty();
+        let title = record.title.clone();
+        let not_back = record
+            .outcomes
+            .iter()
+            .filter(|o| matches!(o, OpOutcome::NotRolledBack(_)))
+            .count();
+        events.push(IdeEvent::Notice(if not_back == 0 {
+            Notice::Warning(format!("{title}: rolled back; nothing was left changed"))
+        } else {
+            Notice::Error(format!(
+                "{title}: {not_back} operation(s) could not be rolled back and were left as they are{}",
+                if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", failed.join("; "))
+                }
+            ))
+        }));
+        if let Some(path) = link.and_then(|l| l.journal) {
+            // A rollback this session started counted its journal.
+            let counted = !record_title_is_recovery(&title);
+            self.remove_journal(&path, counted);
+        }
+        self.refresh_after_resources(epoch);
+        events.push(IdeEvent::Changed);
+    }
+
+    fn refresh_after_resources(&mut self, epoch: u64) {
+        if epoch == self.workspace_epoch {
+            self.refresh_file_list();
+            if let Err(err) = self.refresh_tree() {
+                log::warn!("explorer refresh after a file operation: {err}");
+            }
+        }
+    }
+
+    fn finish_plain(
         &mut self,
         id: ResourceTxnId,
         undo: bool,
@@ -948,6 +1405,12 @@ impl Ide {
             _ => {}
         }
     }
+}
+
+/// Rollbacks of interrupted changes are titled `Roll back: ...` and did
+/// not count a journal of this session.
+fn record_title_is_recovery(title: &str) -> bool {
+    title.starts_with("Roll back: ")
 }
 
 /// A free name for a duplicate of `path` in the same folder:

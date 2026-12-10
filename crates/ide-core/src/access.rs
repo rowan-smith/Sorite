@@ -158,6 +158,9 @@ pub enum AuditOutcome {
     Denied(String),
     /// A named first-party elevation was used.
     Elevated,
+    /// What became of allowed work (a proposal committed, rejected or
+    /// expired).
+    Outcome(String),
 }
 
 /// A step where first-party code does what the caller could not, for a
@@ -607,6 +610,24 @@ impl Access<'_> {
         }
         cx.delegate(Caller::FirstParty(entry.name), cx.deadline())
             .unwrap_or_else(|| cx.clone())
+    }
+
+    /// Record an outcome or a decision made outside [`Access::check`]
+    /// (a proposal's approval).
+    pub(crate) fn record(
+        &self,
+        cx: &CallContext,
+        class: AccessClass,
+        target: String,
+        outcome: AuditOutcome,
+    ) {
+        self.audit(AuditEntry {
+            origin: cx.origin().record(),
+            delegates: cx.delegates().len(),
+            class,
+            target,
+            outcome,
+        });
     }
 
     fn audit(&self, entry: AuditEntry) {

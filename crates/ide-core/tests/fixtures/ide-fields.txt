@@ -46,6 +46,8 @@ managed
 symbols
 history
 resources
+# Subsystem: proposals waiting for review and change journals (PF-008, ADR 0058).
+proposals
 waker
 syntax
 supporting
