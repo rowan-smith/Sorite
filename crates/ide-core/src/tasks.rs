@@ -720,6 +720,7 @@ impl Ide {
         // A project's task runs in (and is authorised by) the root that owns
         // the project; a custom task is relative to the primary root.
         let home = self.task_home(&config).ok_or("no workspace is open")?;
+        self.target_ready(&home).map_err(|e| e.to_string())?;
         let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         if self.tasks.queue.len() >= self.tasks.limits.max_queued {
             return Err(format!(

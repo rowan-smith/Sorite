@@ -1856,6 +1856,7 @@ dependencies = [
  "globset",
  "ide-ai",
  "ide-contracts",
+ "ide-core",
  "ide-debug",
  "ide-extensions",
  "ide-languages",

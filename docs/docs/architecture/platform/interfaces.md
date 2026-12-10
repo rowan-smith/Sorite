@@ -31,6 +31,8 @@ All shared types live in `ide-contracts` unless a comment says otherwise. They a
 | `ContractError` | Existing | `Limit { what }` holds a `String`; `Invalid { what, reason }` added for malformed input. |
 | `Invalidation`, `RegistryKind` | Existing | `Registry { registry }` is a struct variant. Not emitted until PF-004. |
 | `Proposal`, `Change`, `TextTarget`, `Expect`, `TextEdit`, `Position`, `WorkspacePath`, `FileVersion` | Existing | `WorkspacePath.path` is a `RelPath`; `FileVersion` is a length and a content hash. `Proposal::validate` checks bounds, overlapping edits and paths written twice. Not used by the engines until PF-008. |
+| `TargetStatus`, `TargetState`, `Ide::target_status`, `Ide::targets`, `Ide::target_of` (`ide_core::targets`) | Existing (PF-006A) | `TargetState` is `Connected`, `Disconnected` or `Resynchronising` (from reconnection until the frontend takes the coalesced `Resync`). Only `Local` exists in products; `ide_core::testing::TestTarget` (feature `testing`) attaches a synthetic one. |
+| `Cx`, `Subsystem` (`ide_core::subsystem`) | Existing (PF-006, PF-006A) | The four lifecycle steps of ADR 0054 plus `resync(cx, target)`, a default method that marks `Resync { target }`. |
 | `RequestCx`, `Authorisation`, `InstallId`, `Provenance`, `Events` | Proposed | Added by the packages that need them (PF-004, PF-005, PF-013). |
 | Everything in `ide-core` and `ide-ai` below | Proposed | |
 

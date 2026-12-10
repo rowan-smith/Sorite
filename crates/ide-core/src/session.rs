@@ -506,6 +506,9 @@ pub struct Ide {
     syntax: SyntaxService,
     /// Structured documents (JSON, YAML, TOML, Markdown) and schemas.
     supporting: supporting::SupportingState,
+    /// Execution targets of the root folders and their connection state
+    /// (kernel, PF-006A).
+    pub(crate) targets: crate::targets::Targets,
     /// Events produced outside a poll (a Markdown link followed from a
     /// command), delivered by the next [`Ide::poll`].
     pub(crate) pending_events: Vec<IdeEvent>,
@@ -690,6 +693,7 @@ impl Ide {
                 project_schemas_edited: false,
                 schema_download: None,
             },
+            targets: Default::default(),
             pending_events: Vec::new(),
             background: Background::new(options.background, Arc::clone(&waker)),
             watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
@@ -1141,6 +1145,10 @@ impl Ide {
     /// Open a file, or return the existing document for it. Reads on the
     /// calling thread; the UI uses [`Ide::open_file_async`].
     pub fn open_file(&mut self, path: &Path) -> Result<DocumentId, OpenError> {
+        self.target_ready(path).map_err(|error| OpenError::Target {
+            path: path.to_path_buf(),
+            error,
+        })?;
         let canonical = crate::workspace::canonicalize(path).map_err(|err| OpenError::Io {
             path: path.to_path_buf(),
             message: err.to_string(),
@@ -1172,6 +1180,11 @@ impl Ide {
     }
 
     fn start_open(&mut self, path: &Path, reveal: Option<Utf16Position>) -> Result<(), Busy> {
+        if let Err(error) = self.target_ready(path) {
+            self.notices
+                .push(Notice::Error(format!("{}: {error}", path.display())));
+            return Ok(());
+        }
         let id = self.background.submit(Job::Open {
             path: path.to_path_buf(),
             limit: self.max_document_bytes,
@@ -1598,6 +1611,12 @@ impl Ide {
                 reason: "it has no location yet; use Save As".into(),
             });
         }
+        if let Err(error) = self.target_ready(&doc.path) {
+            return Err(SaveError::Target {
+                path: doc.path.clone(),
+                error,
+            });
+        }
         let mut allowed = vec![
             doc.fingerprint
                 .map_or(ExternalVersion::Missing, ExternalVersion::Present),
@@ -1678,6 +1697,17 @@ impl Ide {
             )));
             return Ok(());
         }
+        let path = doc.path.clone();
+        if let Err(error) = self.target_ready(&path) {
+            self.pending_events.push(IdeEvent::SaveFailed {
+                id,
+                error: SaveError::Target { path, error },
+            });
+            return Ok(());
+        }
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return Ok(());
+        };
         let mut allowed = vec![
             doc.fingerprint
                 .map_or(ExternalVersion::Missing, ExternalVersion::Present),
@@ -1740,6 +1770,12 @@ impl Ide {
         if self.is_saving(id) {
             return Err(SaveError::InProgress {
                 path: doc.path.clone(),
+            });
+        }
+        if let Err(error) = self.target_ready(target) {
+            return Err(SaveError::Target {
+                path: target.to_path_buf(),
+                error,
             });
         }
         let unsafe_err = |reason: String| SaveError::Unsafe {
@@ -1851,6 +1887,11 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        self.target_ready(&doc.path)
+            .map_err(|error| OpenError::Target {
+                path: doc.path.clone(),
+                error,
+            })?;
         let (fresh, fingerprint) = read_document(&doc.path, self.max_document_bytes)?;
         self.apply_reload(id, fresh, fingerprint);
         Ok(())
@@ -1867,6 +1908,13 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        if let Err(error) = self.target_ready(&doc.path) {
+            if !automatic {
+                self.notices
+                    .push(Notice::Error(format!("{}: {error}", doc.path.display())));
+            }
+            return Ok(());
+        }
         if self
             .jobs
             .values()
@@ -2399,6 +2447,7 @@ impl Ide {
             .collect();
         events.append(&mut self.pending_events);
         let done = self.background.take();
+        let done = self.through_targets(done, &mut events);
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
         self.semantics_tick(now);
@@ -2804,6 +2853,17 @@ impl Ide {
         root: crate::workspace::RootId,
         node: NodeId,
     ) -> Result<(), Busy> {
+        if let Some(path) = self
+            .roots
+            .iter()
+            .find(|r| r.id() == root)
+            .map(|r| r.root().to_path_buf())
+            && let Err(error) = self.target_ready(&path)
+        {
+            self.notices
+                .push(Notice::Error(format!("{}: {error}", path.display())));
+            return Ok(());
+        }
         let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) else {
             return Ok(());
         };
@@ -2980,6 +3040,7 @@ impl Ide {
                 break;
             }
             let done = self.background.take_blocking(deadline - now);
+            let done = self.through_targets(done, &mut events);
             self.apply_job_results(done, &mut events);
         }
         events
@@ -3724,6 +3785,122 @@ impl Ide {
     /// The set of open folders changed (added, removed, closed).
     pub(crate) fn subsystems_roots_changed(&mut self) {
         self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
+    }
+
+    /// A target reconnected: every subsystem resynchronises once.
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    pub(crate) fn subsystems_resync(&mut self, target: &crate::targets::ExecutionTarget) {
+        self.each_subsystem(Instant::now(), |s, cx| s.resync(cx, target));
+    }
+
+    /// Jobs in flight whose work belongs to `target`.
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    pub(crate) fn pending_jobs_for(&self, target: &crate::targets::ExecutionTarget) -> Vec<JobId> {
+        self.jobs
+            .iter()
+            .filter(|(_, job)| self.job_target(job).as_ref() == Some(target))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The target a job's files live on (`None`: not a workspace file
+    /// service, or local).
+    fn job_target(&self, job: &PendingJob) -> Option<crate::targets::ExecutionTarget> {
+        if !self.targets.has_remote() {
+            return None;
+        }
+        let target = match job {
+            PendingJob::Open { path, .. } | PendingJob::Save { path, .. } => self.target_of(path),
+            PendingJob::Reload { doc, .. } | PendingJob::Probe { doc, .. } => {
+                self.target_of(&self.documents.get(doc)?.path)
+            }
+            PendingJob::List { root, .. } => self.targets.target_of_root(*root),
+            PendingJob::FileOp { op, .. } => match op {
+                fileops::FileOp::CreateFile(p)
+                | fileops::FileOp::CreateFolder(p)
+                | fileops::FileOp::Delete(p) => self.target_of(p),
+                fileops::FileOp::Rename { from, .. } => self.target_of(from),
+            },
+            _ => return None,
+        };
+        (target != crate::targets::ExecutionTarget::Local).then_some(target)
+    }
+
+    /// Background replies of non-local targets pass their transport: held
+    /// for its latency, lost or failed by it, or interrupted by a
+    /// disconnection. Local replies pass unchanged.
+    fn through_targets(
+        &mut self,
+        mut done: Vec<(JobId, Outcome)>,
+        events: &mut Vec<IdeEvent>,
+    ) -> Vec<(JobId, Outcome)> {
+        if !self.targets.has_remote() {
+            return done;
+        }
+        let now = Instant::now();
+        let released = self.targets.release(now);
+        let mut out = Vec::with_capacity(done.len() + released.len());
+        let arrivals = done
+            .drain(..)
+            .map(|(id, o)| (id, o, Some(now)))
+            .chain(released.into_iter().map(|(id, o)| (id, o, None)));
+        for (id, outcome, arrived) in arrivals {
+            let Some(target) = self.jobs.get(&id).and_then(|job| self.job_target(job)) else {
+                out.push((id, outcome));
+                continue;
+            };
+            match self.targets.deliver(id, &target, outcome, arrived) {
+                crate::targets::Delivery::Apply(outcome) => out.push((id, outcome)),
+                crate::targets::Delivery::Hold => {}
+                crate::targets::Delivery::Fail(error) => {
+                    if let Some(job) = self.jobs.remove(&id) {
+                        self.job_failed(job, error, events);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A workspace service reply was lost or failed: say so; nothing is
+    /// replayed and no unsaved text is touched.
+    fn job_failed(
+        &mut self,
+        job: PendingJob,
+        error: crate::targets::ContractError,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        match job {
+            PendingJob::Save { doc, path, .. } => {
+                self.resave.remove(&doc);
+                events.push(IdeEvent::SaveFailed {
+                    id: doc,
+                    error: SaveError::Target { path, error },
+                });
+            }
+            PendingJob::Open { path, .. } => {
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "{}: {error}",
+                    path.display()
+                ))));
+            }
+            PendingJob::List { root, job } => {
+                if let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) {
+                    workspace.tree.cancel_expand(&job);
+                }
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "listing a folder failed: {error}"
+                ))));
+            }
+            PendingJob::FileOp { .. } => {
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "the file operation's result is unknown: {error}"
+                ))));
+            }
+            PendingJob::Reload { .. } | PendingJob::Probe { .. } => {}
+            _ => {}
+        }
+        events.push(IdeEvent::Changed);
     }
 
     fn subsystems_shutdown(&mut self) {
