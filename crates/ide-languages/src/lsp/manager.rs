@@ -1198,7 +1198,7 @@ impl LanguageServiceManager {
                 service.restarts = 0;
             }
             service.restarts += 1;
-            let status = exit.unwrap_or_else(|| "unknown status".to_owned());
+            let status = exit.clone().unwrap_or_else(|| "unknown status".to_owned());
             let mut message = match &protocol_error {
                 Some(error) => format!("language server connection closed: {error}"),
                 None => format!("language server exited unexpectedly ({status})"),
@@ -1212,11 +1212,13 @@ impl LanguageServiceManager {
                 message.push_str(&cause);
             }
             log::warn!("{message}\n{stderr}");
-            // Exiting before the handshake finished is a launch problem
-            // (wrong runtime, bad arguments), not a crash: restarting
-            // would fail the same way. It is retried when the toolchains
-            // change or on request.
-            let never_started = service.state == ServiceState::Starting;
+            // Exiting on its own (an exit code) before the handshake
+            // finished is a launch problem (wrong runtime, bad arguments),
+            // not a crash: restarting would fail the same way. It is
+            // retried when the toolchains change or on request. A server
+            // killed by a signal while starting (OOM, `kill`) is a crash.
+            let ended_itself = exit.as_deref().is_some_and(|s| s.starts_with("exit code"));
+            let never_started = service.state == ServiceState::Starting && ended_itself;
             if never_started {
                 message.push_str(
                     " (it exited before it finished starting; not restarted automatically)",
