@@ -35,7 +35,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 014 | Java bundled vertical slice | Done (limits listed) |
 | 015 | JavaScript and TypeScript bundled vertical slice | Done (limits listed) |
 | 016 | C and C++ bundled vertical slice | Done (limits listed) |
-| 017 | Rust, .NET and Python integration improvements | Pending |
+| 017 | Rust, .NET and Python integration improvements | Done (limits listed; later packages named) |
 | 018 | Persistent run/debug profiles and global execution toolbar | Pending |
 | 019 | Advanced shared debugger | Pending |
 | 020 | Predictive debugging across six ecosystems | Pending |
@@ -1571,6 +1571,63 @@ Extended run 48663683909 (on `phase3(015)`) failed in two jobs; both are fixed i
 - Make targets report no artifacts (only Make knows what they build). Catch2 and doctest are recognised in CMake files; only GoogleTest was run.
 - clang-format, clang-tidy fixes and rename are not exercised by the real tests.
 - Conan and vcpkg (028/029), native register and assembly views (024) and prediction are later or not offered.
+
+## 017 — Rust, .NET and Python integration improvements
+
+**Result:** done (limits listed). The three existing slices gain what their ecosystem crates could still read or run on request: Cargo features, examples and package facts; a trusted, versioned MSBuild evaluation for projects static reading cannot resolve, and Microsoft.Testing.Platform test projects; Poetry, conda and `UV_PROJECT_ENVIRONMENT` environments and Python package facts. Discovery still runs nothing. Shared capabilities that later packages own (assembly and IR 024, bytecode 025, coverage 027, packages 028/029, compiled-artifact navigation 021/022) are named as theirs below, not claimed here. Design: [languages](../architecture/languages.md#rust), [.NET](../architecture/languages.md#c-and-net), [Python](../architecture/languages.md#python).
+
+**Commits:** `phase3(017)` (.NET, Rust and Python slices, then this close-out).
+
+### What was built
+
+- **Rust (`ide-lang-rust`).** Each package gets a package target whose facts are its edition (from `[workspace.package]` when inherited; an inherited value the workspace does not set is unresolved), `rust-version`, build script (`build.rs` or `package.build`, off with `build = false`) and features: declared ones plus the implicit feature of each optional dependency no feature names as `dep:`, with defaults marked (at most 64). New tasks: `check --all-features` and `--no-default-features` for the workspace when a package has features, each feature checked alone, and `cargo run --example` per example. Task ids are now checked against the discovered packages, targets and features, and a name that starts with `-` is refused, so an id can never become a Cargo option (before, `cargo_args` accepted any package or binary name).
+- **.NET (`ide-lang-dotnet`).** *Evaluation:* a project with conditional, computed or `Directory.Build.props`-affected properties offers `evaluate:<project>` (action Restore), which runs `dotnet msbuild <project> -nologo -getProperty:… -getResultOutputFile:<project dir>/obj/sorite-evaluation-v1.json` for `TargetFramework`, `TargetFrameworks`, `OutputType`, `AssemblyName`, `IsTestProject`, `IsTestingPlatformApplication` and `TargetPath`; `obj` is created first because MSBuild does not create it. A successful run rediscovers (the 016 restore rule), and discovery uses the result while it is newer than the project file, clearing the notes it answers; an older result is named ("evaluate again"). The file name is the protocol version (P4-008 generalises it). *Testing Platform:* MSTest.Sdk, xunit.v3, TUnit and runner-enabled projects are recognised; their test task is `dotnet run --project <file> [--framework f] -- --report-trx|--report-xunit-trx --results-directory <temp>` (no TRX switch for TUnit without the TrxReport extension). With `global.json` `"test": {"runner": "Microsoft.Testing.Platform"}`, `dotnet test --project|--solution` is used, TRX only when every test project writes it with `--report-trx`. In VSTest mode a whole-folder test task that includes such a project fails before running, naming the projects and the `global.json` opt-in. *TRX:* results named by method only (MSTest) get their class from the test definitions; stack-trace locations skip Source Link paths (`/_/src/…`) that do not exist on this machine.
+- **Python (`ide-lang-python`).** New `environments.rs`: the project's Poetry environments, found by the name Poetry 2 computes (PEP 503 name, sanitised, 42 characters; first 8 characters of the URL-safe base64 SHA-256 of `normcase(realpath(folder))`; `-py*`) in `POETRY_VIRTUALENVS_PATH` or the platform cache; the conda environment `environment.yml` names, matched against the interpreters the toolchain service already found; `UV_PROJECT_ENVIRONMENT`. They are candidates after in-project environments and before the rest; nothing is selected or run. The package target lists version, build backend, lock files (uv, Poetry, PDM, Pipenv, `pylock.toml`) and up to 32 dependencies, also from Poetry 1 `[tool.poetry]`. New dependency: `sha2` (already in the workspace).
+
+### Decisions and findings
+
+- **`cargo metadata` is not justified.** The static model covers what the IDE shows and runs; `cargo metadata` would run Cargo (reading `.cargo/config.toml`, resolving dependencies unless `--no-deps`) at discovery. rust-analyzer runs it in trusted folders, which is what dependency and standard-library navigation already uses.
+- **Workspace-wide `--no-default-features` is not per package.** Cargo unifies features: a member that depends on another with default features turns them back on, so the per-feature checks (`-p <pkg>`) are what shows a feature that does not build alone. The real test asserts both.
+- **`dotnet test` refuses Microsoft.Testing.Platform projects from .NET 10** ("Testing with VSTest target is no longer supported…", observed with SDK 10.0.115 and MSTest.Sdk 4.0.2), hence running them as programs.
+- **MSBuild's `-getResultOutputFile` does not create its folder** (MSB1025 with `DirectoryNotFoundException`), hence `obj` is created before the task.
+- **Poetry 2 normalises the project name** (`My.App_x` gives `my-app-x-…`); the hash was checked against Poetry 2.4.3 (`poetry env use`, `env info --path`).
+- **C# provider evaluated, not replaced.** csharp-ls 0.28 (MIT, Roslyn) still serves the solution on .NET 10; 0.29 needs .NET 11 (WSL fix section). Microsoft's Roslyn language server is now on nuget.org as per-platform packages (`roslyn-language-server.linux-x64` and others, prerelease 5.12.0-1.26426.8 when checked, [nuget.org](https://www.nuget.org/packages/roslyn-language-server.linux-x64)). It was not run here; replacing a working csharp-ls with a prerelease would be gratuitous, so it is recorded as the candidate to evaluate when it has a stable release (a manifest-level server choice, no code change in the crate).
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Rust richer Cargo discovery, targets, features | `package_facts_features_and_their_tasks`, `members_group_packages_and_targets_follow_cargo_conventions`; real `features_examples_and_package_facts_from_the_manifest` (facts, example run, all/none/per-feature checks, a feature that fails alone at its line) |
+| Explicit trusted `cargo metadata` where justified | Decided not justified (above; languages page) |
+| Dependency and source navigation | rust-analyzer (`rust_analyzer_serves_the_cargo_workspace_with_one_server` covers definition in the workspace); into dependencies not exercised by a real test |
+| Build target hooks; coverage hooks; assembly, LLVM IR, MIR | Per-target build/run/test/example tasks; coverage is 027, assembly/IR/MIR is 024 |
+| .NET solution/project selection, trusted MSBuild model, conditional/computed properties | `an_evaluation_newer_than_the_project_resolves_conditions`; real `evaluation_resolves_conditions_and_testing_platform_tests_report_results` (conditional `TargetFramework` from `Directory.Build.props` evaluated, project becomes an executable with `run`, evaluate task withdrawn) |
+| SDK/framework/`global.json` | 013B/013D (unchanged); `global.json` test runner read by `testing_platform_tests_run_as_programs` |
+| VSTest and representative Microsoft.Testing.Platform | `testing_platform_projects_are_recognised`, `testing_platform_tests_run_as_programs`, `trx_results_named_by_method_get_their_class`; real MSTest.Sdk run (pass and fail with the failing line) and the existing xunit VSTest run |
+| NuGet | `restore` task (existing); package views and operations are 028/029 |
+| Source Link/PDB navigation where available | Not available without 021/022 (compiled artifacts and decompiler); Source Link paths are now skipped rather than reported as locations |
+| Evaluate the C# provider without gratuitous replacement | Decision above |
+| Python venv/uv/conda/pyenv/Poetry discovery | `poetry_environments_are_found_by_their_computed_name`, `conda_names_come_from_environment_yml`; real `a_poetry_environment_outside_the_project_is_offered_and_used`; pyenv/uv/conda installs through the toolchain service (013A–013D) |
+| Project/package metadata | `package_metadata_and_lock_files_are_facts`; real Poetry test checks the facts |
+| unittest/pytest | Existing real `the_chosen_interpreter_runs_the_package_and_its_tests` (re-run) |
+| Coverage, version-aware bytecode | 027 and 025 |
+| No automatic env creation, installation or evaluation | Evaluation only as a task the person starts in a trusted folder; candidates are never selected; the real tests create environments themselves as explicit setup |
+| Missing tools clear | Existing `missing_cargo_and_untrusted_folders_never_run`, `sdk_mismatch_missing_sdk_and_untrusted_folders_never_run`, `a_missing_runner_and_untrusted_folders_get_guidance_and_never_run` (re-run) |
+
+### Commands run (Linux x86_64 VM; Rust 1.97.0, .NET SDK 10.0.115, MSTest.Sdk 4.0.2, Python 3.13, Poetry 2.4.3, pytest 9.1.1, Pyright 1.1.414)
+
+- `cargo test -p ide-lang-rust`: 15 pass. `-p ide-lang-dotnet`: 23 pass. `-p ide-lang-python`: 19 pass. `-p ide-languages`: 98 + 22 + 5 + 3 pass (one expectation updated: a Rust project now lists its package target first).
+- `cargo test -p ide-core`, every target run on its own (disk): lib 117 pass; all 49 integration targets pass, opt-in real tests ignored.
+- Real: `rust_real` 6 pass (incl. rust-analyzer); `dotnet_real` 7 pass (`csharp_ls_serves_the_solution` not re-run); `python_real` 4 pass (incl. Pyright).
+- session-host `cargo test --locked`: 9 pass. Clippy `-D warnings` on the three crates and the changed real-test targets: clean. `cargo fmt`: clean. `tools/docs/language_matrix.py --check`: pass. Docs build: pass.
+
+### Limitations
+
+- Real tools checked on Linux only; Poetry's macOS and Windows cache folders and Windows path normalisation are from Poetry's documented behaviour, unit-tested only on Linux.
+- Pipenv and PDM environments outside the project, Poetry's `virtualenvs.path` set only in its `config.toml`, and conda `envs_dirs` from `.condarc` are not read.
+- A Rust edition or `rust-version` newer than the selected toolchain is shown, not reported as a mismatch.
+- The MSBuild evaluation is per project and asks for seven properties; item lists (references, compile items) and per-configuration values wait for P4-008.
+- TUnit and xunit.v3 runs are unit-tested only; only MSTest.Sdk was run.
 
 ## P0 fix — Windows console windows and background launch storms
 

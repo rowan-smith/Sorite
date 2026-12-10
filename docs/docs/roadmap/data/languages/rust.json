@@ -20,9 +20,11 @@
     },
     "language-versions": {
       "status": "partial",
-      "summary": "The toolchain channel in rust-toolchain(.toml) is read; editions and rust-version (MSRV) are not tracked.",
+      "summary": "Toolchain channel from rust-toolchain(.toml); each package's edition and rust-version shown (workspace inheritance resolved), not checked against the toolchain.",
       "evidence": [
-        "test:crates/ide-lang-rust/src/providers.rs::toolchain_selection_is_read_not_run"
+        "test:crates/ide-lang-rust/src/providers.rs::toolchain_selection_is_read_not_run",
+        "test:crates/ide-lang-rust/src/providers.rs::package_facts_features_and_their_tasks",
+        "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest"
       ]
     },
     "sdk-versions": {
@@ -41,15 +43,21 @@
     },
     "targets-runtimes": {
       "status": "partial",
-      "summary": "Host target only; cross-compilation targets and features are not modelled."
+      "summary": "Host target only; features (declared and optional dependencies) are modelled with all/none/per-feature checks; cross-compilation targets are not.",
+      "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest"
+      ]
     },
     "project-build": {
       "status": "partial",
-      "summary": "Static Cargo discovery of members, packages and targets; no cargo metadata (build scripts and macros run project code).",
+      "summary": "Static Cargo discovery of members, targets, features, editions and build scripts; examples run; cargo metadata deliberately not run.",
       "evidence": [
         "test:crates/ide-core/tests/rust_real.rs::cargo_workspace_is_discovered_statically_with_its_targets",
-        "test:crates/ide-lang-rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions"
-      ]
+        "test:crates/ide-lang-rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions",
+        "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest",
+        "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
+      ],
+      "detail": "cargo metadata would run Cargo at discovery; rust-analyzer runs it in trusted folders for dependency navigation. See the 017 ledger section."
     },
     "semantic": {
       "status": "verified",
