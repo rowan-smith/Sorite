@@ -568,7 +568,8 @@ pub struct NativeSettings {
     /// `auto`, `glow` or `wgpu`; the host treats anything else as `auto`
     /// and says so.
     pub renderer: String,
-    /// `blink` (for 10 s after input, then steady) or `steady`.
+    /// `auto` (blink for 10 s after input on a GPU, steady on software
+    /// rendering), `blink`, or `steady`.
     pub caret: String,
 }
 
@@ -576,7 +577,7 @@ impl Default for NativeSettings {
     fn default() -> Self {
         Self {
             renderer: "auto".into(),
-            caret: "blink".into(),
+            caret: "auto".into(),
         }
     }
 }

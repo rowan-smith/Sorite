@@ -1971,7 +1971,8 @@ impl AxiomApp {
                             ide_core::commands::CommandSource::Extension(ext) => {
                                 format!("   [{ext}]")
                             }
-                            ide_core::commands::CommandSource::BuiltIn => String::new(),
+                            ide_core::commands::CommandSource::BuiltIn
+                            | ide_core::commands::CommandSource::Frontend(_) => String::new(),
                         };
                         (c.id.clone(), format!("{}{shortcut}{source}", c.title))
                     })

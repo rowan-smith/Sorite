@@ -49,6 +49,8 @@ flowchart LR
 
 The core registry describes every command: title, description, category, icon, default shortcut, contexts (`workspace`, `trusted`, `editor`, `selection`, `explorerFile`, `explorerFolder`), menus (`palette`, `mainMenu`, `toolbar`, `editorContext`, `explorerContext`, `tabContext`), required permission and capabilities. Extensions contribute the same metadata in format 3.
 
+Each command has a handler kind: **native** (a core subsystem's function), **declarative** (a manifest action such as inserting text or setting the theme), **frontend** (the workbench carries it out; the core checks access and contexts first) or **endpoint** (reserved for a future executable tier; refused today). The workbench's own commands are registered in the same registry with the frontend kind, so palette, keys and menus come from one list. An id is registered once: an extension can never replace, wrap or observe a built-in command.
+
 There is **one run path**. Palette, keys, toolbar buttons and context menus all call the same function in the page, which sends the command id and where it was invoked (selection, Explorer file or folder). The core then decides workspace, trust and editor itself, so the page cannot claim them; it refuses with a reason when a context does not hold. Built-in default shortcuts win over extension defaults; the user's keymap wins over both.
 
 :::note

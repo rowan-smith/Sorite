@@ -72,6 +72,40 @@ fn commands_come_from_the_core_registry_and_only_safe_ones_run_there() {
         .unwrap();
 }
 
+/// PF-007: the workbench's own commands are registered in the core's
+/// registry (frontend kind), listed after the built-ins and extension
+/// commands exactly as the page used to append them, and never run by the
+/// core.
+#[test]
+fn workbench_commands_are_registered_in_the_core_registry() {
+    use sorite_session_host::commands::{WEB_COMMANDS, WireMenu};
+    let dir = fixture();
+    let (owner, g) = start(dir.path(), "one");
+    let commands = owner.call_blocking(&g, |o| Ok(o.list_commands())).unwrap();
+    let web: Vec<_> = commands
+        .iter()
+        .skip_while(|c| c.id != WEB_COMMANDS[0].0)
+        .collect();
+    assert_eq!(
+        web.len(),
+        WEB_COMMANDS.len(),
+        "the workbench's commands come last"
+    );
+    for (c, (id, title, category, when)) in web.iter().zip(WEB_COMMANDS) {
+        assert_eq!((c.id.as_str(), c.title.as_str()), (*id, *title));
+        assert_eq!(c.category, *category);
+        assert_eq!(c.when.len(), when.len());
+        assert_eq!(c.menus, [WireMenu::Palette]);
+        assert!(!c.core && c.extension.is_none() && !c.needs_trust);
+        assert!(c.chord.is_none() && c.default_shortcut.is_none() && c.icon.is_none());
+        let id = c.id.clone();
+        let err = owner
+            .call_blocking(&g, move |o| o.execute_command(&id, None))
+            .unwrap_err();
+        assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
+    }
+}
+
 /// Commands carry their metadata to the page; contexts and permissions
 /// are checked by the core whatever the page says; `hello` lists the
 /// capability contracts and the contract digest (version skew).

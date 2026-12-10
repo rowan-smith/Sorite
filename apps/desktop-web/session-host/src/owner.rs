@@ -167,7 +167,8 @@ impl OwnerHandle {
                 ide_options.waker = Box::new(move || {
                     let _ = waker_tx.try_send(Message::Wake);
                 });
-                let ide = Ide::new(ide_options);
+                let mut ide = Ide::new(ide_options);
+                crate::commands::register_web_commands(&mut ide);
                 let ai = crate::ai::new_session(move || {
                     let _ = ai_waker.try_send(Message::Wake);
                 });

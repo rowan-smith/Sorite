@@ -1,0 +1,152 @@
+//! First-party native command handlers (PF-007). Each entry is owned by
+//! the subsystem named beside it and registered at session creation from
+//! this static table; built-ins not listed here are carried out by a
+//! frontend. Dispatch is [`Ide::execute_command_as`]: look up, check
+//! access, invoke.
+
+use crate::Ide;
+use crate::commands::{NativeCall, NativeFn, NativeHandler, ids};
+use crate::documents::DocumentId;
+use crate::semantics;
+
+/// (id, owning subsystem, handler).
+const NATIVE: &[(&str, &str, NativeFn)] = &[
+    (ids::SAVE, "documents", save),
+    (ids::SAVE_ALL, "documents", save_all),
+    (ids::UNDO, "documents", |ide, c| {
+        ide.undo(need(c)?);
+        Ok(())
+    }),
+    (ids::REDO, "documents", |ide, c| {
+        ide.redo(need(c)?);
+        Ok(())
+    }),
+    (ids::SELECT_ALL, "documents", |ide, c| {
+        ide.select_all(need(c)?);
+        Ok(())
+    }),
+    (ids::TOGGLE_THEME, "presentation", |ide, _| {
+        ide.toggle_theme();
+        Ok(())
+    }),
+    (ids::TRUST_WORKSPACE, "trust", |ide, _| {
+        ide.set_workspace_trust(true)
+    }),
+    (ids::RESTRICT_WORKSPACE, "trust", |ide, _| {
+        ide.set_workspace_trust(false)
+    }),
+    (ids::ALLOW_SHARING, "trust", |ide, _| {
+        ide.set_workspace_sharing(true)
+    }),
+    (ids::DENY_SHARING, "trust", |ide, _| {
+        ide.set_workspace_sharing(false)
+    }),
+    (ids::TRIGGER_SUGGEST, "semantics", |ide, c| {
+        ide.request_completion(
+            need(c)?,
+            ide_languages::lsp::semantic::CompletionTrigger::Invoked,
+        )
+    }),
+    (ids::SIGNATURE_HELP, "semantics", |ide, c| {
+        ide.request_signature_help(need(c)?, None, false)
+    }),
+    (ids::SHOW_HOVER, "semantics", show_hover),
+    (ids::GOTO_DEFINITION, "semantics", |ide, c| {
+        ide.goto_definition(need(c)?)
+    }),
+    (ids::FIND_REFERENCES, "semantics", |ide, c| {
+        ide.find_references(need(c)?)
+    }),
+    (ids::GOTO_IMPLEMENTATIONS, "semantics", |ide, c| {
+        ide.go_to_implementations(need(c)?)
+    }),
+    (ids::INCOMING_CALLS, "semantics", hierarchy),
+    (ids::OUTGOING_CALLS, "semantics", hierarchy),
+    (ids::SUPERTYPES, "semantics", hierarchy),
+    (ids::SUBTYPES, "semantics", hierarchy),
+    (ids::RENAME_SYMBOL, "semantics", |ide, c| {
+        ide.prepare_rename(need(c)?)
+    }),
+    (ids::FORMAT_DOCUMENT, "semantics", |ide, c| {
+        ide.format_document(need(c)?)
+    }),
+    (ids::FORMAT_SELECTION, "semantics", format_selection),
+    (ids::QUICK_FIX, "semantics", |ide, c| {
+        ide.request_code_actions(need(c)?)
+    }),
+    (ids::REFACTOR, "semantics", code_actions),
+    (ids::EXTRACT, "semantics", code_actions),
+    (ids::MOVE_SYMBOL, "semantics", code_actions),
+    (ids::ORGANIZE_IMPORTS, "semantics", code_actions),
+    (ids::REMOVE_UNUSED_IMPORTS, "semantics", code_actions),
+    (ids::FIX_ALL, "semantics", code_actions),
+    (ids::RESTART_SERVERS, "languages", |ide, _| {
+        ide.restart_language_services();
+        Ok(())
+    }),
+];
+
+/// The native handler of built-in `id`, if the core carries it out.
+pub(crate) fn native(id: &str) -> Option<NativeHandler> {
+    NATIVE
+        .iter()
+        .find(|(native, _, _)| *native == id)
+        .map(|&(_, owner, run)| NativeHandler { owner, run })
+}
+
+fn need(call: &NativeCall<'_>) -> Result<DocumentId, String> {
+    call.active
+        .ok_or_else(|| "open a document first".to_owned())
+}
+
+fn save(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
+    ide.save(need(call)?).map_err(|e| e.to_string())
+}
+
+fn save_all(ide: &mut Ide, _: &NativeCall<'_>) -> Result<(), String> {
+    let errors = ide.save_all();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+fn show_hover(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
+    let id = need(call)?;
+    let head = ide.document(id).map_or(0, |d| d.selection.head);
+    ide.request_hover(id, head)
+}
+
+fn format_selection(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
+    let id = need(call)?;
+    let sel = ide.document(id).ok_or("open a document first")?.selection;
+    ide.format_range(id, sel.start()..sel.end())
+}
+
+fn hierarchy(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
+    use semantics::Hierarchy as H;
+    let kind = match call.id {
+        ids::INCOMING_CALLS => H::IncomingCalls,
+        ids::OUTGOING_CALLS => H::OutgoingCalls,
+        ids::SUPERTYPES => H::Supertypes,
+        _ => H::Subtypes,
+    };
+    ide.show_hierarchy(need(call)?, kind)
+}
+
+fn code_actions(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
+    use semantics::ActionScope as S;
+    let scope = match call.id {
+        ids::REFACTOR => S::Refactor,
+        ids::EXTRACT => S::Extract,
+        ids::MOVE_SYMBOL => S::Move,
+        ids::ORGANIZE_IMPORTS => S::OrganizeImports,
+        ids::REMOVE_UNUSED_IMPORTS => S::RemoveUnusedImports,
+        _ => S::FixAll,
+    };
+    ide.request_code_actions_in(need(call)?, scope)
+}
