@@ -101,7 +101,10 @@ fn scene_matches(name: &str, summary: &str) -> Result<(), String> {
         std::fs::write(&path, summary).unwrap();
         return Ok(());
     }
-    let want = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // LF by .gitattributes; a checkout that converted anyway still compares.
+    let want = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .replace("\r\n", "\n");
     if want == summary {
         return Ok(());
     }
