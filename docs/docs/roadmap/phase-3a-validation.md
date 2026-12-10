@@ -17,7 +17,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-002 | The `ide-contracts` crate | Done (limits listed) |
 | PF-003 | Executable runtime evaluation, SDK requirements and licensing questions | Done (written; nothing selected). Stage A approved 2026-12-10; the four contract rules are in ADR 0051 |
 | PF-004 | Typed invalidation events from the core | Done (remaining reporters listed) |
-| PF-005 | Caller identity and access classification | Pending |
+| PF-005 | Caller identity and access classification | Done (limits listed) |
 | PF-006 | Subsystem ownership and lifecycle | Pending |
 | PF-006A | Execution-target foundation and remote-readiness test target | Pending |
 | PF-007 | Command handler registry | Pending |
@@ -356,3 +356,146 @@ The owner turn still grows with open documents (25 µs at 0, 75 µs at 100, no-o
 - Pulls for documents and semantic state carry revisions; tasks, debugger, search and the explorer return current state without one. The owner thread serialises drains and pulls, so an older result cannot overtake a newer one in the WebView; a remote consumer needs revisions there (PF-006A).
 - The 64-event bound is unchanged and still counts mapped wire events, not invalidations.
 - macOS and Windows run in the extended CI tier only.
+
+## PF-005: Caller identity and access classification
+
+Commit `pf(005)` (one commit). Environment as in PF-001.
+
+### What was built
+
+- `crates/ide-core/src/access.rs`: `Ide::check(cx, Request)` and `Ide::check_confirmed`, the only place that combines the caller chain, the access class, the root that owns the work (with its permission epoch) and the root permission it needs (workspace trust, external sharing). It returns the `Authorization` (moved here from `session.rs`, now bound to origin, class, root and epoch); `Ide::is_authorized` re-checks it. `user()` and `first_party(name)` build contexts at entry boundaries.
+- Caller axis (intersection over the chain): user and first party may do everything the root allows; an agent may observe, query and propose when the root allows sharing, run a process step only with the user's confirmation of that exact step, and nothing else; an extension is denied everything until PF-013 grants something.
+- One-use confirmations: `confirm_for_user(cx, operation, path)` mints, `check_confirmed` consumes. Bound to the operation key, the caller chain, the root and its epoch. `Confirmation` is neither `Clone` nor constructible outside the core.
+- Named elevations (`ELEVATIONS`): read-only version control and tool version probes, which already run in restricted folders, now say so and are audited on first use.
+- Bounded audit log (256 entries per session): denials, commands, proposals, privileged steps and elevations, with caller record, delegate count, class and folder label; never content.
+- Routed through the check: command execution (`execute_command_as`; `execute_command` is the user's path), AI tool calls (each run is `Caller::Agent` with its run, provider and model, built by the host), the agent's task runs (the approved plan becomes a confirmation of that plan), proposals applied by the user, version-control operations (`vcs_run_operation_as` with a confirmation of the plan), task and debug launches and AI content sharing (`authorize_in` and `authorize_scope` now call the check as the user), schema downloads (`download_schema_as`).
+- Session host: the bridge's native-dialog flag now becomes a confirmation minted by the host for exactly the plan or download shown; the bridge protocol is unchanged.
+
+### Decisions
+
+- **Class of a command from its existing permission.** `CommandPermission::Trusted` maps to a privileged process step that needs a trusted folder; every other command is the command class. `ToolAccess` maps per tool (`tool_class_of`). The old vocabularies stay as the registration-time inputs to the mapping; they are no longer consulted for a decision. Removing them is left to PF-007 (commands) and PF-015 (AI tools).
+- **Audit volume.** Allowed events and queries are not logged (they run per shared item); everything else is.
+- **The `bool` wrappers stay.** `vcs_run_operation(plan, confirmed)` and `download_schema(doc, confirmed)` keep their signatures for the egui frontend and existing tests: they are the user's path and mint the confirmation from the host's flag. The WebView host uses the `_as` forms with its own confirmation.
+- **Interior lock for state.** The audit log and confirmations sit behind an uncontended mutex so that checks made from `&self` queries can record denials.
+- **AI provider grants stay in `ide-ai`.** They bind provider, model and endpoint per request and are checked before dispatch, as before; the core check adds the caller and root axes.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| One check combining trust, root permissions, AI rules and epoch | `access.rs`; `tests/access.rs::decision_table` (4 callers × 11 classes × trust × sharing × 3 root permissions, against an independent expectation) |
+| Five classes; privileged needs a confirmation the core accepts only from the user path | `an_agent_task_runs_only_with_the_users_confirmation`; boundary test lists where confirmations are minted |
+| Authorisation bound to caller, scope and epoch, re-checked | `stale_epochs_and_removed_permissions_invalidate_authorisations` |
+| Caller set at the boundary; no request field honoured | `Caller` has no `Deserialize` (PF-002 `compile_fail` tests); `forged_caller_fields_in_tool_input_are_refused` (every built-in tool) |
+| Call context, intersection, no fresh first-party context | `delegation_only_narrows` |
+| Named elevations in a tested table | `access::tests::every_elevation_has_one_row`; audit entry `Elevated` |
+| Confirmation bound to operation, chain and scope, used once | `confirmations_bind_to_operation_chain_and_epoch_and_are_used_once` |
+| Typed denials, bounded redacted audit | `ContractError::Denied { reason, needs }`; `the_audit_log_is_bounded_and_has_no_content` |
+| Classification table of every command and tool, enforced | `every_command_and_tool_is_classified` over `tests/fixtures/access-classes.txt` (95 entries) |
+| Confused deputy: agent or extension through a first-party command | `confused_deputy_through_first_party_commands` (every registered command) |
+| No scattered checks | `the_check_is_the_only_place_that_decides` (no `.is_granted()` outside `access.rs` and `trust.rs`) |
+| Existing trust, permission and AI approval tests unchanged | `cargo test -p ide-core -p ide-ai`: all pass, no test edited |
+| Bridge protocol unchanged | `src-tauri` suites pass without edits |
+| B-7 | Below |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-ai` | 48 test binaries, all passed (11 new in `access`) |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` | Clean |
+| `cargo test` in `src-tauri` (Xvfb) | 25 suites, all passed, no test edited |
+| `python3 -m unittest discover -s tools/ci` | Passes (`access` added to the fast tier) |
+
+### Measurements
+
+Release build, `cargo run --release -p ide-core --example access_check`, three runs of 20,000 calls each; same virtual machine as PF-001; advisory only.
+
+| Budget | Layer | Workload | p50 (range over runs) | p95 (range) |
+|---|---|---|---|---|
+| B-7 | Platform | `check`, user command | 0.40 to 0.62 µs | 0.49 to 0.69 µs |
+| B-7 | Platform | `check`, agent content query (sharing) | 0.44 to 0.83 µs | 0.51 to 0.93 µs |
+| B-7 | Platform | `check`, user process step in a trusted root | 0.44 to 0.75 µs | 0.49 to 0.83 µs |
+| B-7 | Platform | Command class lookup, 10 extension commands | 0.12 to 0.20 µs | 0.12 to 0.21 µs |
+| B-7 | Platform | Same, 1,000 extension commands | 3.1 to 3.5 µs | 3.5 to 3.7 µs |
+| B-7 | Platform | Same, 10,000 extension commands | 36 to 47 µs | 57 to 73 µs |
+
+The check is constant: it reads no registry. The command lookup an execution needs is the registry's existing linear search and grows with registered commands; **B-7 is met for the check and not for the lookup**, which PF-007 (the handler registry) replaces with an indexed one.
+
+### Limitations and unverified behaviour
+
+- Extensions get nothing yet; grants arrive with PF-013. Agents' provider grants (per provider, model, endpoint) remain `ide-ai`'s own.
+- Command lookup is the registry's existing linear search (see B-7); PF-007's handler registry replaces it.
+- The confirmations of the egui frontend and of the core's own tests come through the `bool` wrappers; only the WebView host mints its own.
+- Elevations are recorded once per session, not per run, to keep the log useful.
+
+## PF-006: Subsystem ownership and lifecycle inside the core
+
+Commits `pf(006)` (six, each revertable alone: pool, context and terminals, tasks, version control, lazy start and tests, close-out). Environment as in PF-001.
+
+### What was built
+
+- `crates/ide-core/src/subsystem.rs`: `Cx` borrows only the access check, the invalidation set, the exclusion service, the waker and the clock. `Subsystem` is the four lifecycle steps of ADR 0054. `Ide::parts()` splits the session into a `Cx` beside the subsystems, and `Ide` runs every lifecycle step over all of them.
+- `access.rs`: the check now runs over a borrowed `Access` view (folders, trust table, audit), so a `Cx` can carry it. The `Ide` methods forward to it.
+- **Terminals** own open, close, list and poll, and are closed through the lifecycle on revocation, folder removal and shutdown.
+- **Tasks** own poll, cancellation, revocation, folder removal, workspace close and shutdown.
+- **Version control** owns discovery, status scheduling, back-off, focus folding and status results. It follows folder changes through `roots_changed`, which replaces a per-turn comparison of counters, and cancels its reads and operations at shutdown.
+- `pool.rs`: three bounded lanes for version control: `vcs-status` (2 workers, 32 queued), `vcs-read` (2, 64) and `vcs-write` (2, 16). All 14 version-control thread spawns now use it.
+- `GitProvider::lazy` looks for Git on first use. `SupportingState` gathers eight supporting-file fields into one.
+
+### Decisions
+
+- **Trait shape from the accepted ADR.** The task file proposed `workspace_changed` and `suspend`; ADR 0054 (accepted) and the interface page say `permission_changed` and `roots_changed`, so those were built. `permission_changed` has no root argument, because the trust store does not report which folder changed. Nothing calls for `suspend` today.
+- **What stays on `impl Ide`.** Feature operations that read documents or several kernel parts stay as `impl Ide` methods over the subsystem's state:
+  - task launch and queue start, because a provider run may need project discovery;
+  - version-control diff, history, operation and merge results.
+
+  The rule now in AGENTS.md is that a subsystem changed materially is migrated in that change. P4-040 finishes the rest.
+- **Pool held by version control.** The lanes serve only the migrated subsystem, as the non-goal requires. The kernel's file-work pool is unchanged and still starts with the session, because changing product-wide background coordination is out of scope.
+- **Fewer `Ide` fields** came from grouping supporting-file state (a trivial migration), because the three subsystems already had one field each.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| `Cx`, trait and pool, minimal | `subsystem.rs`, `pool.rs`; `Cx` has only what the three subsystems use |
+| Three subsystems migrated, public API unchanged | Terminals, tasks and version control commits; all existing tests pass unedited; session host and `src-tauri` build without edits |
+| Version control on a bounded pool, documented limits, never blocks the owner thread | `pool::tests` (lazy workers, refusal without blocking, a panicking job keeps its worker, drop does not wait); no `thread::Builder` left in `vcs*.rs` |
+| Pool saturation with user jobs served first | `a_full_lane_refuses_at_once_and_user_work_is_not_delayed` (read and write lanes served while status is saturated) |
+| Cancellation during shutdown | `subsystems::shutdown_cancels_a_running_version_control_read` |
+| Workspace change during a running job | `subsystems::a_read_finishing_after_the_workspace_changed_is_dropped` |
+| Deferred start-up work (R-23) | `lazy_start::version_control_workers_start_on_first_use`; `ide-vcs` `a_lazy_provider_looks_for_git_on_first_use_only` |
+| Field allow-list; no cross-subsystem imports (fast tier) | `subsystems::ide_gains_no_field_outside_the_allow_list`, `no_subsystem_imports_another`; `subsystems` and `lazy_start` in `test-tiers.toml` fast tier |
+| Fewer fields than the baseline | 69 now; 73 at `5c05155` (PF-001) |
+| Rule recorded | AGENTS.md; ADR 0054 implementation note; crate architecture "As built (PF-006)" |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-vcs` | All passed (new: 2 pool tests changed or added, 4 in `subsystems`, 1 in `lazy_start`, 1 in `ide-vcs`) |
+| `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` in `session-host` | Clean; 9 passed |
+| `cargo test` in `src-tauri` (Xvfb) | 25 suites, all passed, no test edited |
+| Docs build (`npm run build`) | Success |
+| `python3 -m unittest discover -s tools/ci` | OK |
+
+### Measurements
+
+`axiom-perf --json`, release builds of `99b1d35` (before, end of PF-005) and of this package, three runs each, alternating, on the same virtual machine. Advisory only.
+
+| Budget | Layer | Workload | Before (median, 3 runs) | After |
+|---|---|---|---|---|
+| B-1 | Core document | Keystroke, 100 KB Rust file | 0.033 to 0.039 ms (p95 0.058 to 0.076) | 0.034 to 0.035 ms (p95 0.055 to 0.063) |
+| B-1 | Core document | Keystroke, 900 KB Rust file | 0.042 to 0.046 ms | 0.042 to 0.044 ms |
+| B-2 | Platform | New session plus opening the 500-file sample | 2.40 to 3.36 ms (p95 2.96 to 5.32) | 2.30 to 2.37 ms (p95 3.52 to 6.13) |
+| B-3 | Core document | Core PSS after opening the sample folder, no documents | 13.14 to 13.22 MiB | 13.11 to 13.34 MiB |
+
+Session creation is within this VM's spread, and the lazy Git lookup gives no measurable gain here. That lookup runs no process; it only checks probe folders and `PATH`, which are warm in this container. Memory is unchanged.
+
+### Limitations and unverified behaviour
+
+- Remaining subsystems, and the feature operations of tasks and version control that read documents, are still `impl Ide` blocks (P4-040).
+- The kernel's file-work pool starts with the session; it is not part of this package.
+- The thread-name test (`lazy_start`) runs on Linux only.

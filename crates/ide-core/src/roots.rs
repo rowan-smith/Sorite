@@ -271,26 +271,11 @@ impl Ide {
         permission: Permission,
         path: &Path,
     ) -> Result<Authorization, String> {
-        let root = self
-            .owner_root(path)
-            .ok_or_else(|| format!("{} is outside the open folders", path.display()))?;
-        let resolved = self.trust.resolve(root.root(), permission);
-        if !resolved.is_granted() {
-            return Err(match permission {
-                Permission::WorkspaceExecution => {
-                    format!("{} is restricted; trust it to run its tools", root.label())
-                }
-                Permission::ExternalSharing => format!(
-                    "sharing {} with external services is turned off",
-                    root.label()
-                ),
-            });
-        }
-        Ok(Authorization {
-            permission,
-            epoch: root.epoch(),
-            root: root.root().to_path_buf(),
-        })
+        let request = crate::access::Request::new(crate::access::class_of_permission(permission))
+            .at(path)
+            .needs(permission);
+        self.check(&crate::access::user(), request)
+            .map_err(|e| crate::access::reason(&e))
     }
 
     /// Decisions for `permission` around the root that owns `path`, for
@@ -515,6 +500,7 @@ impl Ide {
         self.mark(crate::invalidations::Invalidation::Roots);
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.permission_epoch += 1;
+        self.subsystems_roots_changed();
         self.cancel_discovery();
         self.cancel_search();
         self.cancel_agent_scans();
@@ -586,12 +572,6 @@ impl Ide {
         for key in &keys {
             self.services.stop(key);
         }
-        self.cancel_tasks_under(
-            &removed,
-            &remaining,
-            "its folder was removed from the workspace",
-        );
-        self.close_terminals_in(&removed);
         if self.debug_root().is_some_and(|r| r == removed) {
             self.debug_kill("its folder was removed from the workspace");
         }
@@ -635,6 +615,8 @@ impl Ide {
         let root = self.roots.remove(from);
         self.roots.insert(to, root);
         self.roots_generation += 1;
+        // Discovery and ownership follow the order of the folders.
+        self.subsystems_roots_changed();
         self.mark(crate::invalidations::Invalidation::Roots);
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         // Project ids and the primary root may differ now.
@@ -680,11 +662,10 @@ impl Ide {
         self.reset_semantics();
         self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
         self.cancel_discovery();
-        self.reset_tasks();
-        self.close_all_terminals();
         self.debug_kill(why);
         self.permission_epoch += 1;
         self.roots.clear();
+        self.subsystems_roots_changed();
         self.definition = None;
         self.cancel_search();
         self.cancel_agent_scans();
@@ -739,18 +720,7 @@ impl Ide {
                 self.services.stop(key);
             }
         }
-        self.cancel_unauthorized_tasks("trust was revoked");
-        let revoked: Vec<PathBuf> = self
-            .terminal_roots()
-            .into_iter()
-            .filter(|r| {
-                self.authorize_scope(Permission::WorkspaceExecution, r)
-                    .is_err()
-            })
-            .collect();
-        for root in revoked {
-            self.close_terminals_in(&root);
-        }
+        self.subsystems_permission_changed();
         if self.debug_active_unauthorized() {
             self.debug_kill("trust was revoked");
         }

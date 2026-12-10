@@ -236,6 +236,11 @@ impl Ide {
             self.tools.again = true;
             return;
         }
+        // Version probes run in restricted folders too: a named elevation.
+        let _ = self.elevate(
+            &crate::access::first_party("toolchains"),
+            crate::access::Elevation::ToolProbe,
+        );
         self.tools.generation += 1;
         let generation = self.tools.generation;
         let cancel = Arc::new(AtomicBool::new(false));

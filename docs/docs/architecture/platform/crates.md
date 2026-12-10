@@ -224,6 +224,15 @@ A common trait is justified for the few things the root must do to every subsyst
 
 Forgetting one of these calls for a new subsystem is a security or leak bug, so the root iterates. Everything else stays as typed methods on the concrete struct. This is not a generic service interface: nothing looks a subsystem up by name.
 
+### As built (PF-006)
+
+- `ide_core::subsystem` holds `Cx` and the `Subsystem` trait. `Cx` borrows only the access check (open folders, trust table, confirmations and audit), the invalidation set, the exclusion service, the waker and the turn's clock. `Ide::parts()` splits the session into a `Cx` beside the subsystems; `Ide` iterates them for each lifecycle step.
+- The trait is the accepted ADR 0054 shape: `poll`, `permission_changed`, `roots_changed`, `shutdown`. `permission_changed` takes no root: the trust store does not say which folder changed, so a subsystem re-checks all its work through `cx.access`.
+- Migrated: **terminals** (all behaviour), **tasks** (poll, cancellation, revocation, folder removal, workspace close, shutdown; starting queued runs stays with the root because a provider run may need project discovery), **version control** (discovery, status scheduling, back-off, focus folding, folder changes, shutdown; diff, history, operation and merge results stay in `Ide::vcs_tick` because they read documents). Public `Ide` methods are unchanged forwards.
+- `ide_core::pool`: three bounded lanes for version control, `vcs-status` (2 workers, 32 queued), `vcs-read` (2, 64) and `vcs-write` (2, 16). Workers start on first use; a full lane refuses at once and the caller keeps the work dirty for the next refresh; a status flood never delays a read or a write the person asked for.
+- Git is looked for the first time version control needs it (`GitProvider::lazy`), not at session creation.
+- `Ide` has 69 fields (73 at the PF-001 baseline). Supporting-file state is one `SupportingState` field. `tests/subsystems.rs` fails when a field is added outside `tests/fixtures/ide-fields.txt`, or when a subsystem module reaches another.
+
 ### Migration without a big bang
 
 1. New subsystems (from 014 onward) are written this way.
@@ -236,9 +245,9 @@ Forgetting one of these calls for a new subsystem is a security or leak bug, so 
 | Rule | Status |
 |---|---|
 | All mutable session state lives on one owner thread | Existing |
-| Background work uses bounded pools; one-shot named threads are replaced by pool jobs (audit A-8) | Proposed, PF-006 |
+| Background work uses bounded pools; one-shot named threads are replaced by pool jobs (audit A-8) | Existing for version control (PF-006); other subsystems when they migrate |
 | Results return as tagged jobs checked against revision, epoch and generation before they apply | Existing ([ADR 0014](../../adr/0014-revision-safe-async-core.md)) |
-| Subsystems start their workers on first use, not at session construction | Proposed, PF-006 |
+| Subsystems start their workers on first use, not at session construction | Existing for version control and the Git lookup (PF-006); the kernel's file-work pool still starts with the session |
 | Bulk reads for background callers use immutable snapshots handed out by the owner thread | Proposed, PF-009 |
 | Child processes are owned trees with deadlines and whole-tree kill | Existing ([ADR 0012](../../adr/0012-process-supervision.md)) |
 | Supervised services share one lifecycle policy: on demand, leased, idle grace, capped, backoff | Existing for language servers; generalised in PF-011 |

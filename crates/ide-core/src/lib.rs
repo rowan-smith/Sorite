@@ -6,6 +6,7 @@
 //! `ide-languages` and `ide-extensions`, and on no GUI toolkit; the desktop
 //! app is one client of this API, the benchmark tool another.
 
+pub mod access;
 mod ai_edit;
 mod ai_host;
 pub mod ai_session;
@@ -22,8 +23,10 @@ pub mod inspections;
 pub mod invalidations;
 pub mod keybindings;
 pub mod metrics;
+pub mod pool;
 pub mod profile;
 mod session;
+mod subsystem;
 pub mod theme;
 pub mod tickets;
 pub mod trust;
