@@ -1035,6 +1035,21 @@ impl Ide {
                 steps.push(Step::Undo(done.clone()));
             }
         }
+        // A committed proposal is undone as one step: its text with its
+        // file operations (ADR 0058). The text goes first; if it cannot be
+        // undone, nothing is.
+        let text = self
+            .resources
+            .records
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.proposal.as_ref())
+            .and_then(|l| l.text);
+        if let Some(text) = text
+            && self.transactions().iter().any(|t| t.id == text)
+        {
+            self.undo_transaction(text)?;
+        }
         self.submit_job(id, steps, Mode::Undo, None, None)
             .map_err(|e| vec![Conflict::TooLarge(e.to_string())])?;
         if let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) {
