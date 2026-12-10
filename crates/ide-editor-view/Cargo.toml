@@ -15,5 +15,9 @@ swash.workspace = true
 unicode-segmentation.workspace = true
 unicode-bidi.workspace = true
 
+[dev-dependencies]
+# Picture snapshots (tests/snapshots.rs); already in the tree through eframe.
+png = "0.18"
+
 [lints]
 workspace = true

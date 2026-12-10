@@ -104,6 +104,22 @@ The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `c
 
 The **WebView dev build** jobs run after **CI result** passes: on every push that touched the WebView app or the crates it uses, and in a manual run of `ci.yml` with `dev_builds` ticked. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).
 
+### Native frontend tests, snapshots and measurements
+
+The native frontend ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is tested where it runs:
+
+| What | Where it runs | Tier |
+|---|---|---|
+| UI tests of the native app over `egui_kittest` (`apps/desktop/src/ui_tests.rs`, `editor_tests.rs`, the kit in `ui_kit.rs`) | Linux under Xvfb; macOS and Windows runners | Fast (Linux), deep and extended (all) |
+| Editor scene snapshots (`crates/ide-editor-view/tests/snapshots.rs`) | All three systems | Fast |
+| Editor picture snapshots, dark and light, 1 % tolerance | Linux only, where CI pins the fonts | Fast |
+| Accessibility trees (AT-SPI, UI Automation, AX) and the X11 keyboard check | Linux, Windows, macOS runners; keyboard on Linux | Fast when the desktop app is affected |
+| Measurement kit self-test | Linux | Fast when the desktop app is affected |
+| Measurement kit run (`kit.py run`), uploaded as an artifact | Linux (app figures and workloads), macOS and Windows (app figures) | Extended; advisory, never a gate |
+| Native development builds | Four targets, after **CI result** passes | Push touching the native app, or manual with `dev_builds` |
+
+The kit's job fails only when the kit cannot run or writes a result without its conditions; its figures never fail CI. Snapshots are reviewed like code: after an intended change, run with `UPDATE_SNAPSHOTS=1`, look at the pictures and commit them. Every UI check of the kit (`assert_every_control_named`) and the snapshot comparison has a test proving that a deliberately broken view fails it. See [native benchmarks](../development/native-benchmarks.md#native-application-and-the-measurement-kit).
+
 ### Hosted AI providers
 
 CI never calls a hosted model. Adapter tests use local fixture servers. To smoke-test a real provider, configure it in Sorite with your own key on your own machine and use the AI panel; do not add keys to the repository or to CI.

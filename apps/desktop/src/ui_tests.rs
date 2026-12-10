@@ -1804,6 +1804,9 @@ mod acceptance;
 #[path = "editor_tests.rs"]
 mod editor;
 
+#[path = "ui_kit.rs"]
+pub(crate) mod kit;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]
@@ -1839,6 +1842,7 @@ fn views_reach_files_only_through_the_core() {
         "ui_tests.rs",
         "editor_tests.rs",
         "acceptance_tests.rs",
+        "ui_kit.rs",
     ];
     let problems = check(&src, &skip, ALLOWED);
     assert!(problems.is_empty(), "{problems:#?}");

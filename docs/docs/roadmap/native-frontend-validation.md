@@ -21,7 +21,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-006 | Input: input methods, key maps, clipboard, drag and drop | Done (real input methods pending, PV-6) |
 | NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Done (adapters listed, NF-R3 open) |
 | NF-008 | Workspace service boundary and remote readiness | Done (exceptions listed) |
-| NF-009 | Test and measurement harness; budget instrumentation | Pending |
+| NF-009 | Test and measurement harness; budget instrumentation | Done (external measurement X11 only, PV-7) |
 | NF-010 | Checkpoint A | Pending |
 | NF-011 to NF-029 | Shell, views, parity, switch, hardening | Pending |
 
@@ -41,6 +41,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-4 | The renderer defaults (glow on Linux, wgpu on Windows and macOS) and the caret's blink cost with a GPU | No physical hardware; no GPU in the VM | NF-004 measurements with software rendering only; Windows and macOS start-up in CI (runners) | `tools/native-frontend/measure_renderers.py` (or the NF-009 harness) on physical machines of the three platforms at 1080p and 4K | NF-027; reviewed at checkpoint A |
 | PV-5 | Real screen readers with the native editor: NVDA and Narrator (Windows), VoiceOver (macOS), Orca (Linux); whether a moving text window is acceptable for large documents or a platform text provider is needed | No tester, physical machine or screen reader here | Platform trees read by `tools/native-frontend/a11y_tree_check.py` in CI (AT-SPI, UI Automation, AX); AccessKit consumer tests | The [screen-reader protocol](../testing/screen-reader-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 | PV-6 | Real input methods (Japanese, Pinyin, Korean), emoji pickers, dead keys and AltGr with the native editor on Windows, macOS, X11 (IBus, Fcitx) and Wayland | No tester or physical machine; only X11 under Xvfb here | Injected composition tests; `tools/native-frontend/keyboard_check.py` on X11 (dead key, AltGr, primary selection) | The [input-method protocol](../testing/input-method-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
+| PV-7 | Start-up readiness and key-to-pixels measured from outside the process on Windows, macOS and Wayland | `xready` and `xlatency` use X11 screen capture and XTEST; no equivalent tool exists yet for the other systems | The app's own start-up and typing figures on all three CI systems (`kit.py --only self`); external figures on X11 under Xvfb | An external tool per system (or a high-speed camera on physical hardware), run with the kit | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -682,6 +683,92 @@ None added. The figures are VM figures, covered by PV-2.
 - Views do not yet use `Request` or `Saves`. The application's save path is the egui app's own until NF-011 and NF-012.
 - Two exceptions to the boundary check remain (the AI view's links, NF-020; the experiment's slice, NF-011 and NF-012).
 
+## NF-009: Test and measurement harness; budget instrumentation
+
+Native views now have a UI test kit, the editor has picture and scene snapshots in both themes, and one command measures the native app (and the WebView app, when given) and writes a result file with the machine's conditions. The native app reports its memory by budget scope, and CI builds unsigned native archives beside the WebView ones. How to use it: [native benchmarks](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and [CI strategy](../testing/ci-strategy.md#native-frontend-tests-snapshots-and-measurements).
+
+### Changed files
+
+- `apps/desktop/src/ui_kit.rs` (new): the UI test kit: `Workspace` fixture (files, settings, `open`, `open_file`), `press`, `type_text`, `click`, `drag`, `char_point`, `wait_until`, `wait_for_label`; accessibility `outline`, `unnamed_controls`, `assert_every_control_named`; `editor_scene` and `compare_scenes`. Four tests.
+- `crates/ide-editor-view/tests/snapshots.rs` (new) and `tests/snapshots/editor-{dark,light}.{scene,png}`; `src/testing.rs`: `scene_summary` (font-independent text form of a scene) and `differing` (picture tolerance). Dev-dependency `png` 0.18.
+- `crates/ide-workbench/src/scopes.rs` (new): the memory split by budget scope; two tests.
+- `apps/desktop/src/perf_workloads.rs`: workloads `split`, `multiselect` (10 carets) and `idle`; `editor_host.rs`: scripted carets and actions for them, `metrics()` for tests; `app.rs`: `--perf-idle-memory` also prints the scopes.
+- `tools/native-frontend/kit.py` (new): `run`, `check`, `selftest`. `tools/native-frontend/package_dev_build.py` (new): the native archive with `THIRD_PARTY_NOTICES` from `cargo metadata`.
+- `.github/workflows/ci.yml`: kit self-test (fast), kit run with artifacts (extended: Linux self and workloads; macOS and Windows self), job **Native dev build** (four targets, after **CI result**).
+- `tools/ci/test-tiers.toml`: `snapshots`. Docs: [native benchmarks](../development/native-benchmarks.md), [CI strategy](../testing/ci-strategy.md), [limitations](./limitations.md#native-workbench-in-progress), this section; raw kit result `data/native-frontend-nf009-kit.json`.
+
+### Decisions
+
+- **The kit reuses the WebView matrix.** `kit.py` imports `apps/desktop-web/scripts/workloads.py` unchanged and points it at the native binary, so both apps run the same workload definitions (no change to `apps/desktop-web`).
+- **Boundaries are labelled per row.** Every result row says whether it was measured inside the app, from `/proc`, or from outside the process on X11. The kit never merges rows of different boundaries.
+- **Conditions are mandatory, not best effort.** Every condition is written, as a value or as `{"unavailable": reason}`; `check` rejects a file with one missing.
+- **Snapshots are split by what is portable.** The scene snapshot (quarter-cell positions and colours) runs on every system; the picture snapshot runs on Linux only, where CI pins the fonts.
+- **Accessibility checks use the tree a screen reader sees.** `egui_kittest`'s own check already refuses unnamed widgets on every frame; the kit's check walks the whole tree and names the offending controls.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| UI test helpers: workspace fixture, keys and pointer, accessibility tree, scene comparison | `ui_kit.rs`; tests `the_kit_drives_the_application_and_compares_scenes` (type, undo, scene back to the start, tree read, every control named) and `the_kit_opens_from_the_explorer_and_drags_a_selection` |
+| A deliberately broken view fails a UI test and a snapshot test | `a_broken_view_fails_the_accessibility_check` (unnamed buttons fail both `egui_kittest`'s check and the kit's); `a_changed_scene_fails_the_comparison`; `a_broken_view_fails_both_snapshots` (selection drawn in the background colour fails the scene and picture snapshots) |
+| Scene and picture snapshots with a tolerance, both themes, reviewed like code | `snapshots.rs`: dark and light, picture tolerance 1 % of pixels beyond 48 per channel; files committed under `tests/snapshots/` and looked at before committing |
+| Real-window checks on three systems | Existing: `a11y_tree_check.py` (Linux, Windows, macOS runners), `keyboard_check.py` (X11); the kit's runs on all three CI systems (extended tier) |
+| External measurement per platform | `xready` and `xlatency` on X11 through the kit; Windows, macOS and Wayland stated as not available (PV-7, [limitations](./limitations.md#native-workbench-in-progress)) |
+| Memory by scope | `ide_workbench::scopes` and `"metric": "memory_scopes"` from `--perf-idle-memory`; result below |
+| WebView matrix pointed at the native binary; one command for both | `kit.py run --native ... --web ...` |
+| Hardware kit with every condition; a file without conditions is rejected | `kit.py run`; `kit.py check` exits 2 with "no conditions" on a file stripped of them; `kit.py selftest` covers a missing and an empty condition |
+| Experimental native builds from CI, unsigned, unpublished | Job **Native dev build**; `package_dev_build.py` run locally (archive with notices for 434 crates) |
+| Measurements never gate CI | The kit's CI steps fail only when the kit cannot run or a file lacks conditions ([CI strategy](../testing/ci-strategy.md#native-frontend-tests-snapshots-and-measurements)) |
+| A hidden view builds nothing | Unchanged from NF-003 and NF-007 (`ViewSet` counters, `Host::paints`); the `idle` workload records 4 frame intervals in its 10 s window |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Xvfb.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --all-targets -p axiom-desktop -p ide-workbench -p ide-editor-view -- -D warnings` | Pass |
+| `xvfb-run cargo test -p axiom-desktop` | Pass (61, 4 ignored real-tool tests) |
+| `cargo test -p ide-workbench -p ide-editor-view` | Pass (all targets, including `snapshots` 3) |
+| `python3 tools/native-frontend/kit.py selftest`; `python3 tools/ci/selection.py check-tiers`; `python3 tools/ci/test_selection.py` | Pass |
+| `xvfb-run -s "-screen 0 1920x1080x24" python3 tools/native-frontend/kit.py run --native target/release/axiom --tools <xlatency dir> --workloads open50,split,multiselect,idle --runs 1 --machine virtual` | Conditions complete, 11 results (below) |
+| `kit.py check` on the same file with its conditions removed | Rejected (exit 2) |
+| `cargo deny --locked check licenses bans sources`; `cd docs && npm run build` | Pass; success |
+
+The WebView side of the kit was not run here: no release build of `sorite-web` exists in this container, and building one was not needed to prove the kit. `--web` uses the same code path as the existing WebView scripts.
+
+### Measurements
+
+Virtual machine, software rendering. One run, advisory. Conditions: Linux 6.18, Intel Xeon 2.1 GHz (4 logical CPUs), 15.7 GiB, Xvfb 1920x1080, scale 1.0, no refresh rate, llvmpipe (Mesa 25.2.8), renderer glow with the mesh presenter, binary built from 3a487ed plus the NF-009 working tree. Raw file: `data/native-frontend-nf009-kit.json`.
+
+| Measurement | Boundary | Result |
+|---|---|---|
+| Start-up to first frame presented | Inside the app | 123.0 ms |
+| Typing, 100 KB Rust, frame CPU | Inside the app | p50 2.29 ms, p95 2.62 ms (200) |
+| Idle memory after 12 s, `small.rs` | Process tree | PSS 104.5 MiB (one process) |
+| Memory scopes, same run | Process tree | Frontend 104.5 MiB, document text 1 KiB, no services or other processes |
+| `open50` | Steps inside the app | p50 17.4 ms, p95 20.2 ms per open; PSS 96.8 to 125.9 MiB |
+| `split`, typing in two panes | Steps inside the app | p50 9.5 ms, p95 11.5 ms (100) |
+| `multiselect`, 10 carets | Steps inside the app | p50 9.0 ms, p95 12.2 ms (50) |
+| `idle`, 10 s window | Steps inside the app; CPU from `/proc` | 4 frame intervals; 0.14 CPU s over the whole workload (16 s) |
+| `xready` | Outside the process (X11) | First pixels 114.3 ms, text shown 131.7 ms |
+| `xlatency`, 100 KB Rust | Outside the process (X11) | p50 11.0 ms, p95 13.7 ms, max 18.8 ms (100, capture period 0.15 ms) |
+
+### Parity lines closed
+
+None: this package adds test and measurement infrastructure only.
+
+### Pending verification
+
+PV-7 added (external measurement on Windows, macOS and Wayland). The figures above are VM figures, covered by PV-2.
+
+### Limitations and unverified behaviour
+
+- External measurement exists for X11 only (PV-7).
+- The document scope counts text bytes only; the core's other per-document state is inside the frontend line until the core reports it.
+- The CI kit runs use debug builds and runners: they prove the kit works, and their figures are not comparable with release figures.
+- The kit's WebView path was not exercised in this package.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -707,8 +794,8 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Bridge, transport, page refresh, contract, renderer policy | `protocol`, `transport`, `refresh`; `src-tauri/tests/ipc_fuzz.rs`; `src-tauri/src/contract.rs`, `renderer.rs` | **Not carried over**: the page bridge, its fuzzing, the replica reconciliation and the main-window renderer policy do not exist in the native application (specification, "Not carried over"). Bounded requests and the session-failure behaviour they protect are re-tested where they live in the native app (NF-008, NF-024) |
 | Accessibility scripts | `a11y-browser.mjs`, `a11y_tree_check.py` | **NF-005** (`tools/native-frontend/a11y_tree_check.py`: AT-SPI, UI Automation, AX; the WebView-only browser check is not carried over) |
 | Input scripts | `input_check.py`, `keyboard_ime_check.py` | **NF-006** (`tools/native-frontend/keyboard_check.py`; GTK's Unicode entry is a WebKitGTK path and is not carried over) |
-| Measurement scripts | `idle_cpu`, `memory_cycles`, `startup_breakdown`, `workloads`, `workloads_table`, `native_bench`, `points`, `compare`, `app_log`, `cleanup_check` | NF-009 |
-| Self-test, compatibility report | `selftest.py`, `compat.py`, `compat-browser.mjs` | NF-009 (harness), NF-027 (verification) |
+| Measurement scripts | `idle_cpu`, `memory_cycles`, `startup_breakdown`, `workloads`, `workloads_table`, `native_bench`, `points`, `compare`, `app_log`, `cleanup_check` | **NF-009** (`tools/native-frontend/kit.py` runs `workloads.py` on both apps and adds the app's own figures, memory scopes and `xready`/`xlatency`; the WebView-only scripts stay with the WebView app until NF-028) |
+| Self-test, compatibility report | `selftest.py`, `compat.py`, `compat-browser.mjs` | **NF-009** (`kit.py selftest`; the result file's conditions), NF-027 (verification) |
 | Packaging | `package_dev_build.py`, `notices.py` | NF-010 (checkpoint builds), NF-027 |
 
 ## Parity list

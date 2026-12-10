@@ -1,0 +1,371 @@
+{
+ "format": 1,
+ "tool": "tools/native-frontend/kit.py",
+ "advisory": "measurements are advisory and never a CI gate",
+ "conditions": {
+  "os": {
+   "value": "Linux"
+  },
+  "os_version": {
+   "value": "Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39"
+  },
+  "cpu": {
+   "value": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+  },
+  "logical_cpus": {
+   "value": 4
+  },
+  "memory_gib": {
+   "value": 15.7
+  },
+  "machine": {
+   "value": "virtual",
+   "source": "stated by the person running the kit"
+  },
+  "renderer": {
+   "value": {
+    "native": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]"
+   }
+  },
+  "commit": {
+   "value": "3a487ed1331deb78869bbbd2cfd24696ec2c9419"
+  },
+  "binaries": {
+   "value": {
+    "native": {
+     "path": "target/perf/release/axiom",
+     "sha256": "a5fafbd23a17bee382d8be2c31d3f6cf862bf37865ceeb40481428d42ed30991"
+    }
+   }
+  },
+  "display_server": {
+   "value": "x11"
+  },
+  "display_resolution": {
+   "value": "1920x1080"
+  },
+  "refresh_rate_hz": {
+   "unavailable": "xrandr reported no rate (a virtual X server such as Xvfb has none)"
+  },
+  "display_scale": {
+   "value": 1.0
+  },
+  "gpu": {
+   "value": "llvmpipe (LLVM 20.1.2, 256 bits)"
+  },
+  "gpu_driver": {
+   "value": "4.5 (Compatibility Profile) Mesa 25.2.8-0ubuntu0.24.04.5"
+  }
+ },
+ "results": [
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 88.9,
+   "first_frame_presented_ms": 123.0,
+   "rss_kib": 143848,
+   "pss_kib": 106797,
+   "app": "native",
+   "run": 0,
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "typing",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 1391,
+   "ui_pass": {
+    "median_ms": 1.13,
+    "p95_ms": 1.258,
+    "max_ms": 1.961,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.291,
+    "p95_ms": 2.617,
+    "max_ms": 3.74,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 1.878,
+    "p95_ms": 5.61,
+    "max_ms": 6.839,
+    "samples": 200
+   },
+   "app": "native",
+   "run": 0,
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "idle_memory_process",
+   "pid": 26616,
+   "name": "axiom",
+   "rss_kib": 144000,
+   "pss_kib": 106997,
+   "app": "native",
+   "run": 0,
+   "boundary": "process tree (/proc)"
+  },
+  {
+   "metric": "memory_scopes",
+   "measure": "pss",
+   "whole_tree_kib": 106997,
+   "application_kib": 106997,
+   "frontend_overhead_kib": 106996,
+   "document_text_kib": 1,
+   "language_services": [],
+   "other_processes_kib": 0,
+   "app": "native",
+   "run": 0,
+   "boundary": "process tree (/proc)"
+  },
+  {
+   "metric": "idle_memory",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "after_s": 12,
+   "frames": 8,
+   "processes": 1,
+   "rss_kib": 144000,
+   "pss_kib": 106997,
+   "app": "native",
+   "run": 0,
+   "boundary": "process tree (/proc)"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1981,
+   "steps": {
+    "open": {
+     "median_ms": 17.39,
+     "p95_ms": 20.156,
+     "p99_ms": null,
+     "max_ms": 39.796,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 125.9,
+   "cpu_s": 2.25,
+   "pss_mib_end": 125.9,
+   "pss_mib_start": 96.8,
+   "app": "native",
+   "run": 0,
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "split",
+   "ok": true,
+   "error": null,
+   "total_ms": 2121,
+   "steps": {
+    "split": {
+     "median_ms": 8.45,
+     "p95_ms": 8.45,
+     "p99_ms": null,
+     "max_ms": 8.45,
+     "samples": 1
+    },
+    "type_both": {
+     "median_ms": 9.548,
+     "p95_ms": 11.507,
+     "p99_ms": 12.355,
+     "max_ms": 12.844,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 145.3,
+   "cpu_s": 2.82,
+   "pss_mib_end": 145.2,
+   "pss_mib_start": 109.2,
+   "app": "native",
+   "run": 0,
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "multiselect",
+   "ok": true,
+   "error": null,
+   "total_ms": 1620,
+   "steps": {
+    "type": {
+     "median_ms": 9.046,
+     "p95_ms": 12.205,
+     "p99_ms": null,
+     "max_ms": 12.822,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 144.4,
+   "cpu_s": 1.56,
+   "pss_mib_end": 144.4,
+   "pss_mib_start": 111.0,
+   "app": "native",
+   "run": 0,
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "idle",
+   "ok": true,
+   "error": null,
+   "total_ms": 16161,
+   "steps": {
+    "idle_window": {
+     "median_ms": 10011.01,
+     "p95_ms": 10011.01,
+     "p99_ms": null,
+     "max_ms": 10011.01,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 10.052,
+    "p95_ms": 9995.006,
+    "p99_ms": null,
+    "max_ms": 9995.006,
+    "samples": 4
+   },
+   "pss_mib_peak": 106.5,
+   "cpu_s": 0.14,
+   "pss_mib_end": 106.5,
+   "pss_mib_start": 106.5,
+   "app": "native",
+   "run": 0,
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "xready",
+   "first_pixels_ms": 114.3,
+   "text_shown_ms": 131.7,
+   "capture_period_ms": 0.677,
+   "app": "native",
+   "boundary": "outside the process (X11)"
+  },
+  {
+   "metric": "xlatency",
+   "samples": 100,
+   "timeouts": 0,
+   "capture_period_ms": 0.149,
+   "median_ms": 11.037,
+   "p95_ms": 13.73,
+   "p99_ms": 16.471,
+   "max_ms": 18.819,
+   "raw_ms": [
+    11.8,
+    10.85,
+    10.12,
+    11.67,
+    10.17,
+    11.69,
+    10.83,
+    10.4,
+    10.06,
+    10.59,
+    12.93,
+    13.45,
+    12.23,
+    9.97,
+    12.72,
+    10.68,
+    9.88,
+    11.46,
+    10.2,
+    9.55,
+    10.4,
+    10.3,
+    10.41,
+    10.81,
+    10.32,
+    11.51,
+    11.01,
+    12.62,
+    10.84,
+    12.06,
+    10.98,
+    10.62,
+    10.95,
+    11.24,
+    12.24,
+    11.69,
+    11.12,
+    11.4,
+    11.95,
+    13.69,
+    11.81,
+    9.26,
+    9.34,
+    14.31,
+    11.53,
+    16.47,
+    10.08,
+    11.58,
+    11.31,
+    9.63,
+    12.33,
+    11.06,
+    10.42,
+    11.56,
+    12.65,
+    12.18,
+    11.51,
+    9.4,
+    9.69,
+    10.0,
+    12.72,
+    11.19,
+    10.36,
+    14.17,
+    12.47,
+    10.59,
+    10.82,
+    11.25,
+    10.42,
+    11.69,
+    12.58,
+    11.05,
+    9.5,
+    10.78,
+    13.73,
+    11.27,
+    18.82,
+    10.04,
+    11.04,
+    11.89,
+    12.21,
+    10.92,
+    10.49,
+    11.04,
+    10.35,
+    10.07,
+    9.99,
+    10.13,
+    12.3,
+    13.83,
+    10.86,
+    11.22,
+    9.82,
+    10.77,
+    13.07,
+    12.59,
+    12.16,
+    10.46,
+    10.56,
+    10.93
+   ],
+   "app": "native",
+   "boundary": "outside the process (X11)"
+  }
+ ]
+}
