@@ -667,7 +667,10 @@ fn shortcuts_follow_the_focused_widget() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     frames(&mut h, 2);
     let (a, b) = core_selection(&h);
-    assert!(a.max(b) - a.min(b) < len, "the field kept Select All: {a}..{b}");
+    assert!(
+        a.max(b) - a.min(b) < len,
+        "the field kept Select All: {a}..{b}"
+    );
     // Replace still works from the find bar's field.
     h.key_press_modifiers(Modifiers::COMMAND, Key::H);
     frames(&mut h, 3);
@@ -681,5 +684,128 @@ fn shortcuts_follow_the_focused_widget() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::S);
     frames(&mut h, 2);
     assert!(matches!(h.state().dialog, Some(super::Dialog::Palette(_))));
-    assert_eq!(h.state().ide.document(doc_id(&h)).unwrap().text.text(), saves);
+    assert_eq!(
+        h.state().ide.document(doc_id(&h)).unwrap().text.text(),
+        saves
+    );
+}
+
+/// NF-006: a composition over a selection replaces it on commit, in one
+/// undo step; the selection stays visible while composing.
+#[test]
+fn a_composition_replaces_the_selection_when_committed() {
+    let (_dir, mut h) = editor_with("one two three\n", "");
+    let id = doc_id(&h);
+    h.state_mut()
+        .ide
+        .set_selection(id, Selection { anchor: 4, head: 7 });
+    frames(&mut h, 2);
+    h.event(preedit("ふた"));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "one two three\n");
+    assert_eq!(
+        core_selection(&h),
+        (4, 7),
+        "the selection is kept while composing"
+    );
+    h.event(egui::Event::Ime(egui::ImeEvent::Commit("二".into())));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "one 二 three\n");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "one two three\n");
+}
+
+/// NF-006: with several carets the composition is drawn at each, and the
+/// commit inserts it at each as one undo step.
+#[test]
+fn a_composition_with_several_carets_is_drawn_and_committed_at_each() {
+    let (_dir, mut h) = editor_with("aa\nbb\ncc\n", "");
+    caret(&mut h, 1);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowDown);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowDown);
+    frames(&mut h, 1);
+    assert_eq!(view_heads(&h, 0).len(), 3);
+    let glyphs = h.state().editor.scene().glyphs.len();
+    h.event(preedit("ㅎ"));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "aa\nbb\ncc\n");
+    assert!(
+        h.state().editor.scene().glyphs.len() >= glyphs + 3,
+        "the composition is drawn at all three carets"
+    );
+    h.event(egui::Event::Ime(egui::ImeEvent::Commit("한".into())));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "a한a\nb한b\nc한c\n");
+    assert_eq!(view_heads(&h, 0).len(), 3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "aa\nbb\ncc\n");
+}
+
+fn copied(h: &Harness<'static, AxiomApp>) -> Option<String> {
+    h.output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.replace("\r\n", "\n")),
+            _ => None,
+        })
+}
+
+/// NF-006: copy, cut and paste follow the WebView editor's rules: an
+/// empty selection copies its line and pasting that line goes above the
+/// caret's line; several selections copy as lines and paste one line each.
+#[test]
+fn copy_cut_and_paste_follow_the_editor_rules() {
+    let (_dir, mut h) = editor_with("aa\nbb\ncc\n", "");
+    // Line-wise copy and paste.
+    caret(&mut h, 4); // in "bb"
+    frames(&mut h, 1);
+    h.event(egui::Event::Copy);
+    h.step();
+    assert_eq!(copied(&h).as_deref(), Some("bb"));
+    caret(&mut h, 7); // in "cc"
+    frames(&mut h, 1);
+    h.event(egui::Event::Paste("bb".into()));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "aa\nbb\nbb\ncc\n");
+    // Line-wise cut removes the line and its break.
+    caret(&mut h, 1);
+    frames(&mut h, 1);
+    h.event(egui::Event::Cut);
+    h.step();
+    assert_eq!(copied(&h).as_deref(), Some("aa"));
+    frames(&mut h, 1);
+    assert_eq!(active_text(h.state()), "bb\nbb\ncc\n");
+    // Other text pastes at the caret, with Windows line breaks converted.
+    caret(&mut h, 0);
+    frames(&mut h, 1);
+    h.event(egui::Event::Paste("x\r\ny".into()));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "x\nybb\nbb\ncc\n");
+}
+
+#[test]
+fn several_selections_copy_as_lines_and_paste_one_line_each() {
+    let (_dir, mut h) = editor_with("aa\nbb\ncc\n", "");
+    caret(&mut h, 0);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowDown);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowDown);
+    frames(&mut h, 1);
+    // Select each line's first letter: three selections.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+    frames(&mut h, 1);
+    h.event(egui::Event::Copy);
+    h.step();
+    assert_eq!(copied(&h).as_deref(), Some("a\nb\nc"));
+    // Three lines for three selections: one each.
+    h.event(egui::Event::Paste("1\n2\n3".into()));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "1a\n2b\n3c\n");
+    // Any other count: all of it at each.
+    h.event(egui::Event::Paste("-".into()));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "1-a\n2-b\n3-c\n");
 }

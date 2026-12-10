@@ -6,6 +6,7 @@
 
 mod app;
 mod caret;
+mod clipboard;
 mod debug_ui;
 mod editor_host;
 mod explorer;
