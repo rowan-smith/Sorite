@@ -658,6 +658,7 @@ impl Ide {
             .map_err(|e| describe(&e))?;
         self.history.enabled = next;
         self.history.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         Ok(())
     }
 
@@ -759,6 +760,7 @@ impl Ide {
     /// History followed a rename of `from` to `to`.
     pub(crate) fn history_moved(&mut self, from: &Path, to: &Path) {
         self.history.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         if let Some(index) = &mut self.history.index {
             for entries in index.keys.values_mut() {
                 if let Some(path) = moved(&entries.path, from, to) {
@@ -1011,6 +1013,7 @@ impl Ide {
     /// Remove kept copies: of one root folder's files, or all.
     pub fn clear_history(&mut self, root: Option<&Path>) {
         self.history.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         let keys = root.map(|root| {
             self.history
                 .index
@@ -1051,6 +1054,7 @@ impl Ide {
         events: &mut Vec<IdeEvent>,
     ) {
         self.history.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         if !matches!(outcome, HistoryOutcome::Read(_)) {
             self.history.store_busy = false;
             if let Some(next) = self.history.queue.pop_front() {
@@ -1097,6 +1101,7 @@ impl Ide {
     /// job: read the store again when next asked.
     pub(crate) fn history_deleted(&mut self) {
         self.history.version += 1;
+        self.mark(crate::invalidations::Invalidation::History);
         if !self.history.scanning {
             self.history.index = None;
         }

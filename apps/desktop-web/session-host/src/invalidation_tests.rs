@@ -644,3 +644,109 @@ fn every_semantic_and_server_diagnostic_change_is_marked() {
         })
         .unwrap();
 }
+
+/// Explorer, roots, version control and local history, driven through
+/// files on disk, folders added and removed, saves and refreshes.
+#[test]
+fn every_tree_root_vcs_and_history_change_is_marked() {
+    use ide_core::text::EditCommand;
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("o.txt"), "o\n").unwrap();
+    let h = harness(|ws| {
+        std::fs::write(ws.join("a.txt"), "a\n").unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(ws)
+            .status();
+    });
+    let other_path = other.path().to_path_buf();
+    h.owner
+        .call_blocking(&h.g, move |o| {
+            let root = o.ide.workspace().unwrap().root().to_path_buf();
+            let hash = |a: u64, b: u64| a.wrapping_mul(1_000_003).wrapping_add(b);
+            type Oracle = Box<dyn Fn(&Owner) -> u64>;
+            type Wanted = fn(&Invalidation) -> bool;
+            let oracles: [(Oracle, Wanted); 4] = [
+                (Box::new(|o: &Owner| o.tree_version()), |v| {
+                    matches!(v, Invalidation::Explorer)
+                }),
+                (Box::new(|o: &Owner| o.ide.vcs_version()), |v| {
+                    matches!(v, Invalidation::Vcs)
+                }),
+                (
+                    Box::new(move |o: &Owner| {
+                        hash(o.ide.history_version(), o.ide.resources_version())
+                    }),
+                    |v| matches!(v, Invalidation::History),
+                ),
+                (
+                    Box::new(move |o: &Owner| {
+                        hash(o.ide.workspace_epoch(), o.ide.roots_generation())
+                    }),
+                    |v| matches!(v, Invalidation::Roots),
+                ),
+            ];
+            let mut watches: Vec<Watch<Oracle>> = oracles
+                .into_iter()
+                .map(|(f, wanted)| Watch::new(o, f, wanted))
+                .collect();
+            let mut rng = Rng(41);
+            let mut history = false;
+            for step in 0..60 {
+                match rng.below(6) {
+                    0 => std::fs::write(root.join(format!("n{step}.txt")), "n\n").unwrap(),
+                    1 => o.ide.vcs_refresh(),
+                    2 => {
+                        history = !history;
+                        let _ = o.ide.set_history_enabled(&root, history);
+                    }
+                    3 => {
+                        if let Ok(d) = o.ide.open_file(&root.join("a.txt")) {
+                            o.ide.edit(d, EditCommand::Insert("x".into()));
+                            let _ = o.ide.save(d);
+                        }
+                    }
+                    4 => {
+                        if o.ide.roots().len() > 1 {
+                            let id = o.ide.roots()[1].id();
+                            let _ = o.ide.remove_root(id);
+                        } else {
+                            let _ = o.ide.add_roots(vec![other_path.clone()]);
+                        }
+                    }
+                    _ => {
+                        let _ = std::fs::remove_file(root.join(format!("n{}.txt", step - 1)));
+                    }
+                }
+                // Settle all four on the same drains.
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let mut still = Instant::now();
+                let mut last: Vec<usize> = watches.iter().map(|w| w.changes).collect();
+                loop {
+                    std::thread::sleep(Duration::from_millis(20));
+                    let _ = o.ide.poll(Instant::now());
+                    let marks = o.ide.take_invalidations();
+                    for w in &mut watches {
+                        w.observe(o, step, &marks);
+                    }
+                    let now: Vec<usize> = watches.iter().map(|w| w.changes).collect();
+                    if now != last {
+                        last = now;
+                        still = Instant::now();
+                    }
+                    let owed = watches.iter().any(|w| w.owed.is_some());
+                    if !owed && still.elapsed() >= Duration::from_millis(200) {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "did not settle at step {step}");
+                }
+            }
+            let changes: Vec<usize> = watches.iter().map(|w| w.changes).collect();
+            assert!(
+                changes.iter().all(|&c| c > 2),
+                "every area must change: {changes:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
+}

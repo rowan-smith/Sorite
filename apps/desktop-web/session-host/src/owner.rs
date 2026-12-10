@@ -177,9 +177,6 @@ impl OwnerHandle {
                     sink: None,
                     known: HashMap::new(),
                     paths: HashMap::new(),
-                    tree_seen: 0,
-                    history_seen: (0, 0),
-                    vcs_seen: 0,
                     toolchains_seen: 0,
                     managed_seen: 0,
                     vcs_ops_seen: 0,
@@ -206,7 +203,6 @@ impl OwnerHandle {
                 }
                 // The page reads the tree when it starts; only later
                 // changes are announced.
-                owner.tree_seen = owner.tree_version();
                 owner.roots_seen = (owner.ide.workspace_epoch(), owner.ide.roots_generation());
                 // The same holds for what the core marked while opening.
                 let _ = owner.ide.take_invalidations();
@@ -371,15 +367,8 @@ pub struct Owner {
     /// Path of each open document as last reported, to notice the core
     /// moving (rename) or closing (delete) it (`files`).
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
-    /// Explorer tree version last reported (`explorerChanged`).
-    pub(crate) tree_seen: u64,
     /// Digest of the generated command contract, for `hello`.
     contract_digest: Option<String>,
-    /// Local history and resource transaction versions last reported
-    /// (`historyChanged`).
-    pub(crate) history_seen: (u64, u64),
-    /// The version control version last reported.
-    pub(crate) vcs_seen: u64,
     /// The toolchain snapshot version last reported.
     pub(crate) toolchains_seen: u64,
     pub(crate) managed_seen: u64,
@@ -592,10 +581,7 @@ impl Owner {
             self.emit_notice(&notice);
         }
         self.finish_opens();
-        self.report_root_changes();
         self.report_file_changes();
-        self.report_history_changes();
-        self.report_vcs_changes();
         self.report_vcs_diff_changes();
         self.report_vcs_operation_changes();
         self.report_vcs_history_changes();
@@ -612,7 +598,22 @@ impl Owner {
     /// events. `Resync` means more changed than the core's set holds: every
     /// converted area is announced.
     pub(crate) fn report_invalidations(&mut self) {
-        for value in self.ide.take_invalidations() {
+        let values = self.ide.take_invalidations();
+        let resync = values
+            .iter()
+            .any(|v| matches!(v, Invalidation::Resync { .. }));
+        // Roots first: a replaced workspace is read again from scratch, so
+        // nothing else from this drain is announced.
+        let mut roots_changed = false;
+        if resync || values.contains(&Invalidation::Roots) {
+            let before = self.roots_seen;
+            if self.report_root_changes() {
+                return;
+            }
+            roots_changed = self.roots_seen != before;
+        }
+        let mut explorer = false;
+        for value in values {
             match value {
                 Invalidation::Tasks => {
                     self.emit(Event::TasksChanged);
@@ -637,9 +638,25 @@ impl Owner {
                         doc: doc.0.to_string(),
                     });
                 }
-                Invalidation::Resync { .. } => self.announce_everything(),
+                Invalidation::History => {
+                    self.emit(Event::HistoryChanged);
+                }
+                Invalidation::Vcs => {
+                    // Badges in the tree come from version control.
+                    self.emit(Event::VcsChanged);
+                    explorer = true;
+                }
+                // `RootsChanged` already makes the page read the tree.
+                Invalidation::Explorer => explorer |= !roots_changed,
+                Invalidation::Resync { .. } => {
+                    self.announce_everything();
+                    explorer = true;
+                }
                 _ => {}
             }
+        }
+        if explorer {
+            self.emit(Event::ExplorerChanged);
         }
     }
 
@@ -650,6 +667,8 @@ impl Owner {
         self.emit(Event::SearchChanged);
         self.emit(Event::DiagnosticsChanged);
         self.emit(Event::TerminalsChanged);
+        self.emit(Event::HistoryChanged);
+        self.emit(Event::VcsChanged);
         let docs: Vec<u64> = self.ide.documents().map(|d| d.id.as_u64()).collect();
         for doc in docs {
             self.emit(Event::SemanticChanged {
@@ -926,7 +945,6 @@ impl Owner {
         self.paths.clear();
         self.disk_seen.clear();
         self.language_seen.clear();
-        self.tree_seen = self.tree_version();
         // The page reads everything again after `workspaceChanged`.
         let _ = self.ide.take_invalidations();
         self.initial_file = None;

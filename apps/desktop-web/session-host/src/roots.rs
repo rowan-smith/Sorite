@@ -175,7 +175,7 @@ impl Owner {
             }
             Err(err) => return Err(root_error(err)),
         }
-        self.report_root_changes();
+        self.report_invalidations();
         Ok(RootsReply::Changed {
             workspace: self.workspace_info().ok_or(BridgeError::NoWorkspace)?,
         })
@@ -184,7 +184,7 @@ impl Owner {
     pub fn move_root(&mut self, id: &str, index: usize) -> Result<RootsReply, BridgeError> {
         let id = self.parse_root(id)?;
         self.ide.move_root(id, index).map_err(root_error)?;
-        self.report_root_changes();
+        self.report_invalidations();
         Ok(RootsReply::Changed {
             workspace: self.workspace_info().ok_or(BridgeError::NoWorkspace)?,
         })
@@ -261,23 +261,27 @@ impl Owner {
     /// (`workspaceChanged`); added, removed or reordered folders give
     /// `rootsChanged`, and open documents whose wire names changed get
     /// `documentRenamed`.
-    pub(crate) fn report_root_changes(&mut self) {
+    /// After a `Roots` invalidation: `WorkspaceChanged` when the epoch
+    /// moved (returns true: everything else is read again), else
+    /// `RootsChanged` with documents renamed under new labels.
+    pub(crate) fn report_root_changes(&mut self) -> bool {
         let epoch = self.ide.workspace_epoch();
         if epoch != self.roots_seen.0 {
             self.roots_seen = (epoch, self.ide.roots_generation());
             if let Some(workspace) = self.workspace_info() {
                 self.reset_workspace_state();
                 self.emit(Event::WorkspaceChanged { workspace });
+                return true;
             }
-            return;
+            return false;
         }
         let generation = self.ide.roots_generation();
         if generation == self.roots_seen.1 {
-            return;
+            return false;
         }
         self.roots_seen.1 = generation;
         let Some(workspace) = self.workspace_info() else {
-            return;
+            return false;
         };
         let mut renamed = Vec::new();
         for (id, path) in &self.paths {
@@ -292,8 +296,8 @@ impl Owner {
                 language,
             });
         }
-        self.tree_seen = self.tree_version();
         self.emit(Event::RootsChanged { workspace });
+        false
     }
 }
 
