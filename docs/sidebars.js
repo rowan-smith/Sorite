@@ -23,6 +23,7 @@ module.exports = {
         'guides/tasks',
         'guides/debugging',
         'guides/ai',
+        'guides/keyboard',
       ],
     },
     {
