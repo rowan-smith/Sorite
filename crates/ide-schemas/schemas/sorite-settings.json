@@ -95,7 +95,7 @@
       "description": "The native app (`[native]`), read before its first window. The WebView app ignores it.",
       "properties": {
         "renderer": {"type": "string", "default": "auto", "description": "`auto`, `glow` or `wgpu`. Anything else is treated as `auto`, with a diagnostic."},
-        "caret": {"type": "string", "default": "blink", "description": "`blink` (blinks for 10 s after input, then steady) or `steady`."}
+        "caret": {"type": "string", "default": "auto", "description": "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`."}
       }
     },
     "toolchains": {
