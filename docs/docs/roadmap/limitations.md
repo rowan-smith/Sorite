@@ -32,7 +32,7 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 ### Native workbench in progress
 
-The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. Nothing users see has changed: the WebView workbench is the default and the egui app is unchanged. Its editor view's own limits until NF-002 are those of the feasibility experiment: a joined run longer than 256 bytes can change letter forms at a piece border, direction controls are not carried across piece borders, and line direction is taken from the first 1,024 bytes. Progress: [validation ledger](./native-frontend-validation.md).
+The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is under construction and not yet usable as an application. Nothing users see has changed: the WebView workbench is the default and the egui app is unchanged. Its editor view lays long lines out in pieces that shape, order and wrap as the whole line. Wrapped lines of heavily nested mixed-direction text can still break one row differently (an open defect), and the [stated bounds](../architecture/native-frontend.md#long-lines) apply. Progress: [validation ledger](./native-frontend-validation.md).
 
 ## Workspace and files
 

@@ -87,10 +87,37 @@ pub(crate) struct PGlyph {
     pub color: Rgba,
 }
 
+/// What a piece of a long line is laid out with besides its own text, so
+/// that it looks exactly as it does inside the unbroken line.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Context {
+    /// Format characters that restore the line's direction where the
+    /// shaped text starts: a mark for the paragraph direction, then the
+    /// embeddings, overrides and isolates still open there.
+    pub prefix: String,
+    /// Text of the line just before the piece, shaped with it and not shown.
+    pub before: String,
+    /// Text just after the piece, likewise.
+    pub after: String,
+    /// Tab column (modulo the tab width) where the piece starts.
+    pub col: usize,
+    /// Soft wrap only: the text continues past what was passed, and the
+    /// piece ends at the start of its last row that begins at or before
+    /// this byte of it. Rows after that are the next piece's.
+    pub row_cut: Option<usize>,
+}
+
 pub(crate) struct Laid {
     /// First document byte of the piece in its line.
     pub base: usize,
+    /// Document bytes of the piece (its own text, without context).
+    pub len: usize,
     pub text: String,
+    /// Display bytes of `text` that are the piece's own.
+    own: Range<usize>,
+    /// Position of the piece's own text in the layout.
+    x0: f32,
+    y0: f32,
     pub ins: Vec<Ins>,
     pub layout: Layout<Rgba>,
     pub width: f32,
@@ -99,6 +126,8 @@ pub(crate) struct Laid {
     /// Underlines: x, y, width, colour.
     pub under: Vec<(f32, f32, f32, Rgba)>,
     row_h: f32,
+    /// The piece ends inside a row: everything read fits on its first row.
+    pub(crate) forced: bool,
 }
 
 impl Laid {
@@ -141,12 +170,28 @@ impl Laid {
         disp - shift
     }
 
+    /// The piece's own display text (inserted text included, context not).
+    pub fn own_text(&self) -> &str {
+        &self.text[self.own.clone()]
+    }
+
+    /// Display byte where the piece's own text starts.
+    pub fn own_start(&self) -> usize {
+        self.own.start
+    }
+
+    fn clamp(&self, disp: usize) -> usize {
+        disp.clamp(self.own.start, self.own.end)
+    }
+
     fn cursor(&self, doc: usize, upstream: bool) -> Cursor {
         let (at, affinity) = if upstream {
             (self.to_disp_end(doc), Affinity::Upstream)
         } else {
             (self.to_disp(doc), Affinity::Downstream)
         };
+        // The start of a piece belongs to the piece, whichever side.
+        let at = self.clamp(at);
         Cursor::from_byte_index(&self.layout, at, affinity)
     }
 
@@ -157,7 +202,11 @@ impl Laid {
         }
         let b = self.cursor(doc, upstream).geometry(&self.layout, 1.0);
         let row = (b.y0 as f32 / self.row_h).floor().max(0.0);
-        (b.x0 as f32, row * self.row_h, self.row_h)
+        (
+            b.x0 as f32 - self.x0,
+            row * self.row_h - self.y0,
+            self.row_h,
+        )
     }
 
     /// Document byte nearest to a point.
@@ -165,9 +214,12 @@ impl Laid {
         if self.text.is_empty() {
             return (0, false);
         }
-        let y = y.clamp(0.0, self.rows as f32 * self.row_h - 1.0);
-        let c = Cursor::from_point(&self.layout, x.max(0.0), y);
-        (self.to_doc(c.index()), c.affinity() == Affinity::Upstream)
+        let y = y.clamp(0.0, self.rows as f32 * self.row_h - 1.0) + self.y0;
+        let x = x.max(0.0) + self.x0;
+        let c = Cursor::from_point(&self.layout, x, y);
+        let at = self.clamp(c.index());
+        let up = c.affinity() == Affinity::Upstream && at == c.index();
+        (self.to_doc(at).min(self.len), up)
     }
 
     /// Rectangles (x, y, w, h) covering document bytes `a..b`.
@@ -183,11 +235,11 @@ impl Laid {
             Cursor::from_byte_index(&self.layout, a, Affinity::Downstream),
             Cursor::from_byte_index(&self.layout, b, Affinity::Upstream),
         );
-        let row_h = self.row_h;
+        let (row_h, x0, y0) = (self.row_h, self.x0, self.y0);
         sel.geometry_with(&self.layout, |bb, row| {
             f(
-                bb.x0 as f32,
-                row as f32 * row_h,
+                bb.x0 as f32 - x0,
+                row as f32 * row_h - y0,
                 (bb.x1 - bb.x0) as f32,
                 row_h,
             );
@@ -210,10 +262,9 @@ impl Laid {
             let next = match (forward, word) {
                 (true, false) => cur.next_visual(&self.layout),
                 (false, false) => cur.previous_visual(&self.layout),
-                (true, true) => cur.next_visual_word(&self.layout),
-                (false, true) => cur.previous_visual_word(&self.layout),
+                (_, true) => self.visual_word(cur, forward),
             };
-            if next == cur {
+            if next == cur || next.index() < self.own.start || next.index() > self.own.end {
                 return None;
             }
             cur = next;
@@ -233,24 +284,71 @@ impl Laid {
         None
     }
 
+    /// The next word boundary in visual order, as Parley's
+    /// `next_visual_word` and `previous_visual_word` find it, but bounded:
+    /// with some mixed-direction text those cycle between two positions and
+    /// never return. Stops at the edge of the piece's own text, after as
+    /// many steps as the layout has characters, or where a step comes back.
+    fn visual_word(&self, start: Cursor, forward: bool) -> Cursor {
+        let mut cur = start;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..=self.text.chars().count() {
+            let next = if forward {
+                cur.next_visual(&self.layout)
+            } else {
+                cur.previous_visual(&self.layout)
+            };
+            if next == cur || !seen.insert((next.index(), next.affinity() == Affinity::Upstream)) {
+                return cur;
+            }
+            cur = next;
+            if cur.index() < self.own.start || cur.index() > self.own.end {
+                return cur;
+            }
+            let [Some(left), Some(right)] = cur.visual_clusters(&self.layout) else {
+                return cur;
+            };
+            let boundary = if forward {
+                if left.is_rtl() {
+                    left.is_word_boundary() && !left.is_space_or_nbsp()
+                } else {
+                    right.is_word_boundary() && !left.is_space_or_nbsp()
+                }
+            } else if left.is_rtl() {
+                left.is_word_boundary()
+                    && (left.is_space_or_nbsp()
+                        || (right.is_word_boundary() && !right.is_space_or_nbsp()))
+            } else {
+                right.is_word_boundary() && !right.is_space_or_nbsp()
+            };
+            if boundary {
+                return cur;
+            }
+        }
+        cur
+    }
+
     /// Word around a point, as document bytes.
     pub fn word_at(&self, x: f32, y: f32) -> Range<usize> {
         if self.text.is_empty() {
             return 0..0;
         }
-        let r = Selection::word_from_point(&self.layout, x, y).text_range();
-        self.to_doc(r.start)..self.to_doc(r.end)
+        let r = Selection::word_from_point(&self.layout, x + self.x0, y + self.y0).text_range();
+        self.to_doc(self.clamp(r.start))..self.to_doc(self.clamp(r.end)).min(self.len)
     }
 
     /// Characters (clusters) in text order: byte length, x, width, starts a word.
     pub fn clusters(&self, mut f: impl FnMut(usize, f32, f32, bool)) {
-        let mut c = Cluster::from_byte_index(&self.layout, 0);
+        let mut c = Cluster::from_byte_index(&self.layout, self.own.start);
         while let Some(cluster) = c {
-            let len = cluster.text_range().len();
-            if len > 0 {
+            let r = cluster.text_range();
+            if r.start >= self.own.end {
+                break;
+            }
+            if !r.is_empty() && r.start >= self.own.start {
                 f(
-                    len,
-                    cluster.visual_offset().unwrap_or(0.0),
+                    r.len(),
+                    cluster.visual_offset().unwrap_or(0.0) - self.x0,
                     cluster.advance(),
                     cluster.is_word_boundary(),
                 );
@@ -333,8 +431,7 @@ impl Shared {
         self.cache.values().map(|(l, _)| l.text.len()).sum()
     }
 
-    /// Lay out `doc`, a piece of a line starting at byte `base` of it.
-    /// `deco` is in byte offsets of the line.
+    /// Lay out `doc`, a whole line or text without context.
     pub(crate) fn lay(
         &mut self,
         base: usize,
@@ -342,9 +439,23 @@ impl Shared {
         deco: &LineDeco,
         wrap: Option<f32>,
     ) -> Rc<Laid> {
+        self.lay_in(base, doc, deco, wrap, &Context::default())
+    }
+
+    /// Lay out `doc`, a piece of a line starting at byte `base` of it, with
+    /// the context the piece has in its line. `deco` is in byte offsets of
+    /// the line.
+    pub(crate) fn lay_in(
+        &mut self,
+        base: usize,
+        doc: &str,
+        deco: &LineDeco,
+        wrap: Option<f32>,
+        ctx: &Context,
+    ) -> Rc<Laid> {
         let end = base + doc.len();
         let mut h = DefaultHasher::new();
-        (base, doc, wrap.map(f32::to_bits), self.atlas.epoch).hash(&mut h);
+        (base, doc, wrap.map(f32::to_bits), self.atlas.epoch, ctx).hash(&mut h);
         (
             self.style.font_px.to_bits(),
             self.style.row_h.to_bits(),
@@ -368,7 +479,7 @@ impl Shared {
         let laid = loop {
             // A full atlas is cleared and the piece laid out again; pieces
             // cached before that are unreachable through their old keys.
-            if let Some(laid) = self.build(base, doc, deco, wrap) {
+            if let Some(laid) = self.build(base, doc, deco, wrap, ctx) {
                 break Rc::new(laid);
             }
             self.cache.clear();
@@ -383,20 +494,35 @@ impl Shared {
         doc: &str,
         deco: &LineDeco,
         wrap: Option<f32>,
+        ctx: &Context,
     ) -> Option<Laid> {
         let end = base + doc.len();
-        // Display text: tabs become spaces to the next stop, inlays are
-        // spliced in.
-        let mut text = String::with_capacity(doc.len() + 16);
+        // Display text: the context before (direction controls, then the
+        // line's text before the piece), the piece with tabs as spaces to
+        // the next stop and inlays spliced in, then the context after.
+        let mut text =
+            String::with_capacity(doc.len() + ctx.prefix.len() + 2 * ctx.before.len() + 16);
         let mut ins: Vec<Ins> = Vec::new();
         let mut colored: Vec<(Range<usize>, Rgba, bool)> = Vec::new();
+        text.push_str(&ctx.prefix);
+        // Tabs in the context only shape as white space; their width is
+        // never shown.
+        text.extend(ctx.before.chars().map(|c| if c == '\t' { ' ' } else { c }));
+        if !text.is_empty() {
+            ins.push(Ins {
+                at: 0,
+                len: text.len(),
+                caret_before: false,
+            });
+        }
+        let own_start = text.len();
         let mut inlays = deco
             .inlays
             .iter()
             .filter(|i| i.at >= base && i.at <= end)
             .peekable();
-        let mut col = 0;
         let tab = self.style.tab_width.max(1);
+        let mut col = ctx.col % tab;
         let mut at = 0;
         loop {
             while let Some(i) = inlays.next_if(|i| i.at - base == at) {
@@ -432,9 +558,22 @@ impl Shared {
                 col += 1;
             }
         }
+        let own_end = text.len();
+        if !ctx.after.is_empty() {
+            ins.push(Ins {
+                at: doc.len(),
+                len: ctx.after.len(),
+                caret_before: true,
+            });
+            text.extend(ctx.after.chars().map(|c| if c == '\t' { ' ' } else { c }));
+        }
         let mut laid = Laid {
             base,
+            len: doc.len(),
             text,
+            own: own_start..own_end,
+            x0: 0.0,
+            y0: 0.0,
             ins,
             layout: Layout::new(),
             width: 0.0,
@@ -442,6 +581,7 @@ impl Shared {
             glyphs: Vec::new(),
             under: Vec::new(),
             row_h: self.style.row_h,
+            forced: false,
         };
         if laid.text.is_empty() {
             return Some(laid);
@@ -471,11 +611,22 @@ impl Shared {
             b.push(StyleProperty::Brush(*color), r.clone());
         }
         b.build_into(&mut laid.layout, &laid.text);
-        laid.layout.break_all_lines(wrap);
-        laid.rows = laid.layout.len().max(1) as u32;
-        laid.width = laid.layout.full_width();
-
-        for line in laid.layout.lines() {
+        let Some(rows) = place(&mut laid, wrap, ctx, self.style.row_h) else {
+            // The piece's own text shares its first row with the context
+            // (it starts with zero-width text): lay it out without the
+            // text before it.
+            let plain = Context {
+                before: String::new(),
+                ..ctx.clone()
+            };
+            return self.build(base, doc, deco, wrap, &plain);
+        };
+        let own = laid.own.clone();
+        let mut glyphs: Vec<parley::Glyph> = Vec::new();
+        for (index, line) in laid.layout.lines().enumerate() {
+            if !rows.contains(&index) {
+                continue;
+            }
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -488,7 +639,29 @@ impl Shared {
                 let mut ch = DefaultHasher::new();
                 coords.hash(&mut ch);
                 let coords_key = ch.finish();
-                for g in run.positioned_glyphs() {
+                glyphs.clear();
+                if wrap.is_none() {
+                    // One row: keep the glyphs of clusters that start in
+                    // the piece's own text (a ligature across the border
+                    // belongs to the piece where it starts).
+                    let (mut pen, baseline) = (run.offset(), run.baseline());
+                    for cluster in r.visual_clusters() {
+                        let t = cluster.text_range();
+                        let keep = t.start >= own.start && t.start < own.end;
+                        for mut g in cluster.glyphs() {
+                            let advance = g.advance;
+                            if keep {
+                                g.x += pen;
+                                g.y += baseline;
+                                glyphs.push(g);
+                            }
+                            pen += advance;
+                        }
+                    }
+                } else {
+                    glyphs.extend(run.positioned_glyphs());
+                }
+                for g in glyphs.iter().copied() {
                     let key = GlyphKey {
                         font: font.data.id(),
                         index: font.index,
@@ -504,8 +677,8 @@ impl Shared {
                         continue;
                     };
                     laid.glyphs.push(PGlyph {
-                        x: g.x.round() + slot.left as f32,
-                        y: g.y.round() - slot.top as f32,
+                        x: (g.x - laid.x0).round() + slot.left as f32,
+                        y: (g.y - laid.y0).round() - slot.top as f32,
                         slot,
                         color: if slot.color { [255; 4] } else { color },
                     });
@@ -522,13 +695,13 @@ impl Shared {
                     r.start.max(base) - base,
                     (r.end.min(end) - base).max(r.start.max(base) - base + 1),
                 );
-                laid.range_rects(a, z.min(doc.len()), |x, y, w, _| {
+                laid.range_rects(a, z.min(laid.len), |x, y, w, _| {
                     under.push((x, y + row_h - thick - 1.0, w.max(thick * 3.0), *color));
                 });
             }
         }
         for (r, color, underline) in &colored {
-            if *underline {
+            if *underline && r.start >= laid.own.start && r.end <= laid.own.end {
                 laid.disp_rects(r.start, r.end, &mut |x, y, w, _| {
                     under.push((x, y + row_h - thick - 1.0, w, *color));
                 });
@@ -549,4 +722,133 @@ impl std::fmt::Debug for Shared {
             .field("hits", &self.hits)
             .finish_non_exhaustive()
     }
+}
+
+/// Break the layout into rows and find the piece's own part: the rows it
+/// shows and, on one row, where its text starts and ends. Sets the piece's
+/// offset, width and row count. `None` when the piece's text cannot be
+/// given rows of its own (see the caller).
+fn rows_of(laid: &Laid) -> Vec<(usize, usize, f32)> {
+    laid.layout
+        .lines()
+        .map(|l| {
+            (
+                l.text_range().start,
+                l.text_range().end,
+                l.metrics().advance,
+            )
+        })
+        .collect()
+}
+
+fn place(laid: &mut Laid, wrap: Option<f32>, ctx: &Context, row_h: f32) -> Option<Range<usize>> {
+    let Some(w) = wrap else {
+        laid.layout.break_all_lines(None);
+        // One pass over the row's runs in visual order (a cluster's own
+        // visual offset walks the row, which would be quadratic).
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        for line in laid.layout.lines() {
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let mut pen = run.offset();
+                for cluster in run.run().visual_clusters() {
+                    let r = cluster.text_range();
+                    if r.start >= laid.own.start && r.start < laid.own.end {
+                        x0 = x0.min(pen);
+                        x1 = x1.max(pen + cluster.advance());
+                    }
+                    pen += cluster.advance();
+                }
+            }
+        }
+        if x0 > x1 {
+            let g = Cursor::from_byte_index(&laid.layout, laid.own.start, Affinity::Downstream)
+                .geometry(&laid.layout, 1.0);
+            x0 = g.x0 as f32;
+            x1 = x0;
+        }
+        laid.x0 = x0;
+        laid.width = x1 - x0;
+        laid.rows = 1;
+        return Some(0..1);
+    };
+    if ctx.before.is_empty() {
+        laid.layout.break_all_lines(Some(w));
+    } else {
+        // The text before the piece is given a row of its own, exactly as
+        // wide as it is: the piece's own text starts a row, as it does in
+        // the unbroken line, and is shaped with what precedes it.
+        laid.layout.break_all_lines(None);
+        let mut before_w = 0.0;
+        let mut c = Cluster::from_byte_index(&laid.layout, 0);
+        while let Some(cluster) = c {
+            if cluster.text_range().end > laid.own.start {
+                break;
+            }
+            before_w += cluster.advance();
+            c = cluster.next_logical();
+        }
+        let first = before_w + 0.01;
+        let mut breaker = laid.layout.break_lines();
+        breaker.state_mut().set_layout_max_advance(w.max(first));
+        breaker.state_mut().set_line_max_advance(first);
+        breaker.break_next();
+        breaker.state_mut().set_line_max_advance(w);
+        while breaker.break_next().is_some() {}
+        breaker.finish();
+    }
+    let mut starts = rows_of(laid);
+    if !ctx.before.is_empty() && !starts.iter().any(|r| r.0 == laid.own.start) {
+        // The piece starts with zero-width text, which fits on the row of
+        // the text before it: end that row by its number of characters.
+        let chars = laid.text[..laid.own.start].chars().count() as u32;
+        let mut breaker = laid.layout.break_lines();
+        breaker.break_next_with_length(chars);
+        breaker.state_mut().set_layout_max_advance(w);
+        breaker.state_mut().set_line_max_advance(w);
+        while breaker.break_next().is_some() {}
+        breaker.finish();
+        starts = rows_of(laid);
+    }
+    let first = starts
+        .iter()
+        .position(|r| r.1 > laid.own.start || r.1 == laid.text.len())
+        .unwrap_or(0);
+    if !ctx.before.is_empty() && starts[first].0 < laid.own.start {
+        return None;
+    }
+    let mut last = starts.len();
+    if let Some(cut) = ctx.row_cut {
+        let cut = laid.to_disp(cut.min(laid.len));
+        // The last row that starts at or before the cut, after the first.
+        // Failing that, the first row after the cut (a row longer than the
+        // cut); failing that, a row with no break opportunity in everything
+        // read is cut at a character boundary, which is the stated limit.
+        let row = (first + 1..starts.len())
+            .rev()
+            .find(|&r| starts[r].0 <= cut)
+            .or_else(|| {
+                (first + 1..starts.len()).find(|&r| starts[r].0 > cut && starts[r].0 < laid.own.end)
+            });
+        if let Some(r) = row {
+            last = r;
+            laid.own.end = starts[r].0;
+        } else {
+            laid.own.end = laid.text.floor_char_boundary(laid.own.end.min(cut));
+            last = first + 1;
+            laid.forced = true;
+        }
+        laid.len = laid.to_doc(laid.own.end);
+    }
+    let last = last.max(first + 1);
+    laid.x0 = 0.0;
+    laid.y0 = first as f32 * row_h;
+    laid.rows = (last - first) as u32;
+    laid.width = starts[first..last.min(starts.len())]
+        .iter()
+        .map(|r| r.2)
+        .fold(0.0, f32::max);
+    Some(first..last)
 }

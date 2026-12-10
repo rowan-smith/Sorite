@@ -10,7 +10,11 @@ fn main() {
     for c in registry.iter() {
         let when: Vec<String> = c.meta.when.iter().map(|w| format!("{w:?}")).collect();
         let menus: Vec<String> = c.meta.menus.iter().map(|m| format!("{m:?}")).collect();
-        let trust = if c.meta.permission == CommandPermission::Trusted { "yes" } else { "" };
+        let trust = if c.meta.permission == CommandPermission::Trusted {
+            "yes"
+        } else {
+            ""
+        };
         println!(
             "| `{}` | {} | {} | {} | {} | {} | {} |",
             c.id,

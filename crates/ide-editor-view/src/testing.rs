@@ -61,6 +61,10 @@ impl Source for Lines {
     fn read(&self, line: usize, range: Range<usize>, out: &mut String) {
         out.push_str(&self.lines[line][range]);
     }
+    fn scan(&self, line: usize, range: Range<usize>, f: &mut dyn FnMut(usize, &str) -> bool) {
+        let start = range.start;
+        f(start, &self.lines[line][range]);
+    }
     fn decorate(&self, line: usize, _range: Range<usize>, out: &mut LineDeco) {
         for (l, d) in &self.deco {
             if *l == line {

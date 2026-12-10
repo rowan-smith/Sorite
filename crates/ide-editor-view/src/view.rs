@@ -3,23 +3,39 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use unicode_bidi::BidiDataSource as _;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::layout::{Laid, Shared};
+use crate::layout::{Context, Laid, Shared};
 use crate::{Change, Inlay, Intent, LineDeco, Pos, Quad, Rect, Scene, Sel, Source};
 
 /// Lines longer than this are laid out in pieces of `PIECE` bytes, and only
 /// the pieces in the viewport are read from the document.
 const LONG: usize = 4096;
 const PIECE: usize = 2048;
-/// A border between two pieces is chosen in the `BACK` bytes before its
-/// nominal place (a multiple of `PIECE`), looking `AHEAD` bytes past it.
-const BACK: usize = 256;
-const AHEAD: usize = 64;
-/// The direction of a long line is that of the first strong character in
-/// this many bytes.
-const DIRECTION_SCAN: usize = 1024;
+/// Bytes of the line on either side of a piece that it is shaped with, so
+/// that no border changes a glyph: joining forms, ligatures and kerning
+/// across it come out as in the unbroken line. A font whose contextual
+/// rules reach further than this across a border is the stated limit.
+const CONTEXT: usize = 32;
+/// An isolate whose direction is decided by its first strong character
+/// (U+2068) is looked into this far; past it, it counts as left to right.
+const FSI_LOOKAHEAD: usize = 65_536;
+/// Embeddings and isolates deeper than this are ignored, as UAX #9 does.
+const MAX_DEPTH: usize = 125;
+/// Border places are judged in fixed blocks of this many bytes, with this
+/// many bytes on either side to resolve direction levels.
+const BLOCK: usize = 256;
+const BLOCK_MARGIN: usize = 64;
+/// The longest run above the paragraph's level that is kept in one piece
+/// of an unwrapped long line (see `View::choose_border`).
+const MAX_RUN: usize = 16_384;
+/// The longest grapheme cluster that caret movement and deletion treat as
+/// one; a longer one (only built on purpose) is split there.
+const MAX_CLUSTER: usize = 65_536;
+/// Most characters standing in for the rest of a long line after a piece.
+const MAX_SUFFIX: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -119,6 +135,10 @@ struct Slot {
     h: f32,
 }
 
+/// Places a border may go in a block of a long line: byte, at the
+/// paragraph's level, after white space.
+type Places = Rc<Vec<(usize, bool, bool)>>;
+
 pub struct View {
     width: f32,
     height: f32,
@@ -141,7 +161,23 @@ pub struct View {
     /// Chosen borders between the pieces of long lines, and the direction
     /// of long lines, at this revision.
     borders: HashMap<(usize, usize), usize>,
-    rtl_lines: HashMap<usize, bool>,
+    /// Per long line at this revision: paragraph direction and direction
+    /// state checkpoints (see [`Scan`]).
+    info: HashMap<usize, LineInfo>,
+    /// Soft wrap: the starts of the pieces of long lines found so far. Each
+    /// starts a row, so wrapping runs on across borders.
+    chains: HashMap<usize, Vec<usize>>,
+    /// Bytes read for a soft-wrapped piece whose first row was longer than
+    /// the usual read.
+    reads: HashMap<(usize, usize), usize>,
+    /// Candidate border places by fixed block of a long line.
+    places: HashMap<(usize, usize), Places>,
+    long: usize,
+    piece: usize,
+    /// Soft wrap: where the view's top is inside a long top line, as a
+    /// byte of it and a distance from that byte's row. Kept so that rows
+    /// measured above it (replacing estimates) do not move what is shown.
+    anchor: Option<(usize, usize, f32)>,
     gutter: f32,
     buf: String,
     deco: LineDeco,
@@ -173,7 +209,13 @@ impl View {
             rev: u64::MAX,
             dims: HashMap::new(),
             borders: HashMap::new(),
-            rtl_lines: HashMap::new(),
+            info: HashMap::new(),
+            chains: HashMap::new(),
+            reads: HashMap::new(),
+            places: HashMap::new(),
+            long: LONG,
+            piece: PIECE,
+            anchor: None,
             gutter: 0.0,
             buf: String::new(),
             deco: LineDeco::default(),
@@ -183,11 +225,11 @@ impl View {
 
     pub fn set_size(&mut self, width: f32, height: f32) {
         if (width, height) != (self.width, self.height) {
+            if width != self.width {
+                self.forget();
+            }
             self.width = width;
             self.height = height;
-            self.dims.clear();
-            self.borders.clear();
-            self.rtl_lines.clear();
         }
     }
 
@@ -195,10 +237,27 @@ impl View {
         if wrap != self.wrap {
             self.wrap = wrap;
             self.scroll_x = 0.0;
-            self.dims.clear();
-            self.borders.clear();
-            self.rtl_lines.clear();
+            self.forget();
         }
+    }
+
+    /// Lines longer than `long` bytes are laid out in pieces of about
+    /// `piece` bytes. For tests that compare pieces with unbroken lines.
+    #[doc(hidden)]
+    pub fn set_piece_bytes(&mut self, long: usize, piece: usize) {
+        self.long = long.max(1);
+        self.piece = piece.max(16);
+        self.forget();
+    }
+
+    /// Drop what was derived from the text, the width or the wrap mode.
+    fn forget(&mut self) {
+        self.dims.clear();
+        self.borders.clear();
+        self.info.clear();
+        self.chains.clear();
+        self.reads.clear();
+        self.places.clear();
     }
 
     pub fn wrap(&self) -> bool {
@@ -319,18 +378,23 @@ impl View {
         let rev = src.revision();
         if rev != self.rev {
             self.rev = rev;
-            self.dims.clear();
-            self.borders.clear();
-            self.rtl_lines.clear();
+            self.forget();
         }
         let lines = src.len_lines().max(1);
         let digits = lines.to_string().len().max(3) as f32;
         let gutter = ((digits + 2.0) * sh.char_w).round();
         if gutter != self.gutter {
             self.gutter = gutter;
+            self.forget();
+        }
+        // Bound what is kept for lines that are no longer looked at.
+        if self.info.len() > 256 {
+            self.info.clear();
+        }
+        if self.chains.len() > 256 {
+            self.chains.clear();
+            self.reads.clear();
             self.dims.clear();
-            self.borders.clear();
-            self.rtl_lines.clear();
         }
         if self.top >= lines {
             self.top = lines - 1;
@@ -350,49 +414,139 @@ impl View {
         }
     }
 
-    fn pieces(src: &dyn Source, line: usize) -> usize {
+    fn pieces(&self, src: &dyn Source, line: usize) -> usize {
         let len = src.line_len(line);
-        if len <= LONG { 1 } else { len.div_ceil(PIECE) }
+        if len <= self.long {
+            return 1;
+        }
+        if !self.wrap {
+            return len.div_ceil(self.piece);
+        }
+        let chain = self.chains.get(&line).map_or(&[0][..], Vec::as_slice);
+        let last = *chain.last().unwrap_or(&0);
+        chain.len() - 1 + (len - last).div_ceil(self.piece)
+    }
+
+    /// Bytes of piece `i` of `n`: known, or the nominal size.
+    fn piece_bytes(&self, line: usize, i: usize, n: usize, len: usize) -> usize {
+        if self.wrap
+            && let Some(chain) = self.chains.get(&line)
+        {
+            if i + 1 < chain.len() {
+                return chain[i + 1] - chain[i];
+            }
+            let last = *chain.last().unwrap_or(&0);
+            let k = i + 1 - chain.len();
+            return (len - last).saturating_sub(k * self.piece).min(self.piece);
+        }
+        if i + 1 == n {
+            len - i * self.piece
+        } else {
+            self.piece
+        }
     }
 
     fn piece_of(&mut self, sh: &mut Shared, src: &dyn Source, line: usize, byte: usize) -> usize {
-        let n = Self::pieces(src, line);
+        let n = self.pieces(src, line);
         if n == 1 {
             return 0;
         }
-        // A border lies at or shortly before its nominal place.
-        let k = (byte / PIECE).min(n - 1);
-        if k + 1 < n && byte >= self.border(sh, src, line, k + 1) {
-            k + 1
-        } else {
-            k
+        if self.wrap {
+            // Pieces start where rows start: follow the chain to the byte.
+            loop {
+                let chain = self.chains.entry(line).or_insert_with(|| vec![0]);
+                let last = *chain.last().unwrap_or(&0);
+                if byte < last || last >= src.line_len(line) {
+                    // The end of the line is in the last piece.
+                    let k = chain.partition_point(|&b| b <= byte).saturating_sub(1);
+                    return k.min(chain.len().saturating_sub(2));
+                }
+                let k = chain.len() - 1;
+                self.lay(sh, src, line, k);
+            }
         }
+        // A border lies near its nominal place, or before it at the start
+        // of a long reordered run (with empty pieces in between).
+        let mut k = (byte / self.piece).min(n - 1);
+        while k > 0 && byte < self.border(sh, src, line, k) {
+            k -= 1;
+        }
+        while k + 1 < n && byte >= self.border(sh, src, line, k + 1) {
+            k += 1;
+        }
+        k
     }
 
-    /// Whether a long line runs right to left: the direction of its first
-    /// strong character, looked for in a bounded prefix.
+    fn line_info(&mut self, src: &dyn Source, line: usize) -> &mut LineInfo {
+        self.info.entry(line).or_insert_with(|| {
+            let rtl = paragraph_rtl(src, line);
+            LineInfo {
+                rtl,
+                marks: vec![(0, Scan::new(rtl))],
+            }
+        })
+    }
+
+    /// Whether a long line runs right to left: the Unicode paragraph rule
+    /// (its first strong character outside isolates) over the whole line,
+    /// found once per revision by a scan that stops at that character.
     fn line_rtl(&mut self, src: &dyn Source, line: usize) -> bool {
-        if let Some(&r) = self.rtl_lines.get(&line) {
-            return r;
-        }
-        let end = src.floor_boundary(line, DIRECTION_SCAN.min(src.line_len(line)));
-        let mut text = String::new();
-        src.read(line, 0..end, &mut text);
-        let rtl = text.chars().find_map(strong).unwrap_or(false);
-        self.rtl_lines.insert(line, rtl);
-        rtl
+        self.line_info(src, line).rtl
     }
 
-    /// Start of piece `k` of a long line. Borders are chosen from a bounded
-    /// window of text so that the two sides can be shaped and placed apart:
-    /// never inside a grapheme cluster, where possible not inside a run of
-    /// the opposite direction, and preferably after white space, where no
-    /// ligature or joining form can cross.
+    /// Direction state and tab column at `byte` of a long line. Kept every
+    /// piece's length, so each scan is at most a piece long once the line
+    /// has been scanned up to there.
+    fn scan_to(&mut self, src: &dyn Source, line: usize, byte: usize) -> Scan {
+        let piece = self.piece;
+        let tab = 4;
+        let info = self.line_info(src, line);
+        let i = info
+            .marks
+            .partition_point(|m| m.0 <= byte)
+            .saturating_sub(1);
+        let (mut at, mut scan) = info.marks[i].clone();
+        let extend = i + 1 == info.marks.len();
+        while at < byte {
+            let next = if extend {
+                src.floor_boundary(line, (at + piece).min(byte).max(at + 1))
+            } else {
+                byte
+            };
+            let next = if next <= at { byte } else { next };
+            src.scan(line, at..next, &mut |_, text| {
+                scan.advance(text, tab);
+                true
+            });
+            resolve_fsi(src, line, next, &mut scan);
+            at = next;
+            if extend && at < byte {
+                self.line_info(src, line).marks.push((at, scan.clone()));
+            }
+        }
+        scan
+    }
+
+    /// Start of piece `k` of a long line.
     fn border(&mut self, sh: &mut Shared, src: &dyn Source, line: usize, k: usize) -> usize {
         let len = src.line_len(line);
-        let n = Self::pieces(src, line);
+        let n = self.pieces(src, line);
         if k == 0 || n == 1 {
             return 0;
+        }
+        if self.wrap {
+            loop {
+                let chain = self.chains.entry(line).or_insert_with(|| vec![0]);
+                if let Some(&b) = chain.get(k) {
+                    return b;
+                }
+                let last = *chain.last().unwrap_or(&0);
+                if last >= len {
+                    return len;
+                }
+                let j = chain.len() - 1;
+                self.lay(sh, src, line, j);
+            }
         }
         if k >= n {
             return len;
@@ -400,46 +554,176 @@ impl View {
         if let Some(&b) = self.borders.get(&(line, k)) {
             return b;
         }
-        let rtl = self.line_rtl(src, line);
-        let nominal = src.floor_boundary(line, k * PIECE);
-        let lo = src.floor_boundary(line, nominal - BACK);
-        let hi = src.floor_boundary(line, (nominal + AHEAD).min(len));
-        let mut text = String::new();
-        src.read(line, lo..hi, &mut text);
-        // Candidates are ranked by what the characters say; the first one
-        // that shaping confirms is taken. Shaping is the judge because a
-        // font decides what a ligature is.
-        let ranked = rank_borders(&text, nominal - lo, rtl);
-        let b = lo
-            + ranked
-                .iter()
-                .take(VERIFY)
-                .copied()
-                .find(|&g| splits_cleanly(sh, &text, g, rtl))
-                .or(ranked.first().copied())
-                .unwrap_or(nominal - lo);
+        let b = self.choose_border(src, line, k);
         self.borders.insert((line, k), b);
         b
     }
 
+    /// A border near `k` pieces into the line where the two sides can be
+    /// placed apart: a grapheme cluster boundary next to a character at
+    /// the paragraph's level, so that no reordered run is split, and
+    /// preferably after white space. Shaping across it is exact anyway
+    /// (pieces are shaped with context). Borders are chosen independently
+    /// of each other, within 192 bytes (a quarter of a small piece) of
+    /// their nominal place.
+    /// Inside a longer run above the paragraph's level the border moves
+    /// back to the start of that run (pieces before it are then empty), so
+    /// the run is laid out whole; a run longer than [`MAX_RUN`] is cut,
+    /// which is the stated limit.
+    fn choose_border(&mut self, src: &dyn Source, line: usize, k: usize) -> usize {
+        let len = src.line_len(line);
+        let reach = (self.piece / 4).clamp(4, 192);
+        let nominal = src.floor_boundary(line, k * self.piece);
+        let (lo, hi) = (nominal.saturating_sub(reach), (nominal + reach).min(len));
+        let mut best: Option<((bool, bool), usize, usize)> = None;
+        for c in self.places(src, line, lo, hi) {
+            let key = (c.1, c.2);
+            let dist = c.0.abs_diff(nominal);
+            if best.is_none_or(|(bk, bd, _)| key > bk || (key == bk && dist < bd)) {
+                best = Some((key, dist, c.0));
+            }
+        }
+        if let Some(((true, _), _, at)) = best {
+            return at;
+        }
+        // Inside a run above the paragraph's level: its start, the nearest
+        // such place before the nominal one, so that borders stay in order.
+        let floor = nominal.saturating_sub(MAX_RUN);
+        let mut hi = lo;
+        while hi > floor {
+            let lo = hi.saturating_sub(BLOCK * 4).max(floor);
+            if let Some(c) = self
+                .places(src, line, lo, hi)
+                .into_iter()
+                .rev()
+                .find(|c| c.1)
+            {
+                return c.0;
+            }
+            hi = lo;
+        }
+        best.map_or(nominal.max(1).min(len), |b| b.2)
+    }
+
+    /// Places for a border in `lo..=hi`, ascending: grapheme cluster
+    /// boundaries, whether a side is at the paragraph's level, and whether
+    /// white space precedes. Each place is judged within its own fixed
+    /// block of the line (levels resolved with [`BLOCK_MARGIN`] bytes on
+    /// either side), so every border sees the same answer for it.
+    fn places(
+        &mut self,
+        src: &dyn Source,
+        line: usize,
+        lo: usize,
+        hi: usize,
+    ) -> Vec<(usize, bool, bool)> {
+        let mut out = Vec::new();
+        for block in lo / BLOCK..=hi / BLOCK {
+            let places = self.block_places(src, line, block);
+            out.extend(places.iter().filter(|c| c.0 >= lo && c.0 <= hi).copied());
+        }
+        out
+    }
+
+    fn block_places(&mut self, src: &dyn Source, line: usize, block: usize) -> Places {
+        if let Some(p) = self.places.get(&(line, block)) {
+            return p.clone();
+        }
+        let len = src.line_len(line);
+        let start = src.floor_boundary(line, (block * BLOCK).min(len));
+        let end = src.floor_boundary(line, ((block + 1) * BLOCK).min(len));
+        let from = src.floor_boundary(line, start.saturating_sub(BLOCK_MARGIN));
+        let to = src.floor_boundary(line, (end + BLOCK_MARGIN).min(len));
+        let rtl = self.line_rtl(src, line);
+        let scan = self.scan_to(src, line, from);
+        let mut text = scan.prefix(rtl);
+        let shift = text.len();
+        src.read(line, from..to, &mut text);
+        if to < len {
+            // What follows decides the levels near the window's end.
+            let after = self.scan_to(src, line, to);
+            text.push_str(&suffix(src, line, to, &after));
+        }
+        let levels = unicode_bidi::BidiInfo::new(&text, None).levels;
+        let base = levels.first().copied();
+        let window = &text[shift..];
+        let mut places = Vec::new();
+        for (g, _) in window.grapheme_indices(true) {
+            let at = from + g;
+            if g == 0 || at < start || at >= end || at == 0 || at >= len {
+                continue;
+            }
+            let prev = window[..g].chars().next_back();
+            let level = |i: usize| levels.get(shift + i).copied();
+            let prev_at = g - prev.map_or(1, char::len_utf8);
+            let at_base = level(prev_at) == base || level(g) == base;
+            places.push((at, at_base, prev.is_some_and(char::is_whitespace)));
+        }
+        let places = Rc::new(places);
+        if self.places.len() > 4096 {
+            self.places.clear();
+        }
+        self.places.insert((line, block), places.clone());
+        places
+    }
+
     fn lay(&mut self, sh: &mut Shared, src: &dyn Source, line: usize, piece: usize) -> Rc<Laid> {
         let len = src.line_len(line);
-        let n = Self::pieces(src, line);
+        let n = self.pieces(src, line);
+        let wrap = self.wrap_width(sh);
+        let mut ctx = Context::default();
         let (a, b) = if n == 1 {
             (0, len)
+        } else if self.wrap {
+            // The piece starts a row; it reads half a piece more than it
+            // keeps, so that its last kept row is decided by what follows.
+            let a = self.border(sh, src, line, piece);
+            let read = self
+                .reads
+                .get(&(line, piece))
+                .copied()
+                .unwrap_or(self.piece + self.piece / 2);
+            let b = src.floor_boundary(line, (a + read).min(len));
+            if b < len {
+                ctx.row_cut = Some(self.piece);
+            }
+            (a, b)
         } else {
             (
                 self.border(sh, src, line, piece),
                 self.border(sh, src, line, piece + 1),
             )
         };
-        let rtl = n > 1 && self.line_rtl(src, line);
+        if n > 1 {
+            let rtl = self.line_rtl(src, line);
+            let from = src.floor_boundary(line, a.saturating_sub(CONTEXT));
+            let scan = self.scan_to(src, line, from);
+            ctx.prefix = scan.prefix(rtl);
+            src.read(line, from..a, &mut ctx.before);
+            let mut col = scan.clone();
+            col.advance(&ctx.before, 4);
+            ctx.col = col.col;
+            if b < len {
+                let to = if self.wrap {
+                    b
+                } else {
+                    let to = src.floor_boundary(line, (b + CONTEXT).min(len));
+                    src.read(line, b..to, &mut ctx.after);
+                    to
+                };
+                let state = self.scan_to(src, line, to);
+                ctx.after.push_str(&suffix(src, line, to, &state));
+            }
+        }
         self.buf.clear();
         src.read(line, a..b, &mut self.buf);
         self.deco.clear();
         src.decorate(line, a..b, &mut self.deco);
         let head = self.sels[0].head;
-        if head.line == line && self.piece_of(sh, src, line, head.byte) == piece {
+        let head_here = head.line == line
+            && head.byte >= a
+            && (head.byte < b || (head.byte == b && (b == len || ctx.row_cut.is_some())));
+        if head_here {
             if let Some(p) = &self.preedit {
                 self.deco.inlays.push(Inlay {
                     at: head.byte,
@@ -461,7 +745,7 @@ impl View {
                 });
             }
         }
-        if piece + 1 == n && self.folds.iter().any(|r| r.start == line + 1) {
+        if b == len && self.folds.iter().any(|r| r.start == line + 1) {
             self.deco.inlays.push(Inlay {
                 at: len,
                 text: " ⋯ ".into(),
@@ -470,15 +754,24 @@ impl View {
                 underline: false,
             });
         }
-        if n > 1 {
-            // Each piece is laid out on its own; a direction mark gives it
-            // the direction of the whole line.
-            self.deco.inlays.push(direction_mark(a, rtl, sh.colors.fg));
-        }
         self.deco.inlays.sort_by_key(|i| i.at);
-        let laid = sh.lay(a, &self.buf, &self.deco, self.wrap_width(sh));
+        let laid = sh.lay_in(a, &self.buf, &self.deco, wrap, &ctx);
+        if laid.forced && b < len && b - a < MAX_RUN {
+            // Everything read fits on one row: read more to find where the
+            // row ends, as the unbroken line does (up to MAX_RUN bytes).
+            self.reads.insert((line, piece), 2 * (b - a));
+            return self.lay(sh, src, line, piece);
+        }
         if n > 1 {
             self.dims.insert((line, piece), (laid.width, laid.rows));
+            if self.wrap {
+                let chain = self.chains.entry(line).or_insert_with(|| vec![0]);
+                if chain.len() == piece + 1 && a < len {
+                    let end = a + laid.len;
+                    let end = if end > a { end } else { b };
+                    chain.push(end);
+                }
+            }
         }
         laid
     }
@@ -491,7 +784,7 @@ impl View {
         src: &dyn Source,
         line: usize,
     ) -> Vec<(f32, f32, f32, f32)> {
-        let n = Self::pieces(src, line);
+        let n = self.pieces(src, line);
         let row_h = sh.style.row_h;
         if n == 1 {
             let (w, rows) = if self.wrap {
@@ -507,8 +800,8 @@ impl View {
         let (mut x, mut y) = (0.0, 0.0);
         let mut offs: Vec<(f32, f32, f32, f32)> = (0..n)
             .map(|i| {
+                let bytes = self.piece_bytes(line, i, n, len);
                 let (w, rows) = self.dims.get(&(line, i)).copied().unwrap_or_else(|| {
-                    let bytes = if i + 1 == n { len - i * PIECE } else { PIECE };
                     let w = bytes as f32 * sh.char_w;
                     (w, wrap.map_or(1, |ww| (w / ww).ceil().max(1.0) as u32))
                 });
@@ -548,16 +841,49 @@ impl View {
         pos: Pos,
         up: bool,
     ) -> (f32, f32, f32) {
-        let piece = self.piece_of(sh, src, pos.line, pos.byte);
-        let laid = self.lay(sh, src, pos.line, piece);
-        let (x, y, h) = laid.caret(pos.byte.saturating_sub(laid.base), up);
-        let (ox, oy) = if Self::pieces(src, pos.line) == 1 {
+        let (piece, x, y, h) = self.caret_in(sh, src, pos.line, pos.byte, up);
+        let (ox, oy) = if self.pieces(src, pos.line) == 1 {
             (0.0, 0.0)
         } else {
             let o = self.offsets(sh, src, pos.line)[piece];
             (o.0, o.1)
         };
         (x + ox, y + oy, h)
+    }
+
+    /// The piece that shows the caret at `byte`, and the caret in it. At a
+    /// soft-wrapped piece's start, the caret may belong to the end of the
+    /// row before (after zero-width text, as in the unbroken line): the
+    /// previous piece shows it then.
+    fn caret_in(
+        &mut self,
+        sh: &mut Shared,
+        src: &dyn Source,
+        line: usize,
+        byte: usize,
+        up: bool,
+    ) -> (usize, f32, f32, f32) {
+        let piece = self.piece_of(sh, src, line, byte);
+        let laid = self.lay(sh, src, line, piece);
+        if self.wrap && piece > 0 && byte == laid.base {
+            // The previous piece was laid out with this text after it, as
+            // in the unbroken line.
+            let prev = self.lay(sh, src, line, piece - 1);
+            let (x, y, h) = prev.caret(byte - prev.base, up);
+            if y + 0.5 < prev.rows as f32 * sh.style.row_h {
+                return (piece - 1, x, y, h);
+            }
+            // On this piece's first row; the previous piece placed it
+            // there, where this one puts it with the context before it.
+            let (cx, cy, ch) = laid.caret(0, up);
+            return if cy < 0.0 {
+                (piece, x, 0.0, h)
+            } else {
+                (piece, cx, cy, ch)
+            };
+        }
+        let (x, y, h) = laid.caret(byte.saturating_sub(laid.base), up);
+        (piece, x, y.max(0.0), h)
     }
 
     fn piece_at(
@@ -622,7 +948,7 @@ impl View {
                 return (Pos::new(pos.line, laid.base + at), up);
             }
             // The edge of a piece of a long line: carry on in its neighbour.
-            if forward && piece + 1 < Self::pieces(src, pos.line) {
+            if forward && piece + 1 < self.pieces(src, pos.line) {
                 piece += 1;
             } else if !forward && piece > 0 && pos.byte > 0 {
                 piece -= 1;
@@ -633,7 +959,7 @@ impl View {
             let edge = if forward {
                 laid.base
             } else {
-                laid.base + self.buf.len()
+                laid.base + laid.len
             };
             if edge != pos.byte {
                 return (Pos::new(pos.line, edge), false);
@@ -800,11 +1126,19 @@ impl View {
                 None => pos,
             };
         }
-        let from = src.floor_boundary(pos.line, pos.byte.saturating_sub(64));
-        self.buf.clear();
-        src.read(pos.line, from..pos.byte, &mut self.buf);
-        let last = self.buf.graphemes(true).next_back().map_or(1, str::len);
-        Pos::new(pos.line, pos.byte - last)
+        // A cluster can be long (many combining marks): read further back
+        // while the last cluster fills what was read, up to 64 KiB.
+        let mut back = 64;
+        loop {
+            let from = src.floor_boundary(pos.line, pos.byte.saturating_sub(back));
+            self.buf.clear();
+            src.read(pos.line, from..pos.byte, &mut self.buf);
+            let last = self.buf.graphemes(true).next_back().map_or(1, str::len);
+            if from == 0 || last < self.buf.len() || back >= MAX_CLUSTER {
+                return Pos::new(pos.line, pos.byte - last.max(1).min(pos.byte));
+            }
+            back *= 4;
+        }
     }
 
     fn grapheme_after(&mut self, src: &dyn Source, pos: Pos) -> Pos {
@@ -816,12 +1150,18 @@ impl View {
                 pos
             };
         }
-        let to = src.floor_boundary(pos.line, (pos.byte + 64).min(len));
-        let to = if to <= pos.byte { len } else { to };
-        self.buf.clear();
-        src.read(pos.line, pos.byte..to, &mut self.buf);
-        let first = self.buf.graphemes(true).next().map_or(1, str::len);
-        Pos::new(pos.line, pos.byte + first)
+        let mut ahead = 64;
+        loop {
+            let to = src.floor_boundary(pos.line, (pos.byte + ahead).min(len));
+            let to = if to <= pos.byte { len } else { to };
+            self.buf.clear();
+            src.read(pos.line, pos.byte..to, &mut self.buf);
+            let first = self.buf.graphemes(true).next().map_or(1, str::len);
+            if to >= len || first < self.buf.len() || ahead >= MAX_CLUSTER {
+                return Pos::new(pos.line, pos.byte + first.max(1));
+            }
+            ahead *= 4;
+        }
     }
 
     /// Replace every selection (or what `grow` makes of an empty one).
@@ -1026,12 +1366,38 @@ impl View {
 
     pub fn scroll(&mut self, sh: &mut Shared, src: &dyn Source, dx: f32, dy: f32) {
         self.sync(sh, src);
+        self.restore(sh, src);
         if !self.wrap {
             let max = (self.max_w - self.text_width(sh) + sh.char_w * 4.0).max(self.scroll_x);
             self.scroll_x = (self.scroll_x + dx).clamp(0.0, max.max(0.0));
         }
         self.top_px += dy;
         self.settle(sh, src);
+    }
+
+    /// Put the top back where the remembered byte of a long wrapped top
+    /// line now is.
+    fn restore(&mut self, sh: &mut Shared, src: &dyn Source) {
+        if let Some((line, byte, dy)) = self.anchor.take()
+            && self.wrap
+            && line == self.top
+            && line < src.len_lines()
+        {
+            let byte = src.floor_boundary(line, byte.min(src.line_len(line)));
+            let (_, y, _) = self.caret_xy(sh, src, Pos::new(line, byte), false);
+            self.top_px = y + dy;
+        }
+    }
+
+    /// Remember the top of a long wrapped top line as a byte (see
+    /// [`View::restore`]).
+    fn remember(&mut self, sh: &mut Shared, src: &dyn Source) {
+        self.anchor = None;
+        if self.wrap && self.top < src.len_lines() && self.pieces(src, self.top) > 1 {
+            let (pos, _) = self.hit_line(sh, src, self.top, 0.0, self.top_px);
+            let (_, y, _) = self.caret_xy(sh, src, pos, false);
+            self.anchor = Some((self.top, pos.byte, self.top_px - y));
+        }
     }
 
     /// Bring the anchor back to a line and an offset inside that line.
@@ -1067,6 +1433,7 @@ impl View {
     /// Scroll so the primary caret is in view.
     pub fn reveal(&mut self, sh: &mut Shared, src: &dyn Source) {
         self.sync(sh, src);
+        self.restore(sh, src);
         let head = self.sels[0].head;
         let row_h = sh.style.row_h;
         let (cx, cy, _) = self.caret_xy(sh, src, head, self.sels[0].upstream);
@@ -1142,6 +1509,7 @@ impl View {
     pub fn paint(&mut self, sh: &mut Shared, src: &dyn Source, scene: &mut Scene) {
         sh.begin_frame();
         self.sync(sh, src);
+        self.restore(sh, src);
         self.settle(sh, src);
         scene.clear();
         let (built, hits) = (sh.built, sh.hits);
@@ -1221,7 +1589,7 @@ impl View {
                 let laid = self.lay(sh, src, line, i);
                 stats.pieces += 1;
                 self.max_w = self.max_w.max(o.0 + laid.width);
-                let (a, b) = (laid.base, laid.base + self.buf.len());
+                let (a, b) = (laid.base, laid.base + laid.len);
                 for s in &sels {
                     let (ss, se) = (s.start(), s.end());
                     if !s.is_empty() && ss.line <= line && se.line >= line {
@@ -1262,20 +1630,19 @@ impl View {
                             });
                         }
                     }
-                    if s.head.line == line && self.piece_of(sh, src, line, s.head.byte) == i {
-                        let (cx, cy, ch) = laid.caret(
-                            s.head.byte.saturating_sub(a),
-                            s.upstream && self.preedit.is_none(),
-                        );
-                        if ox + cx >= clip_l {
-                            scene.carets.push(Rect {
-                                x: ox + cx,
-                                y: oy + cy,
-                                w: caret_w,
-                                h: ch,
-                                color: colors.caret,
-                            });
-                        }
+                    if s.head.line != line {
+                        continue;
+                    }
+                    let up = s.upstream && self.preedit.is_none();
+                    let (k, cx, cy, ch) = self.caret_in(sh, src, line, s.head.byte, up);
+                    if k == i && ox + cx >= clip_l {
+                        scene.carets.push(Rect {
+                            x: ox + cx,
+                            y: oy + cy,
+                            w: caret_w,
+                            h: ch,
+                            color: colors.caret,
+                        });
                     }
                 }
                 for g in &laid.glyphs {
@@ -1336,6 +1703,7 @@ impl View {
                 None => break,
             }
         }
+        self.remember(sh, src);
         stats.glyphs = scene.glyphs.len();
         stats.built = sh.built - built;
         stats.hits = sh.hits - hits;
@@ -1367,7 +1735,7 @@ impl View {
                 continue;
             }
             // A bounded read: the first piece of a long line.
-            let end = src.floor_boundary(line, src.line_len(line).min(LONG));
+            let end = src.floor_boundary(line, src.line_len(line).min(self.long));
             let mut text = String::new();
             src.read(line, 0..end, &mut text);
             let mut out = A11yLine {
@@ -1439,7 +1807,7 @@ impl View {
                 line: slot.line,
                 y: slot.y,
                 height: slot.h,
-                text: laid.text.clone(),
+                text: laid.own_text().to_owned(),
                 rtl: laid.is_rtl(),
                 visible: true,
                 ..Default::default()
@@ -1455,7 +1823,7 @@ impl View {
             });
             for (pos, out) in [(sel.anchor, &mut tree.anchor), (sel.head, &mut tree.focus)] {
                 if pos.line == slot.line && self.piece_of(sh, src, pos.line, pos.byte) == 0 {
-                    let disp = laid.to_disp(pos.byte);
+                    let disp = laid.to_disp(pos.byte) - laid.own_start();
                     let mut at = 0;
                     let mut chars = 0;
                     for len in &line.char_lengths {
@@ -1485,106 +1853,542 @@ fn strong(c: char) -> Option<bool> {
     }
 }
 
-fn is_digit(c: char) -> bool {
+/// Bidi class, without a table search for ASCII (most of a long line of
+/// code). Of ASCII punctuation only what this module tells apart is kept:
+/// brackets are other neutrals, the rest white space.
+fn class_of(c: char) -> unicode_bidi::BidiClass {
     use unicode_bidi::BidiClass::*;
-    matches!(unicode_bidi::bidi_class(c), EN | AN)
-}
-
-/// Characters whose shape can depend on their neighbour: ASCII punctuation
-/// (programming ligatures) and letters outside ASCII that are not
-/// ideographs or syllables (joining and reordering scripts).
-fn shapes_with_neighbour(c: char) -> bool {
-    if c.is_ascii() {
-        return c.is_ascii_punctuation();
-    }
-    let cjk = matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF);
-    !cjk && !c.is_whitespace()
-}
-
-/// How many candidate borders are checked by shaping before the best
-/// ranked one is taken unchecked.
-const VERIFY: usize = 12;
-
-fn direction_mark(at: usize, rtl: bool, color: crate::Rgba) -> Inlay {
-    Inlay {
-        at,
-        text: if rtl { "\u{200F}" } else { "\u{200E}" }.into(),
-        color,
-        caret_before: false,
-        underline: false,
+    match c {
+        'a'..='z' | 'A'..='Z' => L,
+        '0'..='9' => EN,
+        '(' | ')' | '[' | ']' | '{' | '}' => ON,
+        _ if c.is_ascii() => WS,
+        _ => unicode_bidi::bidi_class(c),
     }
 }
 
-/// Whether laying out the two sides of `at` apart puts the same glyphs in
-/// the same places as laying them out together.
-fn splits_cleanly(sh: &mut Shared, text: &str, at: usize, rtl: bool) -> bool {
-    let mut lay = |part: &str| {
-        let deco = LineDeco {
-            inlays: vec![direction_mark(0, rtl, sh.colors.fg)],
-            ..Default::default()
-        };
-        sh.lay(0, part, &deco, None)
-    };
-    let whole = lay(text);
-    let (left, right) = (lay(&text[..at]), lay(&text[at..]));
-    let key = |g: &crate::layout::PGlyph, dx: f32| ((g.x + dx).round() as i32, g.slot.u, g.slot.v);
-    let mut together: Vec<_> = whole.glyphs.iter().map(|g| key(g, 0.0)).collect();
-    // In a right-to-left line the first part is the right one.
-    let (dl, dr) = if rtl {
-        (right.width, 0.0)
-    } else {
-        (0.0, left.width)
-    };
-    let mut apart: Vec<_> = left
-        .glyphs
-        .iter()
-        .map(|g| key(g, dl))
-        .chain(right.glyphs.iter().map(|g| key(g, dr)))
-        .collect();
-    together.sort_unstable();
-    apart.sort_unstable();
-    together.len() == apart.len()
-        && together
-            .iter()
-            .zip(&apart)
-            .all(|(a, b)| (a.0 - b.0).abs() <= 1 && a.1 == b.1 && a.2 == b.2)
+/// A character of the same bidi class standing in for a strong character
+/// or a number.
+fn stand_in(c: char) -> Option<char> {
+    use unicode_bidi::BidiClass::*;
+    match unicode_bidi::bidi_class(c) {
+        L => Some('a'),
+        R => Some('\u{05D0}'),
+        AL => Some('\u{0627}'),
+        EN => Some('0'),
+        AN => Some('\u{0660}'),
+        _ => None,
+    }
 }
 
-/// Places for a border in `text` at or before `nominal`, best first.
-fn rank_borders(text: &str, nominal: usize, rtl: bool) -> Vec<usize> {
-    use unicode_segmentation::UnicodeSegmentation;
-    // The window may begin inside a cluster; its first boundaries are not
-    // trusted.
-    let trust = nominal.min(32);
-    let mut ranked: Vec<(u8, usize)> = Vec::new();
-    for (g, _) in text.grapheme_indices(true) {
-        if g <= trust || g > nominal {
-            continue;
+#[derive(Debug)]
+struct LineInfo {
+    rtl: bool,
+    /// Scan states every piece's length from the line start.
+    marks: Vec<(usize, Scan)>,
+}
+
+const LRE: char = '\u{202A}';
+const RLE: char = '\u{202B}';
+const PDF: char = '\u{202C}';
+const LRO: char = '\u{202D}';
+const RLO: char = '\u{202E}';
+const LRI: char = '\u{2066}';
+const RLI: char = '\u{2067}';
+const FSI: char = '\u{2068}';
+const PDI: char = '\u{2069}';
+
+fn is_isolate(c: char) -> bool {
+    matches!(c, LRI | RLI | FSI)
+}
+
+/// What a long line has open at a point (UAX #9, rules X1 to X8, reduced to
+/// what a piece needs to be laid out as in the whole line), the context
+/// that resolves the piece's neutral characters, numbers and brackets
+/// (W2, W7, N0, N1 and N2), and the number of characters since the last
+/// tab (for tab stops).
+#[derive(Debug, Clone, Default)]
+struct Scan {
+    /// Whether the paragraph runs right to left.
+    base_rtl: bool,
+    /// Open embeddings, overrides and isolates, outermost first. An isolate
+    /// opened by U+2068 is replaced by U+2066 or U+2067 once its first
+    /// strong character is known.
+    stack: Vec<char>,
+    overflow_isolates: usize,
+    overflow_embeddings: usize,
+    /// Characters since the last tab or the line start.
+    col: usize,
+    /// Per level (the paragraph's, then each open entry of `stack`): the
+    /// part of its isolating run sequence that later text depends on.
+    seqs: Vec<Seq>,
+}
+
+/// What text after a point depends on in an isolating run sequence: the
+/// brackets still open (at most 63, as UAX #9 BD16 pairs), whether strong
+/// characters of each direction follow each of them, and the last strong
+/// character and number.
+#[derive(Debug, Clone, Default)]
+struct Seq {
+    /// The first segment is the text before any open bracket.
+    segs: Vec<Seg>,
+    /// More than 63 brackets were open: no more pairs in this sequence.
+    overflow: bool,
+    /// Last strong character of the sequence (for W2 and W7).
+    strong: Option<char>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Seg {
+    /// The opening bracket as written, and as paired.
+    raw: char,
+    opening: char,
+    /// Strong characters of each direction since the bracket.
+    l: bool,
+    r: bool,
+    /// Stand-in of the last strong character (or resolved bracket pair)
+    /// in the segment, and of a number after it.
+    unit: Option<char>,
+    num: Option<char>,
+}
+
+const MAX_BRACKETS: usize = 63;
+const STAND_L: char = 'a';
+const STAND_R: char = '\u{05D0}';
+
+impl Seq {
+    /// A sequence whose start (sos, X10) runs in this direction: written
+    /// as a strong stand-in, which acts the same for what follows.
+    fn starting(rtl: bool) -> Self {
+        let s = if rtl { STAND_R } else { STAND_L };
+        Self {
+            segs: vec![Seg {
+                unit: Some(s),
+                ..Seg::default()
+            }],
+            overflow: false,
+            strong: Some(s),
         }
-        let prev = text[..g].chars().next_back();
-        let next = text[g..].chars().next();
-        let (Some(prev), Some(next)) = (prev, next) else {
-            continue;
-        };
-        let before = text[..g].chars().rev().find_map(strong);
-        let level_ok = if rtl {
-            (before != Some(false) && !is_digit(prev) && !is_digit(next))
-                || strong(next) == Some(true)
-        } else {
-            before != Some(true) || strong(next) == Some(false)
-        };
-        let shaping = if prev.is_whitespace() {
-            2
-        } else if !(shapes_with_neighbour(prev) && shapes_with_neighbour(next)) {
-            1
-        } else {
-            0
-        };
-        ranked.push((u8::from(level_ok) * 4 + shaping, g));
     }
-    // Best score first; among equals the one nearest the nominal place.
-    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    ranked.into_iter().map(|r| r.1).collect()
+
+    fn top(&mut self) -> &mut Seg {
+        if self.segs.is_empty() {
+            self.segs.push(Seg::default());
+        }
+        let n = self.segs.len();
+        &mut self.segs[n - 1]
+    }
+
+    /// Direction of the strong character, number or resolved pair nearest
+    /// before the end (numbers count as right to left, N0 and N1).
+    fn context(&self) -> Option<bool> {
+        let seg = self
+            .segs
+            .iter()
+            .rev()
+            .find(|s| s.unit.is_some() || s.num.is_some())?;
+        if seg.num.is_some() {
+            return Some(true);
+        }
+        seg.unit.and_then(strong)
+    }
+
+    fn char(&mut self, c: char, class: unicode_bidi::BidiClass, rtl_level: bool) {
+        use unicode_bidi::BidiClass::*;
+        match class {
+            L | R | AL => {
+                // By class: an overridden character stands for its override.
+                let s = match class {
+                    L => STAND_L,
+                    R => STAND_R,
+                    _ => '\u{0627}',
+                };
+                self.strong = Some(s);
+                let top = self.top();
+                if class == L {
+                    top.l = true;
+                } else {
+                    top.r = true;
+                }
+                top.unit = Some(s);
+                top.num = None;
+            }
+            EN | AN => {
+                // W2 and W7 resolved here, so that the stand-in means the
+                // same wherever it is written: a European number after a
+                // left-to-right character (or at the start of a sequence
+                // that starts left to right) counts as one; any other
+                // number counts as right to left for what follows (N1),
+                // written as an Arabic number.
+                let ltr = class == EN
+                    && (self.strong == Some(STAND_L) || (self.strong.is_none() && !rtl_level));
+                let top = self.top();
+                if ltr {
+                    top.l = true;
+                    top.unit = Some(STAND_L);
+                    top.num = None;
+                } else {
+                    top.r = true;
+                    top.num = Some('\u{0660}');
+                }
+            }
+            ON if !self.overflow => {
+                let Some(b) = unicode_bidi::HardcodedBidiData.bidi_matched_opening_bracket(c)
+                else {
+                    return;
+                };
+                if b.is_open {
+                    if self.segs.len() > MAX_BRACKETS {
+                        self.overflow = true;
+                        return;
+                    }
+                    self.top();
+                    self.segs.push(Seg {
+                        raw: c,
+                        opening: b.opening,
+                        ..Seg::default()
+                    });
+                } else if let Some(j) = self
+                    .segs
+                    .iter()
+                    .skip(1)
+                    .rposition(|s| s.opening == b.opening)
+                {
+                    let j = j + 1;
+                    let (l, r) = self.segs[j..]
+                        .iter()
+                        .fold((false, false), |a, s| (a.0 || s.l, a.1 || s.r));
+                    self.segs.truncate(j);
+                    let before = self.context();
+                    let top = self.top();
+                    top.l |= l;
+                    top.r |= r;
+                    // N0: the pair takes the embedding direction if it
+                    // encloses that direction, else the other direction
+                    // when both it encloses and the context before it are
+                    // of that direction.
+                    let (e, o) = if rtl_level { (r, l) } else { (l, r) };
+                    let dir = if e {
+                        Some(rtl_level)
+                    } else if o {
+                        Some(if before == Some(!rtl_level) {
+                            !rtl_level
+                        } else {
+                            rtl_level
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(rtl) = dir {
+                        top.unit = Some(if rtl { STAND_R } else { STAND_L });
+                        top.num = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Stand-ins in order: each open bracket followed by what it encloses.
+    fn write(&self, out: &mut String) {
+        for (i, s) in self.segs.iter().enumerate() {
+            if i > 0 {
+                out.push(s.raw);
+                if s.l {
+                    out.push(STAND_L);
+                }
+                if s.r {
+                    out.push(STAND_R);
+                }
+            }
+            out.extend(s.unit);
+            out.extend(s.num);
+        }
+    }
+}
+
+impl Scan {
+    fn new(base_rtl: bool) -> Self {
+        Self {
+            base_rtl,
+            ..Self::default()
+        }
+    }
+
+    fn advance(&mut self, text: &str, _tab: usize) {
+        for c in text.chars() {
+            self.col = if c == '\t' { 0 } else { self.col + 1 };
+            self.step(c);
+        }
+    }
+
+    /// Embedding level of the innermost open entry.
+    fn level(&self) -> u8 {
+        let mut level = u8::from(self.base_rtl);
+        for &c in &self.stack {
+            level = next_level(level, matches!(c, RLE | RLO | RLI));
+        }
+        level
+    }
+
+    fn push(&mut self, c: char) -> bool {
+        let next = next_level(self.level(), matches!(c, RLE | RLO | RLI));
+        if next as usize <= MAX_DEPTH
+            && self.overflow_isolates == 0
+            && self.overflow_embeddings == 0
+        {
+            self.stack.push(c);
+            self.seqs.resize(self.stack.len() + 1, Seq::default());
+            self.seqs[self.stack.len()] = Seq::starting(next % 2 == 1);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn pop_to(&mut self, len: usize) {
+        self.stack.truncate(len);
+        self.seqs.truncate(len + 1);
+    }
+
+    fn step(&mut self, c: char) {
+        match c {
+            LRE | RLE | LRO | RLO => {
+                if !self.push(c) && self.overflow_isolates == 0 {
+                    self.overflow_embeddings += 1;
+                }
+            }
+            PDF => {
+                if self.overflow_isolates > 0 {
+                } else if self.overflow_embeddings > 0 {
+                    self.overflow_embeddings -= 1;
+                } else if self.stack.last().is_some_and(|&t| !is_isolate(t)) {
+                    let popped = self.level();
+                    self.pop_to(self.stack.len() - 1);
+                    // Text after the embedding starts a new level run, and
+                    // its start takes the higher level's direction (X10).
+                    let n = self.stack.len();
+                    self.seqs.resize(n + 1, Seq::default());
+                    self.seqs[n] = Seq::starting(popped % 2 == 1);
+                }
+            }
+            LRI | RLI | FSI => {
+                // Under an override an isolate's initiator and its U+2069
+                // take the override's direction (X5a to X5c, X6a).
+                self.overridden(c);
+                if !self.push(c) {
+                    self.overflow_isolates += 1;
+                }
+            }
+            PDI => {
+                if self.overflow_isolates > 0 {
+                    self.overflow_isolates -= 1;
+                } else if let Some(i) = self.stack.iter().rposition(|&t| is_isolate(t)) {
+                    self.overflow_embeddings = 0;
+                    self.pop_to(i);
+                }
+                self.overridden(c);
+            }
+            _ => {
+                // The innermost entry decides: an embedding or isolate ends an
+                // override (X2 to X5c).
+                use unicode_bidi::BidiClass as B;
+                let original = class_of(c);
+                if matches!(original, B::L | B::R | B::AL) {
+                    self.decide(original != B::L);
+                }
+                let class = match self.stack.last() {
+                    Some(&LRO) => B::L,
+                    Some(&RLO) => B::R,
+                    _ => original,
+                };
+                // Other neutral characters change nothing kept here.
+                if !matches!(class, B::L | B::R | B::AL | B::EN | B::AN | B::ON) {
+                    return;
+                }
+                let rtl_level = matches!(class, B::EN | B::ON) && self.level() % 2 == 1;
+                let n = self.stack.len();
+                if self.seqs.len() != n + 1 {
+                    self.seqs.resize(n + 1, Seq::default());
+                }
+                self.seqs[n].char(c, class, rtl_level);
+            }
+        }
+    }
+
+    fn overridden(&mut self, c: char) {
+        let class = match self.stack.last() {
+            Some(&LRO) => unicode_bidi::BidiClass::L,
+            Some(&RLO) => unicode_bidi::BidiClass::R,
+            _ => return,
+        };
+        let rtl_level = self.level() % 2 == 1;
+        let n = self.stack.len();
+        self.seqs.resize(n + 1, Seq::default());
+        self.seqs[n].char(c, class, rtl_level);
+    }
+
+    /// A strong character decides the innermost isolate of undecided
+    /// direction it belongs to (none if another isolate is open inside it).
+    fn decide(&mut self, rtl: bool) {
+        if let Some(i) = self.stack.iter().rposition(|&t| is_isolate(t))
+            && self.stack[i] == FSI
+        {
+            self.stack[i] = if rtl { RLI } else { LRI };
+        }
+    }
+
+    fn undecided(&self) -> bool {
+        self.stack.contains(&FSI)
+    }
+
+    /// Whether nothing is open: no embedding, override, isolate or bracket.
+    fn closed(&self) -> bool {
+        self.stack.is_empty() && self.seqs.first().is_none_or(|s| s.segs.len() <= 1)
+    }
+
+    /// Text that opens, at the start of a piece, what is open at this
+    /// point of the line, with stand-ins for the context its text depends
+    /// on: the paragraph direction first.
+    fn prefix(&self, rtl: bool) -> String {
+        let mut out = String::from(if rtl { '\u{200F}' } else { '\u{200E}' });
+        for k in 0..=self.stack.len() {
+            if let Some(seq) = self.seqs.get(k) {
+                seq.write(&mut out);
+            }
+            if let Some(&c) = self.stack.get(k) {
+                out.push(if c == FSI { LRI } else { c });
+            }
+        }
+        out
+    }
+}
+
+fn next_level(level: u8, rtl: bool) -> u8 {
+    if rtl {
+        (level + 1) | 1
+    } else {
+        (level + 2) & !1
+    }
+}
+
+/// Decide the isolates opened by U+2068 that are still undecided at `at`
+/// by looking ahead in the line (bounded by [`FSI_LOOKAHEAD`]); what is
+/// still undecided after that counts as left to right.
+fn resolve_fsi(src: &dyn Source, line: usize, at: usize, scan: &mut Scan) {
+    if !scan.undecided() {
+        return;
+    }
+    let len = src.line_len(line);
+    let to = src.floor_boundary(line, (at + FSI_LOOKAHEAD).min(len));
+    let mut ahead = scan.clone();
+    // Entries opened by U+2068 and not decided yet; an entry closed first
+    // (its U+2069 came before a strong character) counts as left to right.
+    let mut open: Vec<usize> = (0..scan.stack.len())
+        .filter(|&i| scan.stack[i] == FSI)
+        .collect();
+    src.scan(line, at..to, &mut |_, text| {
+        for c in text.chars() {
+            ahead.step(c);
+            open.retain(|&i| {
+                if i >= ahead.stack.len() {
+                    scan.stack[i] = LRI;
+                    false
+                } else if ahead.stack[i] != FSI {
+                    scan.stack[i] = ahead.stack[i];
+                    false
+                } else {
+                    true
+                }
+            });
+            if open.is_empty() {
+                return false;
+            }
+        }
+        true
+    });
+    for i in open {
+        scan.stack[i] = LRI;
+    }
+}
+
+/// What the rest of the line means to the bidi algorithm at `at`, in a
+/// few characters: every explicit direction control and paired bracket,
+/// and after each (and at `at`) the first left-to-right character, the
+/// first right-to-left one and the first number, as stand-ins of their
+/// class. Neutral characters near the end of a piece are resolved by the
+/// next strong character of their sequence (UAX #9, N1 and N2), which may
+/// lie after the matching U+2069 of an isolate, far away; a bracket by
+/// what it encloses up to its pair (N0); an isolate opened by U+2068 by
+/// its first strong character. The walk ends once everything open at `at`
+/// is closed and a strong character follows, after [`FSI_LOOKAHEAD`]
+/// bytes, or after [`MAX_SUFFIX`] characters; beyond that, the end of the
+/// line is assumed (stated limit).
+fn suffix(src: &dyn Source, line: usize, at: usize, scan: &Scan) -> String {
+    let len = src.line_len(line);
+    let to = src.floor_boundary(line, (at + FSI_LOOKAHEAD).min(len));
+    let mut out = String::new();
+    let mut state = scan.clone();
+    // Classes written since the last control or bracket: L, R, number.
+    let mut seen = [false; 3];
+    let mut count = 0;
+    src.scan(line, at..to, &mut |_, text| {
+        for c in text.chars() {
+            let bracket = unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::ON
+                && unicode_bidi::HardcodedBidiData
+                    .bidi_matched_opening_bracket(c)
+                    .is_some();
+            state.step(c);
+            if bracket || matches!(c, LRE | RLE | PDF | LRO | RLO | LRI | RLI | FSI | PDI) {
+                out.push(c);
+                count += 1;
+                seen = [false; 3];
+            } else if let Some(s) = stand_in(c) {
+                let k = match s {
+                    STAND_L => 0,
+                    '0' | '\u{0660}' => 2,
+                    _ => 1,
+                };
+                if !seen[k] {
+                    seen[k] = true;
+                    out.push(s);
+                    count += 1;
+                }
+                if k < 2 && state.closed() {
+                    return false;
+                }
+            }
+            if count >= MAX_SUFFIX {
+                return false;
+            }
+        }
+        true
+    });
+    out
+}
+
+/// The paragraph rule (UAX #9, P2 and P3) over a whole line: the first
+/// strong character outside isolates. The scan stops there.
+fn paragraph_rtl(src: &dyn Source, line: usize) -> bool {
+    let mut depth = 0usize;
+    let mut found = None;
+    src.scan(line, 0..src.line_len(line), &mut |_, text| {
+        for c in text.chars() {
+            match c {
+                LRI | RLI | FSI => depth += 1,
+                PDI => depth = depth.saturating_sub(1),
+                _ if depth == 0 => {
+                    if let Some(rtl) = strong(c) {
+                        found = Some(rtl);
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    });
+    found.unwrap_or(false)
 }
 
 impl std::fmt::Debug for View {

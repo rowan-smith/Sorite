@@ -179,6 +179,21 @@ impl Source for CoreSource<'_> {
         }
     }
 
+    fn scan(&self, line: usize, range: Range<usize>, f: &mut dyn FnMut(usize, &str) -> bool) {
+        // The rope lends its chunks: nothing is copied.
+        if let Some(text) = self.text() {
+            let rope = text.rope();
+            let lb = rope.line_to_byte(line);
+            let mut at = range.start;
+            for chunk in rope.byte_slice(lb + range.start..lb + range.end).chunks() {
+                if !f(at, chunk) {
+                    return;
+                }
+                at += chunk.len();
+            }
+        }
+    }
+
     fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco) {
         for (l, r, color) in self.block(line / BLOCK).iter() {
             if *l == line && r.start < range.end && r.end > range.start {
