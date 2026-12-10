@@ -2227,6 +2227,7 @@ dependencies = [
  "ide-editor-view",
  "ide-vcs",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
