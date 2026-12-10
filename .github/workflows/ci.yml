@@ -143,6 +143,11 @@ jobs:
           export RUST_LOG=axiom=info AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config"
           timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
           timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --renderer wgpu --perf-startup README.md
+      - name: Accessibility tree the screen readers read (AT-SPI, NF-005)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-x11
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/axiom
 
   other-platforms:
     name: Rust (${{ matrix.os }})
@@ -181,6 +186,23 @@ jobs:
           # No `timeout` on macOS: perl's alarm bounds the run instead.
           AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
             target/debug/axiom --perf-startup README.md
+      - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python)"
+          if [ "$RUNNER_OS" = macOS ]; then
+            "$py" -m pip install --quiet --break-system-packages pyobjc-framework-ApplicationServices || "$py" -m pip install --quiet pyobjc-framework-ApplicationServices
+          fi
+          status=0
+          "$py" tools/native-frontend/a11y_tree_check.py target/debug/axiom || status=$?
+          if [ "$status" = 3 ]; then
+            # The AX API needs a permission this runner may not grant; the
+            # ledger keeps a pending verification row until it is checked.
+            echo "::warning::macOS accessibility tree not verified: no accessibility permission on this runner"
+            exit 0
+          fi
+          exit "$status"
 
   real-toolchains:
     name: Real toolchains (opt-in tests)

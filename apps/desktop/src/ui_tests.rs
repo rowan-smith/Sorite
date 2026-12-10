@@ -1763,6 +1763,41 @@ fn notes_text(app: &AxiomApp) -> String {
     format!("{:?}", app.notices)
 }
 
+/// NF-005: notices are live regions, so a screen reader announces them;
+/// errors interrupt, other notices wait. The dismiss button has a name.
+#[test]
+fn notices_are_announced_to_assistive_technology() {
+    use egui::accesskit::Live;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 3);
+    h.state_mut()
+        .notify(super::Notice::Error("Saving failed: disk full".into()));
+    h.state_mut()
+        .notify(super::Notice::Info("Replaced 3".into()));
+    frames(&mut h, 2);
+    fn live_nodes(node: egui_kittest::kittest::AccessKitNode<'_>, out: &mut Vec<(String, Live)>) {
+        if let Some(live) = node.data().live() {
+            let text = node.value().or_else(|| node.label()).unwrap_or_default();
+            out.push((text, live));
+        }
+        for child in node.children() {
+            live_nodes(child, out);
+        }
+    }
+    let mut found = Vec::new();
+    live_nodes(h.kittest_state().root(), &mut found);
+    assert!(
+        found.contains(&("Saving failed: disk full".to_string(), Live::Assertive)),
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&("Replaced 3".to_string(), Live::Polite)),
+        "{found:?}"
+    );
+    assert_eq!(h.query_all_by_label("Dismiss notice").count(), 2);
+}
+
 #[path = "acceptance_tests.rs"]
 mod acceptance;
 
