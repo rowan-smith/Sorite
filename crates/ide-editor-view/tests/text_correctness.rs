@@ -413,7 +413,7 @@ fn arbitrary_text_never_panics() {
             None if round > 6 => break,
             _ => {}
         }
-        let len = if round % 2 == 0 {
+        let len = if round.is_multiple_of(2) {
             200 + g.below(800)
         } else {
             5_000 + g.below(20_000)
