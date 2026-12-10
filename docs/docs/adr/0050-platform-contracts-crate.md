@@ -49,3 +49,7 @@ The owner accepted this record with the following requirements. They are part of
 ## Implementation (PF-002)
 
 `crates/ide-contracts` was added in PF-002 with `serde` as its only dependency (`thiserror` was not needed). `ide-vcs` uses the shared provider header and cancellation token; the AI and language-provider tokens wrap the shared token and share its flag; the contract table and manifest extension ids use the shared validators. The as-built shapes and their differences from the sketches are listed in [interfaces](../architecture/platform/interfaces.md#what-exists-as-built). A test over `cargo metadata` keeps the crate a leaf and keeps library crates off `ide-core`.
+
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the architecture as delivered in Phase 3A Stage B (see the [Phase 3A validation ledger](../roadmap/phase-3a-validation.md)).

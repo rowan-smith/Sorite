@@ -80,3 +80,7 @@ ADR 0005; ide-process supervision; bounded transports (ADR 0013).
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). The written comparison in this package is superseded by PF-003 (/docs/docs/roadmap/extension-runtime-evaluation.md). This package becomes: measured prototypes following PF-003's measurement plan and requirements, and a recommendation for the owner. It selects nothing: an executable extension runtime needs the owner's separate approval. Untrusted extension content keeps an enforceable boundary on every platform (security model, custom content and preview surfaces).
+
+## Amendment 2026-12-11: Stage B checkpoint
+
+The owner approved WebAssembly, supervised processes and the optional isolated WebAssembly host as the prototype candidates for this package. Prototype only: no executable runtime is selected or added to the product without separate approval. Untrusted executable extensions need enforceable containment on every platform where they are supported. Runtime licence exceptions stay separately gated, and the licensing questions in the security model stay open.
