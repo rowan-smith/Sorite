@@ -45,9 +45,21 @@ fn main() {
     let _ = fs::remove_dir_all(&dir);
     let ws = dir.join("ws");
     fs::create_dir_all(ws.join("src")).unwrap();
-    fs::write(ws.join("pyproject.toml"), "[project]\nname = \"a\"\nversion = \"1\"\n").unwrap();
-    fs::write(ws.join("package.json"), "{\"name\": \"a\", \"version\": \"1.0.0\"}\n").unwrap();
-    fs::write(ws.join("Cargo.toml"), "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    fs::write(
+        ws.join("pyproject.toml"),
+        "[project]\nname = \"a\"\nversion = \"1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join("package.json"),
+        "{\"name\": \"a\", \"version\": \"1.0.0\"}\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
     fs::write(ws.join("src/main.rs"), "fn main() {}\n").unwrap();
     git(&ws, &["init", "-q"]);
     git(&ws, &["add", "."]);

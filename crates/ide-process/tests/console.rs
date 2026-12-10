@@ -193,8 +193,12 @@ fn registry_queries_from_a_gui_parent_are_captured() {
             "CurrentBuild",
         ],
     );
+    // `reg.exe` prints the key on the first line and the value below it.
+    assert_eq!(field(&report, "code"), Some("Some(0)"), "{report}");
     assert!(
-        field(&report, "stdout").is_some_and(|s| s.contains("CurrentBuild")),
+        report
+            .lines()
+            .any(|l| l.contains("CurrentBuild") && l.contains("REG_SZ")),
         "{report}"
     );
 }
