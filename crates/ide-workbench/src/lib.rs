@@ -7,6 +7,7 @@ pub mod doc;
 pub mod keys;
 pub mod lint;
 pub mod model;
+pub mod scopes;
 pub mod session;
 pub mod slice;
 pub mod term;

@@ -67,6 +67,12 @@ enum Action {
     SwitchFolder(&'static str),
     /// Record frame intervals from now on (`true`) or stop.
     Frames(bool),
+    /// Show the active document in two panes.
+    Split,
+    /// Carets at the ends of these lines (0-based), in the focused pane.
+    Carets(&'static [usize]),
+    /// Type through the editor view (every caret), as a key press would.
+    ViewType(&'static str),
 }
 
 #[derive(Debug, Clone)]
@@ -242,8 +248,13 @@ impl XorShift {
 
 const MANY: &[&str] = MANY_100.split_at(50).0;
 
-/// The script of a workload, or `None` if the name is unknown. `split`
-/// has no egui counterpart (the egui app shows one view per document).
+/// Line ends that take a caret in `multiselect` (as the WebView's: ten
+/// carets, 100 lines apart).
+const TEN_CARETS: &[usize] = &[0, 100, 200, 300, 400, 500, 600, 700, 800, 900];
+
+/// The script of a workload, or `None` if the name is unknown. `lifecycle`
+/// and `ipc` measure the WebView page and its bridge and have no native
+/// counterpart.
 fn script(name: &str) -> Option<VecDeque<Op>> {
     let mut ops = VecDeque::new();
     match name {
@@ -370,6 +381,47 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             ops.push_back(op(Action::Open(file), Until::Active(file), Some("open")));
             ops.push_back(op(Action::CaretToEnd, Until::Drawn, Some("to_end")));
             typing(&mut ops, 50, "type");
+            ops.push_back(mark("end"));
+        }
+        "split" => {
+            // Two views of the 900 KB file; typing in one shows in both.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Split, Until::Drawn, Some("split")));
+            ops.push_back(op(Action::CaretDown(1999), Until::Drawn, None));
+            for i in 0..100 {
+                let ch = if i % 6 == 5 { " " } else { "x" };
+                ops.push_back(op(Action::ViewType(ch), Until::Drawn, Some("type_both")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "multiselect" => {
+            // Ten carets in the 900 KB file, typing 50 characters at each.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(op(Action::Carets(TEN_CARETS), Until::Drawn, None));
+            ops.push_back(mark("start"));
+            for i in 0..50 {
+                let ch = if i % 6 == 5 { " " } else { "x" };
+                ops.push_back(op(Action::ViewType(ch), Until::Drawn, Some("type")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "idle" => {
+            // A settled file for 10 s: what still happens (frames drawn).
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(5)),
+                None,
+            ));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(10)),
+                Some("idle_window"),
+            ));
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
             ops.push_back(mark("end"));
         }
         "terminal" => {
@@ -629,6 +681,36 @@ impl AxiomApp {
                     self.close_document(id, true);
                 }
             }
+            Action::Split => {
+                self.split = true;
+            }
+            Action::Carets(lines) => {
+                if let Some(id) = self.active
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let last = doc.text.len_lines().saturating_sub(1);
+                    let at: Vec<usize> = lines
+                        .iter()
+                        .map(|l| {
+                            let l = (*l).min(last);
+                            if l < last {
+                                doc.text.line_to_char(l + 1).saturating_sub(1)
+                            } else {
+                                doc.text.len_chars()
+                            }
+                        })
+                        .collect();
+                    self.views.entry(id).or_default().scripted_carets = Some(at);
+                }
+            }
+            Action::ViewType(text) => {
+                if let Some(id) = self.active {
+                    let v = self.views.entry(id).or_default();
+                    v.scripted
+                        .push(ide_editor_view::Action::Text((*text).into()));
+                    v.scroll_to_caret = true;
+                }
+            }
             Action::Frames(on) => {
                 let w = self.perf.workload.as_mut().expect("checked");
                 w.frames = on.then(|| (Vec::new(), Some(now)));
@@ -811,11 +893,15 @@ mod tests {
                 "{name} measures something"
             );
         }
-        assert!(script("split").is_none(), "egui has no split view");
-        assert!(
-            script("multiselect").is_none(),
-            "egui has no multi-cursor editing"
-        );
+        // NF-009: the native editor has split panes and several carets, so
+        // the matrix runs these too.
+        for name in ["split", "multiselect", "idle"] {
+            let ops = script(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(
+                ops.iter().any(|o| o.label.is_some()),
+                "{name} measures something"
+            );
+        }
         assert!(Workload::new("nope").error.is_some());
     }
 

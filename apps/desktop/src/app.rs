@@ -2900,6 +2900,18 @@ impl AxiomApp {
                             p.pss_kib.map_or_else(|| "null".into(), |v| v.to_string())
                         );
                     }
+                    let document_bytes: u64 = self
+                        .ide
+                        .documents()
+                        .map(|d| d.text.rope().len_bytes() as u64)
+                        .sum();
+                    if let Some(scopes) = ide_workbench::scopes::split(
+                        &tree,
+                        &self.ide.service_pids(),
+                        document_bytes,
+                    ) {
+                        println!("{}", scopes.to_json());
+                    }
                     println!(
                         "{{\"metric\":\"idle_memory\",\"renderer\":{:?},\"after_s\":{seconds},\"frames\":{},\"processes\":{},\"rss_kib\":{},\"pss_kib\":{}}}",
                         self.perf.renderer,

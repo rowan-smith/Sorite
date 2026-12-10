@@ -102,6 +102,12 @@ impl Host {
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
+
+    /// Character width and row height of the shared layout, once built.
+    #[cfg(test)]
+    pub fn metrics(&self) -> Option<(f32, f32)> {
+        self.shared.as_ref().map(|s| (s.char_w, s.style.row_h))
+    }
 }
 
 impl std::fmt::Debug for Host {
@@ -133,6 +139,11 @@ pub struct ViewState {
     /// The pane that last had keyboard focus: it takes focus requests,
     /// follows the caret and shows the popups.
     focused_pane: usize,
+    /// Benchmark workloads (`--perf-workload`): carets to place (character
+    /// offsets) and view actions to apply in the focused pane on the next
+    /// frame, through the same path as input.
+    pub scripted_carets: Option<Vec<usize>>,
+    pub scripted: Vec<Action>,
 }
 
 #[derive(Debug, Default)]
@@ -742,6 +753,23 @@ pub fn show(
             mods.ctrl || mods.command
         };
         actions.push(Action::Release { copy });
+    }
+    if main {
+        if let Some(at) = state.scripted_carets.take()
+            && let Some(d) = ide.document(id)
+        {
+            let sels = at
+                .iter()
+                .map(|&c| {
+                    let p = doc::char_to_pos(&d.text, c);
+                    ide_editor_view::Sel::new(p, p)
+                })
+                .collect();
+            view.set_selections(sels);
+            doc::push_selections(ide, id, &view);
+            state.agreed = doc::selection_state(ide, id);
+        }
+        actions.append(&mut state.scripted);
     }
     if response.contains_pointer() && scroll != Vec2::ZERO {
         actions.push(Action::Scroll {

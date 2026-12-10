@@ -139,3 +139,67 @@ pub fn ppm(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
     }
     out
 }
+
+/// A scene as text that does not depend on the font: rectangles in cells
+/// (column = x / `char_w`, row = y / `row_h`, rounded to a quarter) with
+/// their colour, and per row the number of glyphs of each colour. Snapshot
+/// tests compare it on every platform; the picture comparison, which
+/// depends on the font, runs where the fonts are pinned.
+pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+    let q = |v: f32, unit: f32| (v / unit * 4.0).round() / 4.0;
+    let hex = |c: [u8; 4]| format!("{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]);
+    let mut out = String::new();
+    for (layer, rects) in [
+        ("below", &scene.below),
+        ("above", &scene.above),
+        ("caret", &scene.carets),
+    ] {
+        let mut lines: Vec<String> = rects
+            .iter()
+            .map(|r| {
+                format!(
+                    "{layer} col {} row {} w {} h {} #{}",
+                    q(r.x, char_w),
+                    q(r.y, row_h),
+                    q(r.w, char_w),
+                    q(r.h, row_h),
+                    hex(r.color)
+                )
+            })
+            .collect();
+        lines.sort();
+        for l in lines {
+            let _ = writeln!(out, "{l}");
+        }
+    }
+    let mut rows: BTreeMap<i64, BTreeMap<String, usize>> = BTreeMap::new();
+    for g in &scene.glyphs {
+        // The glyph's middle decides its row (ascenders start above it).
+        let row = ((g.y + g.h / 2.0) / row_h).floor() as i64;
+        *rows
+            .entry(row)
+            .or_default()
+            .entry(hex(g.color))
+            .or_default() += 1;
+    }
+    for (row, colours) in rows {
+        let parts: Vec<String> = colours.iter().map(|(c, n)| format!("{n}x#{c}")).collect();
+        let _ = writeln!(out, "glyphs row {row}: {}", parts.join(" "));
+    }
+    out
+}
+
+/// Pixels that differ by more than `channel` in any colour channel, as a
+/// fraction of all pixels (RGBA buffers of the same size).
+pub fn differing(a: &[u8], b: &[u8], channel: u8) -> f64 {
+    assert_eq!(a.len(), b.len(), "pictures of different sizes");
+    let n = a.len() / 4;
+    let bad = a
+        .chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .filter(|(p, q)| (0..3).any(|k| p[k].abs_diff(q[k]) > channel))
+        .count();
+    bad as f64 / n.max(1) as f64
+}

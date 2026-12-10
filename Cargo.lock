@@ -2035,6 +2035,7 @@ version = "0.1.0"
 dependencies = [
  "fontique 0.14.0",
  "parley",
+ "png",
  "swash",
  "unicode-bidi",
  "unicode-segmentation",
