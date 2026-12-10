@@ -174,6 +174,12 @@ Constraints on any adapter:
 - Inward tools need the same consent as an extension with network or process permissions.
 - Each adapter's protocol is chosen by a proposed ADR when it is built, evaluated against these constraints. Until then no protocol is a dependency of the core.
 
+:::info[Built so far]
+
+Tools and context sources are registered capabilities since PF-009: the agent's tool list and the sources context collection asks come from the core's registry, and the same entries answer queries from other callers. Model providers, agents and workflows as registries are PF-015.
+
+:::
+
 ## What changes for existing code
 
 | Today (Existing) | Becomes |

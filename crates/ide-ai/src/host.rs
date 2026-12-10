@@ -63,7 +63,83 @@ pub struct ContextItem {
     pub lines: Option<(u32, u32)>,
 }
 
+/// A context source as the host registered it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextSourceInfo {
+    /// The source's id (see [`ContextRequest::source`]).
+    pub id: std::borrow::Cow<'static, str>,
+    /// Lower is asked first.
+    pub priority: u8,
+}
+
+/// Ids of the context sources this crate can ask for, with the priority a
+/// host without a registry uses (attachments, then nearby code, then
+/// related information, then search results).
+pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 11] = [
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.file"),
+        priority: 0,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.selection"),
+        priority: 1,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.document"),
+        priority: 1,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.caret"),
+        priority: 1,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.symbol"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.diagnostics"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.projects"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.task_result"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.debugger"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.vcs_changes"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.search"),
+        priority: 3,
+    },
+];
+
 impl ContextRequest {
+    /// The id of the registered source that answers this request.
+    pub fn source(&self) -> &'static str {
+        match self {
+            ContextRequest::File { .. } => "sorite.context.file",
+            ContextRequest::Selection { .. } => "sorite.context.selection",
+            ContextRequest::Document { .. } => "sorite.context.document",
+            ContextRequest::Caret { .. } => "sorite.context.caret",
+            ContextRequest::SymbolAt { .. } => "sorite.context.symbol",
+            ContextRequest::Diagnostics { .. } => "sorite.context.diagnostics",
+            ContextRequest::SearchResults => "sorite.context.search",
+            ContextRequest::DebugSnapshot => "sorite.context.debugger",
+            ContextRequest::GitChanges => "sorite.context.vcs_changes",
+            ContextRequest::TaskResult { .. } => "sorite.context.task_result",
+            ContextRequest::Projects => "sorite.context.projects",
+        }
+    }
+
     /// Short human description, for previews and omission notes.
     pub fn describe(&self) -> String {
         match self {
@@ -117,4 +193,17 @@ pub trait AiHost {
 
     /// Read context for a request.
     fn ai_context(&self, request: &ContextRequest) -> Result<ContextItem, HostError>;
+
+    /// The registered context sources. Context collection asks only
+    /// these, in priority order; a request for any other source is
+    /// omitted. A host without a registry offers the standard ones.
+    fn context_sources(&self) -> Vec<ContextSourceInfo> {
+        STANDARD_CONTEXT_SOURCES.to_vec()
+    }
+
+    /// The tools registered for agents, from the host's capability
+    /// registry. A host without one offers none.
+    fn ai_tools(&self) -> Vec<crate::tools::ToolDef> {
+        Vec::new()
+    }
 }

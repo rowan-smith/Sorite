@@ -48,6 +48,8 @@ pub enum ProposalSource {
     User,
     LanguageServer(String),
     Ai(String),
+    /// Submitted as data by another caller (an agent or extension).
+    Caller(ide_contracts::wire::CallerRecord),
 }
 
 /// A set of changes to review and apply together.
@@ -275,37 +277,26 @@ pub struct SaveReport {
 }
 
 impl Ide {
-    /// The user applies a proposal (after its review): the access check
-    /// for the proposal class.
-    fn check_proposal(&self) -> Result<(), Vec<Conflict>> {
-        let request = crate::access::Request::new(crate::access::AccessClass::Proposal);
-        self.check(&crate::access::user(), request)
-            .map(|_| ())
-            .map_err(|e| vec![Conflict::Stale(crate::access::reason(&e))])
-    }
-
     /// Check a proposal without changing anything.
     pub fn preflight(&self, proposal: &EditProposal) -> Result<(), Vec<Conflict>> {
         self.plan(proposal, &|_, _| true).map(|_| ())
     }
 
     /// Apply the accepted edits of `proposal`. Everything is checked again
-    /// first; on any conflict nothing changes.
+    /// first; on any conflict nothing changes. Goes through
+    /// [`Ide::commit_proposal`] for the user.
     pub fn apply_proposal(
         &mut self,
         proposal: &EditProposal,
         accepted: Accepted<'_>,
     ) -> Result<TransactionId, Vec<Conflict>> {
-        self.check_proposal()?;
-        if !proposal.resources.is_empty() {
-            // File operations only run after a review.
-            return Err(vec![Conflict::Stale(format!(
-                "{} (its file operations need a review)",
-                proposal.title
-            ))]);
-        }
-        let plan = self.plan(proposal, accepted)?;
-        Ok(self.apply_plan(proposal, plan))
+        self.commit_proposal(
+            &crate::access::user(),
+            proposal,
+            accepted,
+            crate::proposals::Review::Direct,
+        )
+        .map(|(id, _)| id)
     }
 
     /// Apply the accepted edits of a proposal the user reviewed as
@@ -324,8 +315,8 @@ impl Ide {
             .map(|(id, _)| id)
     }
 
-    /// The file operations of a proposal, checked, for review (empty when
-    /// it has none).
+    /// The file operations of a proposal, checked, in the order they will
+    /// run, for review (empty when it has none).
     pub fn preview_proposal_resources(
         &self,
         proposal: &EditProposal,
@@ -333,14 +324,14 @@ impl Ide {
         if proposal.resources.is_empty() {
             return Ok(Vec::new());
         }
-        self.preview_resources(&proposal.resources)
+        self.preview_resources(&crate::proposals::commit_order(&proposal.resources))
     }
 
     /// [`Ide::apply_reviewed`] for a proposal with file operations: they
     /// must still be what `reviewed_resources` showed. The text edits are
-    /// applied first, then the operations start as one resource
-    /// transaction (see [`Ide::resource_transactions`]); if they cannot
-    /// start, the text edits are undone again and nothing changes.
+    /// applied first, then the operations start as one journalled resource
+    /// transaction (see [`Ide::commit_proposal`]); if they cannot start,
+    /// the text edits are undone again and nothing changes.
     pub fn apply_reviewed_with_resources(
         &mut self,
         proposal: &EditProposal,
@@ -348,32 +339,30 @@ impl Ide {
         reviewed: &[FilePreview],
         reviewed_resources: &[crate::resources::ResourcePreview],
     ) -> Result<(TransactionId, Option<crate::resources::ResourceTxnId>), Vec<Conflict>> {
-        self.check_proposal()?;
-        if !proposal.resources.is_empty() {
-            let now = self.preview_resources(&proposal.resources)?;
-            let same = now.len() == reviewed_resources.len()
-                && now
-                    .iter()
-                    .zip(reviewed_resources)
-                    .all(|(a, b)| a.op == b.op && a.basis == b.basis);
-            if !same {
-                return Err(vec![Conflict::Stale(format!(
-                    "{} (its file operations)",
-                    proposal.title
-                ))]);
-            }
-        }
-        let id = self.apply_reviewed_text(proposal, accepted, reviewed)?;
-        if proposal.resources.is_empty() {
-            return Ok((id, None));
-        }
-        match self.apply_resources(&proposal.title, &proposal.resources, None) {
-            Ok(resources) => Ok((id, Some(resources))),
-            Err(conflicts) => {
-                if let Err(undo) = self.undo_transaction(id) {
-                    log::warn!("undoing the text of a refused change: {undo:?}");
-                }
-                Err(conflicts)
+        self.commit_proposal(
+            &crate::access::user(),
+            proposal,
+            accepted,
+            crate::proposals::Review::Reviewed {
+                files: reviewed,
+                resources: reviewed_resources,
+            },
+        )
+    }
+
+    /// The text part of a commit: checked (against the review when there
+    /// was one) and applied as one transaction.
+    pub(crate) fn commit_text(
+        &mut self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+        reviewed: Option<&[FilePreview]>,
+    ) -> Result<TransactionId, Vec<Conflict>> {
+        match reviewed {
+            Some(reviewed) => self.apply_reviewed_text(proposal, accepted, reviewed),
+            None => {
+                let plan = self.plan(proposal, accepted)?;
+                Ok(self.apply_plan(proposal, plan))
             }
         }
     }
@@ -456,12 +445,18 @@ impl Ide {
                 .rev()
                 .map(|(range, text)| Edit::replace(range, text))
                 .collect();
+            let revision = doc.revision();
             doc.text.break_undo_group();
             let applied = doc
                 .text
                 .apply(edits, before, after, EditGroupHint::Standalone)
                 .expect("ranges were checked in preflight");
             doc.text.break_undo_group();
+            if doc.revision() == revision {
+                // Edits that change nothing leave no undo step: undoing the
+                // transaction must not undo an older change instead.
+                continue;
+            }
             doc.selection = after.clamped(doc.text.len_chars());
             doc.preferred_column = None;
             documents.push((id, doc.revision()));

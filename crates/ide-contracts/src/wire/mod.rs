@@ -3,6 +3,7 @@
 //! implement, so the compiler enforces the separation.
 
 mod access;
+mod capability;
 mod error;
 mod id;
 mod invalidation;
@@ -12,6 +13,9 @@ mod version;
 
 pub use access::{
     AccessClass, Budget, CallerRecord, CancelRequest, Privilege, Scope, Sensitivity, TimeBudget,
+};
+pub use capability::{
+    CapabilityDescriptor, ContextRole, CostHints, MAX_CAPABILITY_ID, valid_capability_id,
 };
 pub use error::ContractError;
 pub use id::{ContractId, ExtensionId, QualifiedId, TargetId};

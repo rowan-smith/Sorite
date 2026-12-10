@@ -36,7 +36,7 @@ flowchart LR
 | `sorite.profiler` | 1 | `ide-languages` | Profiler view | Unsupported until 031 |
 | `sorite.docs` | 1 | `ide-languages` | documentation viewer | Unsupported until 034 |
 | `sorite.project.templates` | 1 | `ide-languages` | Welcome page | Unsupported until 035 |
-| `sorite.ai.context`, `sorite.ai.tools` | 1 | `ide-languages`, core AI tools | AI context, agent | Unsupported until 036 |
+| `sorite.ai.context`, `sorite.ai.tools` | 1 | `ide-languages`, core AI tools | AI context, agent | Unsupported until 036 (the built-in tools and sources are registered capabilities since PF-009; contributing them is not) |
 
 ## Rules
 

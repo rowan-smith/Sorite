@@ -18,7 +18,7 @@ use ide_core::ai::registry::{
 };
 use ide_core::ai::service::{AiService, SchedulerLimits};
 use ide_core::ai::tools::{
-    ExecutionPlan, RunTask, ToolErrorKind, ToolHost, ToolInput, ToolRegistry, ToolStart,
+    ExecutionPlan, ToolErrorKind, ToolHost, ToolInput, ToolRegistry, ToolStart,
 };
 use ide_core::ai::{
     AiError, AiProvider, CancelToken, ChatMessage, Endpoint, ModelCapabilities,
@@ -74,7 +74,7 @@ fn fixture() -> Fixture {
 }
 
 fn registry() -> ToolRegistry {
-    ToolRegistry::builtin()
+    ide_core::capabilities::builtin_tool_registry()
 }
 
 fn call(
@@ -92,7 +92,7 @@ fn call(
     let started = session.start_tool(id, &input, &def.limits, None);
     // Listings and searches run on the scan pool: wait for them here.
     if matches!(started, Ok(ToolStart::Pending))
-        && matches!(input, ToolInput::ListFiles(_) | ToolInput::SearchText(_))
+        && (input.is("axiom.list_files") || input.is("axiom.search_text"))
     {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -377,9 +377,7 @@ fn configured_tasks_run_only_as_approved_and_report_actual_results() {
         ide: &mut f.ide,
         tools: &mut tools,
     };
-    let task = RunTask {
-        task_id: id.clone(),
-    };
+    let task = task_input(id.clone());
     let plan = s.plan_execution(&task).unwrap();
     assert_eq!(plan.label, "Unit tests");
     assert!(
@@ -388,21 +386,17 @@ fn configured_tasks_run_only_as_approved_and_report_actual_results() {
         plan.details
     );
     // Run tasks, unknown ids and unapproved calls are refused.
-    let err = s.plan_execution(&RunTask { task_id: run_id }).unwrap_err();
+    let err = s.plan_execution(&task_input(run_id)).unwrap_err();
     assert_eq!(err.kind, ToolErrorKind::Denied);
     assert_eq!(
-        s.plan_execution(&RunTask {
-            task_id: "nope".into()
-        })
-        .unwrap_err()
-        .kind,
+        s.plan_execution(&task_input("nope")).unwrap_err().kind,
         ToolErrorKind::Unavailable
     );
     let limits = registry()
         .by_wire_name("axiom__run_task__v1")
         .unwrap()
         .limits;
-    let input = ToolInput::RunTask(task.clone());
+    let input = task.clone();
     assert_eq!(
         s.start_tool(1, &input, &limits, None).unwrap_err().kind,
         ToolErrorKind::Denied
@@ -675,4 +669,17 @@ fn an_agent_run_fixes_code_through_review_and_reports_the_real_test_result() {
         f.ide.document(lib).unwrap().text.text(),
         "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n"
     );
+}
+
+/// A validated `axiom.run_task` call naming `task_id`.
+fn task_input(task_id: impl Into<String>) -> ToolInput {
+    let task_id: String = task_id.into();
+    registry()
+        .parse(&ToolCall {
+            id: "t".into(),
+            name: "axiom__run_task__v1".into(),
+            arguments: serde_json::json!({ "task_id": task_id }),
+        })
+        .expect("a valid task call")
+        .1
 }

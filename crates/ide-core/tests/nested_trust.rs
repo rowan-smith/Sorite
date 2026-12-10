@@ -215,14 +215,14 @@ fn content_of_a_child_with_sharing_off_is_never_shared() {
     assert!(matches!(refused, Err(HostError::Denied(_))), "{refused:?}");
     // Agent listing and search skip it.
     use ide_core::ai::ToolCall;
-    use ide_core::ai::tools::{ToolRegistry, ToolStart};
+    use ide_core::ai::tools::ToolStart;
     use ide_core::ai_tools::{AgentTools, ToolSession};
     let mut tools = AgentTools::new("m");
     let mut session = ToolSession {
         ide: &mut f.ide,
         tools: &mut tools,
     };
-    let registry = ToolRegistry::builtin();
+    let registry = ide_core::capabilities::builtin_tool_registry();
     for (id, name, args) in [
         (1, "axiom__list_files__v1", serde_json::json!({})),
         (

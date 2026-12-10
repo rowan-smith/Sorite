@@ -123,6 +123,9 @@ pub(crate) enum Job {
     Delay(std::time::Duration),
     /// Occupy a scan worker (tests).
     DelayScan(std::time::Duration),
+    /// Occupy a scan worker as a background caller's scan (tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    DelayBackgroundScan(std::time::Duration),
 }
 
 impl Job {
@@ -149,11 +152,22 @@ impl Job {
         }
     }
 
+    /// A scan for a background caller (an agent or extension): queued
+    /// behind the person's scans, so a flood cannot delay their searches
+    /// (invariant I-10).
+    fn is_background(&self) -> bool {
+        matches!(self, Job::AgentScan(_) | Job::DelayBackgroundScan(_))
+    }
+
     /// Runs on the scan pool rather than the file-work pool.
     fn is_scan(&self) -> bool {
         matches!(
             self,
-            Job::Search(_) | Job::AgentScan(_) | Job::Discover { .. } | Job::DelayScan(_)
+            Job::Search(_)
+                | Job::AgentScan(_)
+                | Job::Discover { .. }
+                | Job::DelayScan(_)
+                | Job::DelayBackgroundScan(_)
         )
     }
 }
@@ -199,6 +213,9 @@ struct Queued {
 pub(crate) struct Background {
     jobs: Option<Sender<Queued>>,
     scans: Option<Sender<Queued>>,
+    /// Background callers' scans; the scan workers take these only when
+    /// no scan of the person's is waiting.
+    background_scans: Option<Sender<Queued>>,
     results: Receiver<(JobId, Outcome)>,
     cancel: Mutex<HashMap<JobId, Arc<AtomicBool>>>,
     in_flight: usize,
@@ -226,19 +243,24 @@ impl Background {
         let (result_tx, results) = unbounded();
         let save_bytes = Arc::new(AtomicUsize::new(0));
         let mut workers = Vec::new();
-        let mut pool = |name: &str, count: usize| {
+        // The file-work pool has one queue; the scan pool has two, the
+        // person's first.
+        let (_, idle) = bounded::<Queued>(1);
+        let (background_tx, background_rx) = bounded::<Queued>(limits.max_in_flight.max(1));
+        let mut pool = |name: &str, count: usize, low: &Receiver<Queued>| {
             // Capacity covers every job allowed in flight, so `try_send`
             // only fails when the in-flight check would have refused anyway.
             let (tx, rx) = bounded::<Queued>(limits.max_in_flight.max(1));
             let mut started = 0;
             for n in 0..count.max(1) {
                 let rx: Receiver<Queued> = rx.clone();
+                let low = low.clone();
                 let result_tx: Sender<(JobId, Outcome)> = result_tx.clone();
                 let waker = Arc::clone(&waker);
                 let save_bytes = Arc::clone(&save_bytes);
                 let spawned = thread::Builder::new()
                     .name(format!("{name}-{n}"))
-                    .spawn(move || work(rx, result_tx, save_bytes, waker));
+                    .spawn(move || work(rx, low, result_tx, save_bytes, waker));
                 match spawned {
                     Ok(handle) => {
                         workers.push(handle);
@@ -249,11 +271,13 @@ impl Background {
             }
             (started > 0).then_some(tx)
         };
-        let jobs = pool("file-work", limits.workers);
-        let scans = pool("scan", limits.scan_workers);
+        let jobs = pool("file-work", limits.workers, &idle);
+        let scans = pool("scan", limits.scan_workers, &background_rx);
+        let background_scans = scans.as_ref().map(|_| background_tx);
         Self {
             jobs,
             scans,
+            background_scans,
             results,
             cancel: Mutex::default(),
             in_flight: 0,
@@ -267,7 +291,9 @@ impl Background {
     }
 
     pub(crate) fn submit(&mut self, job: Job) -> Result<JobId, Busy> {
-        let queue = if job.is_scan() {
+        let queue = if job.is_background() {
+            &self.background_scans
+        } else if job.is_scan() {
             &self.scans
         } else {
             &self.jobs
@@ -396,13 +422,33 @@ impl Drop for Background {
     }
 }
 
+/// The next job: one from `high` whenever one is waiting, else from
+/// `low`, else whichever arrives first. `None` once `high` is closed.
+fn next_job(high: &Receiver<Queued>, low: &Receiver<Queued>) -> Option<Queued> {
+    if let Ok(job) = high.try_recv() {
+        return Some(job);
+    }
+    if let Ok(job) = low.try_recv() {
+        return Some(job);
+    }
+    crossbeam_channel::select! {
+        recv(high) -> job => job.ok(),
+        recv(low) -> job => match job {
+            Ok(job) => Some(job),
+            // No background queue (the file-work pool): wait on `high`.
+            Err(_) => high.recv().ok(),
+        },
+    }
+}
+
 fn work(
     rx: Receiver<Queued>,
+    low: Receiver<Queued>,
     result_tx: Sender<(JobId, Outcome)>,
     save_bytes: Arc<AtomicUsize>,
     waker: Arc<dyn Fn() + Send + Sync>,
 ) {
-    for queued in rx {
+    while let Some(queued) = next_job(&rx, &low) {
         let size = queued.job.write_bytes();
         let outcome = if queued.cancelled.load(Ordering::SeqCst) {
             None
@@ -473,7 +519,7 @@ fn run(job: Job) -> Outcome {
         )),
         Job::ResolveRoots(job) => Outcome::RootsResolved(job.run()),
         Job::AgentScan(job) => Outcome::AgentScanned(job.run()),
-        Job::Delay(duration) | Job::DelayScan(duration) => {
+        Job::Delay(duration) | Job::DelayScan(duration) | Job::DelayBackgroundScan(duration) => {
             thread::sleep(duration);
             Outcome::Skipped
         }
@@ -509,4 +555,42 @@ pub(crate) fn probe_file(
         return Probe::Unchanged;
     }
     crate::fsio::probe(path, known, limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// I-10: with the scan worker busy, a person's scan queued after a
+    /// flood of background scans still runs before them.
+    #[test]
+    fn the_persons_scans_run_before_queued_background_scans() {
+        let limits = BackgroundLimits {
+            scan_workers: 1,
+            ..BackgroundLimits::default()
+        };
+        let mut pool = Background::new(limits, Arc::new(|| {}));
+        let busy = pool
+            .submit(Job::DelayScan(Duration::from_millis(200)))
+            .unwrap();
+        let background: Vec<JobId> = (0..8)
+            .map(|_| {
+                pool.submit(Job::DelayBackgroundScan(Duration::from_millis(5)))
+                    .unwrap()
+            })
+            .collect();
+        let person = pool.submit(Job::DelayScan(Duration::ZERO)).unwrap();
+        let mut order = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while order.len() < 10 && Instant::now() < deadline {
+            for (id, _) in pool.take_blocking(Duration::from_millis(100)) {
+                order.push(id);
+            }
+        }
+        assert_eq!(order.len(), 10, "every job finished");
+        assert_eq!(order[0], busy);
+        assert_eq!(order[1], person, "the person's scan went first: {order:?}");
+        assert_eq!(&order[2..], &background[..]);
+    }
 }
