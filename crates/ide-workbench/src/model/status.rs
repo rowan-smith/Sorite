@@ -1,0 +1,480 @@
+//! The status bar of the native shell (NF-011): the core's status items
+//! (presentation registry, PF-010) in its order, with the text of each
+//! built-in item worked out from core state. A port of the WebView's
+//! status bar, `languageStatus.ts` and `repositorySummary`; the host only
+//! draws the entries and runs their command when clicked.
+
+use std::path::Path;
+
+use ide_core::documents::DocumentId;
+use ide_core::languages::lsp::ServiceState;
+use ide_core::presentation::{Side, StatusText};
+use ide_core::trust::{DecisionSource, Permission, Resolved};
+use ide_core::vcs::{RepoStatus, VcsRepositoryView};
+use ide_core::{Ide, SemanticStatus};
+
+/// One item as the bar shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    pub side: Side,
+    pub text: String,
+    /// Plain text on hover; also the accessible description.
+    pub tooltip: String,
+    /// Run when clicked.
+    pub command: Option<String>,
+    /// Drawn as a warning (a failed server, an unavailable schema).
+    pub problem: bool,
+}
+
+/// The status bar for the active document, left items then right ones,
+/// each side by ascending priority then id (the registry's rule).
+/// Contributed items whose text comes from a capability are drawn by
+/// NF-022; until then they are left out.
+pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
+    let mut items: Vec<_> = ide.presentation().status_items().iter().collect();
+    items.sort_by(|a, b| (a.side, a.priority, &a.id).cmp(&(b.side, b.priority, &b.id)));
+    items
+        .into_iter()
+        .filter(|i| i.text == StatusText::BuiltIn)
+        .filter_map(|item| {
+            let mut e = built_in(ide, active, &item.id)?;
+            e.side = item.side;
+            if e.command.is_none() {
+                e.command.clone_from(&item.command);
+            }
+            if e.tooltip.is_empty() {
+                e.tooltip = item.tooltip.clone().unwrap_or_default();
+            }
+            Some(e)
+        })
+        .collect()
+}
+
+fn entry(id: &str, text: impl Into<String>, tooltip: impl Into<String>) -> Entry {
+    Entry {
+        id: id.into(),
+        side: Side::Left,
+        text: text.into(),
+        tooltip: tooltip.into(),
+        command: None,
+        problem: false,
+    }
+}
+
+/// Status-bar label and hover detail for execution trust.
+pub fn trust_label(resolved: Option<Resolved>) -> (&'static str, String) {
+    let Some(resolved) = resolved else {
+        return ("Restricted", String::new());
+    };
+    let label = if resolved.is_granted() {
+        "Trusted"
+    } else {
+        "Restricted"
+    };
+    let detail = match resolved.source {
+        DecisionSource::Explicit => format!("{label}: set for this folder"),
+        DecisionSource::Inherited(from) => {
+            format!("{label}: inherited from {}", from.display())
+        }
+        DecisionSource::Default => "Restricted: folders are restricted until you trust them".into(),
+        DecisionSource::Unavailable => {
+            "Restricted: trust settings could not be read, so everything is restricted".into()
+        }
+    };
+    (label, detail)
+}
+
+fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
+    let doc = active.and_then(|a| ide.document(a));
+    match id {
+        "sorite.status.trust" => {
+            ide.workspace()?;
+            let resolved = ide.workspace_permission(Permission::WorkspaceExecution);
+            let trusted = resolved.as_ref().is_some_and(Resolved::is_granted);
+            let (label, detail) = trust_label(resolved);
+            let action = if trusted {
+                "click to restrict this folder"
+            } else {
+                "click to trust this folder"
+            };
+            let mut e = entry(id, label, format!("{detail}. {action}"));
+            e.command = Some(
+                if trusted {
+                    "workspace.restrict"
+                } else {
+                    "workspace.trust"
+                }
+                .into(),
+            );
+            Some(e)
+        }
+        "sorite.status.sharing" => {
+            ide.workspace()?;
+            let on = ide
+                .workspace_permission(Permission::ExternalSharing)
+                .is_some_and(|r| r.is_granted());
+            let mut e = if on {
+                entry(
+                    id,
+                    "Sharing on",
+                    "Sharing this folder with external services is allowed: click to turn it off",
+                )
+            } else {
+                entry(
+                    id,
+                    "Sharing off",
+                    "Sharing this folder with external services is off: click to allow it",
+                )
+            };
+            e.command = Some(
+                if on {
+                    "workspace.denySharing"
+                } else {
+                    "workspace.allowSharing"
+                }
+                .into(),
+            );
+            Some(e)
+        }
+        "sorite.status.profile" => Some(entry(
+            id,
+            format!("Profile: {}", ide.profile().name),
+            "Active profile",
+        )),
+        "sorite.status.vcs" => {
+            ide.workspace()?;
+            let repos = ide.vcs_repositories();
+            let path = doc
+                .map(|d| d.path.clone())
+                .or_else(|| ide.workspace().map(|w| w.root().to_path_buf()))?;
+            let repo = owning_repository(&repos, &path)?;
+            let (text, tooltip) = repository_summary(repo);
+            let mut e = entry(id, text, tooltip);
+            e.command = Some("vcs.refresh".into());
+            e.problem = matches!(repo.status, RepoStatus::Failed(_));
+            Some(e)
+        }
+        "sorite.status.caret" => {
+            let (line, column) = ide.caret_display(active?)?;
+            Some(entry(id, format!("Ln {line}, Col {column}"), "Go to Line")).map(|mut e| {
+                e.command = Some(ide_core::commands::ids::GO_TO_LINE.into());
+                e
+            })
+        }
+        "sorite.status.language" => {
+            doc?;
+            let s = ide.language_status(active?);
+            let syntax = match s.grammar {
+                Some(g) => format!("Syntax: Tree-sitter ({})", g.name()),
+                None if s.syntax_too_large => "Syntax: off (file over 1 MiB)".into(),
+                None => "Syntax: none".into(),
+            };
+            Some(entry(id, s.language, syntax))
+        }
+        "sorite.status.language_service" => {
+            doc?;
+            let (text, tooltip, problem) = language_badge(&ide.language_status(active?).semantic)?;
+            let mut e = entry(id, text, tooltip);
+            e.problem = problem;
+            Some(e)
+        }
+        "sorite.status.generated" => {
+            doc?;
+            let g = ide.language_status(active?).generated?;
+            Some(entry(
+                id,
+                format!("Generated by {}", g.tool),
+                format!(
+                    "Written by {}: change the project's manifest and run `{}` instead of editing it. Sorite never runs it for you.",
+                    g.tool, g.regenerate
+                ),
+            ))
+        }
+        "sorite.status.editing" => {
+            doc?;
+            Some(editing_badge(ide, active?))
+        }
+        "sorite.status.schema" => {
+            doc?;
+            let s = ide.schema_status(active?)?;
+            let mut e = if s.downloading {
+                entry(
+                    id,
+                    "Schema: downloading…",
+                    s.downloadable.clone().unwrap_or(s.name.clone()),
+                )
+            } else if let Some(problem) = &s.problem {
+                let download = s.downloadable.is_some() && problem == "not downloaded";
+                if download {
+                    let mut e = entry(
+                        id,
+                        "Schema: download",
+                        format!(
+                            "Download {} ({})",
+                            s.downloadable.as_deref().unwrap_or_default(),
+                            s.provenance
+                        ),
+                    );
+                    e.command = Some("schema.download".into());
+                    e
+                } else {
+                    let mut e = entry(id, "Schema: unavailable", format!("{}: {problem}", s.name));
+                    e.problem = true;
+                    e
+                }
+            } else {
+                entry(
+                    id,
+                    format!("Schema: {}", s.name),
+                    format!("{}, {}", s.name, s.provenance),
+                )
+            };
+            e.id = id.into();
+            Some(e)
+        }
+        "sorite.status.saved" => {
+            let doc = doc?;
+            let mut e = if doc.is_dirty() {
+                entry(id, "Modified", "Unsaved changes")
+            } else {
+                entry(id, "Saved", "No unsaved changes")
+            };
+            e.problem = doc.is_dirty();
+            Some(e)
+        }
+        "sorite.status.revision" => {
+            let doc = doc?;
+            Some(entry(id, format!("r{}", doc.revision().0), "Core revision"))
+        }
+        // The WebView's replica sync state. The native workbench edits the
+        // core's document directly: there is nothing to sync.
+        "sorite.status.sync" => None,
+        _ => None,
+    }
+}
+
+/// The deepest repository holding `path` (`owningRepository`).
+pub fn owning_repository<'a>(
+    repos: &'a [VcsRepositoryView],
+    path: &Path,
+) -> Option<&'a VcsRepositoryView> {
+    repos
+        .iter()
+        .filter(|r| path.starts_with(&r.root))
+        .max_by_key(|r| r.root.components().count())
+}
+
+/// Text and hover of a repository (`repositorySummary`).
+pub fn repository_summary(repo: &VcsRepositoryView) -> (String, String) {
+    let name = repo
+        .root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let revision = repo.revision.clone().unwrap_or_else(|| name.clone());
+    let kinds: Vec<&str> = repo.labels.iter().map(|l| l.label.as_str()).collect();
+    let kinds = if kinds.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", kinds.join(", "))
+    };
+    let place = format!("{} repository {name}{kinds}", repo.provider_label);
+    match &repo.status {
+        RepoStatus::Loading => (
+            format!("⎇ {revision} …"),
+            format!("{place}: reading status"),
+        ),
+        RepoStatus::Ready(report) => {
+            let details: Vec<&str> = report.details.iter().map(|d| d.label.as_str()).collect();
+            let changes = format!(
+                "{}{} changed",
+                repo.changes,
+                if report.truncated { "+" } else { "" }
+            );
+            let shown = if repo.changes > 0 {
+                format!(" · {changes}")
+            } else {
+                String::new()
+            };
+            let refreshing = if repo.refreshing { " …" } else { "" };
+            let details = if details.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", details.join(", "))
+            };
+            (
+                format!("⎇ {revision}{shown}{refreshing}"),
+                format!("{place}: {changes}{details}. Click to refresh."),
+            )
+        }
+        RepoStatus::Failed(message) => (
+            format!("⎇ {revision} ⚠"),
+            format!("{place}: {message}. Click to try again."),
+        ),
+        RepoStatus::Unavailable(reason) => (format!("⎇ {revision}"), format!("{place}: {reason}")),
+    }
+}
+
+/// Text, hover and problem flag of a document's language server
+/// (`languageBadge`); `None` when the language has none.
+pub fn language_badge(status: &SemanticStatus) -> Option<(String, String, bool)> {
+    Some(match status {
+        SemanticStatus::NoServer | SemanticStatus::OutsideWorkspace => return None,
+        SemanticStatus::DisabledByProfile { server } => (
+            format!("{server}: off"),
+            format!("The profile turns {server} off"),
+            false,
+        ),
+        SemanticStatus::RestrictedWorkspace { server } => (
+            format!("{server}: restricted"),
+            format!("Trust this folder to start {server} (it may run code from the folder)"),
+            false,
+        ),
+        SemanticStatus::Service { server, state, .. } => match state {
+            ServiceState::Starting | ServiceState::Running | ServiceState::Stopping => (
+                format!("{server}: {}", state.label()),
+                format!("Language server {server} is {}", state.label()),
+                false,
+            ),
+            ServiceState::Stopped => (
+                format!("{server}: idle"),
+                format!("{server} is not running; it starts when a file needs it"),
+                false,
+            ),
+            ServiceState::Crashed { message } => (
+                format!("{server}: crashed"),
+                format!("{message} (restarts while files need it)"),
+                true,
+            ),
+            ServiceState::Failed { message } => {
+                (format!("{server}: failed"), message.clone(), true)
+            }
+        },
+    })
+}
+
+/// Indentation, with what EditorConfig applies on save (`editingBadge`).
+fn editing_badge(ide: &Ide, id: DocumentId) -> Entry {
+    let config = ide.editorconfig_of(id);
+    let unit = ide.indent_unit_of(id);
+    let tab_size = ide.formatting_of(id).map(|f| f.tab_size).unwrap_or(4);
+    let tab_size = config.tab_width.unwrap_or(tab_size);
+    let text = match unit {
+        ide_core::text::IndentUnit::Tab => format!("Tabs: {tab_size}"),
+        ide_core::text::IndentUnit::Spaces(n) => format!("Spaces: {n}"),
+    };
+    let mut lines = Vec::new();
+    if config.files.is_empty() {
+        lines.push("From settings (no .editorconfig applies)".to_owned());
+    } else {
+        let files: Vec<String> = config
+            .files
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        lines.push(format!("EditorConfig: {}", files.join(", ")));
+        let mut on_save = Vec::new();
+        if config.trim_trailing_whitespace == Some(true) {
+            on_save.push("trim trailing whitespace".to_owned());
+        }
+        if config.insert_final_newline == Some(true) {
+            on_save.push("insert a final newline".to_owned());
+        }
+        if let Some(eol) = config.end_of_line {
+            on_save.push(format!(
+                "write {} line endings",
+                match eol {
+                    ide_core::editorconfig::EndOfLine::Lf => "LF",
+                    ide_core::editorconfig::EndOfLine::Crlf => "CRLF",
+                }
+            ));
+        }
+        if !on_save.is_empty() {
+            lines.push(format!("On save: {}", on_save.join(", ")));
+        }
+    }
+    for u in &config.unsupported {
+        lines.push(format!("Not applied: {u}"));
+    }
+    let mut e = entry("sorite.status.editing", text, lines.join("\n"));
+    e.problem = !config.unsupported.is_empty();
+    e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_core::IdeOptions;
+    use ide_core::config::ConfigPaths;
+
+    fn ide(name: &str) -> (Ide, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("nf-status-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ws")).unwrap();
+        let ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.join("config"))));
+        (ide, dir)
+    }
+
+    fn ids(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|e| e.id.as_str()).collect()
+    }
+
+    #[test]
+    fn items_follow_the_registry_order_and_the_open_editor() {
+        let (mut ide, dir) = ide("order");
+        assert_eq!(ids(&entries(&ide, None)), ["sorite.status.profile"]);
+        ide.open_workspace(&dir.join("ws")).unwrap();
+        let doc = ide.new_untitled();
+        let e = entries(&ide, Some(doc));
+        assert_eq!(
+            ids(&e),
+            [
+                "sorite.status.trust",
+                "sorite.status.sharing",
+                "sorite.status.profile",
+                "sorite.status.caret",
+                "sorite.status.language",
+                "sorite.status.editing",
+                "sorite.status.saved",
+                "sorite.status.revision",
+            ]
+        );
+        let trust = &e[0];
+        assert_eq!(trust.text, "Restricted");
+        assert_eq!(trust.command.as_deref(), Some("workspace.trust"));
+        assert_eq!(e[3].text, "Ln 1, Col 1");
+        assert!(e.iter().all(|e| !e.text.is_empty()));
+        assert!(
+            e.iter().take(3).all(|e| e.side == Side::Left)
+                && e.iter().skip(3).all(|e| e.side == Side::Right)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn language_badges_match_the_webview() {
+        assert_eq!(language_badge(&SemanticStatus::NoServer), None);
+        let crashed = SemanticStatus::Service {
+            server: "rust-analyzer".into(),
+            state: ServiceState::Crashed {
+                message: "exit 1".into(),
+            },
+            capabilities: Default::default(),
+        };
+        assert_eq!(
+            language_badge(&crashed),
+            Some((
+                "rust-analyzer: crashed".into(),
+                "exit 1 (restarts while files need it)".into(),
+                true
+            ))
+        );
+        let idle = SemanticStatus::Service {
+            server: "pyright".into(),
+            state: ServiceState::Stopped,
+            capabilities: Default::default(),
+        };
+        assert_eq!(language_badge(&idle).unwrap().0, "pyright: idle");
+    }
+}
