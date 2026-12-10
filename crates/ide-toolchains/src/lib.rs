@@ -18,7 +18,7 @@ pub mod probe;
 pub mod requirements;
 
 pub use discover::{Limits, Options, Override, discover, find_tool};
-pub use host::{Host, Registry, RunLimits, RunOutcome, Runner, SupervisedRunner};
+pub use host::{CachingRunner, Host, Registry, RunLimits, RunOutcome, Runner, SupervisedRunner};
 pub use launch::{Imported, LaunchEnvironment, LaunchKind};
 pub use model::{
     Arch, Choice, Diagnostic, Health, Installation, Origin, Os, OverrideScope, Problem, Snapshot,

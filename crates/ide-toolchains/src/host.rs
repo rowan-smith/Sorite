@@ -223,6 +223,115 @@ impl Runner for SupervisedRunner {
     }
 }
 
+/// A [`Runner`] that remembers what programs printed, so discovery runs
+/// again (a new ecosystem activated, a version file changed) do not start
+/// the same `--version` or registry query again.
+///
+/// A result is reused while the program file is unchanged (size and
+/// modification time). A failure (non-zero exit, time-out, launch error)
+/// is reused for `failure_cooldown`, so a broken tool is not started on
+/// every run. [`CachingRunner::invalidate`] forgets everything (the user
+/// asked to rediscover, an installation finished). Bounded: past
+/// `MAX_ENTRIES` the cache starts over.
+pub struct CachingRunner<R: Runner> {
+    inner: R,
+    failure_cooldown: Duration,
+    entries: std::sync::Mutex<std::collections::HashMap<(PathBuf, Vec<String>), Cached>>,
+    hits: std::sync::atomic::AtomicU64,
+    runs: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Debug, Clone)]
+struct Cached {
+    stamp: Option<(u64, std::time::SystemTime)>,
+    at: std::time::Instant,
+    outcome: RunOutcome,
+}
+
+impl<R: Runner> std::fmt::Debug for CachingRunner<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (hits, runs) = self.counts();
+        f.debug_struct("CachingRunner")
+            .field("hits", &hits)
+            .field("runs", &runs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Runner> CachingRunner<R> {
+    const MAX_ENTRIES: usize = 512;
+
+    pub fn new(inner: R, failure_cooldown: Duration) -> Self {
+        Self {
+            inner,
+            failure_cooldown,
+            entries: std::sync::Mutex::new(std::collections::HashMap::new()),
+            hits: std::sync::atomic::AtomicU64::new(0),
+            runs: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Forget every remembered result.
+    pub fn invalidate(&self) {
+        self.lock().clear();
+    }
+
+    /// `(answered from the cache, actually run)`.
+    pub fn counts(&self) -> (u64, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (self.hits.load(Relaxed), self.runs.load(Relaxed))
+    }
+
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<(PathBuf, Vec<String>), Cached>> {
+        self.entries.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+fn stamp(program: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(program).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+impl<R: Runner> Runner for CachingRunner<R> {
+    fn run(&self, program: &Path, args: &[String], limits: RunLimits) -> RunOutcome {
+        use std::sync::atomic::Ordering::Relaxed;
+        let key = (program.to_path_buf(), args.to_vec());
+        let now_stamp = stamp(program);
+        if let Some(entry) = self.lock().get(&key)
+            && entry.stamp == now_stamp
+        {
+            let succeeded = matches!(entry.outcome, RunOutcome::Done { success: true, .. });
+            if succeeded || entry.at.elapsed() < self.failure_cooldown {
+                self.hits.fetch_add(1, Relaxed);
+                return entry.outcome.clone();
+            }
+        }
+        self.runs.fetch_add(1, Relaxed);
+        let outcome = self.inner.run(program, args, limits);
+        let mut entries = self.lock();
+        if entries.len() >= Self::MAX_ENTRIES {
+            entries.clear();
+        }
+        entries.insert(
+            key,
+            Cached {
+                stamp: now_stamp,
+                at: std::time::Instant::now(),
+                outcome: outcome.clone(),
+            },
+        );
+        outcome
+    }
+}
+
+impl<R: Runner + ?Sized> Runner for Arc<R> {
+    fn run(&self, program: &Path, args: &[String], limits: RunLimits) -> RunOutcome {
+        (**self).run(program, args, limits)
+    }
+}
+
 /// The Windows registry, read-only.
 pub trait Registry: Send + Sync {
     /// Names of the subkeys of `key`.
@@ -332,6 +441,69 @@ mod tests {
         );
         assert_eq!(win.var("PATH"), Some(r"C:\Windows;C:\Tools;rel"));
         assert_eq!(win.path.len(), 2);
+    }
+
+    struct Counting(std::sync::atomic::AtomicU32, bool);
+
+    impl Runner for Counting {
+        fn run(&self, _: &Path, _: &[String], _: RunLimits) -> RunOutcome {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            RunOutcome::Done {
+                success: self.1,
+                stdout: b"v1".to_vec(),
+            }
+        }
+    }
+
+    const LIMITS: RunLimits = RunLimits {
+        timeout: Duration::from_secs(1),
+        max_bytes: 1024,
+    };
+
+    #[test]
+    fn cached_runs_are_reused_until_the_program_changes_or_invalidation() {
+        let dir = std::env::temp_dir().join(format!("sorite-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("tool");
+        std::fs::write(&tool, "one").unwrap();
+        let runner = CachingRunner::new(
+            Counting(std::sync::atomic::AtomicU32::new(0), true),
+            Duration::from_secs(60),
+        );
+        let args = vec!["--version".to_owned()];
+        for _ in 0..5 {
+            runner.run(&tool, &args, LIMITS);
+        }
+        assert_eq!(runner.counts(), (4, 1), "one launch for five asks");
+        runner.run(&tool, &["other".to_owned()], LIMITS);
+        assert_eq!(runner.counts().1, 2, "other arguments are another key");
+        std::fs::write(&tool, "a new version").unwrap();
+        runner.run(&tool, &args, LIMITS);
+        assert_eq!(runner.counts().1, 3, "a changed program runs again");
+        runner.invalidate();
+        runner.run(&tool, &args, LIMITS);
+        assert_eq!(runner.counts().1, 4, "invalidation forgets");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failures_are_reused_for_the_cooldown_only() {
+        let missing = Path::new("/definitely/not/here/tool");
+        let held = CachingRunner::new(
+            Counting(std::sync::atomic::AtomicU32::new(0), false),
+            Duration::from_secs(60),
+        );
+        for _ in 0..10 {
+            held.run(missing, &[], LIMITS);
+        }
+        assert_eq!(held.counts(), (9, 1), "a failure is not retried in a loop");
+        let expired = CachingRunner::new(
+            Counting(std::sync::atomic::AtomicU32::new(0), false),
+            Duration::ZERO,
+        );
+        expired.run(missing, &[], LIMITS);
+        expired.run(missing, &[], LIMITS);
+        assert_eq!(expired.counts(), (0, 2), "after the cooldown it runs again");
     }
 
     #[test]
