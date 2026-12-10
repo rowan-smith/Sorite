@@ -1,0 +1,29 @@
+view explorer "Explorer" Left when=[Workspace]
+view search "Search" Left when=[Workspace]
+view debug "Run and Debug" Left when=[Workspace]
+view history "Local History" Left when=[Capability("localHistory")]
+view outline "Outline" Left when=[]
+view toolchains "Development Environment" Left when=[Capability("developmentEnvironment")]
+view ai "AI" Right when=[Capability("ai")]
+view preview "Markdown Preview" Right when=[Capability("markdownPreview")]
+view problems "Problems" Bottom when=[]
+view locations "References" Bottom when=[]
+view tasks "Tasks" Bottom when=[Workspace]
+view terminal "Terminal" Bottom when=[Workspace]
+view output "Output" Bottom when=[]
+activity sorite.activity.primary "Primary side bar" ["explorer", "search", "debug", "history", "outline", "toolchains"]
+activity sorite.activity.secondary "Secondary side bar" ["ai", "preview"]
+activity sorite.activity.panel "Panel" ["problems", "locations", "tasks", "terminal", "output"]
+status sorite.status.trust Left 0
+status sorite.status.sharing Left 10
+status sorite.status.profile Left 20
+status sorite.status.vcs Left 30
+status sorite.status.caret Right 0
+status sorite.status.language Right 10
+status sorite.status.language_service Right 20
+status sorite.status.generated Right 30
+status sorite.status.editing Right 40
+status sorite.status.schema Right 50
+status sorite.status.saved Right 60
+status sorite.status.revision Right 70
+status sorite.status.sync Right 80

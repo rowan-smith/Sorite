@@ -23,7 +23,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-007 | Command handler registry | Done (limits listed) |
 | PF-008 | Unified plain-data proposals | Done (limits listed) |
 | PF-009 | Capability registry | Done (limits listed) |
-| PF-010 | Presentation registry and declarative views | Pending |
+| PF-010 | Presentation registry and declarative views | Done (limits listed) |
 | PF-011 | Provider header, supervised services and execution targets | Pending |
 | PF-012 | One outbound client and one redaction module | Pending |
 | PF-013 | Manifest format 4 | Pending |
@@ -793,3 +793,82 @@ The registry call adds about 2 µs over the direct call, which also includes for
 - Calls are polled; there is no push of finished results to callers other than through `Ide::poll`.
 - The per-caller limits are fixed defaults with a setter; there is no setting for them yet.
 - Workspace symbols share one slot with Quick Open (see Decisions).
+
+## PF-010: Presentation registry and declarative views
+
+Commit `pf(010)`. Environment as in PF-001 (Linux virtual machine, Rust 1.97.0, Node 22).
+
+### What was built
+
+- **The registry** (`crates/ide-core/src/presentation.rs`, `Ide` field `presentation`, listed in `ide-fields.txt`). Views, activities, status items and settings sections as data. It holds no layout, focus or visibility. Shapes were agreed with the native frontend queue (NF-007, NF-011) before coding and are recorded in [Interfaces](../architecture/platform/interfaces.md#presentation-in-ide-core).
+- **Built-ins with their current ids**: 13 views (same titles and default docks as the WebView's old list), 3 activities (primary and secondary side bars, panel) and 13 status items. `tests/fixtures/presentation.txt` is the oracle.
+- **Order**: views and activities in registration order; status items by side, then ascending priority, then id, so every frontend lays them out alike.
+- **Registration rules**: one id namespace across kinds; contributions are namespaced by their extension (`publisher.ext/name`); titles and tooltips are plain text of at most 256 characters; icons are names, never paths; commands and data sources must be registered (a data source must be a query); built-in content and isolated views are refused to contributors; at most 64 entries per origin; `RESERVED_IDS` (trust, sharing, AI approval, attribution) cannot be contributed. Only the owning origin removes an entry; built-ins stay. A removed id can come back only from its owner.
+- **Invalidations**: registering or removing marks `Registry{Presentation}`; removing also marks `Presentation`, so shown declarative data is pulled again.
+- **Declarative data**: typed cells (text, number, badge, icon, path, timestamp), row actions as registered command ids with arguments, paging by cursor, `truncated`, and the origin as attribution. The core bounds every page with public limits (256 KiB, 500 rows, depth 8, 8 cells, 4 actions, 256 characters), removes control characters, replaces unknown icons and drops actions naming unregistered commands. `Ide::request_view_data` calls the view's query through the capability registry as the person; `Ide::view_data` answers `Pending`, `Ready(page)` or `Failed`.
+- **Session host**: commands `presentation`, `view_data_request`, `view_data`, `view_data_release`; events `presentationChanged` and `viewDataChanged {view, stale}`. A pending answer is picked up in the owner's turn and announced, so the page draws a pending state without polling. A view's `refresh_on` kinds and `Presentation` mark shown data stale. Capability `presentation` in `hello`.
+- **WebView** (fix-level, under the feature freeze): `dock.ts` takes its list from the core (`setViews`), keeping the built-in list only until the host answers or for a host without `presentation`. Built-in views keep their renderers and availability checks; a contributed tree view is drawn by `DeclarativeView.tsx` (WAI-ARIA tree: arrows, Home, End, Enter; `aria-level`, `aria-setsize`, `aria-posinset`, `aria-expanded`; accessible names from label and cells; roving focus), text only, with "From" and the origin, and a truncation note.
+- **egui**: the View menu lists the core's views and toggles those egui draws as panels (problems, tasks, debug, terminal, search, AI). It does not draw contributed views (fallback frontend, ADR 0029).
+- **`DocumentClosed`** (request from the native frontend thread): `Ide::close_document` now marks it; every close goes through it (the person, deleted files, removed roots, transactions).
+- **`validate::page`** in `ide-ai`: a validator for paged queries (an optional cursor of 1 to 256 characters).
+
+### Decisions
+
+- **Two invalidations, two meanings.** `Registry{Presentation}` says the list changed; `Presentation` says shown declarative data is stale. Removal marks both.
+- **Ids are never reused by another origin**, so a frontend can tell a removal from a rename (native frontend request).
+- **Docks stay Left, Right, Bottom.** Floating and other places belong to the workbench model.
+- **Built-in availability stays in each frontend.** The core's `when` conditions are coarse (folder open, capability); the frontends keep their finer checks for built-in views and use the conditions for contributed ones.
+- **Row action arguments are carried but not yet passed.** `execute_command` takes no arguments today, so the page runs the action's command without them.
+- **Output channels and toolchain changes get no invalidation here.** The native frontend asked for both; new variants are a contract version change, so they move to PF-011 with the toolchain reporter already listed there.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Every existing view, activity and status item registered with its current id | `built_in_views_and_status_items_are_unchanged` (oracle `presentation.txt`); `the_page_reads_the_core_list` (host) |
+| Both frontends build their view lists from the core | `dock.ts` `setViews` on `presentation` and `presentationChanged`; Vitest `view list` tests; egui View menu iterates `Ide::presentation().views()` |
+| Registration, removal and invalidation | `registration_and_removal_mark_invalidations_and_never_reuse_ids`; host test `a_contributed_tree_arrives_at_once_or_later_and_its_removal_is_announced` |
+| Stable order | `status_items_have_one_stable_order` |
+| Declarative model: bounded rows and depth, paging, typed cells, actions, no markup | `a_declarative_tree_is_lazy_paged_bounded_and_attributed`, `hostile_view_data_is_contained` |
+| Hostile registrant: oversized data, markup, unknown commands, reserved ids, flood | `a_hostile_registrant_is_refused`, `hostile_view_data_is_contained` |
+| Text rendered as text with attribution | Vitest `draws contributor markup as text`, `shows the origin and a pending state`; host test checks `<b>` arrives as text |
+| One kind end to end with keyboard and accessible names | Vitest `tree model` and `rendering`; browser audit (below) |
+| Lazy activation | `a_declarative_tree_is_lazy_paged_bounded_and_attributed` (no call until asked), `many_contributions_cost_nothing_while_hidden` |
+| Synthetic second registrant | `acme.*` entries in `tests/presentation.rs` (core) and `tests/presentation.rs` (app) |
+| Safety-critical chrome not contributable | `RESERVED_IDS`; trust status item refused in `a_hostile_registrant_is_refused` |
+| `DocumentClosed` marked | `files::every_close_marks_document_closed` |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core -p ide-ai -p ide-contracts --no-fail-fast` | 59 suites: 518 passed, 0 failed, 23 ignored |
+| `cargo clippy --all-targets -- -D warnings` in `session-host` and `src-tauri` | Clean |
+| `session-host` library tests | 9 pass |
+| `src-tauri`: `cargo test --lib`, then each `--test` target in turn (Xvfb; run one by one because the disk filled during a full build) | 24 suites: 95 passed, 0 failed, 3 ignored |
+| `UPDATE_CONTRACT=1 cargo test contract` then `cargo test contract` | Contract regenerated, digest test passes |
+| `npx tsc --noEmit`; `npx vitest run` | Clean; 33 files, 1431 tests pass |
+| `node scripts/a11y-browser.mjs` (Chromium, Playwright) | The contributed tree view (opened, then expanded with the keyboard) audits with 0 problems, as do the explorer, search, debug, AI and palette views. The harness had fallen behind the host (layout and workspace fields since tasks 002 and 011); fixed here. Its last step, the Extensions dialog opened from the palette, still times out; it is not in CI and is unrelated to this package |
+| `npm run build` in `docs` | Succeeds (one existing CSS minimizer warning) |
+
+### Measurements (B-3, B-4)
+
+`cargo run --release -p ide-core --example presentation_memory`, Linux virtual machine. Advisory only. Registry heap is counted from capacities (allocator overhead not included); the resident-set delta is page-granular.
+
+| Contributions | Registry bytes | Added | Per contribution | RSS delta KiB | Capability calls |
+|---|---|---|---|---|---|
+| 0 | 10,950 | 0 | 0 | 0 | 0 |
+| 10 | 15,370 | 4,420 | 442 | 4 | 0 |
+| 100 | 56,392 | 45,442 | 454 | 44 | 0 |
+
+Hidden contributions cost their descriptors only (about 450 bytes each) and start no work.
+
+### Limitations and unverified behaviour
+
+- Only the tree kind is drawn, and only by the WebView. Table, list, form, text and Markdown are specified; NF-022 and P4-035 draw them. egui draws no contributed views.
+- No manifest field registers views yet; only in-process registrants (tests) can. Isolated views stay refused.
+- Row action arguments are not passed to commands (see Decisions). Settings sections are registered but no frontend reads them yet.
+- Status items with query text are registered and listed, but neither frontend draws contributed status items yet; built-in items keep their renderers.
+- The browser audit's Extensions dialog step fails (see Checks run). The real-app AT-SPI check (`a11y_tree_check.py`) was not run locally for this package; it runs in extended CI.
+- Native frontend requests moved to PF-011: invalidations for toolchain discovery and installs, and for output channels.

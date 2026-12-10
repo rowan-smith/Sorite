@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "vcsChanged" } | { "type": "toolchainsChanged" } | { "type": "managedToolchainsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "presentationChanged" } | { "type": "viewDataChanged", view: string, stale: boolean, } | { "type": "vcsChanged" } | { "type": "toolchainsChanged" } | { "type": "managedToolchainsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -1144,6 +1144,68 @@ time: number, label: string, bytes: number, };
 
 export type WireHistory = { "status": "off", folder: string, } | { "status": "excluded", folder: string, enabled: boolean, reason: string, } | { "status": "loading", folder: string, } | { "status": "ready", folder: string, enabled: boolean, entries: Array<WireHistoryEntry>, };
 
+export type WireDock = "left" | "right" | "bottom";
+
+export type WireViewKind = "builtIn" | "tree" | "table" | "list" | "form" | "text" | "markdown";
+
+export type WireView = { id: string, 
+/**
+ * Plain text.
+ */
+title: string, 
+/**
+ * A name from the page's icon set.
+ */
+icon: string | null, dock: WireDock, 
+/**
+ * Offered only with a folder open.
+ */
+requiresWorkspace: boolean, 
+/**
+ * Offered only when the host reports these capabilities.
+ */
+capabilities: Array<string>, kind: WireViewKind, 
+/**
+ * Who contributed it, shown by the page beside contributed content.
+ */
+attribution: string, };
+
+export type WireViewGroup = { id: string, title: string, views: Array<string>, };
+
+export type WireStatusItem = { id: string, 
+/**
+ * `true` on the right of the status bar.
+ */
+right: boolean, priority: number, command: string | null, 
+/**
+ * Drawn by the page's own code (`true`), or from a query's text.
+ */
+builtIn: boolean, tooltip: string | null, attribution: string, };
+
+export type WirePresentation = { views: Array<WireView>, activities: Array<WireViewGroup>, status: Array<WireStatusItem>, };
+
+export type WireCell = { "kind": "text", "value": string } | { "kind": "number", "value": number } | { "kind": "badge", "value": string } | { "kind": "icon", "value": string } | { "kind": "path", "value": string } | { "kind": "timestamp", "value": number };
+
+export type WireRowAction = { title: string, 
+/**
+ * A registered command, run through `execute_command`.
+ */
+command: string, args: unknown, };
+
+export type WireTreeRow = { id: string, label: string, cells: Array<WireCell>, actions: Array<WireRowAction>, children: Array<WireTreeRow>, };
+
+export type WireTreePage = { rows: Array<WireTreeRow>, 
+/**
+ * Cursor for the next page.
+ */
+next: string | null, 
+/**
+ * Something was cut or cleaned to fit the limits.
+ */
+truncated: boolean, attribution: string, };
+
+export type WireViewData = { "state": "idle" } | { "state": "pending" } | { "state": "ready", page: WireTreePage, } | { "state": "failed", error: string, };
+
 export type WireHistoryText = { "status": "loading" } | { "status": "ready", text: string, } | { "status": "failed", message: string, };
 
 export type WireDeletedFile = { 
@@ -1643,6 +1705,14 @@ export type HistoryPathArgs = { generation: string,
  */
 path: string, };
 
+export type ViewDataArgs = { generation: string, view: string, 
+/**
+ * The cursor of a later page.
+ */
+page: string | null, };
+
+export type ViewArgs = { generation: string, view: string, };
+
 export type VcsRepoArgs = { generation: string, 
 /**
  * A repository id from `vcs_state`.
@@ -2097,6 +2167,10 @@ export interface Commands {
   symbol_results: { args: GenerationArgs; reply: WireSymbols | null };
   open_symbol: { args: OpenSymbolArgs; reply: null };
   history_state: { args: HistoryPathArgs; reply: WireHistory };
+  presentation: { args: GenerationArgs; reply: WirePresentation };
+  view_data_request: { args: ViewDataArgs; reply: WireViewData };
+  view_data: { args: ViewArgs; reply: WireViewData };
+  view_data_release: { args: ViewArgs; reply: null };
   vcs_state: { args: GenerationArgs; reply: WireVcsState };
   vcs_refresh: { args: GenerationArgs; reply: null };
   toolchain_list: { args: GenerationArgs; reply: WireToolchains };
@@ -2166,4 +2240,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "f4c562fdd51ac17a";
+export const CONTRACT_DIGEST = "0f86fa22f32d524f";

@@ -856,6 +856,22 @@ impl AxiomApp {
 
     // ---- panels -----------------------------------------------------------------
 
+    /// The open flag of a core view this frontend draws as a panel, or
+    /// `None` for views it does not draw (the explorer is always shown,
+    /// references follow the location list; contributed views and the
+    /// WebView-only views are not drawn here).
+    fn view_open(&mut self, id: &str) -> Option<&mut bool> {
+        match id {
+            "problems" => Some(&mut self.show_problems),
+            "tasks" => Some(&mut self.tasks.open),
+            "debug" => Some(&mut self.debug.open),
+            "terminal" => Some(&mut self.terminal.open),
+            "search" if self.ide.workspace().is_some() => Some(&mut self.search.open),
+            "ai" if self.ide.settings().ai.is_some() => Some(&mut self.chat.open),
+            _ => None,
+        }
+    }
+
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mut command: Option<String> = None;
         // Titles and effective shortcuts come from the command registry,
@@ -915,7 +931,25 @@ impl AxiomApp {
             });
             ui.menu_button("View", |ui| {
                 item(ui, ids::COMMAND_PALETTE, "");
-                item(ui, ids::TOGGLE_PROBLEMS, "");
+                // The views come from the core's list (PF-010); this
+                // fallback frontend offers those it draws.
+                let views: Vec<(String, String)> = self
+                    .ide
+                    .presentation()
+                    .views()
+                    .iter()
+                    .map(|v| (v.id.clone(), v.title.clone()))
+                    .collect();
+                for (id, title) in views {
+                    if let Some(open) = self.view_open(&id) {
+                        let mut shown = *open;
+                        if ui.checkbox(&mut shown, title).changed() {
+                            *open = shown;
+                            ui.close();
+                        }
+                    }
+                }
+                ui.separator();
                 item(ui, ids::TOGGLE_THEME, "");
                 ui.menu_button("Theme", |ui| {
                     let current = self.ide.theme().id.clone();

@@ -462,7 +462,7 @@ pub struct Ide {
     themes: Vec<Theme>,
     theme: Theme,
     decorators: Vec<Box<dyn DecorationProvider>>,
-    commands: CommandRegistry,
+    pub(crate) commands: CommandRegistry,
     pub(crate) trust: TrustStore,
     /// The workspace's root folders in the user's order (empty: nothing
     /// open). The first is the primary root that single-folder callers see
@@ -504,6 +504,8 @@ pub struct Ide {
     /// Proposals waiting for review, change journals (PF-008).
     pub(crate) proposals: crate::proposals::ProposalStore,
     pub(crate) capabilities: crate::capabilities::CapabilityState,
+    /// Views, activities, status items and settings sections (PF-010).
+    pub(crate) presentation: crate::presentation::PresentationRegistry,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -705,6 +707,7 @@ impl Ide {
             resources: resources::ResourceState::default(),
             proposals: crate::proposals::ProposalStore::default(),
             capabilities: crate::capabilities::CapabilityState::builtin(),
+            presentation: crate::presentation::PresentationRegistry::builtin(),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -1349,6 +1352,11 @@ impl Ide {
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
+        // Every close (the person's, a deleted file, a removed folder)
+        // comes through here.
+        self.mark(crate::invalidations::Invalidation::DocumentClosed {
+            doc: crate::invalidations::document(id),
+        });
         Ok(())
     }
 

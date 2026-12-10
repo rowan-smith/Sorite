@@ -67,6 +67,8 @@ export type {
   WireHistory,
   WireHistoryEntry,
   WireHistoryText,
+  WirePresentation,
+  WireViewData,
   WireDeletedFile,
   WireDeletedFiles,
   WireFileOperation,

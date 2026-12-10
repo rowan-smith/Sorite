@@ -104,6 +104,13 @@ Delivery is bounded per consumer. On overflow a consumer's pending entries colla
 - One call path for every caller: look up, access check with the registered class, the caller's limits, handler. Results are bounded and marked when cut; every call has a deadline and can be cancelled; a result for an older revision or permission epoch is returned as `Stale`.
 - Background callers (agents, extensions) are held to calls in flight and calls per minute, and their scans queue behind the person's (I-10). Counters by origin and caller record calls, denials, failures, time and bytes.
 
+### As built (PF-010)
+
+- `PresentationRegistry` (`ide-core/src/presentation.rs`, `Ide` field `presentation`) lists the 13 built-in views, 3 activities and 13 status items with the ids the frontends already used; `tests/fixtures/presentation.txt` is the oracle. Shapes are in [Interfaces](./interfaces.md#presentation-in-ide-core).
+- Contributions are namespaced, length-bounded plain text, at most 64 per origin, and refer only to registered commands and queries. Built-in content and isolated views are refused to contributors.
+- Declarative data comes from a query through the capability registry, so it gets the access check, caller limits and accounting of PF-009, then is bounded and attributed by the core. Nothing is queried for a view no frontend shows.
+- The session host exposes `presentation`, `view_data_request`, `view_data` and `view_data_release` with events `presentationChanged` and `viewDataChanged`; the WebView builds its view list from it and draws the tree kind; egui's View menu lists the core's views it draws.
+
 ## 5. Caller identity and access classification
 
 Every registry call carries a **caller**:

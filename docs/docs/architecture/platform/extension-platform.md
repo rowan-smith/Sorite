@@ -58,6 +58,10 @@ Tiers 0 and 1 need no new runtime and cover a large part of the ecosystem: most 
 | AI tools, context, workflows, agents | Capabilities, workflows | 0 workflows, 2 tools and context, adapter for external agents | See [AI platform](./ai-platform.md) |
 | External service integrations | Providers (integration), Commands | 2 | Network permission per host |
 
+:::info Presentation registry (PF-010)
+Views, activities, status items and settings sections now register in the core ([shapes](./interfaces.md#presentation-in-ide-core)). A declarative view names a registered query for its data; the core bounds and attributes every page, and frontends draw it as text. The tree kind is drawn by the WebView; the other kinds are specified and come with NF-022 and P4-035. Manifest format 3 has no `[[contributes.views]]` yet, so only in-process registrants (tests today) can add views; isolated views stay refused until an enforceable boundary exists.
+:::
+
 ## Manifest (format 4, proposed)
 
 Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading unchanged, as today. Unknown fields stay errors.
