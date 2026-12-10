@@ -271,26 +271,11 @@ impl Ide {
         permission: Permission,
         path: &Path,
     ) -> Result<Authorization, String> {
-        let root = self
-            .owner_root(path)
-            .ok_or_else(|| format!("{} is outside the open folders", path.display()))?;
-        let resolved = self.trust.resolve(root.root(), permission);
-        if !resolved.is_granted() {
-            return Err(match permission {
-                Permission::WorkspaceExecution => {
-                    format!("{} is restricted; trust it to run its tools", root.label())
-                }
-                Permission::ExternalSharing => format!(
-                    "sharing {} with external services is turned off",
-                    root.label()
-                ),
-            });
-        }
-        Ok(Authorization {
-            permission,
-            epoch: root.epoch(),
-            root: root.root().to_path_buf(),
-        })
+        let request = crate::access::Request::new(crate::access::class_of_permission(permission))
+            .at(path)
+            .needs(permission);
+        self.check(&crate::access::user(), request)
+            .map_err(|e| crate::access::reason(&e))
     }
 
     /// Decisions for `permission` around the root that owns `path`, for

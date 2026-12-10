@@ -66,7 +66,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition,
 ## Order
 
 - **Checkpoint passed 2026-12-10:** Stage A (PF-001 to PF-003) approved at the Phase 3 013E checkpoint, with ADR 0042, ADRs 0055 to 0057 and the owner's pass over ADR statuses.
-- PF-005: Caller identity and access classification (`005-caller-identity-access-classes.md`; depends: PF-002; size M; R-06)
 - PF-006: Subsystem ownership and lifecycle inside the core (`006-subsystem-ownership.md`; depends: PF-004, PF-005; size L; R-13, R-16, R-23)
 - PF-006A: Execution-target foundation and the remote-readiness test target (`006A-execution-target-foundation.md`; depends: PF-002, PF-004, PF-006; shapes confirmed with NF-008; size S; R-19 part, owner requirement 1)
 - PF-007: Command handler registry (`007-command-handler-registry.md`; depends: PF-005, PF-006; size M; R-01, R-07)

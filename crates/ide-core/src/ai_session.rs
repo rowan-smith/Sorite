@@ -1347,6 +1347,8 @@ impl AiSession {
         })
     }
 
+    /// The user approved the waiting task (a frontend's approval command):
+    /// the confirmation is bound to this run and used once.
     pub fn agent_approve_task(&mut self, ide: &mut Ide) -> Result<(), String> {
         self.with_agent(ide, |run, service, host, now| {
             run.approve_execution(service, host, now)

@@ -71,14 +71,39 @@ pub struct AgentTools {
     finished: BTreeMap<u64, Result<ToolOutput, ToolError>>,
     /// Model name recorded on proposals.
     model: String,
+    /// This run, as the caller of every tool (set by the AI host).
+    run: u64,
+}
+
+/// The operation a user's approval of an agent's task names: the
+/// approved plan's fingerprint, so it cannot confirm another plan.
+pub fn run_task_operation(plan: &ExecutionPlan) -> String {
+    format!("ai.run-task:{:x}", plan.fingerprint)
 }
 
 impl AgentTools {
     pub fn new(model: &str) -> Self {
+        static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
             model: model.to_owned(),
+            run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             ..Self::default()
         }
+    }
+
+    /// The caller every tool call of this run is checked as. Built by the
+    /// AI host; nothing the model sends can change it.
+    pub fn context(&self) -> crate::access::CallContext {
+        let (provider, model) = self.model.split_once('/').unwrap_or(("", &self.model));
+        crate::access::CallContext::new(
+            crate::access::Caller::Agent {
+                run: self.run,
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            },
+            crate::access::CancelToken::new(),
+            crate::access::Deadline::NONE,
+        )
     }
 
     /// The proposal waiting for the user's review, if any.
@@ -128,6 +153,78 @@ impl AgentTools {
 pub struct ToolSession<'a> {
     pub ide: &'a mut Ide,
     pub tools: &'a mut AgentTools,
+}
+
+/// The access class of each built-in tool by id: the host assigns it at
+/// registration; a call never claims one. Agrees with [`tool_class`].
+pub fn tool_class_of(id: &str) -> Option<crate::access::AccessClass> {
+    use crate::access::{AccessClass, Privilege, Sensitivity};
+    Some(match id {
+        "axiom.list_files" | "axiom.project_info" => AccessClass::Query(Sensitivity::Structure),
+        "axiom.read_range" | "axiom.search_text" | "axiom.definitions" | "axiom.references"
+        | "axiom.diagnostics" => AccessClass::Query(Sensitivity::Content),
+        "axiom.task_results" => AccessClass::Query(Sensitivity::Runtime),
+        "axiom.debugger_snapshot" => AccessClass::Query(Sensitivity::Debugger),
+        "axiom.propose_edit" => AccessClass::Proposal,
+        "axiom.run_task" => AccessClass::Privileged(Privilege::Process),
+        _ => return None,
+    })
+}
+
+/// The access class of a tool call, assigned here by the host, never
+/// claimed by the call.
+pub fn tool_class(input: &ToolInput) -> crate::access::AccessClass {
+    use crate::access::{AccessClass, Privilege, Sensitivity};
+    match input {
+        ToolInput::ListFiles(_) | ToolInput::ProjectInfo => {
+            AccessClass::Query(Sensitivity::Structure)
+        }
+        ToolInput::ReadRange(_)
+        | ToolInput::SearchText(_)
+        | ToolInput::Definitions(_)
+        | ToolInput::References(_)
+        | ToolInput::Diagnostics(_) => AccessClass::Query(Sensitivity::Content),
+        ToolInput::TaskResults => AccessClass::Query(Sensitivity::Runtime),
+        ToolInput::DebuggerSnapshot => AccessClass::Query(Sensitivity::Debugger),
+        ToolInput::ProposeEdit(_) => AccessClass::Proposal,
+        ToolInput::RunTask(_) => AccessClass::Privileged(Privilege::Process),
+    }
+}
+
+impl ToolSession<'_> {
+    /// The access check for one tool call, as this run.
+    fn check_tool(
+        &mut self,
+        input: &ToolInput,
+        approved: Option<&ExecutionPlan>,
+    ) -> Result<(), ToolError> {
+        use crate::access::{AccessClass, Request, reason};
+        let cx = self.tools.context();
+        let class = tool_class(input);
+        let request = Request::new(class);
+        let decided = if matches!(class, AccessClass::Privileged(_)) {
+            let Some(plan) = approved else {
+                return Err(ToolError::new(
+                    ToolErrorKind::Denied,
+                    "a task runs only after the user approves it",
+                ));
+            };
+            // An approved plan exists only after the user approved it in
+            // the agent's approval step (the AI host's user path); it is
+            // turned into a one-use confirmation of exactly that plan for
+            // this run. Trust for the task's own folder is checked when
+            // the task starts.
+            let operation = run_task_operation(plan);
+            let token = self.ide.confirm_for_user(&cx, &operation, None);
+            self.ide
+                .check_confirmed(&cx, request, &operation, Some(token))
+        } else {
+            self.ide.check(&cx, request)
+        };
+        decided
+            .map(|_| ())
+            .map_err(|e| ToolError::new(ToolErrorKind::Denied, reason(&e)))
+    }
 }
 
 impl std::fmt::Debug for ToolSession<'_> {
@@ -624,6 +721,7 @@ impl ToolHost for ToolSession<'_> {
         approved: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         self.ide.sharing_allowed().map_err(unavailable)?;
+        self.check_tool(input, approved)?;
         let done = |r: Result<ToolOutput, ToolError>| r.map(ToolStart::Done);
         match input {
             ToolInput::ReadRange(r) => {

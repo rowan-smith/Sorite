@@ -428,9 +428,17 @@ impl Owner {
         confirmed: bool,
     ) -> Result<String, BridgeError> {
         let id = parse_id(plan, "plan")?;
+        // The user is the caller of every bridge command; a confirmation
+        // comes only from the host's native dialog and names this plan.
+        let cx = ide_core::access::user();
+        let confirmation = confirmed.then(|| {
+            let path = self.ide.vcs_plan_path(id);
+            let key = ide_core::Ide::vcs_operation_key(id);
+            self.ide.confirm_for_user(&cx, &key, path.as_deref())
+        });
         let run = self
             .ide
-            .vcs_run_operation(id, confirmed)
+            .vcs_run_operation_as(&cx, id, confirmation)
             .map_err(BridgeError::Refused)?;
         self.report_vcs_operation_changes();
         Ok(run.to_string())
