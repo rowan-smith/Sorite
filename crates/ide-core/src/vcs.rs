@@ -203,6 +203,8 @@ pub(crate) struct VcsState {
     /// Index writes (staging, marking resolved) per repository root: they
     /// run one at a time and never beside an operation in that repository.
     writes: IndexWrites,
+    /// Bounded lanes for every version-control job (PF-006, R-16).
+    pub(crate) pool: crate::pool::Pool,
 }
 
 #[derive(Default)]
@@ -283,6 +285,7 @@ impl VcsState {
             history: history::HistoryState::default(),
             merges: merge::MergeSessions::default(),
             writes: IndexWrites::default(),
+            pool: crate::pool::Pool::default(),
         }
     }
 
@@ -664,9 +667,7 @@ impl Ide {
         let tx = self.vcs.tx.clone();
         let waker = self.vcs.waker.clone();
         let generation = self.vcs.generation;
-        let spawned = std::thread::Builder::new()
-            .name("vcs-discovery".into())
-            .spawn(move || {
+        let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsStatus, move || {
                 let skip = |dir: &Path| {
                     dir.file_name()
                         .and_then(|n| n.to_str())
@@ -1063,9 +1064,7 @@ impl Ide {
         let waker = self.vcs.waker.clone();
         let generation = self.vcs.generation;
         let thread_key = key.clone();
-        let spawned = std::thread::Builder::new()
-            .name("vcs-status".into())
-            .spawn(move || {
+        let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsStatus, move || {
                 let result = provider.status(&repo, &ctx);
                 let _ = tx.send(Message::Status {
                     generation,

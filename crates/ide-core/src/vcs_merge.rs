@@ -294,9 +294,7 @@ impl Ide {
         let tx = self.vcs.merges.tx.clone();
         let waker = self.vcs.waker.clone();
         let path = path.to_path_buf();
-        let spawned = std::thread::Builder::new()
-            .name("vcs-merge".into())
-            .spawn(move || {
+        let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
                 let result = provider.conflict(&repo, &path, &ctx).map(|info| {
                     let auto = automatic(&info, &cancel);
                     Box::new((info, auto))
@@ -488,9 +486,7 @@ impl Ide {
         let path = path.to_path_buf();
         let root = repo.root.clone();
         let lock = self.vcs.writes.begin(&root);
-        std::thread::Builder::new()
-            .name("vcs-resolve".into())
-            .spawn(move || {
+        self.vcs.pool.spawn(crate::pool::Lane::VcsWrite, move || {
                 let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
                 let result = (|| {
                     // The file on disk is what gets recorded: it must be

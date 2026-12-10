@@ -510,9 +510,7 @@ impl Ide {
         self.vcs.diffs.applying += 1;
         let root = repo.root.clone();
         let lock = self.vcs.writes.begin(&root);
-        std::thread::Builder::new()
-            .name("vcs-change".into())
-            .spawn(move || {
+        self.vcs.pool.spawn(crate::pool::Lane::VcsWrite, move || {
                 // One index write at a time per repository: two quick
                 // stage clicks queue instead of racing for `index.lock`.
                 let result = {
@@ -725,9 +723,7 @@ impl Ide {
             .context(self.vcs_workspace_of(&repo.root), cancel.clone());
         let tx = self.vcs.diffs.tx.clone();
         let waker = self.vcs.waker.clone();
-        let spawned = std::thread::Builder::new()
-            .name("vcs-compare".into())
-            .spawn(move || {
+        let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
                 let read = |side: &DiffSide| -> Result<SideView, VcsError> {
                     let (snapshot, label) = match side {
                         DiffSide::Buffer => {
@@ -867,9 +863,7 @@ impl Ide {
                 let tx = self.vcs.diffs.tx.clone();
                 let waker = self.vcs.waker.clone();
                 let spawned =
-                    std::thread::Builder::new()
-                        .name("vcs-base".into())
-                        .spawn(move || {
+                    self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
                             let result = provider.content(&repo, &path, &base_rev, &ctx);
                             let _ = tx.send(Message::Base { doc, epoch, result });
                             waker();
@@ -926,9 +920,7 @@ impl Ide {
             g.diff_running = Some((revision, cancel.clone()));
             let tx = self.vcs.diffs.tx.clone();
             let waker = self.vcs.waker.clone();
-            let _ = std::thread::Builder::new()
-                .name("vcs-gutter".into())
-                .spawn(move || {
+            let _ = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
                     let result =
                         diff::diff_texts(&base_text, &text, DiffLimits::default(), &cancel).map(
                             |d| {
