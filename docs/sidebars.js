@@ -53,6 +53,7 @@ module.exports = {
         'architecture/security',
         'architecture/desktop-web',
         'architecture/native-frontend',
+        'architecture/native-rendering',
         {
           type: 'category',
           label: 'Platform foundations (proposed)',

@@ -16,7 +16,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-001 | Promote the view and model crates; queue, ledger and CI | Done (limits listed) |
 | NF-002 | Editor view text correctness | Done (one open defect, limits listed) |
 | NF-003 | The native application uses the editor view | Done (limits listed) |
-| NF-004 | Rendering: presenters, renderer choice, retained surface, caret | Pending |
+| NF-004 | Rendering: presenters, renderer choice, retained surface, caret | Done (VM-only evidence, ADR 0045 proposed) |
 | NF-005 | Accessibility foundation and document-relative text | Pending |
 | NF-006 | Input: input methods, key maps, clipboard, drag and drop | Pending |
 | NF-007 | Workbench model: views, docks, tabs, commands, menus, focus, core events | Pending |
@@ -38,6 +38,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-1 | The promoted editor view's shaping, bidirectional caret movement and emoji on Windows and macOS system fonts | No physical Windows or macOS machine | Tests pass on Linux (Ubuntu 24.04 container); Windows and macOS CI runners run the same tests in the extended tier | A physical Windows 11 and macOS machine, `cargo test -p ide-editor-view` and a visual check of the `shot` example output | NF-027 |
 | PV-3 | The application's editor with a real input method (IBus, Fcitx, Windows IME, macOS input sources) and a real screen reader (Orca, NVDA, Narrator, VoiceOver) | No physical machine or assistive technology here | Injected IME events and the AccessKit tree in the app's tests (NF-003); window check under Xvfb with the X keyboard | NF-005 and NF-006 scripts on physical machines with the named tools | NF-027 |
 | PV-2 | Everything the feasibility ledgers measured on a virtual machine (memory, start-up, key-to-pixels, idle CPU) | No physical hardware | VM-only figures in [Stage C](./frontend-feasibility-stage-c.md) | The NF-009 harness on physical machines of the three platforms | NF-027 |
+| PV-4 | The renderer defaults (glow on Linux, wgpu on Windows and macOS) and the caret's blink cost with a GPU | No physical hardware; no GPU in the VM | NF-004 measurements with software rendering only; Windows and macOS start-up in CI (runners) | `tools/native-frontend/measure_renderers.py` (or the NF-009 harness) on physical machines of the three platforms at 1080p and 4K | NF-027; reviewed at checkpoint A |
 
 ## Requests for shared-crate changes
 
@@ -301,6 +302,99 @@ PV-3 added (real input methods and screen readers with the application's editor)
 - The window check ran under Xvfb with software GL; nothing on physical hardware (PV-2, PV-3).
 - NF-002's open defect (wrapped mixed-direction rows) is unchanged.
 
+## NF-004: Rendering: presenters, renderer choice, retained surface, caret
+
+The editor now draws through one presenter interface with two implementations. The window renderer is chosen before the window opens, with overrides and a fallback. The caret blinks for 10 s after input on a GPU and stays steady with software rendering. The decision is proposed as [ADR 0045](../adr/0045-initial-renderer-and-caret.md). How it works: [native rendering](../architecture/native-rendering.md).
+
+### Changed files
+
+- `apps/desktop/src/present.rs`: the `Presenter` trait, `Target`, `MeshPresenter` (the NF-003 mesh), `RetainedPresenter` (a `raster::Retained` surface per pane, damaged rectangles uploaded to a texture), and the tolerance test with a small reference rasteriser for egui meshes.
+- `apps/desktop/src/renderer.rs` (new): `Choice`, `Backend`, `Platform`, `Gpu` probe (DRM render nodes, `/dev/dxg`), `decide` (command line, environment, settings, automatic), and `start` (fallback to the other renderer if the first cannot start). Six tests.
+- `apps/desktop/src/caret.rs` (new): the bounded blink (`Caret::phase` gives the visibility and when the next change is due), `Mode`, `auto`. Two tests.
+- `apps/desktop/src/main.rs`: `--renderer`, `--presenter`, `--caret`, `--window-size`; reads `[native]` from `settings.toml` before the window; the decision line; the app is created once by whichever renderer starts. `app.rs`: the decision in the `--perf-*` reports. `editor_host.rs`: the presenter and caret in the host; a repaint is requested only at the next caret phase.
+- `apps/desktop/Cargo.toml`: feature `wgpu` (eframe's wgpu renderer), on by default. `Cargo.lock`.
+- `crates/ide-editor-view`: `raster::Retained` and `testing::rasterize` blend translucent rectangles (they copied them as opaque; NF-003's tints are translucent). New test in `tests/retained.rs`.
+- `.github/workflows/ci.yml`: the Linux smoke test starts the application twice under Xvfb (automatic choice, then `--renderer wgpu`). The Windows and macOS jobs start it with the automatic choice.
+- `tools/native-frontend/measure_renderers.py` (new): the measurements below.
+- Docs: [native rendering](../architecture/native-rendering.md) (new), ADR 0045 (proposed), ADR index, native frontend page, limitations, dependencies (`wgpu`, `softbuffer`), this section. Raw data: `data/native-frontend-nf004.json`.
+- Core (Phase 3 owner): `[native]` settings table, NF-R2.
+
+### Decisions
+
+- **Mesh presenter by default; the retained surface is the reference.** Inside egui, which repaints the whole window, the retained surface saved no CPU (same blink cost, same frame cost at 1080p, more at 4K) and cost 10 MiB at 1280 × 800 and 100 MiB at 4K. It stays maintained, tested, and selectable.
+- **Glow on Linux, wgpu on Windows and macOS, each the other's fallback.** On the measured machine, glow used about 40 MiB less memory, started about 30 ms sooner, had lower key-to-pixels latency, and cost a third to a fifth of the frame CPU. Windows runners cannot start glow (no OpenGL 2), and OpenGL is deprecated on macOS. The Windows and macOS defaults rest on that platform fact, not on a measurement of wgpu there.
+- **Caret: auto = steady in software, bounded blink on a GPU.** The blink's whole-window repaint cost 7 to 60 times the idle budget in software. Its cost on a GPU is not measured (pending).
+- **No child surface, no third-party CPU backend.** The measurements did not call for either (ADR 0044's rule).
+- **Settings key through the Phase 3 owner.** `[native] renderer` and `caret` were added to the core's settings (NF-R2, Phase 3 commits 6dc4226 and 7c44a64, where the caret default became `auto`).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| One presenter interface; mesh and retained implementations | `present::Presenter`, `MeshPresenter`, `RetainedPresenter`; the host calls `presenter.present` once per shown pane |
+| Each presenter draws the same scene within a stated tolerance | `presenters_draw_the_same_scene`: both presenters' egui output, rasterised, against `testing::rasterize` at scales 1, 1.5 and 2, with tints, squiggles, strikes, a translucent overlay, mixed scripts, a caret on and off. Tolerance: every channel within 2; observed: identical |
+| Damage tracking: unchanged scene redraws nothing; one line redraws its band | `tests/retained.rs`: `a_frame_costs_what_changed_and_a_blink_costs_the_caret`, `translucent_rectangles_blend_and_an_unchanged_scene_redraws_nothing`; the presenter test checks that the second frame uploads less than a quarter of the surface |
+| Evaluate glow, wgpu, retained inside a GPU workbench, software path | Measurements below: four combinations at two resolutions. The software path is this machine (llvmpipe and lavapipe) |
+| Default per platform, alternatives, what would change it | ADR 0045 |
+| Selection before the first window, overrides, diagnostic line | `renderer::decide` tests (`command_line_beats_environment_beats_settings`, `unknown_values_are_ignored_and_reported`, `the_automatic_choice_per_platform`); real runs logged `renderer wgpu (settings) ...` with a `settings.toml`, and `renderer wgpu (--renderer) ...` |
+| Fallback when a renderer cannot start | `a_renderer_that_cannot_start_is_followed_by_the_other`, `a_renderer_missing_from_the_build_falls_back`; real run with the OpenGL libraries replaced by empty files (`LD_LIBRARY_PATH`): glow failed ("no glutin configs"), wgpu started, report `[running: wgpu]` |
+| Caret default by measured idle CPU | Idle CPU rows below; `caret::tests` |
+| Idle CPU at rest is zero | 0.00 s per 10 s, focused after the blink and unfocused, for every candidate at both resolutions |
+| No view or model code names a renderer | Renderer names appear only in `apps/desktop/src/renderer.rs`, `main.rs` and `present.rs` |
+| No shaders of our own | Both presenters use egui meshes and textures only |
+| Bounds | Retained surfaces at most 4; caret repaints only during the 10 s blink; [native rendering, bounds](../architecture/native-rendering.md#bounds) |
+| The default works on three systems in CI, including a software-rendered run | Linux: the smoke step (Xvfb, llvmpipe) for every push touching the app. Windows and macOS: new launch step in the extended tier; first result reported in the checkpoint A report |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check` | Pass |
+| `cargo clippy --locked --all-targets -p ide-editor-view -p axiom-desktop -- -D warnings`, and again with `--no-default-features` | Pass |
+| `cargo test --locked -p ide-editor-view -p axiom-desktop` | All pass: `axiom` 44 (8 new), 4 ignored real-tool tests not run (tools not installed); editor view all pass (1 new) |
+| `cargo deny --locked check licenses bans sources` | Pass (`wgpu` added) |
+| `tools/native-frontend/measure_renderers.py` at 1920 × 1080 and 3840 × 2160 | Results below; one run gave "no window" (wgpu, mesh, idle CPU, 1080p run 3) and is excluded |
+| `cd docs && npm run build` | Success |
+
+### Measurements
+
+Advisory, **virtual machine only**: cloud container, 4 vCPU (Xeon 2.1 GHz), no GPU device; Mesa 25.2.8 llvmpipe for OpenGL (glow) and lavapipe for Vulkan (wgpu); Xvfb at 24 bit, scale 1, no refresh rate. Release builds. Medians of 3 runs. Window 1280 × 800 for start-up, memory, idle CPU and key to pixels on the 1920 × 1080 screen. Window 3840 × 2160 for every 4K figure. The frame figures use a 1920 × 1080 window on the smaller screen.
+
+| | glow, mesh | glow, retained | wgpu, mesh | wgpu, retained |
+|---|---|---|---|---|
+| Text shown after start, small file | 137 ms | 144 ms | 165 ms | 177 ms |
+| Text shown after start, 900 K file | 300 ms | 311 ms | 338 ms | 333 ms |
+| Idle PSS, small file, 1280 × 800 | 95.7 MiB | 105.2 MiB | 135.7 MiB | 148.4 MiB |
+| Idle PSS, 900 K file, 1280 × 800 | 130.6 MiB | 139.5 MiB | 170.6 MiB | 181.1 MiB |
+| Idle PSS, small file, 4K | 122.1 MiB | 222.8 MiB | 227.9 MiB | 361.6 MiB |
+| Key to pixels, 900 K file, median / p95 | 10.9 / 14.1 ms | 11.0 / 14.7 ms | 14.2 / 17.8 ms | 14.5 / 18.3 ms |
+| Frame CPU while typing, median / p95, 1920 × 1080 | 1.7 / 2.0 ms | 1.7 / 2.2 ms | 6.0 / 25.4 ms | 6.1 / 9.7 ms |
+| Frame CPU while typing, median / p95, 4K | 3.0 / 4.4 ms | 3.7 / 4.5 ms | 14.7 / 18.0 ms | 15.7 / 37.0 ms |
+| CPU while the caret blinks, per 9 s, 1280 × 800 | 0.36 s | 0.35 s | 0.44 s | 0.42 s |
+| CPU while the caret blinks, per 9 s, 4K | 2.30 s | 2.59 s | 2.76 s | 3.06 s |
+| CPU at rest, focused or unfocused, per 10 s | 0 | 0 | 0 | 0 |
+
+Memory split (PSS, small file, 1280 × 800): wgpu adds about 22 MiB of file-backed and 15 MiB of shared memory (Vulkan driver and its buffers). The retained presenter adds anonymous memory: 9.6 MiB at 1280 × 800 and 103 MiB at 4K. Stripped binary: 50.1 MB with glow only, 55.5 MB with both renderers.
+
+Reading: on a machine without a GPU, glow with the mesh presenter is the cheapest on every measure. The blink misses the 0.05 s per 10 s budget in every combination, so the caret is steady by default there. None of this says how a GPU behaves (PV-4).
+
+### Parity lines closed
+
+The caret-blink test group (`blink.test.ts`): the WebView stops blinking 10 s after a transaction or focus change. The native caret does the same (`caret::tests`), and also stays steady with software rendering.
+
+### Pending verification
+
+PV-4 added (renderer defaults and blink cost on hardware; Windows and macOS start-up with wgpu on physical machines).
+
+### Limitations and unverified behaviour
+
+- Every figure is from one virtual machine with software rendering. The Windows and macOS defaults rest on the OpenGL facts above, not on measurements of wgpu on those systems.
+- Software rendering is known before the window only on Linux. On Windows and macOS the automatic caret blinks even when the adapter turns out to be a software one (WARP, or Apple's software renderer).
+- The retained presenter is opt-in and costs memory at high resolutions; it does not reduce CPU inside egui.
+- Scale and refresh rate were fixed (1, none). Behaviour at fractional scales is covered by the presenter test, not measured.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -309,7 +403,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 |---|---|---|
 | Typing rules | `conveniences.test.ts`, `src-tauri/tests/typing_vectors.rs`, `typing-vectors.json` | **NF-001** (1,232 vectors through the view and the core, `ide-workbench` test `editing`) |
 | Editor behaviour | `sync`, `highlight`, `snippets`, `sticky`, `semantics`, `lifecycle` (Vitest); `src-tauri/tests/editing.rs`, `documents.rs`, `disk.rs` | NF-013 (editing), NF-014 (language features), NF-024 (external changes) |
-| Caret blink | `blink.test.ts` | NF-004 |
+| Caret blink | `blink.test.ts` | **NF-004** (`caret::tests`) |
 | Workbench layout, tabs, commands | `dock`, `tabsModel`, `workbench`, `roots` (Vitest); `src-tauri/tests/workbench.rs`, `roots.rs` | NF-007 (model), NF-011 (shell) |
 | Explorer, files, history | `explorer`, `fileNames`, `history`; `src-tauri/tests/files.rs`, `history.rs` | NF-012 |
 | Search, problems, symbols | `problems`; `src-tauri/tests/search.rs`; `session-host/src/search.rs` | NF-015 |

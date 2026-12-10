@@ -4,7 +4,7 @@
 //! `glow` OpenGL path, or `wgpu` when built with the `wgpu` feature), and
 //! the editor presenter ([`crate::present`]). The command line wins, then
 //! the environment (`SORITE_RENDERER`, `SORITE_PRESENTER`), then
-//! settings, then the automatic choice. The decision and its reason are
+//! `[native] renderer` in settings.toml, then the automatic choice. The decision and its reason are
 //! logged on one line and shown in diagnostics.
 //!
 //! When the chosen renderer cannot start (no OpenGL context, no wgpu
@@ -77,6 +77,26 @@ pub enum Gpu {
     Unknown,
 }
 
+/// The operating system the default is chosen for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Linux,
+    Windows,
+    MacOs,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+}
+
 /// Where each answer came from.
 #[derive(Debug, Clone, Default)]
 pub struct Asked {
@@ -112,7 +132,7 @@ fn parse<T: std::str::FromStr>(
     }
 }
 
-pub fn decide(asked: &Asked, gpu: Gpu, wgpu_built: bool) -> Decision {
+pub fn decide(asked: &Asked, platform: Platform, gpu: Gpu, wgpu_built: bool) -> Decision {
     let mut notes = Vec::new();
     let (choice, from) = if let Some(c) = asked.cli_renderer {
         (c, "--renderer")
@@ -134,8 +154,8 @@ pub fn decide(asked: &Asked, gpu: Gpu, wgpu_built: bool) -> Decision {
             notes.push("wgpu not in this build".to_owned());
             (Backend::Glow, "wgpu unavailable".to_owned())
         }
-        // The default: see ADR 0045 for the measurements behind it.
-        Choice::Auto => (Backend::Glow, auto_reason(gpu).to_owned()),
+        // The default: see ADR 0045 for the evidence behind it.
+        Choice::Auto => auto(platform, gpu, wgpu_built),
     };
     let fallback = match backend {
         Backend::Glow if wgpu_built => Some(Backend::Wgpu),
@@ -173,11 +193,31 @@ pub fn decide(asked: &Asked, gpu: Gpu, wgpu_built: bool) -> Decision {
     }
 }
 
-fn auto_reason(gpu: Gpu) -> &'static str {
-    match gpu {
-        Gpu::Present => "auto: GPU present",
-        Gpu::Absent => "auto: no GPU device, software OpenGL",
-        Gpu::Unknown => "auto",
+/// The automatic choice (ADR 0045, provisional until measured on
+/// hardware):
+///
+/// * Linux: glow. On the measured machine it started sooner and held about
+///   40 MiB less than wgpu, with or without a GPU device.
+/// * Windows and macOS: wgpu (Direct3D 12, Metal). Windows machines without
+///   an OpenGL 2 driver (CI runners, some virtual machines and remote
+///   sessions) cannot start glow at all; OpenGL is deprecated on macOS.
+///
+/// Either way the other renderer is the fallback.
+fn auto(platform: Platform, gpu: Gpu, wgpu_built: bool) -> (Backend, String) {
+    let gpu = match gpu {
+        Gpu::Present => ", GPU device found",
+        Gpu::Absent => ", no GPU device (software rendering)",
+        Gpu::Unknown => "",
+    };
+    match platform {
+        Platform::Linux => (Backend::Glow, format!("auto: Linux{gpu}")),
+        Platform::Windows | Platform::MacOs if wgpu_built => {
+            (Backend::Wgpu, format!("auto: {platform:?}{gpu}"))
+        }
+        Platform::Windows | Platform::MacOs => (
+            Backend::Glow,
+            format!("auto: {platform:?}, wgpu not in this build"),
+        ),
     }
 }
 
@@ -257,13 +297,16 @@ mod tests {
             settings_renderer: Some("wgpu".into()),
             ..Asked::default()
         };
-        let d = decide(&asked, Gpu::Present, true);
+        let d = decide(&asked, Platform::Linux, Gpu::Present, true);
         assert_eq!(d.backend, Backend::Wgpu);
         assert!(d.reason.contains("settings"), "{}", d.reason);
         asked.env_renderer = Some("glow".into());
-        assert_eq!(decide(&asked, Gpu::Present, true).backend, Backend::Glow);
+        assert_eq!(
+            decide(&asked, Platform::Linux, Gpu::Present, true).backend,
+            Backend::Glow
+        );
         asked.cli_renderer = Some(Choice::Wgpu);
-        let d = decide(&asked, Gpu::Present, true);
+        let d = decide(&asked, Platform::Linux, Gpu::Present, true);
         assert_eq!(
             (d.backend, d.fallback),
             (Backend::Wgpu, Some(Backend::Glow))
@@ -282,7 +325,7 @@ mod tests {
             env_presenter: Some("fast".into()),
             ..Asked::default()
         };
-        let d = decide(&asked, Gpu::Unknown, true);
+        let d = decide(&asked, Platform::Linux, Gpu::Unknown, true);
         assert_eq!(d.backend, Backend::Glow);
         assert_eq!(d.presenter, present::Kind::Mesh);
         assert!(
@@ -303,14 +346,14 @@ mod tests {
             cli_renderer: Some(Choice::Wgpu),
             ..Asked::default()
         };
-        let d = decide(&asked, Gpu::Present, false);
+        let d = decide(&asked, Platform::Linux, Gpu::Present, false);
         assert_eq!((d.backend, d.fallback), (Backend::Glow, None));
         assert!(d.reason.contains("wgpu not in this build"));
     }
 
     #[test]
     fn a_renderer_that_cannot_start_is_followed_by_the_other() {
-        let d = decide(&Asked::default(), Gpu::Absent, true);
+        let d = decide(&Asked::default(), Platform::Linux, Gpu::Absent, true);
         let started = start(&d, |b| {
             if b == Backend::Glow {
                 Err::<(), String>("no GL context".into())
@@ -321,5 +364,29 @@ mod tests {
         assert_eq!(started, Ok(Backend::Wgpu));
         let both_fail = start(&d, |_| Err::<(), String>("nothing".into()));
         assert!(both_fail.unwrap_err().contains("nothing"));
+    }
+
+    #[test]
+    fn the_automatic_choice_per_platform() {
+        let none = Asked::default();
+        let linux = decide(&none, Platform::Linux, Gpu::Absent, true);
+        assert_eq!(
+            (linux.backend, linux.fallback),
+            (Backend::Glow, Some(Backend::Wgpu))
+        );
+        assert!(
+            linux.reason.contains("software rendering"),
+            "{}",
+            linux.reason
+        );
+        for p in [Platform::Windows, Platform::MacOs] {
+            let d = decide(&none, p, Gpu::Unknown, true);
+            assert_eq!(
+                (d.backend, d.fallback),
+                (Backend::Wgpu, Some(Backend::Glow))
+            );
+            let d = decide(&none, p, Gpu::Unknown, false);
+            assert_eq!((d.backend, d.fallback), (Backend::Glow, None));
+        }
     }
 }

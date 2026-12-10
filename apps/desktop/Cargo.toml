@@ -13,7 +13,9 @@ name = "axiom"
 path = "src/main.rs"
 
 [features]
-# The wgpu window renderer besides glow (NF-004; chosen at run time).
+default = ["wgpu"]
+# The wgpu window renderer besides glow (NF-004, ADR 0045; chosen at run
+# time). The default on Windows and macOS, the fallback on Linux.
 wgpu = ["eframe/wgpu"]
 
 [dependencies]

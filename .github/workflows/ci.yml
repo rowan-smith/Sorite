@@ -133,8 +133,11 @@ jobs:
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
           cargo build -p axiom-desktop --locked
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" timeout 120 \
-            xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
+          # Software rendering (Mesa llvmpipe): the automatic choice (glow),
+          # then wgpu asked for (it may fall back to glow; the log says).
+          export RUST_LOG=axiom=info AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config"
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --renderer wgpu --perf-startup README.md
 
   other-platforms:
     name: Rust (${{ matrix.os }})
@@ -162,6 +165,17 @@ jobs:
       - name: Test
         if: needs.plan.outputs.other_os_tests == 'true'
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Launch the desktop app and draw a first frame (NF-004)
+        # The runner's own display, the automatic renderer (wgpu: Direct3D
+        # 12 or Metal). The log line says what was chosen and why.
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          RUST_LOG: axiom=info
+        run: |
+          # No `timeout` on macOS: perl's alarm bounds the run instead.
+          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/axiom --perf-startup README.md
 
   real-toolchains:
     name: Real toolchains (opt-in tests)
@@ -379,8 +393,8 @@ jobs:
         run: cargo test --locked -p ide-core --test debug_real -- --ignored netcoredbg
       - name: Launch the desktop app and draw a first frame
         # A native window on the runner's own display (no Xvfb). Windows
-        # runners have no OpenGL 2 driver, so a failure there is expected
-        # and recorded rather than hidden.
+        # runners have no OpenGL 2 driver; the automatic renderer there is
+        # wgpu (NF-004, ADR 0045), with glow as the fallback.
         if: ${{ !cancelled() }}
         shell: bash
         run: |
