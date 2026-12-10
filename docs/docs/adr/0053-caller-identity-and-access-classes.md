@@ -44,3 +44,7 @@ The owner accepted this record with the following requirements. They are part of
 - **Acting with first-party authority is explicit and narrow.** Where a first-party subsystem must do something the originator could not (for example, read a file to produce a redacted summary), that step is a named, audited elevation with a fixed purpose, listed in a table that a test checks. It is never implicit.
 - **User confirmation binds to the request.** A confirmation is valid for the exact operation, caller chain and scope shown to the user, once.
 - **Required tests:** confused-deputy cases (an extension or agent invoking a first-party command to obtain what it was denied; a declarative command sequence that ends in a privileged step; a tool result that names another tool) and privilege-escalation cases (forged caller fields, replayed authorisations, stale epochs, nested calls that drop the context).
+
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the architecture as delivered in Phase 3A Stage B (see the [Phase 3A validation ledger](../roadmap/phase-3a-validation.md)).

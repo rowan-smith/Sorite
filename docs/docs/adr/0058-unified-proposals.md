@@ -56,3 +56,7 @@ These rules are as built in PF-008, with two clarifications; see [shared contrac
 - **Deletions.** A deletion keeps its local-history copy where history is on, and is never undone from disk by a rollback; it is reported as not rolled back.
 
 The interrupted-change choices exist in the core and show a notice at start. A view for them in the workbenches is listed in the limitations.
+
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the proposal architecture as delivered (PF-008), and made two capabilities requirements before any destructive extension proposal or mature cross-project refactoring is offered: **recoverable file deletion** (a deleted file can be brought back, not only its open buffer) and **complete rollback** (every step of a committed proposal, including deletions, can be undone). Until both exist, proposals from extensions may not delete, and cross-project refactoring stays limited to what the journal can roll back today.

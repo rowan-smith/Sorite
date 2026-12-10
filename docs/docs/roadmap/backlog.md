@@ -40,6 +40,8 @@ Reviewed when Phase 3A was approved. The ticket texts below are kept as written;
 | P2-4 Packaging and notices | Queued, gated | Phase 3 038; signing and publication need separate approval |
 | P2-5 Language-server context for AI | Queued | Phase 3 036 and P4-033, as registry entries (PF-009) |
 | P2-6 Migrate internal identifiers | Placed | Contract and extension ids in PF-013; application crate and binary names in NF-001 |
+| P1-13 Recoverable deletion and complete rollback | Open, required (2026-12-11) | Before destructive extension proposals or mature cross-project refactoring (ADR 0058) |
+| P2-7 Third-party component records | Open, required (2026-12-11) | Provenance, licence, integrity and redistribution records for every bundled component (ADR 0055); with P2-4 and Phase 3 038 |
 
 ## P0
 
@@ -253,3 +255,14 @@ Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The fi
 | A dedicated performance-inspection feature tied to profiles | The overlay in P4-032 comes first |
 | Context-aware development workflows | Not yet concrete enough to plan |
 | Structural search by natural language, automatic architectural refactoring | Speculative |
+
+### P1-13 Recoverable deletion and complete rollback
+
+- **Outcome:** a file deleted by a committed proposal or file operation can be recovered (contents, not only an open buffer), and every step of a committed proposal, deletions included, can be rolled back.
+- **Why:** owner requirement at the Phase 3A Stage B checkpoint (2026-12-11, ADR 0058). Required before destructive extension proposals or mature cross-project refactoring are offered.
+
+### P2-7 Third-party component records
+
+- **Outcome:** each bundled third-party component (crates, npm packages, fonts, grammars, schemas, downloaded toolchains in the catalogue) has a record of provenance, licence, integrity (digest) and redistribution terms, checked in CI.
+- **Why:** owner requirement at the Phase 3A Stage B checkpoint (2026-12-11, ADR 0055). Builds on the existing third-party notices artefact and licence checks.
+

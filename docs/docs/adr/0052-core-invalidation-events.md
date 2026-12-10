@@ -45,3 +45,7 @@ The owner accepted this record with the following requirements. They are part of
 - **Resynchronisation is reliable**: after a `Resync` the consumer's next pull returns the current state with its revision, so a missed intermediate event cannot leave a consumer stale.
 - **Results are revision-aware**: every pull names or returns the revision, epoch or generation it reflects, and a consumer discards results older than what it already holds.
 - Event delivery to extensions, AI and contributed observers happens off the typing and rendering paths and can never delay them.
+
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the delivered invalidations and the documented remaining migrations (ledger PF-004). Invalidations for toolchain discovery and installs and for output channels, requested by the native frontend, come with PF-011 under a contract version change.

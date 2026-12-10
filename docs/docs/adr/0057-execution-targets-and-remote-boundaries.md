@@ -46,3 +46,7 @@ The owner approved the direction of this record with the following requirements.
 - **Left to P4-039:** remote persistence, semantic synchronisation with remote language services, conflict resolution between pending local edits and changes on the remote side, and any broader question of document authority. This record decides none of them.
 - **One foundation, no duplicates.** The execution-target types, typed disconnection errors, resynchronisation events and the latency and disconnection test target are brought forward into package PF-006A so that the native frontend's workspace service boundary (NF-008) builds on them. NF-008 defines no target, identity or error type of its own.
 - No remote transport is selected without separate approval.
+
+## Stage B checkpoint (2026-12-11)
+
+The owner accepted the architecture as delivered in Phase 3A Stage B (see the [Phase 3A validation ledger](../roadmap/phase-3a-validation.md)). Remote transport stays separately gated.

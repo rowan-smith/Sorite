@@ -47,3 +47,14 @@ The owner approved the direction of this record with the following requirements.
 - **Ecosystem objective.** The design should accommodate both open-source and proprietary third-party extensions and a separately usable SDK where legally appropriate. This is a design objective, **not a licensing commitment**. The seven licensing questions in the security model are recorded for later review by the owner or counsel.
 - Marketplace, distribution, signing and revocation decisions are **deferred** by the owner. The package and identity formats keep room for them.
 - No executable extension runtime and no SDK licence is selected without separate approval.
+
+## Owner decisions at the Stage B checkpoint (2026-12-11)
+
+- **Ecosystem.** Independently distributed open-source and proprietary extensions remain a design objective, subject to legal review.
+- **SDK.** A permissively licensed public SDK with generated bindings is preferred. No final SDK licence is selected without separate approval.
+- **Contributions.** The existing contributor agreement stays for first-party repository contributions.
+- **Third-party components.** Every bundled third-party component needs records of provenance, licence, integrity and redistribution terms.
+- **Runtime prototypes.** WebAssembly, supervised processes and the optional isolated WebAssembly host are approved as P4-036 prototype candidates. No executable runtime is selected or added.
+- **Containment.** Untrusted executable extensions need enforceable containment on every platform where they are supported; where it cannot be enforced, they are not supported there.
+- **Still gated separately:** marketplace operation, production signing, runtime licence exceptions, remote transport and external AI protocols.
+- The licensing questions in the security model stay open for the owner or counsel.
