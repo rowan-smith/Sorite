@@ -243,7 +243,27 @@ Recorded from the owner's message of 2026-12-10.
 | 11 | The audit's location | **Retained** as a dated historical record in `docs/audits/platform/` |
 | 12 | Physical hardware | Unavailability **does not block** implementation; pending verification is recorded honestly |
 
-Still requiring separate approval: an executable extension runtime, a remote transport, an external AI protocol, an SDK licence.
+Still requiring separate approval: an executable extension runtime, a remote transport, an external AI protocol, an SDK licence, marketplace operation, production signing and runtime licence exceptions (restated at the Stage B checkpoint below).
+
+### Stage B checkpoint (2026-12-11)
+
+The owner approved Stage B (PF-004 to PF-010), subject to green extended CI and these requirements.
+
+| # | Decision | Where it is recorded |
+|---|---|---|
+| 1 | **Accepted as delivered**: the contract, access-control, subsystem, execution-target, command, proposal, capability and presentation architectures | ADRs 0050 to 0054, 0057, 0058; ledger PF-002 to PF-010 |
+| 2 | **Verify that contributed views cannot use user permissions beyond their contributor's grants** | Done: a view's data is asked for as its contributor (`contributor_caller`); test `a_contributed_view_gets_only_its_contributors_grants`. ADR 0051; ledger PF-010 |
+| 3 | **Recoverable file deletion and complete rollback are requirements** before destructive extension proposals or mature cross-project refactoring | ADR 0058; [backlog](./backlog.md) |
+| 4 | **Remaining invalidation and subsystem migrations accepted** as documented, with toolchain and output-channel invalidations in PF-011 | ADR 0052; PF-011 |
+| 5 | **Independently distributed open-source and proprietary extensions** stay a design objective, subject to legal review | ADR 0055 |
+| 6 | **A permissively licensed public SDK with generated bindings is preferred**; no final SDK licence is selected without separate approval | ADR 0055 |
+| 7 | **The existing contributor agreement** stays for first-party repository contributions | ADR 0055 |
+| 8 | **Bundled third-party components need provenance, licensing, integrity and redistribution records** | ADR 0055; [backlog](./backlog.md) |
+| 9 | **P4-036 prototype candidates**: WebAssembly, supervised processes and the optional isolated WebAssembly host. No executable runtime is selected or added | ADR 0055; P4-036 |
+| 10 | **Untrusted executable extensions need enforceable containment** on every platform where they are supported | ADR 0055; [security model](../architecture/platform/security-model.md) |
+| 11 | **Still separately gated**: marketplace operation, production signing, runtime licence exceptions, remote transport and external AI protocols | This page; ADRs 0055 to 0057 |
+
+The licensing questions in the [security model](../architecture/platform/security-model.md#licensing-questions-for-the-owner-or-counsel) **remain open** for the owner or counsel. Decisions 5 to 7 state preferences and objectives; none of them answers a legal question.
 
 ### Architectural requirements and where each is met
 
@@ -265,7 +285,7 @@ Still requiring separate approval: an executable extension runtime, a remote tra
 
 | Question | Decided by |
 |---|---|
-| The executable extension runtime | P4-036, using PF-003 |
+| The executable extension runtime | P4-036, using PF-003; prototype candidates approved at the Stage B checkpoint: WebAssembly, supervised processes, the optional isolated WebAssembly host |
 | Third-party grammars | With the runtime |
 | External AI protocols | The ADR of each adapter |
 | Where authoritative documents live with a remote workspace | P4-039 |

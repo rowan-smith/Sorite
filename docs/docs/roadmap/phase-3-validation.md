@@ -32,9 +32,9 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013E | Language compatibility matrices and toolchain checkpoint | Done; checkpoint approved by the owner 2026-12-10 |
 | P0 fix | Windows console windows and background launch storms | Fixed; check on Windows hardware open |
 | WSL fix | .NET, C# server and WebView issues found under WSL2/WSLg | Partly fixed; causes confirmed separately from hypotheses; owner details awaited |
-| 014 | Java bundled vertical slice | Pending |
-| 015 | JavaScript and TypeScript bundled vertical slice | Pending |
-| 016 | C and C++ bundled vertical slice | Pending |
+| 014 | Java bundled vertical slice | Done (limits listed) |
+| 015 | JavaScript and TypeScript bundled vertical slice | Done (limits listed) |
+| 016 | C and C++ bundled vertical slice | Done (limits listed) |
 | 017 | Rust, .NET and Python integration improvements | Pending |
 | 018 | Persistent run/debug profiles and global execution toolbar | Pending |
 | 019 | Advanced shared debugger | Pending |
@@ -1350,6 +1350,227 @@ No executable extension runtime, remote transport, external AI protocol or SDK l
 - The matrices record what the tests show. A cell is only as current as its data file, and every later language package must update its file in the same commit (the queue rule).
 - The .NET and Python debugging cells rest on CI-runner evidence alone.
 - The PATH-order change was checked with synthetic discovery tests and the real suites locally. CI run 48425807500 on `4e2f69b` confirmed it against the jobs that had failed. The Windows test fix `a353dbd` is checked by the extended run on the close-out commit, which was started when this section was written.
+
+## 014 — Java bundled vertical slice
+
+**Result:** done (limits listed). Java is the first ecosystem written directly in its own crate, `ide-lang-java` ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), behind the default-on feature `java`. Maven reactors, Gradle builds and loose sources are discovered statically; JDKs come from the shared toolchain service; Maven, Gradle and `javac` tasks report problems and JUnit results; Eclipse JDT LS gives the language features across modules. There is no Java debugger yet (019): JVM launch and attach plans exist as data. Design and set-up: [languages, Java](../architecture/languages.md#java).
+
+**Commit:** this commit (`phase3(014)`).
+
+### What was built
+
+- **Crate.** `crates/ide-lang-java`: `providers.rs` (projects, JDK selection, JDT LS settings), `model.rs` (`pom.xml`, Gradle settings and build scripts, Java sources read as text), `tasks.rs` (tasks and the output parser), `jvm.rs` (launch and attach plans), `requirements.rs` and `probes.toml`. The Java requirement readers and probe file moved here from `ide-languages`; `.tool-versions` and mise stay shared there. It depends only on `ide-language-api`, `ide-toolchains` and parsing crates; `crates/ide-language-api/tests/dependencies.rs` still passes.
+- **Grammar.** `tree-sitter-java` 0.23.5 (MIT) stays in `ide-languages` (`GrammarId::Java`), because the shared syntax service highlights Java before a provider is active. The bundled manifest is `extensions/java-language/extension.toml`.
+- **Discovery.** One project per build: the top `pom.xml` and its modules (Maven 3 `<modules>`, Maven 4 `<subprojects>`); a Gradle settings script and its `include`s, or a lone build script; loose sources outside any build. Targets: modules (with release and module references), main classes (from sources walked on disk, bounded to 4,000 files; Spring Boot marked from the parent, starters, plugin or `@SpringBootApplication`), Gradle `application` main classes, and test sources. Profiles, property-valued releases and script-set project folders are reported as unresolved.
+- **JDK.** Selection tool `java`; a JDK folder or its `bin/java` is accepted, a runtime without `javac` refused. A selected JDK that disappears is reported missing with guidance.
+- **Tasks.** Maven `compile`, `test` (also per module), `package`, `exec:java`, `spring-boot:run`; Gradle `build`, `test` (also per project), `run`, `bootRun`; loose sources with `javac -d <temp>` and the source launcher. Wrappers (`mvnw`, `gradlew`) are preferred. Task ids name only discovered modules and classes; anything else is refused. The parser reads Maven and javac problems (with javac's `symbol:`/`location:` lines and caret column), uncaught exceptions mapped to the first project frame, missing or too-old JDK guidance, and fresh `TEST-*.xml` reports (DTDs refused, at most 256 files of 16 MiB, Gradle's `name()` normalised).
+- **JDT LS.** Settings give the project's selected JDK as the default runtime and Gradle's Java home, so the server's own JVM never sets the project's JDK or language level.
+
+### Shared changes (generic, recorded here)
+
+- `LanguageProvider::task_home_variables` (default empty): Java declares `("JAVA_HOME", "java")`; the core sets it from the tool the project resolved (`TaskEnvironment.homes`, links resolved), unless the task sets it. Maven and Gradle then use the JDK Sorite shows, not a global `JAVA_HOME`.
+- `ServerConfig.runtimes` entries may carry a minimum version (`java>=25`), resolved as a service requirement.
+- `{data}` in server arguments becomes `<config>/server-data/<server>/<folder>-<hash>`: JDT LS keeps its index outside the workspace, and two folders with the same name never share one.
+- No new commands or settings: Java tasks are provider tasks and use the existing registry, settings and invalidations (`Tasks`, `Projects`).
+
+### Decisions and findings
+
+- **JDT LS 1.64.0 needs Java 25.** Its launcher still checks for 21, but its OSGi bundles require JavaSE 25 (its log: `Require-Capability: osgi.ee ... version=25`), and with Java 21 it exits before initialising. The runtime requirement is `java>=25`; without one the server gets the launch `PATH` and reports what it lacks.
+- **Running one module of a Maven reactor.** `exec:java` with `-am` runs on every module (the aggregator first, which fails), so the run task uses `-pl <module>` only, which resolves sibling modules from the local repository. When they are missing, the task says to run `mvn install` once. Spring Boot's `spring-boot:run` has the same limit.
+- **Source trees are walked on disk.** The workspace snapshot stops at depth 4, above Java package folders. The walk skips build output, hidden folders and nested builds.
+
+### Provider, version and licence records
+
+| Component | Version tested | Licence | Bundled | Catalogue (013C) |
+|---|---|---|---|---|
+| `tree-sitter-java` | 0.23.5 | MIT | yes (crate) | — |
+| Eclipse JDT LS | 1.64.0 | EPL-2.0 | no, user installs | deferred: `jdtls` |
+| JDK (OpenJDK, Temurin) | 21, 25 | GPL-2.0 with Classpath Exception | no | deferred: `temurin-jdk` (no distribution chosen) |
+| Maven, Gradle | 3.9.11, 8.14.3 | Apache-2.0 | no | deferred: `maven`, `gradle` |
+| Java debug adapter (`com.microsoft.java.debug`) | — | EPL-1.0 | no | deferred to 019: `java-debug` |
+
+Catalogue entries need the 013C licence review and the owner's maintainer decision; none was added.
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Maven multi-module, Gradle multi-project, standalone | `ide-lang-java` `a_maven_reactor_is_one_project_with_its_modules_mains_and_tests`, `a_gradle_build_follows_its_settings_and_application_plugin`, `loose_sources_outside_any_build_are_a_standalone_project`; real: `java_real` (below) |
+| JDK discovery and selection through the shared service; requirement readers | probes and readers in the crate; `a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused`; `ide-languages` requirement tests (Java cases); `maven_ranges_bound_both_ends` |
+| Server JDK is a service requirement, project JDK unchanged | `jdtls_compiles_the_project_with_its_own_jdk_not_the_servers`, `jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace`, core `a_server_runtime_may_carry_a_minimum_version` |
+| Build, run, test with structured results | `java_real` `a_maven_reactor_builds_tests_and_reports_problems`, `a_gradle_build_runs_its_application_and_reports_test_failures`; parser unit tests |
+| Missing JDK, trust, cancel | `java_real` `a_jre_is_refused_and_a_vanished_jdk_is_reported_missing`, `loose_sources_run_with_the_projects_jdk_cancel_and_need_trust` (also checks `JAVA_HOME`) |
+| Multi-module completion and definition; hover, diagnostics, references, format, rename | `java_real` `jdt_ls_understands_the_reactor_across_modules` |
+| JVM launch and attach plans (no debugger claimed) | `jvm.rs` unit tests; `ide-lang-java` `tests/jvm_real.rs` (a debug launch listens on loopback and prints its port) |
+| Spring Boot recognition and run task | discovery and task unit tests; not run against a real Spring Boot application (below) |
+| Highlighting | `ide-languages` `highlights_java` |
+| Test tiers and selection | `tools/ci/test-tiers.toml` (`java_real`, `jvm_real` opt-in), `test_selection.py`, CI feature loop builds `ide-languages` with `java` alone |
+
+### Commands run (Linux x86_64 VM; OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3, JDT LS 1.64.0)
+
+- `cargo test -p ide-lang-java`: 29 pass. `cargo test -p ide-languages -p ide-language-api`: pass. `cargo test -p ide-languages --no-default-features --features java --lib`: 76 pass.
+- `cargo test -p ide-core`: 419 pass, 0 fail, 29 ignored (opt-in).
+- `cargo test -p ide-core --test java_real -- --ignored --test-threads=1`: 6 pass (the JDT LS test about 10 s once the server's index is warm; first run several minutes).
+- `cargo test -p ide-lang-java --test jvm_real -- --ignored`: 1 pass.
+- `cargo clippy --workspace --all-targets -- -D warnings`; `ide-languages` with no ecosystem and with `java` alone: clean. `python3 -m unittest discover -s tools/ci`: 29 pass. `tools/docs/language_matrix.py --check`: pass.
+
+### Limitations
+
+- Real tools checked on Linux only; CI runs the real suite on Ubuntu (Temurin 17 and 25, Gradle 9.2.0, JDT LS 1.64.0 pinned by checksum). Gradle 8.x fails on JDK 25 (`Unsupported class file major version 69`), so CI moved from 8.14.3 to 9.2.0 after the first extended run; the Gradle test also passes locally with 9.2.0. Sorite gives the build the project's JDK as `JAVA_HOME`, so a Gradle older than that JDK fails with Gradle's own message.
+- Spring Boot applications are recognised and get `spring-boot:run`/`bootRun` tasks, but no real Spring Boot application was run (it needs the Spring Boot artefacts from Maven Central).
+- Running one Maven reactor module needs its siblings installed; Gradle runs only main classes the build names.
+- No Java debugger (019), bytecode viewer (023), coverage or packages (027 to 029).
+- JDT LS needs Python 3 for its launcher; a JDT LS older than 1.64 runs on 21 but still gets a Java 25 preferred.
+- Generated sources are left to JDT LS; Sorite does not mark them as generated.
+
+## 015 — JavaScript and TypeScript bundled vertical slice
+
+**Result:** done (limits listed). JavaScript and TypeScript live in their own crate, `ide-lang-javascript` ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), behind the default-on feature `javascript`, and became the bundled extension `axiom.javascript` (they were built-in languages without providers). npm, pnpm and Yarn workspaces are discovered statically; Node.js comes from the shared toolchain service; scripts, install, TypeScript builds and checks, Vitest and Jest report problems and test results; typescript-language-server gives the language features across packages. There is no JavaScript debugger yet (019): Node and browser launch plans and source maps exist. Design and set-up: [languages, JavaScript and TypeScript](../architecture/languages.md#javascript-and-typescript).
+
+**Commit:** `phase3(015)`.
+
+### What was built
+
+- **Crate.** `crates/ide-lang-javascript`: `providers.rs` (projects, Node selection, the language server), `model.rs` (`package.json`, `pnpm-workspace.yaml`, `tsconfig.json`/`jsconfig.json` with comments and trailing commas, workspace globs, package-manager decision), `tasks.rs` (tasks and the output parser), `sourcemap.rs` (revision 3 maps, file or inline, bounded), `debug.rs` (Node and browser launch plans, loopback checks, development-server addresses), `requirements.rs` (moved from `ide-languages` with `semver_range`) and `probes.toml` (moved; typescript-language-server locations added). Dependencies: `ide-language-api`, `ide-toolchains`, `serde_json`, `roxmltree`, `regex`; the dependency-rule test still passes.
+- **Grammars** stay in `ide-languages` (the syntax service highlights before activation; Markdown fences use them). The JavaScript query's catch-all `(identifier) @variable` now moves to the end, as for C#, Python and Java: function names in JavaScript, TypeScript and TSX were highlighted as variables before.
+- **Languages.** `typescript`, `typescriptreact` and `javascript` are contributed by `extensions/javascript-language/extension.toml` instead of being built in, so they can be turned off like the other ecosystems.
+- **Discovery.** A workspace (`workspaces` in `package.json`, or `pnpm-workspace.yaml`; `*`, `**` and `!` patterns) is one project with its member packages; other packages are projects of their own; loose files outside any package form a project per folder. Targets: packages (frameworks, test runners, the TypeScript in use and the package manager), `main` entries, development-server scripts and test targets. Workspace dependencies and `tsconfig` references become references; a `tsconfig` that extends a package, a reference outside the project or a broken manifest is reported as unresolved. `node_modules` is never scanned.
+- **Node.js.** Selection tool `node`; a `node` program or a Node folder is accepted. A selected Node that disappears is reported missing.
+- **Tasks.** `install` and every script through the workspace's package manager (`packageManager`, else lock file, else npm); `tsc -b` at the root and `tsc --noEmit` per package with the project's TypeScript only; Vitest with a JUnit report and Jest with a JSON report (temporary files, read and removed); `node` runs of entries and loose files (`--enable-source-maps`; TypeScript through the project's `tsx` or Node's type stripping). Task ids name only discovered packages, scripts and files. The parser reads `tsc` (plain and pretty), ESLint's default format, uncaught errors (first project frame, mapped through source maps), and notes a development server's loopback address.
+- **Server.** `typescript-language-server --stdio`, with Node as a service requirement resolved apart from the project's Node. It uses the workspace's TypeScript when installed (its own resolution); the package target shows which TypeScript applies.
+
+### Shared changes
+
+- `LanguageRegistry::with_builtins` no longer registers JavaScript and TypeScript; `ide-core`'s `session` test turns TypeScript's server off where it uses TypeScript as a language without a service.
+- No new commands, settings or invalidations: tasks, projects and toolchains use the existing registries (`Tasks`, `Projects`).
+
+### Decisions and findings
+
+- **The project's TypeScript, never a global one,** for builds and checks: a project pins its compiler. When it is declared but not installed, tasks say to run the install; nothing is installed by Sorite itself.
+- **pnpm fetches the version `packageManager` names.** The real fixture pins the installed pnpm's version so a test never downloads another pnpm.
+- **The root `tsconfig.json` of a solution** usually has `"files": []`; it gets `tsc -b`, not a separate `--noEmit` check.
+
+### Provider, version and licence records
+
+| Component | Version tested | Licence | Bundled | Catalogue (013C) |
+|---|---|---|---|---|
+| `tree-sitter-javascript`, `tree-sitter-typescript` | 0.25.0, 0.23.2 (unchanged) | MIT | yes (crates, already present) | — |
+| typescript-language-server | 5.3.0 | Apache-2.0 | no, user installs | deferred: `typescript-language-server` |
+| TypeScript | 5.9.3 | Apache-2.0 | no (the project's) | — |
+| Node.js | 22 | MIT | no | Node.js 26.15.0 (013C) |
+| pnpm, Vitest, Jest | 10, 3.2.4, 30.2.0 | MIT | no | — |
+| js-debug (DAP adapter) | — | MIT | no | deferred to 019 |
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| JS/JSX/TS/TSX, package.json, tsconfig/jsconfig references, monorepo workspaces | `ide-lang-javascript` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`, `npm_and_yarn_workspaces_exclude_and_leave_others_alone`, `loose_sources_and_broken_manifests_are_reported_not_guessed`; `ide-languages` `highlights_javascript_jsx_and_tsx` |
+| Node selection, package managers, requirement readers | `node_is_selected_validated_and_reported_missing`, `package_manager_field_then_lock_files`, `ranges_parse_like_npm`, `ide-languages` requirement table (Node rows) |
+| Scripts, development servers, build/run/test, structured outputs | `workspace_tasks_use_its_package_manager_and_installed_tools`, `tsc_and_eslint_problems`, `test_reports_become_results_and_are_removed`, `a_development_server_address_is_noted_once`; real: `a_pnpm_workspace_installs_builds_checks_tests_and_runs` |
+| npm/pnpm/Yarn invocation fixtures | `workspace_tasks_use_its_package_manager_and_installed_tools`, `npm_without_lock_and_typescript_files_with_and_without_tsx`, `npm_and_yarn_workspaces_exclude_and_leave_others_alone` |
+| Missing runtime and trust | `missing_tools_are_explained_and_never_installed`, `declared_but_missing_typescript_is_explained`; real `untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing` |
+| Completion and cross-project navigation | real `the_typescript_server_understands_the_workspace_across_packages` (diagnostics, completion, hover, definition into the library's source through its declaration map) |
+| Source-map launch plan, Node launch/attach, browser workflow | `sourcemap.rs` tests (a real `tsc` map), `uncaught_errors_point_at_the_source_through_source_maps`, `debug.rs` tests; real run maps a compiled library's error to its TypeScript line |
+| React/Angular/Vue recognition | discovery tests (frameworks from dependencies); no framework engines |
+| Ids cannot smuggle commands | `ids_cannot_name_anything_discovery_did_not_find` |
+| Test tiers and selection | `tools/ci/test-tiers.toml` (`javascript_real` opt-in), `test_selection.py`, CI feature loop builds `ide-languages` with `javascript` alone |
+
+### Commands run (Linux x86_64 VM; Node.js 22.23, pnpm 10.0.0, TypeScript 5.9.3, Vitest 3.2.4, Jest 30.2.0, typescript-language-server 5.3.0)
+
+- `cargo test -p ide-lang-javascript`: 28 pass. `cargo test -p ide-languages -p ide-language-api`: pass (ide-languages lib 97). `cargo test -p ide-languages --no-default-features --features javascript --lib`: 77 pass.
+- `cargo test -p ide-core --no-fail-fast`: 422 pass, 0 fail, 29 ignored (opt-in).
+- `cargo test -p ide-core --test javascript_real -- --ignored --test-threads=1`: 3 pass in 19 s (installs from the npm registry).
+- `cargo clippy --workspace --all-targets -- -D warnings`; `ide-languages` with no ecosystem and with `javascript` alone: clean. `python3 -m unittest discover -s tools/ci`: 29 pass; `selection.py check-tiers`: pass. `tools/docs/language_matrix.py --check`: pass. Docs build: pass.
+
+### Limitations
+
+- Real tools checked on Linux only; CI runs the real suite on Ubuntu with pnpm 10.34.10 and typescript-language-server 5.3.0.
+- No JavaScript debugger (019): launch plans and source maps only. Browser debugging is a plan (temporary profile, loopback port), never run here.
+- Frameworks are recognised from dependencies; development servers run as scripts. No Angular, Vue or React language features beyond what the TypeScript server gives (P4-021).
+- Yarn Plug'n'Play, Bun and Deno projects are not recognised as such.
+- Rename and code actions come from the server and are not exercised by the real tests.
+- Running a TypeScript file without `tsx` needs Node 22.6 or newer (type stripping).
+
+## Fix — extended CI after 015
+
+Extended run 48663683909 (on `phase3(015)`) failed in two jobs; both are fixed in `phase3(fix)` after `phase3(016)`.
+
+- **Windows unit tests (`ide-lang-javascript`).** Four task tests compared paths built with `/` against paths the code builds with the platform separator, and one used `/w` as an absolute ESLint path, which Windows does not treat as absolute. The tests now build expected paths with `Path::join` and use `C:\w` on Windows; the code was right. The new C and C++ tests got the same treatment before their first Windows run.
+- **Real toolchains (`java_real`, Gradle).** Gradle 8.14.3 cannot run on JDK 25 (`Unsupported class file major version 69`), which CI installs last and Sorite gives the build as `JAVA_HOME`. CI now installs Gradle 9.2.0; the test passes locally with it.
+
+## 016 — C and C++ bundled vertical slice
+
+**Result:** done (limits listed). C and C++ live in their own crate, `ide-lang-cpp` ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), behind the default-on feature `cpp`, as the bundled extension `axiom.cpp`. CMake, Meson, Make, compile-database and loose-source projects are discovered without running anything; the exact model (targets, artifacts, include folders, defines) comes from CMake's File API and Meson's introspection once a configure wrote them. Compilers come from the shared toolchain service; configure, build, test and run tasks report compiler problems, sanitizer reports and test results; clangd gives the language features; lldb-dap (GDB 14+ as fallback) debugs what a build reported. Design and set-up: [languages, C and C++](../architecture/languages.md#c-and-c).
+
+**Commit:** `phase3(016)`.
+
+### What was built
+
+- **Crate.** `crates/ide-lang-cpp`: `model.rs` (a CMake listfile reader with quoted and bracket arguments and comments, literal `add_subdirectory`, targets, tests and test frameworks; `CMakePresets.json`/`CMakeUserPresets.json`; the File API codemodel reply; Meson build files and `meson-info/intro-targets.json`; explicit Makefile targets; `compile_commands.json` summaries), `providers.rs` (projects, compiler selection, clangd), `tasks.rs` (tasks and the output parser), `debug.rs` (lldb-dap and GDB launch plans), `requirements.rs` (the `CMakePresets.json` reader, moved from `ide-languages`) and `probes.toml` (moved; meson, make and clang-tidy added). Dependencies: `ide-language-api`, `ide-toolchains`, `serde_json`, `roxmltree`, `regex`; the dependency-rule test still passes.
+- **Grammars.** `tree-sitter-c` 0.24.2 and `tree-sitter-cpp` 0.23.4 in `ide-languages` (the syntax service highlights before activation and Markdown fences use them); the C++ query extends the C query, catch-all identifiers last.
+- **Languages.** `c` (`.c`) and `cpp` (`.cpp`, `.cc`, `.cxx`, `.c++`, `.h`, `.hpp`, `.hh`, `.hxx`, `.ipp`, `.ixx`, `.cppm`) from `extensions/cpp-language/extension.toml`, sharing every provider. `.h` is C++.
+- **Discovery.** Build folders (with `CMakeCache.txt` or `meson-info`), `_deps`, `CMakeFiles` and `.cache` are never projects. A Makefile counts only with C or C++ sources beside or below it. Names built from variables, targets inside `if()`, dependencies resolved by CMake, and computed Meson names are reported as unresolved.
+- **Compilers.** GCC, Clang, MSVC in the platform's default order, or the project's selection (validated by name: `gcc*`, `g++*`, `clang*`, `cc`, `c++`, `cl`). A selection goes to CMake as `CMAKE_C_COMPILER`/`CMAKE_CXX_COMPILER` (`gcc-13` gives `g++-13`) and to Meson as `CC`/`CXX`.
+- **Tasks.** CMake configure (writes the File API query, exports the compile database), build, per-target build, CTest (`--output-junit` to a temporary file) and run per configuration (Debug `build/`, Release `build-release/`, ASan `build-asan/`), and per preset; Meson set up, compile, test (its own JUnit log, read only when written by this run) and run; each Makefile target; loose sources compiled (with or without sanitizers) to the temporary folder and run. A build that is not configured says which configure to run. The parser reads GCC/Clang and MSVC problems, `make` directory changes, AddressSanitizer, LeakSanitizer, ThreadSanitizer and UndefinedBehaviorSanitizer reports, and GoogleTest output for direct runs; build artifacts come from the codemodel or introspection files.
+- **Server.** `clangd --background-index --clang-tidy --log=error`.
+
+### Shared changes
+
+- **Language-server root.** A document's server is rooted at the deepest project of its language *or of a language with the same project provider*, so `.c` and `.cpp` files of one project share one clangd (`Ide::service_root`). JavaScript files in a TypeScript project now share that project's server too.
+- **Discovery after a restore.** A provider task with action `Restore` that exits successfully (a CMake configure, `meson setup`, an install) makes discovery run again: what it wrote usually sits in a build folder the watcher does not watch. `TaskState` records it in its own `poll`; the root rediscovers (`start_queued_tasks_if_any`) and marks `Tasks`.
+- No new commands or settings. `TaskState` gained two fields (no `Ide` field).
+
+### Decisions and findings
+
+- **No fabricated build model.** Before a configure, only what the files say literally; after it, only what CMake or Meson wrote. Executables to run or debug are never guessed from file names.
+- **Build folders are fixed per configuration** so clangd finds `build/compile_commands.json` without settings.
+- **GCC reports a missing `;` on the next line**, Clang on the same line; the real test uses an undeclared identifier, which both report on its line.
+- **GDB's DAP needs GDB 14**; older GDBs are reported, not used.
+
+### Provider, version and licence records
+
+| Component | Version tested | Licence | Bundled | Catalogue (013C) |
+|---|---|---|---|---|
+| `tree-sitter-c`, `tree-sitter-cpp` | 0.24.2, 0.23.4 | MIT | yes (crates) | — |
+| clangd | 18.1.3 | Apache-2.0 WITH LLVM-exception | no, user installs | not offered |
+| GCC, Clang, MSVC | 13.3, 18.1.3, — | GPL-3.0 with exceptions, Apache-2.0 WITH LLVM-exception, proprietary | no, discover only | not offered (vendor compilers) |
+| CMake, Ninja, Meson, Make | 3.28.3, 1.11, 1.3.2, 4.3 | BSD-3-Clause, Apache-2.0, Apache-2.0, GPL-3.0 | no | not offered |
+| GoogleTest | 1.14.0 | BSD-3-Clause | no (the project's) | — |
+| lldb-dap, GDB | 18, 15.1 | Apache-2.0 WITH LLVM-exception, GPL-3.0 | no, discover only | not offered |
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Standalone, CMake/presets, Meson, explicit Make, compile_commands.json | `model.rs` tests (`cmake_projects_follow_literal_subdirectories`, `presets_list_visible_presets_with_their_architecture`, `meson_files_name_their_literal_targets`, `makefiles_offer_only_explicit_targets`, `compile_databases_summarise_compilers_and_standards`); `providers/tests.rs` `meson_make_database_and_loose_projects`; real `a_cmake_project_configures_builds_tests_and_runs`, `meson_and_make_projects_build_test_and_run` |
+| Headers and generated sources, flags/includes/defines | compile database summary (generated sources counted), codemodel include and define counts (`codemodel_replies_give_exact_artifacts`); clangd resolves the header through the compile database (real) |
+| Debug/Release/custom, architecture | `cmake_tasks_need_a_configure_and_ask_for_the_codemodel` (ASan configuration, compiler selection), presets with architecture |
+| GCC/Clang/MSVC toolchains | `compilers_are_chosen_from_resolved_tools_only`, `the_cxx_driver_sits_beside_the_c_compiler`; MSVC output in `gcc_clang_and_msvc_problems_are_read` |
+| No fabricated build model | `cmake_projects_are_read_statically_until_configured`, `a_codemodel_replaces_the_static_reading`, `conditional_targets_say_so` |
+| clangd, real semantics, cross-file completion and navigation | real `clangd_reads_the_compile_database_across_files` (diagnostics, completion of the other file's declaration, hover with the header comment, definition into the C source; C and C++ files share one server root) |
+| clang-format/clang-tidy reviewable fixes, include management | clangd formatting, `--clang-tidy` code actions and header insertion through the shared code-action review; not exercised by the real tests |
+| Configure/build/run, GoogleTest/CTest, structured compiler errors | real CMake test (JUnit results with the failure line, a compile error at its line); `googletest_output_becomes_results_for_direct_runs`, `ctest_junit_reports_are_read_and_removed` |
+| GDB/LLDB adapter plans | `lldb_dap_is_preferred_and_gdb_needs_dap_support`, `a_program_that_was_not_built_is_refused`; real `debug_real` `lldb_dap_debugs_a_cmake_built_cpp_program` (breakpoint, local, step, end) |
+| ASan/UBSan/TSan diagnostics | `sanitizer_reports_point_at_the_first_frame_in_the_project`; real `sanitizer_reports_point_at_the_source_line` (heap overflow and signed overflow at their lines) |
+| Missing toolchain and trust | real `untrusted_folders_refuse_tasks_and_a_missing_compiler_is_reported` |
+| Test tiers and selection | `tools/ci/test-tiers.toml` (`cpp_real` opt-in), `test_selection.py`, CI feature loop builds `ide-languages` with `cpp` alone; real-toolchains job installs CMake, Ninja, Meson, GoogleTest and clangd 18 |
+
+### Commands run (Linux x86_64 VM; GCC 13.3, Clang 18.1.3, CMake 3.28.3, Ninja, Meson 1.3.2, GoogleTest 1.14.0, clangd 18.1.3, lldb-dap 18, GDB 15.1)
+
+- `cargo test -p ide-lang-cpp`: 27 pass. `cargo test -p ide-languages --lib`: 98 pass; `--no-default-features --features cpp --lib`: 78 pass.
+- `cargo test -p ide-core --no-fail-fast`: 422 pass, 0 fail, 38 ignored (opt-in).
+- `cargo test -p ide-core --test cpp_real -- --ignored --test-threads=1`: 5 pass in about 10 s. `debug_real` `lldb_dap_debugs_a_cmake_built_cpp_program`: pass. `javascript_real` (3) and `rust_real` (5) re-run after the shared changes: pass.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`; `ide-languages` with no ecosystem and with `cpp` alone: clean. `cargo fmt --all -- --check`: clean. session-host `cargo check --locked`: pass. `python3 -m unittest discover -s tools/ci`: 29 pass; `selection.py check-tiers`: pass. `tools/docs/language_matrix.py --check`: pass. Docs build: pass.
+
+### Limitations
+
+- Real tools checked on Linux only. MSVC (vswhere, `cl` output), Xcode command line tools and Windows/macOS paths are unit-tested only; no physical Windows or macOS run.
+- MSVC with Ninja needs a Developer Command Prompt environment Sorite does not create; CMake's Visual Studio generator finds MSVC itself.
+- The GDB launch plan is unit-tested; only lldb-dap was run.
+- Make targets report no artifacts (only Make knows what they build). Catch2 and doctest are recognised in CMake files; only GoogleTest was run.
+- clang-format, clang-tidy fixes and rename are not exercised by the real tests.
+- Conan and vcpkg (028/029), native register and assembly views (024) and prediction are later or not offered.
 
 ## P0 fix — Windows console windows and background launch storms
 

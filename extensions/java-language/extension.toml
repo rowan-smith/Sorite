@@ -1,0 +1,23 @@
+# Bundled Java support. Data only: the providers named here are compiled
+# into the IDE; the JDK, Maven, Gradle and JDT LS are programs the user
+# installs.
+manifest_version = 2
+id = "axiom.java"
+name = "Java"
+version = "0.1.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "Java files, Tree-sitter highlighting, Maven, Gradle and standalone project discovery, JDK selection, build, run and test tasks with JUnit results, and Eclipse JDT Language Server."
+
+[[contributes.languages]]
+id = "java"
+name = "Java"
+extensions = ["java"]
+grammar = "java"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.java/project"
+toolchain = "axiom.java/toolchain"
+semantic = "axiom.java/jdtls"
+tasks = "axiom.java/tasks"

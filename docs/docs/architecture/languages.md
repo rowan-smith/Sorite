@@ -21,7 +21,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 
 Detection looks only at the path, never at contents, and falls back to plain text. Registrations that would steal an existing extension or id are rejected, so an extension cannot silently take over `.rs`.
 
-Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text) and Python (`py`, `pyi`, `pyw`) are bundled extensions, so each can be turned off on its own.
+Built in: plain text and the supporting formats (JSON, YAML, TOML, Markdown, Git files and others). Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text), Python (`py`, `pyi`, `pyw`), Java (`java`), TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`) and JavaScript (`js`, `mjs`, `cjs`, `jsx`), and C (`c`) and C++ (`cpp`, `cc`, `cxx`, `c++`, `h`, `hpp`, `hh`, `hxx`, `ipp`, `ixx`, `cppm`) are bundled extensions, so each can be turned off on its own. (JavaScript and TypeScript were built in until task 015.)
 
 ## Providers
 
@@ -47,7 +47,7 @@ Rules every provider follows:
 
 `PATH` lookups ignore relative entries, so a program inside the workspace is never picked up by accident.
 
-Each document's language server is rooted at the deepest discovered project of its language that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
+Each document's language server is rooted at the deepest discovered project of its language (or of a language with the same project provider, such as a C file in a C++ project) that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
 
 When a file is opened from the command line, the folder to open is the nearest ancestor (at most 8 levels) with a marker from an active project provider or a generic marker (`.git`, `package.json`, `tsconfig.json`, `go.mod`).
 
@@ -113,6 +113,69 @@ Python is dynamic: Pyright cannot see attributes created at run time, and import
 Python 3.13 (with `venv` and pytest 9.1.1) and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1 and Pyright 1.1.414 for the real-toolchain tests.
 :::
 
+## Java
+
+Maven reactors, Gradle builds and loose `.java` files (crate `ide-lang-java`). Nothing runs when a folder opens: `pom.xml`, Gradle scripts and sources are read as text, so Maven and Gradle never run to discover anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter Java grammar (`tree-sitter-java` 0.23.5, MIT), in the shared syntax service | Nothing |
+| Projects | One project per build: the top `pom.xml` and its `<modules>` (or Maven 4 `<subprojects>`); a Gradle settings script and its `include`d projects, or a lone build script; loose sources outside any build. Targets: each module, each class with a `main` method (Spring Boot applications marked), the Gradle `application` main class, and each module's test sources. Properties, profiles and script-computed values are shown as unresolved | Nothing (works before trust) |
+| JDK | Found by the shared probes (`JAVA_HOME`, `/usr/lib/jvm`, SDKMAN, jenv, asdf, mise, `java_home`, the registry). Chosen per project as a `java` program or a JDK folder; a runtime without `javac` is refused. `.java-version`, `.sdkmanrc`, `maven.compiler.release`, the Maven toolchains declaration and Gradle's `JavaLanguageVersion.of(..)` are requirements | — |
+| Tasks | Maven `compile`, `test` (also per module), `package`, `exec:java` and `spring-boot:run`; Gradle `build`, `test` (also per project), `run` and `bootRun`; loose files with `javac` (classes go to a temporary folder) and the source launcher. A project's `mvnw` or `gradlew` is preferred. Each task gets `JAVA_HOME` for the JDK the project resolved. Compiler problems, uncaught exceptions and JUnit reports (Surefire and Gradle) become problems and test results with locations | Trust, the JDK, Maven or Gradle |
+| Semantic | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) (EPL-2.0): diagnostics, completion, hover, definition, references, formatting, rename and code actions across modules. It compiles the project with the project's JDK; its own Java runtime is resolved separately. Its index is kept under the configuration folder (`server-data/jdtls/`), never in the workspace | Trust, `jdtls` (its launcher needs Python 3 and, for 1.64, Java 25) |
+| Debug | Not yet: task 019. JVM launch and attach plans exist as data (JDWP on loopback only; attach refuses any other host) | — |
+
+Set up: install a JDK (for example Eclipse Temurin), Maven or Gradle (or keep the project's wrapper), and JDT LS (unpack its archive into `~/.local/share/jdtls`, `/opt/jdtls`, or a folder named by `JDTLS_HOME`). Choose a JDK in the Development Environment view if the project should not use the one found.
+
+Limits: running one module of a Maven reactor resolves its sibling modules from the local repository, so run `mvn install` once first (the task says so when it fails). Gradle runs only main classes the build names (`application`, Spring Boot). JDT's rename leaves out files with syntax errors.
+
+:::info Tested versions
+OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3 and 9.2.0 and JDT LS 1.64.0 on Linux. Gradle must support the JDK it runs on: Gradle 8 does not run on JDK 25. CI installs Temurin 17 and 25, Gradle 9.2.0 and JDT LS 1.64.0 (checksum pinned) for the real-toolchain tests.
+:::
+
+## JavaScript and TypeScript
+
+npm, pnpm and Yarn workspaces, lone packages and loose files (crate `ide-lang-javascript`). Nothing runs when a folder opens: `package.json`, `pnpm-workspace.yaml` and `tsconfig.json` are read as text, so no package manager or compiler runs to discover anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter JavaScript (with JSX), TypeScript and TSX grammars, in the shared syntax service | Nothing |
+| Projects | One project per workspace (a `package.json` with `workspaces`, or a `pnpm-workspace.yaml`, and its member packages), per lone package, or per folder of loose files. Targets: each package (with recognised frameworks and the TypeScript it uses), its `main` entry, its development-server scripts (`dev`, `start`, `serve`, `preview`) and its tests (Vitest, Jest or a `test` script). Workspace dependencies and `tsconfig` references link packages. A `tsconfig` that extends a package's configuration is shown as unresolved | Nothing (works before trust) |
+| Node.js | Found by the shared probes (nvm, fnm, Volta, asdf, mise, Homebrew, system installs). Chosen per project as a `node` program or a Node folder. `.nvmrc`, `.node-version`, `engines` and `packageManager` are requirements. The package manager is the one `packageManager` names, else the one whose lock file is present, else npm | — |
+| Tasks | `install` and every `package.json` script through the workspace's package manager; `tsc -b` and `tsc --noEmit` with the project's own TypeScript (never a global one); Vitest and Jest with their JUnit or JSON reports; single files with `node` (TypeScript through the project's `tsx`, else Node's type stripping). Problems from `tsc`, ESLint's default output and uncaught errors (mapped through source maps to the TypeScript line); test results with failure locations; a development server's address is noted | Trust, Node.js, the package manager, installed packages |
+| Semantic | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) (Apache-2.0): diagnostics, completion, hover, definition, references, formatting, rename and code actions. It uses the workspace's own TypeScript when installed; its Node is resolved separately from the project's | Trust, `typescript-language-server` |
+| Debug | Not yet: task 019. Node launch plans (inspector paused on loopback, source maps on), browser plans for a development server (debugging port on loopback, a temporary profile) and source-map reading exist; attaching anywhere but loopback is refused | — |
+
+Set up: install Node.js and the package manager the project uses, run its install (the `install` task does it once the folder is trusted), and install `typescript-language-server` globally (`npm install --global typescript-language-server typescript`).
+
+Limits: Sorite never installs packages by itself. Yarn Plug'n'Play and Bun are not recognised (Bun projects with a `package.json` are treated as npm). Running a TypeScript file without `tsx` needs a Node with type stripping (22.6 or newer).
+
+:::info Tested versions
+Node.js 22, pnpm 10, TypeScript 5.9.3, Vitest 3.2.4, Jest 30.2.0 and typescript-language-server 5.3.0 on Linux. CI installs pnpm 10.34.10, TypeScript 5.9.3 and typescript-language-server 5.3.0 for the real-toolchain tests.
+:::
+
+## C and C++
+
+CMake, Meson and Make projects, compile databases and loose sources (crate `ide-lang-cpp`). Discovery never runs CMake, Meson, Make or a compiler: build files are read as text, and the exact build model comes only from files a configure wrote.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter C and C++ grammars, in the shared syntax service. `.h` is C++ (one extension for both languages; clangd reads either from the compile database) | Nothing |
+| Projects | A CMake project (a `CMakeLists.txt` that no other listfile adds), a Meson project (a `meson.build` calling `project()`), a folder with a Makefile and C or C++ sources, a folder with only `compile_commands.json`, or loose sources (each with a `main` is runnable). Before a configure, targets come from the listfiles as written: names built from variables, targets inside `if()` and `find_package`/FetchContent dependencies are shown as unresolved. After a configure, targets, artifacts, include folders and defines come from CMake's File API codemodel or Meson's introspection files. Presets (with architecture) and the compile database (files, standards, compilers, generated sources) are shown | Nothing (works before trust) |
+| Compilers | GCC, Clang and MSVC (through `vswhere`), Xcode command line tools, CMake, Ninja, Meson, Make, clangd, clang-format and clang-tidy from the shared probes; LLDB and GDB from the shared native-debug probes. Default: GCC first on Linux, Clang on macOS, MSVC on Windows. A selected compiler is passed to CMake (`CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`, its C++ driver beside it) and Meson (`CC`, `CXX`) | — |
+| Tasks | CMake configure, build, CTest and run for Debug (`build/`), Release (`build-release/`) and ASan (`build-asan/`, AddressSanitizer and UndefinedBehaviorSanitizer), per target, and per configure/build/test preset; Meson set up, compile, test and run; each explicit Make target; compile, compile with sanitizers and run for loose sources (outputs go to the temporary folder). Problems from GCC, Clang and MSVC; sanitizer reports at the first frame in the project; GoogleTest output and CTest or Meson JUnit results with failure locations; executables from the File API or introspection, never guessed | Trust, a compiler, the build tool |
+| Semantic | [clangd](https://clangd.llvm.org) (Apache-2.0 with LLVM exception) with `--clang-tidy`: diagnostics, completion, hover, definition, references, rename, clang-format formatting and code actions (clang-tidy fixes are reviewed like any code action). clangd finds `build/compile_commands.json`, which the Debug configure writes, and keeps its index in `.cache/clangd` | Trust, `clangd` |
+| Debug | lldb-dap first, else GDB 14 or newer through its own DAP interpreter (`gdb -i=dap`), launched on an executable a build reported | lldb-dap or GDB 14+ |
+
+Set up: install a compiler, CMake or Meson (with Ninja) and clangd from your system packages, the Xcode command line tools on macOS, or Visual Studio Build Tools with the C++ workload on Windows. Run the Debug configure once so clangd and discovery get the exact model; a successful configure makes discovery run again.
+
+Limits: Conan and vcpkg come later (028, 029). MSVC builds use CMake's Visual Studio generator; Sorite does not create a Developer Command Prompt environment, so Ninja with `cl` needs one started by the user. Make targets are offered as written; what they build is known only to Make, so they report no artifacts. Native register and assembly views come in 024; prediction for C and C++ is not offered (undefined behaviour, aliasing and uninitialised memory would have to stop it).
+
+:::info Tested versions
+GCC 13.3, Clang 18, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18 and lldb-dap 18 on Linux. The GDB plan, MSVC and macOS paths are unit-tested only.
+:::
+
 ## The capability contract
 
 ```rust
@@ -142,8 +205,8 @@ enum ProviderKind { Syntax, Semantic }
 Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):
 
 - `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models, `ServerConfig`, `ResolvedTools`, and small support helpers. It depends only on `ide-contracts`.
-- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, and later `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
-- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
+- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), `ide-lang-javascript` (015) and `ide-lang-cpp` (016). They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
+- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, `java`, `javascript`, `cpp`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
 - Providers never search `PATH`: the host passes the installations the toolchain service resolved (`ResolvedTools`); see [toolchains](./toolchains.md#consumers-as-built-013d).
 
 All crates are statically linked; there is no dynamic loading of language modules. Lower memory and faster startup still come from lazy activation and bounded caches, not from the split.

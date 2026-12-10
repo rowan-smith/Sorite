@@ -1,0 +1,23 @@
+[package]
+name = "ide-lang-java"
+description = "Java ecosystem: Maven, Gradle and standalone projects, JDK selection, build/run/test tasks, JDT LS settings, JVM launch plans."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-language-api.workspace = true
+ide-toolchains.workspace = true
+serde_json.workspace = true
+roxmltree.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+ide-language-api = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

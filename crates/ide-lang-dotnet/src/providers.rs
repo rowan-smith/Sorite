@@ -3,8 +3,17 @@
 //!
 //! Discovery is static. `.sln` files are read as text; `.slnx`, `.csproj`
 //! and TRX files are read as XML with DTDs refused, so no external entity is
-//! ever resolved. MSBuild is never evaluated: a property that depends on a
-//! condition or another property is reported as unresolved, not guessed.
+//! ever resolved. Discovery never evaluates MSBuild: a property that depends
+//! on a condition or another property is reported as unresolved, not
+//! guessed, until the person runs the trusted `evaluate` task. That task
+//! asks MSBuild for the evaluated values and writes them to
+//! [`EVALUATION_FILE`] (version 1 of the protocol), which discovery reads
+//! while it is newer than the project file.
+//!
+//! Microsoft.Testing.Platform test applications (MSTest.Sdk, xunit.v3,
+//! TUnit) run as programs (`dotnet run -- --report-trx`), since `dotnet
+//! test` in VSTest mode refuses them from .NET 10, unless `global.json`
+//! switches `dotnet test` to the platform.
 //! The SDK list comes from the `sdk` folder next to the `dotnet` host, which
 //! is what `dotnet --list-sdks` prints, without running anything.
 
@@ -94,7 +103,36 @@ pub(crate) struct CsProject {
     /// Referenced project files, relative to the snapshot root.
     pub references: Vec<String>,
     pub unresolved: Vec<String>,
+    /// A Microsoft.Testing.Platform test application (MSTest.Sdk, xunit.v3,
+    /// TUnit, or the runner switched on): run as a program, not by VSTest.
+    pub mtp: bool,
+    /// The values came from an MSBuild evaluation, not the file as written.
+    pub evaluated: bool,
+    /// The switch that makes an MTP test application write TRX results:
+    /// `--report-trx` (MSTest.Sdk, or the TrxReport extension referenced)
+    /// or `--report-xunit-trx` (xunit.v3's own). `None`: results come only
+    /// from the exit status and output.
+    pub trx_switch: Option<&'static str>,
 }
+
+/// Where the `evaluate` task asks MSBuild (`-getResultOutputFile`) to
+/// write a project's evaluated properties, next to the project. Version 1
+/// asks for [`EVALUATED_PROPERTIES`]; a new version gets a new name.
+pub const EVALUATION_FILE: &str = "obj/sorite-evaluation-v1.json";
+
+/// The properties version 1 of the evaluation asks for.
+pub const EVALUATED_PROPERTIES: &[&str] = &[
+    "TargetFramework",
+    "TargetFrameworks",
+    "OutputType",
+    "AssemblyName",
+    "IsTestProject",
+    "IsTestingPlatformApplication",
+    "TargetPath",
+];
+
+/// Test frameworks that run on Microsoft.Testing.Platform as programs.
+const MTP_PACKAGES: &[&str] = &["xunit.v3", "tunit"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Solution {
@@ -113,6 +151,9 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
         frameworks: Vec::new(),
         references: Vec::new(),
         unresolved: Vec::new(),
+        mtp: false,
+        evaluated: false,
+        trx_switch: None,
     };
     if has_build_props {
         project
@@ -134,11 +175,16 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
     };
     let root_el = doc.root_element();
     let sdk = root_el.attribute("Sdk").unwrap_or_default();
+    // MSTest.Sdk projects are MTP test applications by default.
+    let mut mtp = sdk.starts_with("MSTest.Sdk");
+    let mut is_test = mtp;
+    let mstest_sdk = mtp;
+    let mut trx_extension = false;
+    let mut xunit_v3 = false;
     let mut output_type: Option<String> = None;
     if sdk.contains("Sdk.Web") || sdk.contains("Sdk.Worker") || sdk.contains("Sdk.Razor") {
         output_type = Some("Exe".into());
     }
-    let mut is_test = false;
     let dir = folder_of(rel);
     for node in root_el.descendants().filter(|n| n.is_element()) {
         let name = node.tag_name().name();
@@ -172,11 +218,29 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
                 }
             }
             "PackageReference" => {
-                if node
-                    .attribute("Include")
-                    .is_some_and(|p| p.eq_ignore_ascii_case("Microsoft.NET.Test.Sdk"))
-                {
+                let include = node.attribute("Include").unwrap_or_default();
+                if include.eq_ignore_ascii_case("Microsoft.NET.Test.Sdk") {
                     is_test = true;
+                }
+                if MTP_PACKAGES.iter().any(|p| include.eq_ignore_ascii_case(p)) {
+                    is_test = true;
+                    mtp = true;
+                }
+                if include.eq_ignore_ascii_case("xunit.v3") {
+                    xunit_v3 = true;
+                }
+                if include.eq_ignore_ascii_case("Microsoft.Testing.Extensions.TrxReport") {
+                    trx_extension = true;
+                }
+            }
+            "UseMicrosoftTestingPlatformRunner" | "EnableMSTestRunner" => {
+                if node
+                    .text()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("true")
+                {
+                    mtp = true;
                 }
             }
             "ProjectReference" => {
@@ -209,9 +273,86 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
     } else {
         TargetKind::Library
     };
+    project.mtp = mtp;
+    project.trx_switch = if mstest_sdk || trx_extension {
+        Some("--report-trx")
+    } else if xunit_v3 {
+        Some("--report-xunit-trx")
+    } else {
+        None
+    };
+    apply_evaluation(root, rel, &mut project);
     project.unresolved.sort();
     project.unresolved.dedup();
     project
+}
+
+/// Use the values of an MSBuild evaluation the person ran (the `evaluate`
+/// task) while it is newer than the project file; a stale one is named.
+fn apply_evaluation(root: &Path, rel: &str, project: &mut CsProject) {
+    let file = root.join(rel);
+    let Some(dir) = file.parent() else {
+        return;
+    };
+    let result = dir.join(EVALUATION_FILE);
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let (Some(written), Some(edited)) = (modified(&result), modified(&file)) else {
+        return;
+    };
+    if written < edited {
+        project
+            .unresolved
+            .push("the MSBuild evaluation is older than the project file: evaluate again".into());
+        return;
+    }
+    let Some(json) = read_small(&result, MAX_PROJECT_FILE)
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    else {
+        project
+            .unresolved
+            .push("the MSBuild evaluation result could not be read".into());
+        return;
+    };
+    let Some(properties) = json.get("Properties").and_then(|p| p.as_object()) else {
+        return;
+    };
+    let get = |name: &str| {
+        properties
+            .get(name)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let frameworks = get("TargetFrameworks").or(get("TargetFramework"));
+    if let Some(frameworks) = frameworks {
+        project.frameworks = frameworks
+            .split(';')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    if let Some(name) = get("AssemblyName") {
+        project.name = name.to_owned();
+    }
+    let yes = |name: &str| get(name).is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    if yes("IsTestingPlatformApplication") {
+        project.mtp = true;
+    }
+    project.kind = if yes("IsTestProject") || project.mtp && yes("IsTestingPlatformApplication") {
+        TargetKind::Test
+    } else if get("OutputType")
+        .is_some_and(|t| t.eq_ignore_ascii_case("Exe") || t.eq_ignore_ascii_case("WinExe"))
+    {
+        TargetKind::Binary
+    } else {
+        TargetKind::Library
+    };
+    project.evaluated = true;
+    // What evaluation answers is no longer unresolved.
+    project.unresolved.retain(|u| {
+        !u.contains("depends on a condition") && !u.starts_with("Directory.Build.props")
+    });
 }
 
 /// Project paths listed by a solution, relative to the snapshot root.
@@ -571,6 +712,23 @@ pub(crate) fn global_json(dir: &Path) -> Option<Result<SdkRequest, String>> {
     None
 }
 
+/// Whether the nearest `global.json` at or above `dir` switches `dotnet
+/// test` to Microsoft.Testing.Platform (`"test": {"runner":
+/// "Microsoft.Testing.Platform"}`, .NET 10 SDK and later).
+pub(crate) fn mtp_test_runner(dir: &Path) -> bool {
+    for folder in dir.ancestors().take(16) {
+        let file = folder.join("global.json");
+        if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        return read_small(&file, MAX_GLOBAL_JSON)
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|json| json["test"]["runner"].as_str().map(str::to_owned))
+            .is_some_and(|r| r.eq_ignore_ascii_case("Microsoft.Testing.Platform"));
+    }
+    false
+}
+
 /// The SDK `dotnet` would pick from `installed` for `request`, following
 /// the documented `rollForward` policies.
 pub(crate) fn select_sdk(
@@ -820,11 +978,26 @@ fn parse_task(id: &str) -> Option<TaskRef<'_>> {
         },
         None => (None, None),
     };
-    matches!(verb, "build" | "restore" | "run" | "test").then_some(TaskRef {
+    matches!(verb, "build" | "restore" | "run" | "test" | "evaluate").then_some(TaskRef {
         verb,
         file,
         framework,
     })
+}
+
+/// Unresolved notes an MSBuild evaluation answers.
+fn needs_evaluation(note: &str) -> bool {
+    note.contains("depends on a condition")
+        || note.starts_with("Directory.Build.props")
+        || note.contains("evaluate again")
+}
+
+/// A project file of the project, read again for what the descriptor does
+/// not carry (whether it is an MTP test application). Files outside the
+/// project folder (`/…`) are not read.
+fn project_file(project: &ProjectDescriptor, file: &str) -> Option<CsProject> {
+    (!file.starts_with('/') && !file.starts_with("sln:"))
+        .then(|| read_csproj(&project.root, file, false))
 }
 
 static RESULTS: AtomicU64 = AtomicU64::new(0);
@@ -907,6 +1080,14 @@ impl LanguageProvider for DotnetTasks {
                 Some(file.to_owned()),
                 TaskAction::Build,
             ));
+            if !file.starts_with('/') && target.unresolved.iter().any(|u| needs_evaluation(u)) {
+                tasks.push(task(
+                    format!("evaluate:{file}"),
+                    format!("Evaluate {file} with MSBuild"),
+                    Some(file.to_owned()),
+                    TaskAction::Restore,
+                ));
+            }
             let verb = match target.kind {
                 TargetKind::Binary => ("run", TaskAction::Run),
                 TargetKind::Test => ("test", TaskAction::Test),
@@ -980,6 +1161,125 @@ impl LanguageProvider for DotnetTasks {
         {
             return Err(unknown());
         }
+        let invocation = |args: Vec<String>| Invocation {
+            program: PathBuf::from("dotnet"),
+            args,
+            cwd: project.root.clone(),
+            env: dotnet_env(),
+        };
+        let parser = |results: Option<PathBuf>| -> Box<dyn OutputParser> {
+            Box::new(DotnetParser {
+                results,
+                seen: HashSet::new(),
+            })
+        };
+        if parsed.verb == "evaluate" {
+            let path = project.root.join(&file);
+            let lower = file.to_ascii_lowercase();
+            let (false, true, Some(dir)) = (
+                file.starts_with('/'),
+                lower.ends_with(".csproj"),
+                path.parent(),
+            ) else {
+                return Err(unknown());
+            };
+            let output = dir.join(EVALUATION_FILE);
+            // MSBuild does not create the folder it writes the result to;
+            // `obj` is the project's own intermediate folder.
+            if let Some(parent) = output.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    ProviderError::Failed(format!("could not create {}: {e}", parent.display()))
+                })?;
+            }
+            let mut args = vec!["msbuild".to_owned(), file, "-nologo".to_owned()];
+            args.extend(
+                EVALUATED_PROPERTIES
+                    .iter()
+                    .map(|p| format!("-getProperty:{p}")),
+            );
+            args.push(format!("-getResultOutputFile:{}", output.display()));
+            return Ok(TaskPlan {
+                invocation: invocation(args),
+                parser: parser(None),
+            });
+        }
+        let mtp_runner = mtp_test_runner(&project.root);
+        if parsed.verb == "test" && !mtp_runner {
+            // Microsoft.Testing.Platform applications run as programs:
+            // `dotnet test` in VSTest mode refuses them from .NET 10.
+            if let Some(csproj) = project_file(project, &file)
+                && csproj.mtp
+            {
+                let dir = results_dir();
+                let mut args = vec!["run".to_owned(), "--project".to_owned(), file];
+                if let Some(framework) = parsed.framework {
+                    args.extend(["--framework".to_owned(), framework.to_owned()]);
+                }
+                args.push("--".into());
+                if let Some(switch) = csproj.trx_switch {
+                    args.extend([
+                        switch.to_owned(),
+                        "--results-directory".to_owned(),
+                        dir.to_string_lossy().into_owned(),
+                    ]);
+                }
+                return Ok(TaskPlan {
+                    invocation: invocation(args),
+                    parser: parser(csproj.trx_switch.map(|_| dir)),
+                });
+            }
+            let mtp_projects: Vec<&str> = project
+                .targets
+                .iter()
+                .filter(|t| t.kind == TargetKind::Test)
+                .filter_map(|t| t.package.as_deref())
+                .filter(|f| project_file(project, f).is_some_and(|p| p.mtp))
+                .collect();
+            let whole = !file.to_ascii_lowercase().ends_with(".csproj");
+            if whole && !mtp_projects.is_empty() {
+                return Err(ProviderError::Invalid(format!(
+                    "{} run on Microsoft.Testing.Platform, which `dotnet test` refuses \
+                     unless global.json sets \"test\": {{\"runner\": \
+                     \"Microsoft.Testing.Platform\"}}; run each project's own test task",
+                    mtp_projects.join(", ")
+                )));
+            }
+        }
+        if parsed.verb == "test" && mtp_runner {
+            // `dotnet test` on Microsoft.Testing.Platform: the file is
+            // named by option, and TRX is asked for only when every test
+            // project here understands the same switch.
+            let dir = results_dir();
+            let option = if file.to_ascii_lowercase().ends_with(".csproj") {
+                "--project"
+            } else {
+                "--solution"
+            };
+            let mut args = vec!["test".to_owned(), option.to_owned(), file];
+            if let Some(framework) = parsed.framework {
+                args.extend(["--framework".to_owned(), framework.to_owned()]);
+            }
+            let all_trx = project
+                .targets
+                .iter()
+                .filter(|t| t.kind == TargetKind::Test)
+                .filter_map(|t| t.package.as_deref())
+                .all(|f| {
+                    project_file(project, f).is_some_and(|p| p.trx_switch == Some("--report-trx"))
+                });
+            let results = all_trx.then(|| {
+                args.extend([
+                    "--report-trx".to_owned(),
+                    "--results-directory".to_owned(),
+                    dir.to_string_lossy().into_owned(),
+                ]);
+                dir
+            });
+            return Ok(TaskPlan {
+                invocation: invocation(args),
+                parser: parser(results),
+            });
+        }
         let mut args: Vec<String> = vec![parsed.verb.to_owned()];
         let mut results = None;
         match parsed.verb {
@@ -1004,16 +1304,8 @@ impl LanguageProvider for DotnetTasks {
             args.push("-nologo".into());
         }
         Ok(TaskPlan {
-            invocation: Invocation {
-                program: PathBuf::from("dotnet"),
-                args,
-                cwd: project.root.clone(),
-                env: dotnet_env(),
-            },
-            parser: Box::new(DotnetParser {
-                results,
-                seen: HashSet::new(),
-            }),
+            invocation: invocation(args),
+            parser: parser(results),
         })
     }
 }
@@ -1143,6 +1435,19 @@ fn output_line(line: &str) -> Option<BuildArtifact> {
 /// Test results from a TRX (Visual Studio test results) file.
 pub(crate) fn parse_trx(text: &str) -> Result<Vec<TestResult>, String> {
     let doc = parse_xml(text)?;
+    // Test id → class, from the definitions: MSTest names a result by its
+    // method only.
+    let classes: BTreeMap<&str, &str> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("UnitTest"))
+        .filter_map(|n| {
+            let class = n
+                .children()
+                .find(|c| c.has_tag_name("TestMethod"))?
+                .attribute("className")?;
+            Some((n.attribute("id")?, class))
+        })
+        .collect();
     let mut results = Vec::new();
     for node in doc
         .descendants()
@@ -1150,6 +1455,10 @@ pub(crate) fn parse_trx(text: &str) -> Result<Vec<TestResult>, String> {
     {
         let Some(name) = node.attribute("testName") else {
             continue;
+        };
+        let name = match node.attribute("testId").and_then(|id| classes.get(id)) {
+            Some(class) if !name.starts_with(&format!("{class}.")) => format!("{class}.{name}"),
+            _ => name.to_owned(),
         };
         let outcome = match node.attribute("outcome").unwrap_or_default() {
             "Passed" => TestOutcome::Passed,
@@ -1169,7 +1478,7 @@ pub(crate) fn parse_trx(text: &str) -> Result<Vec<TestResult>, String> {
         }
         let location = text_of("StackTrace").and_then(|trace| stack_location(&trace));
         results.push(TestResult {
-            name: name.to_owned(),
+            name,
             outcome,
             message,
             location: if outcome == TestOutcome::Failed {
@@ -1189,10 +1498,13 @@ fn stack_location(trace: &str) -> Option<(PathBuf, u32)> {
         let (path, line) = rest.rsplit_once(":line ")?;
         let line: u32 = line.trim().parse().ok()?;
         let path = PathBuf::from(path.trim());
+        // Library frames carry Source Link paths (`/_/src/…`) that are
+        // absolute but not on this machine: the first frame whose file is.
         (path.is_absolute()
             && path
                 .components()
-                .all(|c| !matches!(c, Component::ParentDir)))
+                .all(|c| !matches!(c, Component::ParentDir))
+            && path.is_file())
         .then_some((path, line))
     })
 }

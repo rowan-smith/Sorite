@@ -117,7 +117,7 @@ jobs:
       - name: Language ecosystems build one at a time (ADR 0042)
         if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
         run: |
-          for f in "" rust dotnet python; do
+          for f in "" rust dotnet python java javascript cpp; do
             echo "features: [$f]"
             cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
           done
@@ -266,8 +266,12 @@ jobs:
         with:
           python-version: "3.13"
       - run: |
-          python -m pip install pytest==9.1.1 debugpy==1.8.22
+          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3
           npm install --global pyright@1.1.414
+      - name: Install pnpm and typescript-language-server
+        run: npm install --global pnpm@10.34.10 typescript-language-server@5.3.0 typescript@5.9.3
+      - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
+        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev clangd-18
       - name: Install debug adapters (lldb-dap, netcoredbg)
         run: |
           sudo apt-get install --yes lldb-18
@@ -275,6 +279,26 @@ jobs:
             https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-linux-amd64.tar.gz
           tar -xzf "$RUNNER_TEMP/netcoredbg.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
+      - name: Install JDKs 17 and 25 (25 last, the default)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+      - name: Install Gradle 9.2.0 (8.x cannot run on JDK 25, the default)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.2.0"
+      - name: Install Eclipse JDT LS 1.64.0 (checksum pinned)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/jdtls.tar.gz" \
+            https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz
+          echo "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd  $RUNNER_TEMP/jdtls.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/jdtls"
+          tar -xzf "$RUNNER_TEMP/jdtls.tar.gz" -C "$RUNNER_TEMP/jdtls"
+          echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
+          mvn --version
       - uses: Swatinem/rust-cache@v2
       - name: Native editor view fuzzing (5 minutes, NF-002)
         if: ${{ !cancelled() }}
@@ -292,11 +316,23 @@ jobs:
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test python_real -- --ignored
+      - name: Java vertical slice against a real JDK, Maven, Gradle and JDT LS
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
+      - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+      - name: C and C++ vertical slice against GCC, CMake, Meson, Make, GoogleTest and clangd
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
-      - name: Debugging with real adapters (lldb-dap, debugpy, netcoredbg)
+      - name: Debugging with real adapters (lldb-dap for Rust and C++, debugpy, netcoredbg)
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
         env:
@@ -403,7 +439,7 @@ jobs:
           python-version: "3.13"
       - shell: bash
         run: |
-          python -m pip install pytest==9.1.1 debugpy==1.8.22
+          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3
           npm install --global pyright@1.1.414
       - name: Debug adapters available on this platform
         shell: bash

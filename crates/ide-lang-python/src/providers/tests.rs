@@ -536,3 +536,69 @@ fn debug_plans_need_a_python_file_and_debugpy() {
         .unwrap();
     assert!(plan.arguments.get("env").is_none());
 }
+
+#[test]
+fn package_metadata_and_lock_files_are_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "uvapp/pyproject.toml",
+        r#"[project]
+name = "uvapp"
+version = "1.2.0"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27", "rich"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+"#,
+    );
+    write(dir.path(), "uvapp/uv.lock", "version = 1\n");
+    write(
+        dir.path(),
+        "legacy/pyproject.toml",
+        r#"[tool.poetry]
+name = "legacy"
+version = "0.9.0"
+
+[tool.poetry.dependencies]
+python = "^3.9"
+requests = "^2.31"
+"#,
+    );
+    write(dir.path(), "legacy/poetry.lock", "");
+    let projects = discover(dir.path());
+    let facts = |id: &str| {
+        let project = projects
+            .iter()
+            .find(|p| p.id.ends_with(id))
+            .unwrap_or_else(|| panic!("{projects:?}"));
+        assert_eq!(project.targets[0].kind, TargetKind::Package);
+        project.targets[0].frameworks.clone()
+    };
+    assert_eq!(
+        facts("#uvapp"),
+        [
+            "python>=3.11",
+            "version 1.2.0",
+            "backend hatchling.build",
+            "lock uv.lock",
+            "depends httpx>=0.27",
+            "depends rich"
+        ]
+    );
+    assert_eq!(
+        facts("#legacy"),
+        ["version 0.9.0", "lock poetry.lock", "depends requests"]
+    );
+    assert_eq!(
+        poetry_project(&dir.path().join("legacy")).as_deref(),
+        Some("legacy")
+    );
+    assert_eq!(
+        poetry_project(&dir.path().join("uvapp")),
+        None,
+        "not Poetry"
+    );
+}

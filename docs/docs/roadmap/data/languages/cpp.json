@@ -7,44 +7,92 @@
   "provisioning": "guided",
   "cells": {
     "syntax": {
-      "status": "planned",
-      "summary": "Tree-sitter grammars.",
-      "package": "016"
+      "status": "implemented",
+      "summary": "Tree-sitter C and C++ highlighting in the shared syntax service (needed before any provider is active, and for Markdown fences).",
+      "evidence": [
+        "test:crates/ide-languages/src/syntax.rs::highlights_c_and_cpp"
+      ]
     },
     "language-versions": {
-      "status": "planned",
-      "summary": "Language levels per project.",
-      "package": "016"
+      "status": "partial",
+      "summary": "-std= levels shown from the compile database; CMake and Meson language lists read as written.",
+      "detail": "Language levels set by CMake variables or target properties are known only through the compile database a configure writes.",
+      "evidence": [
+        "test:crates/ide-lang-cpp/src/model.rs::compile_databases_summarise_compilers_and_standards"
+      ]
     },
     "sdk-versions": {
-      "status": "planned",
-      "summary": "SDK or compiler selection per project.",
-      "package": "016"
+      "status": "verified",
+      "summary": "GCC, Clang or MSVC chosen per project from the shared probes and validated; the selection is passed to CMake and Meson.",
+      "detail": "Default order: GCC first on Linux, Clang on macOS, MSVC on Windows. MSVC selection is unit-tested only; no Windows hardware run.",
+      "evidence": [
+        "test:crates/ide-lang-cpp/src/providers/tests.rs::compilers_are_chosen_from_resolved_tools_only",
+        "test:crates/ide-core/tests/cpp_real.rs::untrusted_folders_refuse_tasks_and_a_missing_compiler_is_reported",
+        "test:crates/ide-lang-cpp/src/tasks/tests.rs::cmake_tasks_need_a_configure_and_ask_for_the_codemodel"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18)"
+      ]
     },
     "targets-runtimes": {
-      "status": "planned",
-      "summary": "Targets and runtimes per project.",
-      "package": "016"
+      "status": "verified",
+      "summary": "Targets from CMake's File API or Meson introspection once configured, else from build files as written; Debug, Release, ASan and presets.",
+      "detail": "Targets named by variables or declared inside if() are reported as unresolved, never guessed. Preset architectures are shown.",
+      "evidence": [
+        "test:crates/ide-lang-cpp/src/providers/tests.rs::cmake_projects_are_read_statically_until_configured",
+        "test:crates/ide-lang-cpp/src/providers/tests.rs::a_codemodel_replaces_the_static_reading",
+        "test:crates/ide-core/tests/cpp_real.rs::a_cmake_project_configures_builds_tests_and_runs"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18)"
+      ]
     },
     "project-build": {
-      "status": "planned",
-      "summary": "Project and build system import.",
-      "package": "016, P4-009"
+      "status": "verified",
+      "summary": "CMake (listfiles, presets, File API), Meson, explicit Make targets, compile databases and loose sources; configure, build, test and run.",
+      "detail": "Compiler output becomes problems. A successful configure triggers discovery again. Conan and vcpkg integration later (028/029).",
+      "evidence": [
+        "test:crates/ide-core/tests/cpp_real.rs::a_cmake_project_configures_builds_tests_and_runs",
+        "test:crates/ide-core/tests/cpp_real.rs::meson_and_make_projects_build_test_and_run",
+        "test:crates/ide-lang-cpp/src/providers/tests.rs::meson_make_database_and_loose_projects",
+        "test:crates/ide-lang-cpp/src/tasks/tests.rs::gcc_clang_and_msvc_problems_are_read"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18)"
+      ]
     },
     "semantic": {
-      "status": "planned",
-      "summary": "Language service.",
-      "package": "016"
+      "status": "verified",
+      "summary": "clangd 18 from the compile database: diagnostics, cross-file completion, hover and definition; C and C++ files of one project share one server.",
+      "evidence": [
+        "test:crates/ide-core/tests/cpp_real.rs::clangd_reads_the_compile_database_across_files",
+        "test:crates/ide-lang-cpp/src/lib.rs::clangd_speaks_stdio_with_tidy"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18)"
+      ]
     },
     "refactoring-inspections": {
-      "status": "planned",
-      "summary": "Server refactorings and inspections.",
-      "package": "016"
+      "status": "partial",
+      "summary": "clangd rename, formatting and code actions; clang-tidy checks a project's .clang-tidy enables become reviewable fixes.",
+      "detail": "Rename, formatting and clang-tidy fixes are not exercised by the real tests yet.",
+      "evidence": [
+        "test:crates/ide-lang-cpp/src/lib.rs::clangd_speaks_stdio_with_tidy"
+      ]
     },
     "debugging-testing": {
-      "status": "planned",
-      "summary": "Debugging and test results.",
-      "package": "019, 026"
+      "status": "verified",
+      "summary": "lldb-dap (GDB 14+ fallback) on build-reported executables; GoogleTest, CTest and Meson results; sanitizer reports at the project frame.",
+      "detail": "The GDB plan is unit-tested only. Native register and assembly views come in 024.",
+      "evidence": [
+        "test:crates/ide-core/tests/debug_real.rs::lldb_dap_debugs_a_cmake_built_cpp_program",
+        "test:crates/ide-core/tests/cpp_real.rs::sanitizer_reports_point_at_the_source_line",
+        "test:crates/ide-lang-cpp/src/tasks/tests.rs::googletest_output_becomes_results_for_direct_runs",
+        "test:crates/ide-lang-cpp/src/debug.rs::lldb_dap_is_preferred_and_gdb_needs_dap_support"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18)"
+      ]
     },
     "profiling-coverage": {
       "status": "planned",
@@ -62,9 +110,12 @@
       "package": "P4-022"
     },
     "os-architecture": {
-      "status": "planned",
-      "summary": "Platform limits recorded with the package.",
-      "package": "016"
+      "status": "partial",
+      "summary": "Linux verified in the container; macOS (Xcode command line tools) and Windows (MSVC through vswhere) paths are unit-tested only.",
+      "detail": "MSVC builds rely on CMake's Visual Studio generator; no Developer Command Prompt environment is created. Physical Windows and macOS validation pending.",
+      "evidence": [
+        "test:crates/ide-lang-cpp/src/tasks/tests.rs::gcc_clang_and_msvc_problems_are_read"
+      ]
     },
     "toolchain": {
       "status": "implemented",

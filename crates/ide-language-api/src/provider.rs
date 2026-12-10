@@ -456,6 +456,16 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Variables a task of this tasks provider gets that name the home
+    /// folder of a resolved tool, as `(variable, tool id)`: Java declares
+    /// `("JAVA_HOME", "java")` so Maven and Gradle use the JDK the
+    /// project resolved, not one a global `JAVA_HOME` names. The home is
+    /// the folder above the folder of the tool's executable, with links
+    /// resolved. A variable the task sets itself wins.
+    fn task_home_variables(&self) -> &[(&'static str, &'static str)] {
+        &[]
+    }
+
     fn discover_projects(
         &self,
         _snapshot: &WorkspaceSnapshot,

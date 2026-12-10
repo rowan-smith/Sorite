@@ -546,6 +546,13 @@ pub(crate) struct TaskState {
     /// Build artifacts over all runs, as last announced (the debugger
     /// view offers them as targets).
     artifacts_seen: usize,
+    /// Provider restore runs (a CMake configure, `meson setup`, an
+    /// install) whose success was already turned into a discovery request.
+    restores_seen: Vec<RunId>,
+    /// A provider restore run succeeded since the root last looked: what
+    /// it wrote (often in a build folder nothing watches) can change the
+    /// project model, so discovery runs again.
+    restored: bool,
 }
 
 impl fmt::Debug for TaskState {
@@ -569,6 +576,8 @@ impl TaskState {
             next_custom: 1,
             changed: Arc::new(AtomicBool::new(false)),
             artifacts_seen: 0,
+            restores_seen: Vec::new(),
+            restored: false,
         }
     }
 
@@ -950,13 +959,14 @@ impl Ide {
             // by `task_environment` before anything runs).
             let environment = self.task_environment(provider.as_ref().map(|(_, p)| p));
             let path_var = environment.path_value();
+            let homes = environment.homes;
             let Some(scope) = self.scope_check_for(Permission::WorkspaceExecution, &run.root)
             else {
                 continue;
             };
             let spawned = std::thread::Builder::new()
                 .name("task-launch".into())
-                .spawn(move || launch(&run, provider, &supervisor, path_var, &scope));
+                .spawn(move || launch(&run, provider, &supervisor, path_var, homes, &scope));
             if let Err(err) = spawned {
                 log::error!("could not start task thread: {err}");
             }
@@ -1245,6 +1255,14 @@ impl Ide {
     /// From `poll`, after the subsystem's own poll: start queued runs
     /// (a provider run may need project discovery, which the root owns).
     pub(crate) fn start_queued_tasks_if_any(&mut self) {
+        // A provider's restore (configure, set up, install) succeeded:
+        // discover again (consumers ask again on `Tasks`).
+        if std::mem::take(&mut self.tasks.restored)
+            && matches!(self.projects, ProjectsState::Ready(_))
+        {
+            self.rediscover_projects();
+            self.mark(Invalidation::Tasks);
+        }
         if self.tasks.has_queued() {
             self.start_queued_tasks();
         }
@@ -1310,6 +1328,21 @@ impl Subsystem for TaskState {
             if artifacts != self.artifacts_seen {
                 self.artifacts_seen = artifacts;
                 cx.mark(Invalidation::Debug);
+            }
+            let runs = &self.runs;
+            self.restores_seen
+                .retain(|id| runs.iter().any(|r| r.id == *id));
+            for run in &self.runs {
+                let restored = run.config.action == TaskAction::Restore
+                    && matches!(run.config.command, TaskCommand::Provider { .. })
+                    && matches!(
+                        lock(&run.inner).state,
+                        RunState::Exited { success: true, .. }
+                    );
+                if restored && !self.restores_seen.contains(&run.id) {
+                    self.restores_seen.push(run.id);
+                    self.restored = true;
+                }
             }
         }
     }
@@ -1485,6 +1518,7 @@ fn prepare(
     run: &RunShared,
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     path_var: Option<OsString>,
+    homes: Vec<(String, PathBuf)>,
 ) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
     let config = &run.config;
     let root = &run.root;
@@ -1524,6 +1558,16 @@ fn prepare(
         }
     };
     args.extend(config.extra_args.iter().cloned());
+    // Homes of resolved tools the provider declares (JAVA_HOME), unless
+    // the provider's plan or the task's own variables set them.
+    for (name, home) in homes {
+        if !env.iter().any(|(n, _)| *n == name)
+            && !config.env.iter().any(|v| v.name == name)
+            && let Some(value) = home.to_str()
+        {
+            env.push((name, value.to_owned()));
+        }
+    }
     if let Some(rel) = &config.cwd {
         cwd = root
             .join(relative_inside(rel).ok_or("the working directory is outside the workspace")?);
@@ -1611,9 +1655,10 @@ fn launch(
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     supervisor: &Supervisor,
     path_var: Option<OsString>,
+    homes: Vec<(String, PathBuf)>,
     scope: &crate::trust::ScopeCheck,
 ) {
-    let (spec, parser) = match prepare(run, provider, path_var) {
+    let (spec, parser) = match prepare(run, provider, path_var, homes) {
         Ok(prepared) => prepared,
         Err(reason) => return finish(run, RunState::Failed(reason)),
     };

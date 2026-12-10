@@ -5,8 +5,14 @@
 //! read as TOML (at most 256 KiB each), plus Cargo's conventional target
 //! files. Cargo is never run to discover anything; it runs only as a task
 //! the user starts in a trusted folder.
+//!
+//! `cargo metadata` is not used: the static model already gives members,
+//! targets, features, editions and build scripts, and metadata would run
+//! Cargo (reading `.cargo/config.toml`, possibly resolving dependencies) at
+//! discovery. rust-analyzer runs it itself, in trusted folders only, for
+//! dependency and source navigation.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -174,14 +180,119 @@ fn package_targets(
             set.insert((TargetKind::Example, example));
         }
     }
-    set.into_iter()
+    let mut targets: Vec<ProjectTarget> = set
+        .into_iter()
         .map(|(kind, target)| ProjectTarget {
             name: target,
             kind,
             package: Some(name.to_owned()),
             ..Default::default()
         })
+        .collect();
+    targets.insert(0, package_facts(name, table, &has));
+    targets
+}
+
+/// The package as a whole: its edition, minimum Rust version, build script
+/// and features, as `frameworks` entries (`edition 2024`, `rust 1.85`,
+/// `build script`, `feature <name>`, `feature <name> (default)`). Values
+/// inherited from the workspace (`edition.workspace = true`) are filled in
+/// by [`cargo_model`].
+fn package_facts(name: &str, table: &toml::Table, has: &dyn Fn(&str) -> bool) -> ProjectTarget {
+    let package = table.get("package").and_then(toml::Value::as_table);
+    let field = |key: &str| package.and_then(|p| p.get(key));
+    let mut facts = Vec::new();
+    let mut unresolved = Vec::new();
+    for (key, label) in [("edition", "edition"), ("rust-version", "rust")] {
+        match field(key) {
+            Some(toml::Value::String(value)) => facts.push(format!("{label} {value}")),
+            Some(toml::Value::Table(t))
+                if t.get("workspace").and_then(toml::Value::as_bool) == Some(true) =>
+            {
+                facts.push(format!("{label} {INHERITED}"));
+            }
+            Some(_) => unresolved.push(format!("`package.{key}` is not a string")),
+            None if key == "edition" => facts.push("edition 2015".into()),
+            None => {}
+        }
+    }
+    let build = match field("build") {
+        Some(toml::Value::Boolean(on)) => *on && has("build.rs"),
+        Some(toml::Value::String(_)) => true,
+        _ => has("build.rs"),
+    };
+    if build {
+        facts.push("build script".into());
+    }
+    for (feature, default) in features(table) {
+        facts.push(if default {
+            format!("{FEATURE}{feature} (default)")
+        } else {
+            format!("{FEATURE}{feature}")
+        });
+    }
+    ProjectTarget {
+        name: name.to_owned(),
+        kind: TargetKind::Package,
+        package: Some(name.to_owned()),
+        frameworks: facts,
+        unresolved,
+        ..Default::default()
+    }
+}
+
+/// Placeholder for a value inherited from `[workspace.package]`.
+const INHERITED: &str = "(workspace)";
+/// Prefix of a feature in a package target's facts.
+const FEATURE: &str = "feature ";
+/// Features listed per package at most.
+const MAX_FEATURES: usize = 64;
+
+/// A package's features with whether `default` turns each on: the
+/// `[features]` table, plus the implicit feature of each optional
+/// dependency that no feature names as `dep:<name>`. Sorted by name.
+fn features(table: &toml::Table) -> Vec<(String, bool)> {
+    let declared = table.get("features").and_then(toml::Value::as_table);
+    let defaults: Vec<String> = declared
+        .map(|t| strings(t.get("default")))
+        .unwrap_or_default();
+    let mut names: BTreeSet<String> = declared
+        .map(|t| t.keys().filter(|k| *k != "default").cloned().collect())
+        .unwrap_or_default();
+    let named_dep = |dep: &str| {
+        declared.is_some_and(|t| {
+            t.values()
+                .flat_map(|v| strings(Some(v)))
+                .any(|v| v == format!("dep:{dep}"))
+        })
+    };
+    for section in ["dependencies", "build-dependencies"] {
+        let Some(deps) = table.get(section).and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for (dep, spec) in deps {
+            if spec.get("optional").and_then(toml::Value::as_bool) == Some(true) && !named_dep(dep)
+            {
+                names.insert(dep.clone());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .take(MAX_FEATURES)
+        .map(|n| {
+            let default = defaults.contains(&n);
+            (n, default)
+        })
         .collect()
+}
+
+/// The features a package target's facts name.
+pub(crate) fn package_features(target: &ProjectTarget) -> impl Iterator<Item = &str> {
+    target.frameworks.iter().filter_map(|f| {
+        f.strip_prefix(FEATURE)
+            .map(|f| f.strip_suffix(" (default)").unwrap_or(f))
+    })
 }
 
 /// Group the snapshot's Cargo manifests into workspaces (a standalone
@@ -196,6 +307,9 @@ pub(crate) fn cargo_model(
         .map(|e| e.path.as_str())
         .collect();
     let mut roots: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    // Workspace root folder → its `[workspace.package]` edition and
+    // rust-version, for members that inherit them.
+    let mut inherited: HashMap<String, [Option<String>; 2]> = HashMap::new();
     let mut packages: Vec<CargoPackage> = Vec::new();
     for entry in snapshot.files() {
         cancel.check()?;
@@ -207,6 +321,14 @@ pub(crate) fn cargo_model(
         };
         let dir = entry.folder().to_owned();
         if let Some(workspace) = table.get("workspace") {
+            let shared = workspace.get("package");
+            let value = |key: &str| {
+                shared
+                    .and_then(|p| p.get(key))
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned)
+            };
+            inherited.insert(dir.clone(), [value("edition"), value("rust-version")]);
             roots.push((
                 dir.clone(),
                 strings(workspace.get("members")),
@@ -246,6 +368,29 @@ pub(crate) fn cargo_model(
                 && !exclude.iter().any(|e| member_matches(e, rel))
         });
         let dir = owner.map_or_else(|| package.dir.clone(), |(root, ..)| root.clone());
+        let mut package = package;
+        let shared = inherited.get(&dir);
+        for facts in package
+            .targets
+            .iter_mut()
+            .filter(|t| t.kind == TargetKind::Package)
+        {
+            let mut unresolved = Vec::new();
+            for (index, label) in ["edition", "rust"].into_iter().enumerate() {
+                let placeholder = format!("{label} {INHERITED}");
+                let Some(slot) = facts.frameworks.iter_mut().find(|f| **f == placeholder) else {
+                    continue;
+                };
+                match shared.and_then(|s| s[index].as_ref()) {
+                    Some(value) => *slot = format!("{label} {value}"),
+                    None => unresolved.push(format!(
+                        "{label} is inherited but the workspace does not set it"
+                    )),
+                }
+            }
+            facts.frameworks.retain(|f| !f.ends_with(INHERITED));
+            facts.unresolved.extend(unresolved);
+        }
         workspaces.entry(dir).or_default().push(package);
     }
     for (root, ..) in &roots {
@@ -428,28 +573,86 @@ fn cargo_env() -> BTreeMap<String, String> {
     ])
 }
 
-/// The Cargo arguments for a task id. Ids: `build`, `check`, `test`,
-/// `restore`, `build:<pkg>`, `test:<pkg>`, `run:<pkg>/<bin>`,
-/// `test:<pkg>/<test>`.
-fn cargo_args(task: &str) -> Option<Vec<String>> {
+/// The Cargo arguments for a task id, for names `project` discovered
+/// only. Ids: `build`, `check`, `test`, `restore`, `check:all-features`,
+/// `check:no-default-features`, `build:<pkg>`, `test:<pkg>`,
+/// `run:<pkg>/<bin>`, `test:<pkg>/<test>`, `example:<pkg>/<example>`,
+/// `feature:<pkg>/<feature>`.
+fn cargo_args(project: &ProjectDescriptor, task: &str) -> Option<Vec<String>> {
     let json = "--message-format=json".to_owned();
     let s = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let target = |pkg: &str, kind: TargetKind, name: &str| {
+        project
+            .targets
+            .iter()
+            .any(|t| t.kind == kind && t.name == name && t.package.as_deref() == Some(pkg))
+    };
+    let package = |pkg: &str| {
+        project
+            .targets
+            .iter()
+            .any(|t| t.package.as_deref() == Some(pkg))
+    };
+    let feature = |pkg: &str, name: &str| {
+        project
+            .targets
+            .iter()
+            .filter(|t| t.kind == TargetKind::Package && t.package.as_deref() == Some(pkg))
+            .any(|t| package_features(t).any(|f| f == name))
+    };
     Some(match task {
         "build" => [s(&["build", "--workspace"]), vec![json]].concat(),
         "check" => [s(&["check", "--workspace", "--all-targets"]), vec![json]].concat(),
+        "check:all-features" => [
+            s(&["check", "--workspace", "--all-targets", "--all-features"]),
+            vec![json],
+        ]
+        .concat(),
+        "check:no-default-features" => [
+            s(&[
+                "check",
+                "--workspace",
+                "--all-targets",
+                "--no-default-features",
+            ]),
+            vec![json],
+        ]
+        .concat(),
         "test" => [s(&["test", "--workspace"]), vec![json]].concat(),
         "restore" => s(&["fetch"]),
         _ => {
             let (kind, rest) = task.split_once(':')?;
+            // Names are Cargo's: never an option.
+            if rest.starts_with('-') || rest.contains("/-") {
+                return None;
+            }
             match (kind, rest.split_once('/')) {
-                ("build", None) => [s(&["build", "-p", rest]), vec![json]].concat(),
-                ("test", None) => [s(&["test", "-p", rest]), vec![json]].concat(),
-                ("run", Some((pkg, bin))) => {
+                ("build", None) if package(rest) => {
+                    [s(&["build", "-p", rest]), vec![json]].concat()
+                }
+                ("test", None) if package(rest) => [s(&["test", "-p", rest]), vec![json]].concat(),
+                ("run", Some((pkg, bin))) if target(pkg, TargetKind::Binary, bin) => {
                     [s(&["run", "-p", pkg, "--bin", bin]), vec![json]].concat()
                 }
-                ("test", Some((pkg, test))) => {
+                ("test", Some((pkg, test))) if target(pkg, TargetKind::Test, test) => {
                     [s(&["test", "-p", pkg, "--test", test]), vec![json]].concat()
                 }
+                ("example", Some((pkg, example))) if target(pkg, TargetKind::Example, example) => {
+                    [s(&["run", "-p", pkg, "--example", example]), vec![json]].concat()
+                }
+                ("feature", Some((pkg, name))) if feature(pkg, name) => [
+                    s(&[
+                        "check",
+                        "-p",
+                        pkg,
+                        "--all-targets",
+                        "--no-default-features",
+                        "--features",
+                        name,
+                    ]),
+                    vec![json],
+                ]
+                .concat(),
                 _ => return None,
             }
         }
@@ -493,6 +696,24 @@ impl LanguageProvider for CargoTasks {
                 TaskAction::Restore,
             ),
         ];
+        if project
+            .targets
+            .iter()
+            .any(|t| t.kind == TargetKind::Package && package_features(t).next().is_some())
+        {
+            tasks.push(task(
+                "check:all-features".into(),
+                "cargo check --all-features".into(),
+                None,
+                TaskAction::Check,
+            ));
+            tasks.push(task(
+                "check:no-default-features".into(),
+                "cargo check --no-default-features".into(),
+                None,
+                TaskAction::Check,
+            ));
+        }
         let packages: BTreeSet<&str> = project
             .targets
             .iter()
@@ -515,6 +736,24 @@ impl LanguageProvider for CargoTasks {
                     Some(format!("{pkg}/{}", target.name)),
                     TaskAction::Test,
                 )),
+                TargetKind::Example => tasks.push(task(
+                    format!("example:{pkg}/{}", target.name),
+                    format!("cargo run -p {pkg} --example {}", target.name),
+                    Some(format!("{pkg}/{}", target.name)),
+                    TaskAction::Run,
+                )),
+                TargetKind::Package => {
+                    for feature in package_features(target) {
+                        tasks.push(task(
+                            format!("feature:{pkg}/{feature}"),
+                            format!(
+                                "cargo check -p {pkg} --no-default-features --features {feature}"
+                            ),
+                            Some(pkg.to_owned()),
+                            TaskAction::Check,
+                        ));
+                    }
+                }
                 _ => {}
             }
         }
@@ -543,7 +782,7 @@ impl LanguageProvider for CargoTasks {
         project: &ProjectDescriptor,
         task: &TaskDescriptor,
     ) -> Result<TaskPlan, ProviderError> {
-        let args = cargo_args(&task.id)
+        let args = cargo_args(project, &task.id)
             .ok_or_else(|| ProviderError::Invalid(format!("unknown Cargo task `{}`", task.id)))?;
         Ok(TaskPlan {
             invocation: Invocation {
@@ -896,6 +1135,7 @@ mod tests {
                 .unwrap()
                 .targets
                 .iter()
+                .filter(|t| t.kind != TargetKind::Package)
                 .map(|t| (t.kind, t.name.clone()))
                 .collect()
         };
@@ -947,7 +1187,134 @@ mod tests {
                 .map(String::as_str),
             Some("0")
         );
-        assert!(cargo_args("run:../../x").is_none() || cargo_args("bogus").is_none());
+        for bad in [
+            "run:../../x",
+            "bogus",
+            "run:app/nope",
+            "build:--config=x",
+            "test:app/-x",
+            "feature:app/none",
+            "example:my-core/demo",
+        ] {
+            assert!(cargo_args(&project[0], bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn package_facts_features_and_their_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"lib\", \"old\"]\n[workspace.package]\nedition = \"2024\"\n",
+        );
+        write(
+            root,
+            "lib/Cargo.toml",
+            r#"[package]
+name = "calc"
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["fast"]
+fast = []
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", optional = true }
+log = { version = "0.4", optional = true }
+"#,
+        );
+        write(root, "lib/src/lib.rs", "");
+        write(root, "lib/build.rs", "fn main() {}");
+        write(root, "lib/examples/tour.rs", "fn main() {}");
+        write(
+            root,
+            "old/Cargo.toml",
+            "[package]\nname = \"old\"\nrust-version = \"1.70\"\nbuild = false\n",
+        );
+        write(root, "old/src/main.rs", "fn main() {}");
+        write(root, "old/build.rs", "fn main() {}");
+        let cancel = CancelToken::new();
+        let snapshot = WorkspaceSnapshot::scan(root, &SnapshotLimits::default(), &cancel).unwrap();
+        let project = CargoProjects::new()
+            .discover_projects(&snapshot, &cancel)
+            .unwrap()
+            .remove(0);
+        let facts = |pkg: &str| {
+            project
+                .targets
+                .iter()
+                .find(|t| t.kind == TargetKind::Package && t.name == pkg)
+                .unwrap()
+                .clone()
+        };
+        let calc = facts("calc");
+        assert_eq!(
+            calc.frameworks,
+            [
+                "edition 2024",
+                "build script",
+                "feature fast (default)",
+                "feature log",
+                "feature serde"
+            ]
+        );
+        assert_eq!(
+            calc.unresolved,
+            ["rust is inherited but the workspace does not set it"]
+        );
+        let old = facts("old");
+        assert_eq!(
+            old.frameworks,
+            ["edition 2015", "rust 1.70"],
+            "build = false"
+        );
+        assert!(old.unresolved.is_empty());
+
+        let provider = CargoTasks::new();
+        let tasks = provider.tasks(&project).unwrap();
+        let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+        for id in [
+            "check:all-features",
+            "check:no-default-features",
+            "feature:calc/fast",
+            "feature:calc/log",
+            "feature:calc/serde",
+            "example:calc/tour",
+            "run:old/old",
+        ] {
+            assert!(ids.contains(&id), "{id} in {ids:?}");
+        }
+        let args = |id: &str| cargo_args(&project, id).unwrap();
+        assert_eq!(
+            args("feature:calc/serde"),
+            [
+                "check",
+                "-p",
+                "calc",
+                "--all-targets",
+                "--no-default-features",
+                "--features",
+                "serde",
+                "--message-format=json"
+            ]
+        );
+        assert_eq!(
+            args("example:calc/tour"),
+            [
+                "run",
+                "-p",
+                "calc",
+                "--example",
+                "tour",
+                "--message-format=json"
+            ]
+        );
+        assert_eq!(args("check:all-features")[3], "--all-features");
+        assert!(cargo_args(&project, "feature:old/fast").is_none());
     }
 
     #[test]

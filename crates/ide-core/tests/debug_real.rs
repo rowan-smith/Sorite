@@ -1,5 +1,6 @@
 //! Real debug adapters through the core: lldb-dap for a Cargo-built
-//! executable, debugpy for a Python file, netcoredbg for a .NET assembly.
+//! executable and for a CMake-built C++ executable, debugpy for a Python
+//! file, netcoredbg for a .NET assembly.
 //! Each launches, stops at a breakpoint, inspects a local, steps, resumes
 //! to the end and leaves no process behind.
 //!
@@ -7,6 +8,7 @@
 //! test needs its adapter installed by the user (CI's real-toolchains job
 //! installs them):
 //! - Rust: `cargo` and `lldb-dap` (or `lldb-dap-<version>`) on PATH;
+//! - C++: a C++ compiler, CMake and `lldb-dap`;
 //! - Python: `python3` with debugpy importable;
 //! - .NET: the .NET SDK and `netcoredbg` on PATH, and nuget.org.
 
@@ -263,6 +265,48 @@ fn lldb_dap_stops_inspects_steps_and_ends() {
         ide.debug_source_match(&main) != SourceMatch::Unknown
     });
     assert_eq!(f.ide.debug_source_match(&main), SourceMatch::Verified);
+    step_resume_and_end(&mut f.ide, &main, 6, 7);
+}
+
+const CPP_MAIN: &str = "#include <cstdio>
+
+int total(const int *items, int count) {
+    int result = 0;
+    for (int i = 0; i < count; i++) result += items[i];
+    return result;
+}
+
+int main() {
+    int items[] = {1, 2, 3};
+    int value = total(items, 3);
+    std::printf(\"value=%d\\n\", value);
+    return 0;
+}
+";
+
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap"]
+fn lldb_dap_debugs_a_cmake_built_cpp_program() {
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(calc CXX)\nadd_executable(calc main.cpp)\n",
+        ),
+        ("main.cpp", CPP_MAIN),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    f.ide.toggle_breakpoint(&main, 6).unwrap();
+    f.ide.debug_artifact(build, "calc").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 6),
+    );
+    assert!(f.ide.breakpoint_status(&main, 6).unwrap().verified);
+    assert_eq!(local(&mut f.ide, "result"), "6");
     step_resume_and_end(&mut f.ide, &main, 6, 7);
 }
 

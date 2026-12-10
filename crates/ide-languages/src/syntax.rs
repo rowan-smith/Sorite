@@ -39,6 +39,9 @@ pub enum GrammarId {
     JavaScript,
     CSharp,
     Python,
+    Java,
+    C,
+    Cpp,
     /// JSON and JSON with comments (one grammar; comments are flagged by
     /// the format checks for strict JSON).
     Json,
@@ -49,13 +52,16 @@ pub enum GrammarId {
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 10] = [
+    pub const ALL: [GrammarId; 13] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
         GrammarId::CSharp,
         GrammarId::Python,
+        GrammarId::Java,
+        GrammarId::C,
+        GrammarId::Cpp,
         GrammarId::Json,
         GrammarId::Yaml,
         GrammarId::Toml,
@@ -71,6 +77,9 @@ impl GrammarId {
             "javascript" => Some(GrammarId::JavaScript),
             "c_sharp" => Some(GrammarId::CSharp),
             "python" => Some(GrammarId::Python),
+            "java" => Some(GrammarId::Java),
+            "c" => Some(GrammarId::C),
+            "cpp" => Some(GrammarId::Cpp),
             "json" => Some(GrammarId::Json),
             "yaml" => Some(GrammarId::Yaml),
             "toml" => Some(GrammarId::Toml),
@@ -87,6 +96,9 @@ impl GrammarId {
             GrammarId::JavaScript => "javascript",
             GrammarId::CSharp => "c_sharp",
             GrammarId::Python => "python",
+            GrammarId::Java => "java",
+            GrammarId::C => "c",
+            GrammarId::Cpp => "cpp",
             GrammarId::Json => "json",
             GrammarId::Yaml => "yaml",
             GrammarId::Toml => "toml",
@@ -112,6 +124,17 @@ impl GrammarId {
                 "mod_item",
             ],
             GrammarId::Python => &["function_definition", "class_definition"],
+            GrammarId::Java => &[
+                "method_declaration",
+                "constructor_declaration",
+                "compact_constructor_declaration",
+                "lambda_expression",
+                "class_declaration",
+                "record_declaration",
+                "interface_declaration",
+                "enum_declaration",
+                "annotation_type_declaration",
+            ],
             GrammarId::CSharp => &[
                 "method_declaration",
                 "constructor_declaration",
@@ -121,6 +144,16 @@ impl GrammarId {
                 "struct_declaration",
                 "record_declaration",
                 "interface_declaration",
+            ],
+            GrammarId::C => &["function_definition", "struct_specifier", "enum_specifier"],
+            GrammarId::Cpp => &[
+                "function_definition",
+                "lambda_expression",
+                "class_specifier",
+                "struct_specifier",
+                "enum_specifier",
+                "namespace_definition",
+                "template_declaration",
             ],
             GrammarId::TypeScript | GrammarId::Tsx | GrammarId::JavaScript => &[
                 "function_declaration",
@@ -141,31 +174,34 @@ impl GrammarId {
                 tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned(),
             ),
             // TypeScript queries extend the JavaScript ones; TypeScript-specific
-            // patterns come first so they take precedence.
+            // patterns come first so they take precedence. The JavaScript
+            // query opens with a catch-all `(identifier) @variable`, moved
+            // to the end as for the grammars below (else function and
+            // constructor names would show as variables).
             GrammarId::TypeScript => (
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}",
                     tree_sitter_typescript::HIGHLIGHTS_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             GrammarId::Tsx => (
                 tree_sitter_typescript::LANGUAGE_TSX.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}\n{}",
                     tree_sitter_typescript::HIGHLIGHTS_QUERY,
                     tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             GrammarId::JavaScript => (
                 tree_sitter_javascript::LANGUAGE.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}",
                     tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             // These queries open with a catch-all `(identifier) @variable`
             // for editors where later patterns win; here the first match
@@ -177,6 +213,23 @@ impl GrammarId {
             GrammarId::Python => (
                 tree_sitter_python::LANGUAGE.into(),
                 catch_all_last(tree_sitter_python::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::Java => (
+                tree_sitter_java::LANGUAGE.into(),
+                catch_all_last(tree_sitter_java::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::C => (
+                tree_sitter_c::LANGUAGE.into(),
+                catch_all_last(tree_sitter_c::HIGHLIGHT_QUERY),
+            ),
+            // The C++ query extends the C one; C++ patterns first.
+            GrammarId::Cpp => (
+                tree_sitter_cpp::LANGUAGE.into(),
+                catch_all_last(&format!(
+                    "{}\n{}",
+                    tree_sitter_cpp::HIGHLIGHT_QUERY,
+                    tree_sitter_c::HIGHLIGHT_QUERY
+                )),
             ),
             GrammarId::Json => (
                 tree_sitter_json::LANGUAGE.into(),
@@ -1002,6 +1055,103 @@ mod tests {
     }
 
     #[test]
+    fn highlights_java() {
+        let doc = Document::from_text(
+            "package shop;\n\n@Deprecated\npublic class Main {\n    // n\n    static int total(String s) { return s.length() + 42; }\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Java).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "class"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(classes_for(&tree, &doc, "Main"), vec![HighlightClass::Type]);
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "String"),
+            vec![HighlightClass::Type]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "Deprecated"),
+            vec![HighlightClass::Attribute]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+    }
+
+    #[test]
+    fn highlights_c_and_cpp() {
+        let doc = Document::from_text(
+            "#include <stdio.h>\n// n\nstatic int total(int n) { return n + 42; }\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::C).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "#include"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(classes_for(&tree, &doc, "int"), vec![HighlightClass::Type]);
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+        let doc = Document::from_text(
+            "namespace shop {\ntemplate <typename T> class Cart { public: T total() const; };\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Cpp).unwrap();
+        tree.parse(doc.rope());
+        for keyword in ["namespace", "template", "class", "public"] {
+            assert_eq!(
+                classes_for(&tree, &doc, keyword),
+                vec![HighlightClass::Keyword],
+                "{keyword}"
+            );
+        }
+        assert_eq!(classes_for(&tree, &doc, "Cart"), vec![HighlightClass::Type]);
+    }
+
+    #[test]
+    fn highlights_javascript_jsx_and_tsx() {
+        let doc = Document::from_text(
+            "// n\nexport function total(items) {\n  return <List items={items} />;\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::JavaScript).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "function"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        let doc = Document::from_text(
+            "interface Props { n: number }\nexport const App = (p: Props) => <p>{p.n}</p>;\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Tsx).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "interface"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "Props"),
+            vec![HighlightClass::Type]
+        );
+    }
+
+    #[test]
     fn highlights_typescript() {
         let doc = Document::from_text("interface Point { x: number }\nconst p = 42;\n");
         let mut tree = SyntaxTree::new(GrammarId::TypeScript).unwrap();
@@ -1218,6 +1368,9 @@ pub fn grammar_for_fence(tag: &str) -> Option<GrammarId> {
     match tag.trim().to_ascii_lowercase().as_str() {
         "rust" | "rs" => Some(GrammarId::Rust),
         "python" | "py" => Some(GrammarId::Python),
+        "java" => Some(GrammarId::Java),
+        "c" | "h" => Some(GrammarId::C),
+        "cpp" | "c++" | "cxx" | "cc" | "hpp" => Some(GrammarId::Cpp),
         "csharp" | "cs" | "c#" | "c_sharp" => Some(GrammarId::CSharp),
         "typescript" | "ts" => Some(GrammarId::TypeScript),
         "tsx" => Some(GrammarId::Tsx),

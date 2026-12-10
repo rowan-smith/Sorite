@@ -26,18 +26,18 @@ A "Verified" cell lists the platforms it was checked on, and whether that was a 
 
 | Dimension | Rust | C# and .NET | Python | Java | JavaScript and TypeScript | C and C++ |
 |---|---|---|---|---|---|---|
-| Syntax and grammar | Verified | Verified | Verified | Planned (014) | Partial | Planned (016) |
-| Language versions | Partial | Partial | Partial | Planned (014) | Planned (015) | Planned (016) |
-| SDK and compiler versions | Verified | Verified | Verified | Planned (014) | Planned (015) | Planned (016) |
-| Target frameworks and runtimes | Partial | Partial | Partial | Planned (014) | Planned (015) | Planned (016) |
-| Project and build systems | Partial | Partial | Partial | Planned (014, P4-009) | Planned (015, P4-009) | Planned (016, P4-009) |
-| Semantic capabilities | Verified | Verified | Verified | Planned (014) | Planned (015) | Planned (016) |
-| Refactoring and inspections | Implemented | Implemented | Implemented | Planned (014) | Planned (015) | Planned (016) |
-| Debugging and testing | Verified | Verified | Verified | Planned (019, 026) | Planned (019, 026) | Planned (019, 026) |
+| Syntax and grammar | Verified | Verified | Verified | Verified | Implemented | Implemented |
+| Language versions | Partial | Partial | Partial | Partial | Partial | Partial |
+| SDK and compiler versions | Verified | Verified | Verified | Verified | Implemented | Verified |
+| Target frameworks and runtimes | Partial | Partial | Partial | Partial | Implemented | Verified |
+| Project and build systems | Partial | Partial | Partial | Verified | Verified | Verified |
+| Semantic capabilities | Verified | Verified | Verified | Verified | Verified | Verified |
+| Refactoring and inspections | Implemented | Implemented | Implemented | Implemented | Partial | Partial |
+| Debugging and testing | Verified | Verified | Verified | Partial | Partial | Verified |
 | Profiling and coverage | Planned (027, 033) | Planned (027, 032) | Planned (027, 033) | Planned (027, 032) | Planned (027, 033) | Planned (027, 033) |
 | Package management | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) | Planned (028, 029) |
-| Framework intelligence | Planned (P4-022) | Planned (P4-020) | Planned (P4-022) | Planned (P4-021) | Planned (P4-021) | Planned (P4-022) |
-| OS and architecture limits | Partial | Partial | Partial | Planned (014) | Planned (015) | Planned (016) |
+| Framework intelligence | Planned (P4-022) | Planned (P4-020) | Planned (P4-022) | Partial | Partial | Planned (P4-022) |
+| OS and architecture limits | Partial | Partial | Partial | Partial | Partial | Partial |
 | Toolchain discovery and provisioning class | Verified | Verified | Verified | Implemented | Implemented | Implemented |
 
 Provisioning class: Rust guided; C# and .NET managed; Python guided; Java discover-only; JavaScript and TypeScript managed; C and C++ guided.
@@ -102,19 +102,19 @@ Delivered by package 014.
 
 | Dimension | Status | What holds | Evidence |
 |---|---|---|---|
-| Syntax and grammar | Planned (014) | Tree-sitter grammar. | — |
-| Language versions | Planned (014) | Language levels per project. | — |
-| SDK and compiler versions | Planned (014) | SDK or compiler selection per project. | — |
-| Target frameworks and runtimes | Planned (014) | Targets and runtimes per project. | — |
-| Project and build systems | Planned (014, P4-009) | Project and build system import. | — |
-| Semantic capabilities | Planned (014) | Language service. | — |
-| Refactoring and inspections | Planned (014) | Server refactorings and inspections. | — |
-| Debugging and testing | Planned (019, 026) | Debugging and test results. | — |
+| Syntax and grammar | Verified | Tree-sitter Java highlighting from the bundled grammar (tree-sitter-java 0.23.5, in the shared syntax service). Platforms: Linux x86_64 (CI runner), macOS arm64 (CI runner), Windows x64 (CI runner). | `crates/ide-languages/src/syntax.rs` `highlights_java` |
+| Language versions | Partial | Compiler release, Maven toolchains, Gradle language version, .java-version and .sdkmanrc read; JDT LS compiles with the project's JDK. A release set by a property, a profile or a computed Gradle value is reported as unresolved, not evaluated. | `crates/ide-lang-java/src/providers/tests.rs` `jdtls_compiles_the_project_with_its_own_jdk_not_the_servers`; `crates/ide-lang-java/src/model.rs` `a_pom_with_a_doctype_or_property_release_is_not_guessed` |
+| SDK and compiler versions | Verified | JDKs found by the shared probes and chosen per project; a JRE is refused; tasks get JAVA_HOME for the JDK the project resolved. Platforms: Linux x86_64 (container, OpenJDK 21 and 25). | `crates/ide-core/tests/java_real.rs` `loose_sources_run_with_the_projects_jdk_cancel_and_need_trust`; `crates/ide-core/tests/java_real.rs` `a_jre_is_refused_and_a_vanished_jdk_is_reported_missing`; `crates/ide-lang-java/src/providers/tests.rs` `a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused` |
+| Target frameworks and runtimes | Partial | Modules, main classes, Spring Boot applications and test sources are targets; one JDK per project. No test matrix across JDKs. | `crates/ide-lang-java/src/providers/tests.rs` `a_maven_reactor_is_one_project_with_its_modules_mains_and_tests` |
+| Project and build systems | Verified | Maven reactors, Gradle builds and loose sources found statically; compile, test, package, run and bootRun tasks, wrappers preferred. Running one module of a Maven reactor needs its sibling modules installed (mvn install); Gradle runs only classes the build names. Platforms: Linux x86_64 (container, Maven 3.9.11, Gradle 8.14.3). | `crates/ide-core/tests/java_real.rs` `a_maven_reactor_builds_tests_and_reports_problems`; `crates/ide-core/tests/java_real.rs` `a_gradle_build_runs_its_application_and_reports_test_failures`; `crates/ide-core/tests/java_real.rs` `running_one_reactor_module_explains_the_missing_sibling_install`; `crates/ide-lang-java/src/providers/tests.rs` `a_gradle_build_follows_its_settings_and_application_plugin` |
+| Semantic capabilities | Verified | JDT LS 1.64.0: diagnostics, completion, hover, definition, references, formatting and rename across modules. Its Java 25 runtime is a service requirement resolved apart from the project's JDK. Platforms: Linux x86_64 (container). | `crates/ide-core/tests/java_real.rs` `jdt_ls_understands_the_reactor_across_modules`; `crates/ide-lang-java/src/lib.rs` `jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace` |
+| Refactoring and inspections | Implemented | Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings. JDT's rename leaves out files with syntax errors. | `crates/ide-core/tests/java_real.rs` `jdt_ls_understands_the_reactor_across_modules` |
+| Debugging and testing | Partial | JUnit results from Surefire and Gradle reports with failure locations; JVM launch and loopback-only attach plans. No Java debugger until 019. | `crates/ide-core/tests/java_real.rs` `a_maven_reactor_builds_tests_and_reports_problems`; `crates/ide-lang-java/src/tasks/tests.rs` `fresh_junit_reports_become_results_with_project_locations`; `crates/ide-lang-java/tests/jvm_real.rs` `a_launch_plan_runs_and_a_debug_launch_listens_on_loopback` |
 | Profiling and coverage | Planned (027, 032) | Coverage (027) and profiling. | — |
 | Package management | Planned (028, 029) | Package views and updates. | — |
-| Framework intelligence | Planned (P4-021) | Framework-aware navigation and inspections. | — |
-| OS and architecture limits | Planned (014) | Platform limits recorded with the package. | — |
-| Toolchain discovery and provisioning class | Implemented | SDKMAN, jenv, asdf, mise, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read. No JDK distribution is chosen for managed installs. | `crates/ide-toolchains/tests/discovery.rs` `version_managers_are_found_with_path_reduced_to_system_folders`; `crates/ide-toolchains/tests/discovery.rs` `vendor_locators_use_the_registry_and_fixed_programs`; [phase 3 validation](phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment); [phase 3 validation](phase-3-validation.md#013b--project-requirement-detection-and-version-resolution) |
+| Framework intelligence | Partial | Spring Boot applications recognised (parent, starters, plugin, @SpringBootApplication) and run with spring-boot:run or bootRun; no Spring or Jakarta model. | `crates/ide-lang-java/src/providers/tests.rs` `a_maven_reactor_is_one_project_with_its_modules_mains_and_tests` |
+| OS and architecture limits | Partial | Real JDK, Maven, Gradle and JDT LS checked on Linux x86_64 only; fixture suites run on macOS and Windows CI runners. | [phase 3 validation](phase-3-validation.md#014--java-bundled-vertical-slice) |
+| Toolchain discovery and provisioning class | Implemented | SDKMAN, jenv, asdf, mise, /usr/lib/jvm, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read. No JDK distribution is chosen for managed installs. | `crates/ide-toolchains/tests/discovery.rs` `version_managers_are_found_with_path_reduced_to_system_folders`; `crates/ide-toolchains/tests/discovery.rs` `vendor_locators_use_the_registry_and_fixed_programs`; [phase 3 validation](phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment); [phase 3 validation](phase-3-validation.md#013b--project-requirement-detection-and-version-resolution); [phase 3 validation](phase-3-validation.md#014--java-bundled-vertical-slice) |
 
 ## JavaScript and TypeScript
 
@@ -122,18 +122,18 @@ Delivered by package 015.
 
 | Dimension | Status | What holds | Evidence |
 |---|---|---|---|
-| Syntax and grammar | Partial | TypeScript highlighting only; JavaScript, JSX and TSX planned. | `crates/ide-languages/src/syntax.rs` `highlights_typescript` |
-| Language versions | Planned (015) | Language levels per project. | — |
-| SDK and compiler versions | Planned (015) | SDK or compiler selection per project. | — |
-| Target frameworks and runtimes | Planned (015) | Targets and runtimes per project. | — |
-| Project and build systems | Planned (015, P4-009) | Project and build system import. | — |
-| Semantic capabilities | Planned (015) | Language service. | — |
-| Refactoring and inspections | Planned (015) | Server refactorings and inspections. | — |
-| Debugging and testing | Planned (019, 026) | Debugging and test results. | — |
+| Syntax and grammar | Implemented | Tree-sitter JavaScript, JSX, TypeScript and TSX highlighting in the shared syntax service. | `crates/ide-languages/src/syntax.rs` `highlights_javascript_jsx_and_tsx`; `crates/ide-languages/src/syntax.rs` `highlights_typescript` |
+| Language versions | Partial | The TypeScript each package uses is shown (the workspace's own, or the server's); tsconfig options read as written. A tsconfig that extends a package's configuration is reported as unresolved, not followed. | `crates/ide-lang-javascript/src/providers/tests.rs` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`; `crates/ide-lang-javascript/src/providers/tests.rs` `declared_but_missing_typescript_is_explained` |
+| SDK and compiler versions | Implemented | Node.js chosen per project from the shared probes and validated; the package manager from packageManager, then the lock file. | `crates/ide-lang-javascript/src/providers/tests.rs` `node_is_selected_validated_and_reported_missing`; `crates/ide-core/tests/javascript_real.rs` `untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing` |
+| Target frameworks and runtimes | Implemented | Packages, main entries, development-server scripts, test targets and loose files as targets; workspace and tsconfig references. | `crates/ide-lang-javascript/src/providers/tests.rs` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`; `crates/ide-lang-javascript/src/providers/tests.rs` `loose_sources_and_broken_manifests_are_reported_not_guessed` |
+| Project and build systems | Verified | npm, pnpm and Yarn workspaces found statically; install, scripts, tsc -b and tsc --noEmit with the project's own TypeScript. Builds never use a global TypeScript; scripts run through the workspace's package manager. Platforms: Linux x86_64 (container, Node.js 22, pnpm 10, TypeScript 5.9.3). | `crates/ide-core/tests/javascript_real.rs` `a_pnpm_workspace_installs_builds_checks_tests_and_runs`; `crates/ide-lang-javascript/src/providers/tests.rs` `npm_and_yarn_workspaces_exclude_and_leave_others_alone`; `crates/ide-lang-javascript/src/tasks/tests.rs` `workspace_tasks_use_its_package_manager_and_installed_tools` |
+| Semantic capabilities | Verified | typescript-language-server 5.3.0: diagnostics, completion, hover and definition across workspace packages. It uses the workspace's TypeScript when installed; its Node is a service requirement resolved apart from the project's. Platforms: Linux x86_64 (container, typescript-language-server 5.3.0). | `crates/ide-core/tests/javascript_real.rs` `the_typescript_server_understands_the_workspace_across_packages`; `crates/ide-lang-javascript/src/lib.rs` `the_server_needs_node_and_speaks_stdio` |
+| Refactoring and inspections | Partial | Server rename and code actions through the shared scopes; tsc and ESLint output become problems. Rename is not exercised by the real tests yet. | `crates/ide-lang-javascript/src/tasks/tests.rs` `tsc_and_eslint_problems` |
+| Debugging and testing | Partial | Vitest (JUnit) and Jest (JSON) results with failure locations; Node and browser launch plans on loopback; source maps. No JavaScript debugger until 019. | `crates/ide-core/tests/javascript_real.rs` `a_pnpm_workspace_installs_builds_checks_tests_and_runs`; `crates/ide-lang-javascript/src/tasks/tests.rs` `test_reports_become_results_and_are_removed`; `crates/ide-lang-javascript/src/debug.rs` `only_loopback_endpoints_are_used`; `crates/ide-lang-javascript/src/sourcemap.rs` `generated_positions_map_back_and_forth` |
 | Profiling and coverage | Planned (027, 033) | Coverage (027) and profiling. | — |
 | Package management | Planned (028, 029) | Package views and updates. | — |
-| Framework intelligence | Planned (P4-021) | Framework-aware navigation and inspections. | — |
-| OS and architecture limits | Planned (015) | Platform limits recorded with the package. | — |
+| Framework intelligence | Partial | React, Next.js, Angular, Vue, Nuxt, Svelte, Vite and Express recognised from dependencies; development-server addresses noted; no framework engines. | `crates/ide-lang-javascript/src/providers/tests.rs` `a_pnpm_workspace_is_one_project_with_its_packages_and_references`; `crates/ide-lang-javascript/src/debug.rs` `dev_server_addresses_are_read_from_their_banners` |
+| OS and architecture limits | Partial | Real Node.js, pnpm, Vitest, Jest and typescript-language-server checked on Linux x86_64 only; fixture suites run on macOS and Windows CI runners. | [phase 3 validation](phase-3-validation.md#015--javascript-and-typescript-bundled-vertical-slice) |
 | Toolchain discovery and provisioning class | Implemented | nvm, fnm, Volta, asdf and mise probed; .nvmrc, .node-version, engines and packageManager read. Node.js 26.15.0 installs from nodejs.org with verification when the nodejs source is enabled. | `crates/ide-languages/tests/toolchain_probes.rs` `nested_nvmrc_files_resolve_per_project`; `crates/ide-core/tests/managed_toolchains.rs` `real_installs_from_the_bundled_catalogue`; [phase 3 validation](phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition) |
 
 ## C and C++
@@ -142,18 +142,18 @@ Delivered by package 016.
 
 | Dimension | Status | What holds | Evidence |
 |---|---|---|---|
-| Syntax and grammar | Planned (016) | Tree-sitter grammars. | — |
-| Language versions | Planned (016) | Language levels per project. | — |
-| SDK and compiler versions | Planned (016) | SDK or compiler selection per project. | — |
-| Target frameworks and runtimes | Planned (016) | Targets and runtimes per project. | — |
-| Project and build systems | Planned (016, P4-009) | Project and build system import. | — |
-| Semantic capabilities | Planned (016) | Language service. | — |
-| Refactoring and inspections | Planned (016) | Server refactorings and inspections. | — |
-| Debugging and testing | Planned (019, 026) | Debugging and test results. | — |
+| Syntax and grammar | Implemented | Tree-sitter C and C++ highlighting in the shared syntax service (needed before any provider is active, and for Markdown fences). | `crates/ide-languages/src/syntax.rs` `highlights_c_and_cpp` |
+| Language versions | Partial | -std= levels shown from the compile database; CMake and Meson language lists read as written. Language levels set by CMake variables or target properties are known only through the compile database a configure writes. | `crates/ide-lang-cpp/src/model.rs` `compile_databases_summarise_compilers_and_standards` |
+| SDK and compiler versions | Verified | GCC, Clang or MSVC chosen per project from the shared probes and validated; the selection is passed to CMake and Meson. Default order: GCC first on Linux, Clang on macOS, MSVC on Windows. MSVC selection is unit-tested only; no Windows hardware run. Platforms: Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18). | `crates/ide-lang-cpp/src/providers/tests.rs` `compilers_are_chosen_from_resolved_tools_only`; `crates/ide-core/tests/cpp_real.rs` `untrusted_folders_refuse_tasks_and_a_missing_compiler_is_reported`; `crates/ide-lang-cpp/src/tasks/tests.rs` `cmake_tasks_need_a_configure_and_ask_for_the_codemodel` |
+| Target frameworks and runtimes | Verified | Targets from CMake's File API or Meson introspection once configured, else from build files as written; Debug, Release, ASan and presets. Targets named by variables or declared inside if() are reported as unresolved, never guessed. Preset architectures are shown. Platforms: Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18). | `crates/ide-lang-cpp/src/providers/tests.rs` `cmake_projects_are_read_statically_until_configured`; `crates/ide-lang-cpp/src/providers/tests.rs` `a_codemodel_replaces_the_static_reading`; `crates/ide-core/tests/cpp_real.rs` `a_cmake_project_configures_builds_tests_and_runs` |
+| Project and build systems | Verified | CMake (listfiles, presets, File API), Meson, explicit Make targets, compile databases and loose sources; configure, build, test and run. Compiler output becomes problems. A successful configure triggers discovery again. Conan and vcpkg integration later (028/029). Platforms: Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18). | `crates/ide-core/tests/cpp_real.rs` `a_cmake_project_configures_builds_tests_and_runs`; `crates/ide-core/tests/cpp_real.rs` `meson_and_make_projects_build_test_and_run`; `crates/ide-lang-cpp/src/providers/tests.rs` `meson_make_database_and_loose_projects`; `crates/ide-lang-cpp/src/tasks/tests.rs` `gcc_clang_and_msvc_problems_are_read` |
+| Semantic capabilities | Verified | clangd 18 from the compile database: diagnostics, cross-file completion, hover and definition; C and C++ files of one project share one server. Platforms: Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18). | `crates/ide-core/tests/cpp_real.rs` `clangd_reads_the_compile_database_across_files`; `crates/ide-lang-cpp/src/lib.rs` `clangd_speaks_stdio_with_tidy` |
+| Refactoring and inspections | Partial | clangd rename, formatting and code actions; clang-tidy checks a project's .clang-tidy enables become reviewable fixes. Rename, formatting and clang-tidy fixes are not exercised by the real tests yet. | `crates/ide-lang-cpp/src/lib.rs` `clangd_speaks_stdio_with_tidy` |
+| Debugging and testing | Verified | lldb-dap (GDB 14+ fallback) on build-reported executables; GoogleTest, CTest and Meson results; sanitizer reports at the project frame. The GDB plan is unit-tested only. Native register and assembly views come in 024. Platforms: Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18). | `crates/ide-core/tests/debug_real.rs` `lldb_dap_debugs_a_cmake_built_cpp_program`; `crates/ide-core/tests/cpp_real.rs` `sanitizer_reports_point_at_the_source_line`; `crates/ide-lang-cpp/src/tasks/tests.rs` `googletest_output_becomes_results_for_direct_runs`; `crates/ide-lang-cpp/src/debug.rs` `lldb_dap_is_preferred_and_gdb_needs_dap_support` |
 | Profiling and coverage | Planned (027, 033) | Coverage (027) and profiling. | — |
 | Package management | Planned (028, 029) | Package views and updates. | — |
 | Framework intelligence | Planned (P4-022) | Framework-aware navigation and inspections. | — |
-| OS and architecture limits | Planned (016) | Platform limits recorded with the package. | — |
+| OS and architecture limits | Partial | Linux verified in the container; macOS (Xcode command line tools) and Windows (MSVC through vswhere) paths are unit-tested only. MSVC builds rely on CMake's Visual Studio generator; no Developer Command Prompt environment is created. Physical Windows and macOS validation pending. | `crates/ide-lang-cpp/src/tasks/tests.rs` `gcc_clang_and_msvc_problems_are_read` |
 | Toolchain discovery and provisioning class | Implemented | System compilers, Homebrew, vswhere and xcode-select probed; CMakePresets compiler names read; MSVC Build Tools guided. | `crates/ide-toolchains/tests/discovery.rs` `version_managers_are_found_with_path_reduced_to_system_folders`; `crates/ide-toolchains/tests/discovery.rs` `vendor_locators_use_the_registry_and_fixed_programs`; [phase 3 validation](phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment); [phase 3 validation](phase-3-validation.md#013b--project-requirement-detection-and-version-resolution) |
 
 <!-- language-matrix:end -->
