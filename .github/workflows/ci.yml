@@ -148,6 +148,11 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-x11
           dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/axiom
+      - name: Keyboard, input method and clipboard in a real window (X11, NF-006)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils xclip
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/axiom
 
   other-platforms:
     name: Rust (${{ matrix.os }})

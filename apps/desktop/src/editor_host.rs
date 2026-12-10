@@ -59,6 +59,9 @@ pub struct Host {
     /// The widget of the pane that last had keyboard focus: the key map's
     /// editor context is this widget being focused.
     pub focused_widget: Option<egui::Id>,
+    /// Linux primary selection, and the selection last offered to it.
+    primary: crate::clipboard::Primary,
+    primary_offered: Option<(DocumentId, usize, usize, ide_core::text::Revision)>,
 }
 
 impl Default for Host {
@@ -80,6 +83,8 @@ impl Host {
             scene: Scene::default(),
             paints: 0,
             focused_widget: None,
+            primary: crate::clipboard::Primary::default(),
+            primary_offered: None,
         }
     }
 
@@ -710,6 +715,34 @@ pub fn show(
             actions.push(Action::Drag { x, y });
         }
     }
+    // Middle click pastes the primary selection where clicked (Linux).
+    if cfg!(target_os = "linux")
+        && let Some(p) = pointer
+        && response.contains_pointer()
+        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Middle))
+        && let Some(text) = host.primary.get()
+    {
+        let (x, y) = to_view(p);
+        response.request_focus();
+        actions.push(Action::Press {
+            x,
+            y,
+            extend: false,
+            add: false,
+            clicks: 1,
+        });
+        actions.push(Action::Paste(text));
+    }
+    if view.text_drag_pending() && ui.input(|i| i.pointer.primary_released()) {
+        // Ends a drag of selected text: Ctrl (Option on macOS) copies it
+        // instead of moving it, as in the WebView editor.
+        let copy = if cfg!(target_os = "macos") {
+            mods.alt
+        } else {
+            mods.ctrl || mods.command
+        };
+        actions.push(Action::Release { copy });
+    }
     if response.contains_pointer() && scroll != Vec2::ZERO {
         actions.push(Action::Scroll {
             dx: -scroll.x * ppp,
@@ -817,6 +850,24 @@ pub fn show(
         if cut && let Some(intent) = view.cut(shared, &src!()) {
             doc::apply(ide, id, &mut view, intent);
             view.reveal(shared, &src!());
+        }
+    }
+
+    // A new selection is offered as the primary selection (Linux), once.
+    if cfg!(target_os = "linux")
+        && has_focus
+        && let Some(d) = ide.document(id)
+    {
+        let (a, b) = (d.selection.anchor, d.selection.head);
+        let key = (id, a, b, d.revision());
+        if a != b
+            && a.abs_diff(b) <= crate::clipboard::MAX_PRIMARY_BYTES
+            && host.primary_offered != Some(key)
+        {
+            host.primary_offered = Some(key);
+            if let Some(text) = ide.selected_text(id) {
+                host.primary.set(&text);
+            }
         }
     }
 

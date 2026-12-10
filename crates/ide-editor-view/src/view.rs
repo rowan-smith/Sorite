@@ -80,6 +80,11 @@ pub enum Action {
         x: f32,
         y: f32,
     },
+    /// The pointer was released. Ends a drag of selected text: the text
+    /// moves to where it was dropped, or is copied there with `copy`.
+    Release {
+        copy: bool,
+    },
     SelectAll,
     /// Add a caret on the next (`true`) or previous visible line.
     AddCaret(bool),
@@ -284,6 +289,16 @@ struct Slot {
 /// paragraph's level, after white space.
 type Places = Rc<Vec<(usize, bool, bool)>>;
 
+/// Selected text being dragged within the editor.
+#[derive(Debug, Clone, Copy)]
+struct TextDrag {
+    from: Pos,
+    to: Pos,
+    /// Where the press was: a release without a move puts the caret here.
+    press: Pos,
+    drop: Option<Pos>,
+}
+
 pub struct View {
     width: f32,
     height: f32,
@@ -298,6 +313,8 @@ pub struct View {
     folds: Vec<Range<usize>>,
     ghost: Option<String>,
     preedit: Option<String>,
+    /// A press inside the selection starts a drag of its text.
+    text_drag: Option<TextDrag>,
     slots: Vec<Slot>,
     max_w: f32,
     rev: u64,
@@ -352,6 +369,7 @@ impl View {
             folds: Vec::new(),
             ghost: None,
             preedit: None,
+            text_drag: None,
             slots: Vec::new(),
             max_w: 0.0,
             rev: u64::MAX,
@@ -1521,6 +1539,50 @@ impl View {
         Some(Intent::Paste(text))
     }
 
+    /// The end of a press: a text drag drops its text; a press inside the
+    /// selection that did not move places the caret.
+    fn release(&mut self, src: &dyn Source, copy: bool) -> Option<Intent> {
+        let drag = self.text_drag.take()?;
+        let Some(drop) = drag.drop.filter(|d| *d != drag.press) else {
+            self.sels = vec![Sel::caret(drag.press)];
+            self.goal_x = None;
+            return None;
+        };
+        if !copy && drop >= drag.from && drop <= drag.to {
+            return None; // dropped onto itself
+        }
+        let mut text = String::new();
+        Self::text_between(src, drag.from, drag.to, &mut text);
+        let insert = Change {
+            start: drop,
+            end: drop,
+            text,
+        };
+        let remove = Change {
+            start: drag.from,
+            end: drag.to,
+            text: String::new(),
+        };
+        let (changes, select) = if copy {
+            (vec![insert], 0)
+        } else if drop < drag.from {
+            (vec![insert, remove], 0)
+        } else {
+            (vec![remove, insert], 1)
+        };
+        Some(Intent::Drop { changes, select })
+    }
+
+    /// A press inside the selection waits for its release.
+    pub fn text_drag_pending(&self) -> bool {
+        self.text_drag.is_some()
+    }
+
+    /// Where dragged text would be dropped, for the host to show.
+    pub fn drop_target(&self) -> Option<Pos> {
+        self.text_drag.and_then(|d| d.drop)
+    }
+
     /// Handle input. Motions and scrolling change the view; an edit is
     /// returned for the host to apply to the core.
     pub fn act(&mut self, sh: &mut Shared, src: &dyn Source, action: Action) -> Option<Intent> {
@@ -1611,6 +1673,26 @@ impl View {
                 clicks,
             } => {
                 let (pos, upstream, lx, ly) = self.view_to_pos(sh, src, x, y);
+                // A single press inside the one selection may start a drag
+                // of its text: decided on release.
+                let s0 = self.sels[0];
+                if clicks == 1
+                    && !extend
+                    && !add
+                    && self.sels.len() == 1
+                    && !s0.is_empty()
+                    && s0.start() < pos
+                    && pos < s0.end()
+                {
+                    self.text_drag = Some(TextDrag {
+                        from: s0.start(),
+                        to: s0.end(),
+                        press: pos,
+                        drop: None,
+                    });
+                    return None;
+                }
+                self.text_drag = None;
                 let mut sel = Sel {
                     anchor: pos,
                     head: pos,
@@ -1644,11 +1726,16 @@ impl View {
             }
             Action::Drag { x, y } => {
                 let (pos, upstream, _, _) = self.view_to_pos(sh, src, x, y);
+                if let Some(drag) = &mut self.text_drag {
+                    drag.drop = Some(pos);
+                    return None;
+                }
                 self.sels[0].head = pos;
                 self.sels[0].upstream = upstream;
                 self.normalize();
                 None
             }
+            Action::Release { copy } => self.release(src, copy),
             Action::SelectAll => {
                 let last = src.len_lines().saturating_sub(1);
                 self.sels = vec![Sel::new(Pos::new(0, 0), Pos::new(last, src.line_len(last)))];
@@ -2066,6 +2153,18 @@ impl View {
                 w: self.gutter,
                 h: self.height,
                 color: colors.gutter_bg,
+            });
+        }
+        // The drop point of dragged text: a caret that does not blink.
+        if let Some(drop) = self.drop_target()
+            && let Some((x, y, h)) = self.point_of(sh, src, drop)
+        {
+            scene.above.push(Rect {
+                x,
+                y,
+                w: (sh.char_w / 8.0).max(1.0).round() + 1.0,
+                h,
+                color: colors.caret,
             });
         }
         self.remember(sh, src);

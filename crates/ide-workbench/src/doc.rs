@@ -424,6 +424,18 @@ pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> 
         .map(|s| (s.anchor, s.head))
         .ne(view.selections().iter().map(|s| (s.anchor, s.head)));
     match intent {
+        Intent::Drop { changes, select } => {
+            let mut update = replica_update(text, &changes, view.selections()[0], true);
+            // The dropped text is selected; one undo step.
+            update.hint = EditGroupHint::Standalone;
+            update.secondary = None;
+            update.selection = Some(inserted_range(text, &changes, select));
+            if let Err(err) =
+                ide.sync_replica(id, before, None, vec![update], ReplicaLimits::default())
+            {
+                eprintln!("edit refused by the core: {err}");
+            }
+        }
         Intent::Changes(changes) => {
             let update = replica_update(text, &changes, view.selections()[0], moved);
             if let Err(err) =
@@ -447,12 +459,29 @@ pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> 
                 Intent::Indent => ide.edit(id, EditCommand::Indent),
                 Intent::Undo => ide.undo(id),
                 Intent::Redo => ide.redo(id),
-                Intent::Changes(_) => unreachable!(),
+                Intent::Changes(_) | Intent::Drop { .. } => unreachable!(),
             }
         }
     }
     pull_selections(ide, id, view);
     ide.document(id).is_some_and(|d| d.revision() != before)
+}
+
+/// Where the text inserted by `changes[select]` lies after all of them, as
+/// a UTF-16 `(anchor, head)`.
+fn inserted_range(text: &Document, changes: &[Change], select: usize) -> (usize, usize) {
+    let utf16 = |p: Pos| text.char_to_utf16_offset(pos_to_char(text, p));
+    let mut delta: isize = 0;
+    for (i, c) in changes.iter().enumerate() {
+        let (from, to) = (utf16(c.start), utf16(c.end));
+        let grow = c.text.encode_utf16().count();
+        let start = (from as isize + delta) as usize;
+        if i == select {
+            return (start, start + grow);
+        }
+        delta += grow as isize - (to - from) as isize;
+    }
+    (0, 0)
 }
 
 fn replica_update(

@@ -16,6 +16,83 @@ pub fn from_system(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// The largest selection offered as the primary selection.
+pub const MAX_PRIMARY_BYTES: usize = 1024 * 1024;
+
+/// The X11 and Wayland primary selection: what is selected can be pasted
+/// with the middle button, as in the WebView workbench (WebKitGTK does
+/// this itself). Nothing happens elsewhere. The connection is opened on
+/// first use; a failure (no display server support) turns it off.
+#[derive(Default)]
+pub struct Primary {
+    #[cfg(target_os = "linux")]
+    board: Option<arboard::Clipboard>,
+    #[cfg(target_os = "linux")]
+    failed: bool,
+    /// The text last offered: offered again only after a change.
+    last: String,
+}
+
+impl Primary {
+    /// Whether `text` would be offered: not empty, not too large, changed.
+    pub fn wants(&self, text: &str) -> bool {
+        cfg!(target_os = "linux")
+            && !text.is_empty()
+            && text.len() <= MAX_PRIMARY_BYTES
+            && text != self.last
+    }
+
+    /// Offer `text` as the primary selection.
+    pub fn set(&mut self, text: &str) {
+        if !self.wants(text) {
+            return;
+        }
+        self.last = text.to_owned();
+        #[cfg(target_os = "linux")]
+        if let Some(board) = self.board() {
+            use arboard::{LinuxClipboardKind, SetExtLinux};
+            if let Err(err) = board
+                .set()
+                .clipboard(LinuxClipboardKind::Primary)
+                .text(text.to_owned())
+            {
+                log::debug!("primary selection: {err}");
+            }
+        }
+    }
+
+    /// The primary selection's text (any program's).
+    pub fn get(&mut self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            use arboard::{GetExtLinux, LinuxClipboardKind};
+            let board = self.board()?;
+            board
+                .get()
+                .clipboard(LinuxClipboardKind::Primary)
+                .text()
+                .ok()
+                .map(|t| from_system(&t))
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    fn board(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.board.is_none() && !self.failed {
+            match arboard::Clipboard::new() {
+                Ok(board) => self.board = Some(board),
+                Err(err) => {
+                    log::info!("no primary selection: {err}");
+                    self.failed = true;
+                }
+            }
+        }
+        self.board.as_mut()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,5 +107,22 @@ mod tests {
             assert_eq!(out, "a\nb");
         }
         assert_eq!(from_system(&to_system("x\ny\n")), "x\ny\n");
+    }
+
+    #[test]
+    fn the_primary_selection_is_offered_once_per_change_and_bounded() {
+        let p = Primary::default();
+        let on = cfg!(target_os = "linux");
+        assert_eq!(p.wants("abc"), on);
+        assert!(!p.wants(""));
+        assert!(!p.wants(&"x".repeat(MAX_PRIMARY_BYTES + 1)));
+        let mut p = Primary {
+            last: "abc".into(),
+            ..Primary::default()
+        };
+        assert!(!p.wants("abc"));
+        assert_eq!(p.wants("abcd"), on);
+        // Never panics without a display server.
+        let _ = p.get();
     }
 }

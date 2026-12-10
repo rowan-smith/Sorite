@@ -30,6 +30,8 @@ use crate::workflows::{
 };
 use crate::{Args, style};
 
+/// Files opened from one drop on the window.
+const MAX_DROPPED_FILES: usize = 32;
 const NOTICE_TTL: Duration = Duration::from_secs(8);
 const MEMORY_REFRESH: Duration = Duration::from_secs(2);
 
@@ -321,6 +323,42 @@ impl AxiomApp {
         }
     }
 
+    /// Files dropped on the window open in tabs (at most
+    /// [`MAX_DROPPED_FILES`] at a time); a folder opens as the workspace
+    /// when none is open.
+    fn open_dropped(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        let (folders, files): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| p.is_dir());
+        if files.len() > MAX_DROPPED_FILES {
+            self.notify(Notice::Warning(format!(
+                "Opened the first {MAX_DROPPED_FILES} of {} dropped files",
+                files.len()
+            )));
+        }
+        for file in files.iter().take(MAX_DROPPED_FILES) {
+            self.open_file(file);
+        }
+        if let Some(folder) = folders.first() {
+            if self.ide.workspace().is_none() && files.is_empty() {
+                self.open_path(folder);
+            } else {
+                self.notify(Notice::Info(
+                    "Folders dropped on the window are not opened while a workspace is open: use Open Folder".into(),
+                ));
+            }
+        }
+    }
+
     /// Open without blocking the frame: the file is read in the background
     /// and shown when `poll` reports it.
     fn open_file(&mut self, path: &Path) {
@@ -473,6 +511,10 @@ impl AxiomApp {
                 .map(|n| self.notify(Notice::Info(format!("Replaced {n}")))),
             FindAction::Close => {
                 self.find.open = false;
+                // Back to the editor, as the WebView find bar does.
+                if let Some(active) = self.active {
+                    self.views.entry(active).or_default().request_focus = true;
+                }
                 Ok(())
             }
         };
@@ -2918,6 +2960,7 @@ impl eframe::App for AxiomApp {
             self.applied_theme = self.ide.theme().id.clone();
         }
         self.process_events(&ctx);
+        self.open_dropped(&ctx);
         self.handle_close_request(&ctx);
         self.handle_shortcuts(&ctx);
         self.semantic_dialogs();
