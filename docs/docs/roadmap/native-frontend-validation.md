@@ -40,6 +40,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-2 | Everything the feasibility ledgers measured on a virtual machine (memory, start-up, key-to-pixels, idle CPU) | No physical hardware | VM-only figures in [Stage C](./frontend-feasibility-stage-c.md) | The NF-009 harness on physical machines of the three platforms | NF-027 |
 | PV-4 | The renderer defaults (glow on Linux, wgpu on Windows and macOS) and the caret's blink cost with a GPU | No physical hardware; no GPU in the VM | NF-004 measurements with software rendering only; Windows and macOS start-up in CI (runners) | `tools/native-frontend/measure_renderers.py` (or the NF-009 harness) on physical machines of the three platforms at 1080p and 4K | NF-027; reviewed at checkpoint A |
 | PV-5 | Real screen readers with the native editor: NVDA and Narrator (Windows), VoiceOver (macOS), Orca (Linux); whether a moving text window is acceptable for large documents or a platform text provider is needed | No tester, physical machine or screen reader here | Platform trees read by `tools/native-frontend/a11y_tree_check.py` in CI (AT-SPI, UI Automation, AX); AccessKit consumer tests | The [screen-reader protocol](../testing/screen-reader-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
+| PV-6 | Real input methods (Japanese, Pinyin, Korean), emoji pickers, dead keys and AltGr with the native editor on Windows, macOS, X11 (IBus, Fcitx) and Wayland | No tester or physical machine; only X11 under Xvfb here | Injected composition tests; `tools/native-frontend/keyboard_check.py` on X11 (dead key, AltGr, primary selection) | The [input-method protocol](../testing/input-method-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 
 ## Requests for shared-crate changes
 
@@ -476,6 +477,73 @@ PV-5 added (real screen readers; whether a platform text provider is needed).
 - Inlay hints, inline suggestions and pre-edit text are not read.
 - Only piece 0 and the caret's piece of a long visible line carry positions.
 
+## NF-006: Input: input methods, key maps, clipboard, drag and drop
+
+Every key press in the native app now goes through one key map model with when-contexts, shared with any other host. Composition, clipboard and drag and drop follow the WebView editor's rules. How it works: [input](../architecture/native-frontend.md#input).
+
+### Changed files
+
+- `crates/ide-workbench/src/keys.rs` (new): `Platform`, `Mods`, `Press`, `matches`, `label`, `Focus`, `route`, `reference`; seven tests. `tests/keyboard_reference.rs` (new) generates [the keyboard reference](../guides/keyboard.md).
+- `crates/ide-workbench/src/doc.rs`: `Intent::Drop` (changes, then the dropped text selected, one undo step).
+- `crates/ide-editor-view`: `View::copy` and `View::cut` (line-wise copy of empty selections), `Clip`, paste rules (line-wise above the line, one line per selection), `Shared::linewise_clip`; pre-edit drawn at every caret; text drag (`Action::Release`, `drop_target`, drop caret in the scene). New test in `tests/features.rs`.
+- `apps/desktop/src/app.rs`: keys routed through `ide_workbench::keys` with the focused widget's context; dropped files; closing the find bar refocuses the editor. `editor_host.rs`: copy and cut through the view, paste size limit, release ends a text drag, primary selection offered and pasted with the middle button. `clipboard.rs` (new): line breaks per system, `Primary`. `workflows.rs`: the find bar's field ids.
+- `apps/desktop/Cargo.toml`: `arboard` on Linux (already in the tree).
+- `tools/native-frontend/keyboard_check.py` (new); `.github/workflows/ci.yml` runs it on Linux.
+- Docs: [input](../architecture/native-frontend.md#input), [input-method protocol](../testing/input-method-protocol.md) (new), [keyboard reference](../guides/keyboard.md) (new, generated), [running](../getting-started/running.md), [dependencies](../development/dependencies.md), [limitations](./limitations.md#native-workbench-in-progress), this section.
+
+### Decisions
+
+- **The key map model lives in `ide-workbench` over the core's `Keymap`.** Chords, overrides and conflict notices were already the core's; the workbench crate adds matching, labels and when-contexts, so the chords cannot differ between workbenches.
+- **Physical keys.** The native app matches the physical key where winit reports it, as the WebView matches `KeyboardEvent.code`.
+- **Text fields keep their keys.** As in the WebView, a field gets Ctrl+A, Ctrl+S and the rest; the egui app used to run the editor's command from any field.
+- **Clipboard rules are the WebView editor's** (CodeMirror's line-wise copy, one line per selection).
+- **Primary selection through `arboard`**, which eframe already ships; offered once per selection change, at most 1 MiB.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Inline pre-edit with its own styling, caret rectangle | `ime_preedit_is_inline_and_only_a_commit_reaches_the_document` (NF-003), underline in the scene; `IMEOutput` each frame |
+| Commit and cancel; with a selection; with several carets | `a_cancelled_composition_leaves_no_trace`, `a_composition_replaces_the_selection_when_committed`, `a_composition_with_several_carets_is_drawn_and_committed_at_each` |
+| Dead keys, compose, AltGr, emoji picker | `keyboard_check.py` (X11): dead_acute then e, AltGr+s. Compose sequences and emoji pickers: manual protocol (PV-6) |
+| Key map in Rust: chords, when-contexts, platform modifiers, overrides, conflicts; one command path | `keys::tests` (seven), `shortcuts_follow_the_focused_widget`; overrides and conflicts: the core's `keybindings` tests and notices |
+| Clipboard: line endings, multi-caret paste, large pastes, primary selection | `clipboard::tests`, `copy_cut_and_paste_follow_the_editor_rules`, `several_selections_copy_as_lines_and_paste_one_line_each`; size limit in `editor_host.rs`; primary selection both ways in `keyboard_check.py` |
+| Drag and drop of files and of text | `files_dropped_on_the_window_open`, `dragging_selected_text_moves_it_in_one_step`, `selected_text_is_dragged_and_dropped` |
+| Manual input-method protocol | [Written](../testing/input-method-protocol.md); not run (PV-6) |
+| Real-window keyboard check on three systems | Linux X11 in CI. Windows and macOS: no real-window driver yet; the injected tests run there in the extended tier (PV-6) |
+| Shortcuts resolve to the same commands as the WebView | Both read the core's map; the WebView matches `code` and the native app the physical key, with the same primary-modifier rule; the [reference](../guides/keyboard.md) lists every chord |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, winit 0.30.13, Xvfb.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --all-targets -p ide-editor-view -p ide-workbench -p axiom-desktop -- -D warnings` | Pass |
+| `cargo test -p ide-editor-view -p ide-workbench -p axiom-desktop` | All pass (`axiom` 56 and 4 ignored real-tool tests; 9 new tests across the crates) |
+| `xvfb-run python3 tools/native-frontend/keyboard_check.py target/debug/axiom` | Five of five pass. Its first runs found that closing the find bar left focus nowhere (fixed); writing it found that a release in a split view pushed the other pane's selection (fixed) |
+| `cargo deny --locked check licenses bans sources` | Pass |
+| `cd docs && npm run build` | Success |
+
+### Measurements
+
+None: input latency is measured by NF-009's harness.
+
+### Parity lines closed
+
+The keyboard and input-method script group of the test inventory is covered by `keyboard_check.py`, except GTK's Unicode entry (WebKitGTK's own input path).
+
+### Pending verification
+
+PV-6 added (real input methods, emoji pickers and layouts on every platform).
+
+### Limitations and unverified behaviour
+
+- No real CJK input method, candidate window or emoji picker has been used (PV-6).
+- The real-window keyboard check runs on X11 only.
+- A line-wise paste leaves each caret at the start of its original line; the WebView editor keeps the column.
+- Primary selection on Wayland depends on the compositor's data-control protocol.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -500,7 +568,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Polyglot acceptance | `src-tauri/tests/acceptance.rs` (real tools, opt-in) | NF-018 (daily editing), NF-026 (parity) |
 | Bridge, transport, page refresh, contract, renderer policy | `protocol`, `transport`, `refresh`; `src-tauri/tests/ipc_fuzz.rs`; `src-tauri/src/contract.rs`, `renderer.rs` | **Not carried over**: the page bridge, its fuzzing, the replica reconciliation and the main-window renderer policy do not exist in the native application (specification, "Not carried over"). Bounded requests and the session-failure behaviour they protect are re-tested where they live in the native app (NF-008, NF-024) |
 | Accessibility scripts | `a11y-browser.mjs`, `a11y_tree_check.py` | **NF-005** (`tools/native-frontend/a11y_tree_check.py`: AT-SPI, UI Automation, AX; the WebView-only browser check is not carried over) |
-| Input scripts | `input_check.py`, `keyboard_ime_check.py` | NF-006 |
+| Input scripts | `input_check.py`, `keyboard_ime_check.py` | **NF-006** (`tools/native-frontend/keyboard_check.py`; GTK's Unicode entry is a WebKitGTK path and is not carried over) |
 | Measurement scripts | `idle_cpu`, `memory_cycles`, `startup_breakdown`, `workloads`, `workloads_table`, `native_bench`, `points`, `compare`, `app_log`, `cleanup_check` | NF-009 |
 | Self-test, compatibility report | `selftest.py`, `compat.py`, `compat-browser.mjs` | NF-009 (harness), NF-027 (verification) |
 | Packaging | `package_dev_build.py`, `notices.py` | NF-010 (checkpoint builds), NF-027 |

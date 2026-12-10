@@ -79,6 +79,23 @@ sequenceDiagram
 - **Accessibility and input method.** The editor is one AccessKit text input named "Editor: *file*" whose text runs carry the document's own text at document positions ([accessibility model](#accessibility-model)). Status notices are live regions. Pre-edit text is shown inline at the caret; only a commit reaches the document.
 - **Bounds and idle cost.** The caret blinks for 10 s after input, and not at all with software rendering ([native rendering](./native-rendering.md#caret)), so an idle editor draws nothing. Only shown panes build a scene. Core decorations are read per 64-line block and kept for one frame only. Layout and atlas caches are bounded as before.
 
+## Input
+
+Keys, text and the clipboard reach the core along one path on every host.
+
+```mermaid
+flowchart LR
+  ev[Platform key event] --> km[ide_workbench::keys::route]
+  km -- command id --> reg[Core command registry]
+  km -- none: the widget keeps it --> w[Focused widget]
+  txt[Text, IME commit, paste, drop] --> view[ide-editor-view Action] --> intent[Intent] --> core[Core edit]
+```
+
+- **Key map.** Chords and user overrides come from the core (`ide_core::keybindings`); conflicts are notices when the map is built. `ide_workbench::keys` matches a press with the platform's primary modifier (Command on macOS, Control elsewhere), using the physical key so shortcuts do not move with the layout, and decides by when-context: an editor gets every command; a text field keeps its keys except the palette; the find bar also keeps find and replace; a terminal keeps Ctrl+letter; a dialog keeps every key. No view matches raw keys for commands. The [keyboard reference](../guides/keyboard.md) is generated from the same map.
+- **Input methods.** Pre-edit text is drawn underlined at every caret and is not in the document; the caret rectangle goes to the platform each frame; a commit replaces the selection, or is typed at each caret, as one undo step.
+- **Clipboard.** As the WebView editor: copy takes every non-empty selection joined by line breaks, or the carets' whole lines when all are empty; pasting that line-wise text puts it above the caret's line; text with one line per selection is spread over the selections. Line breaks are `\r\n` on the Windows clipboard and `\n` elsewhere. A paste that would take the document over 64 MiB is refused with a notice. On Linux the selection is offered as the primary selection (at most 1 MiB) and a middle click pastes it.
+- **Drag and drop.** Selected text dragged with the mouse moves (Ctrl, or Option on macOS, copies), as one undo step, and stays selected. Files dropped on the window open in tabs, at most 32 per drop; a folder opens as the workspace only when none is open.
+
 ## Accessibility model
 
 Screen readers get the document's text, not the drawn text, at positions that mean the same thing however much of the document is exposed.

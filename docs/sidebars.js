@@ -91,7 +91,7 @@ module.exports = {
     {
       type: 'category',
       label: 'Testing',
-      items: ['testing/index', 'testing/ci-strategy', 'testing/screen-reader-protocol'],
+      items: ['testing/index', 'testing/ci-strategy', 'testing/screen-reader-protocol', 'testing/input-method-protocol'],
     },
     {
       type: 'category',
