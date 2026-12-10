@@ -15,9 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ide_languages::LanguageId;
-use ide_languages::provider::{ProjectDescriptor, ResolvedTools};
+use ide_languages::provider::{ProjectDescriptor, ProviderRole, ResolvedTools};
 use ide_toolchains::discover::ecosystems_for;
-use ide_toolchains::requirements::{Constraint, Requirement, RequirementSource, Role, resolve};
+use ide_toolchains::requirements::{
+    Comparator, Constraint, Op, Requirement, RequirementSource, Role, resolve,
+};
 use ide_toolchains::{Host, Options, Override, Snapshot};
 
 use super::Ide;
@@ -38,6 +40,30 @@ pub struct TaskEnvironment {
     /// The discovery snapshot was not ready, so a quick discovery that
     /// runs nothing was used.
     pub quick: bool,
+    /// Home variables the project's tasks provider declares
+    /// (`JAVA_HOME`), set to the home of the tool the project resolved.
+    pub homes: Vec<(String, PathBuf)>,
+}
+
+/// A server runtime as [`ServerConfig::runtimes`] lists it: a tool id,
+/// optionally with a minimum version (`java>=21`).
+///
+/// [`ServerConfig::runtimes`]: ide_languages::lsp::ServerConfig
+fn runtime_requirement(runtime: &str) -> (&str, Constraint) {
+    match runtime.split_once(">=") {
+        Some((tool, version)) if !version.trim().is_empty() => (
+            tool.trim(),
+            Constraint::Range(vec![vec![Comparator::new(Op::Ge, version.trim())]]),
+        ),
+        _ => (runtime, Constraint::Any),
+    }
+}
+
+/// The folder above the folder of `executable`, links resolved
+/// (`/usr/bin/java` -> `/usr/lib/jvm/java-21-openjdk-amd64`).
+fn tool_home(executable: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(executable).ok()?;
+    Some(real.parent()?.parent()?.to_path_buf())
 }
 
 impl TaskEnvironment {
@@ -159,6 +185,13 @@ impl Ide {
                 .map(|i| i.tool.as_str())
                 .collect();
             ids.dedup();
+            if let Some(provider) = self.language_provider(&project.language, ProviderRole::Tasks) {
+                for (variable, tool) in provider.task_home_variables().iter().take(MAX_TOOL_DIRS) {
+                    if let Some(home) = tools.get(tool).and_then(tool_home) {
+                        env.homes.push(((*variable).to_owned(), home));
+                    }
+                }
+            }
             for id in ids {
                 if env.tool_dirs.len() >= MAX_TOOL_DIRS {
                     break;
@@ -190,10 +223,11 @@ impl Ide {
     pub fn server_runtime_environment(&self, runtimes: &[String]) -> Vec<(String, String)> {
         let mut path: Vec<PathBuf> = Vec::new();
         let mut env: Vec<(String, String)> = Vec::new();
-        for tool in runtimes.iter().take(MAX_TOOL_DIRS) {
+        for runtime in runtimes.iter().take(MAX_TOOL_DIRS) {
+            let (tool, constraint) = runtime_requirement(runtime);
             let ecosystems: Vec<String> = super::tool_discovery::all_probes()
                 .iter()
-                .filter(|p| p.set.tools.iter().any(|t| t.id == *tool))
+                .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
                 .map(|p| p.ecosystem().to_owned())
                 .collect();
             if ecosystems.is_empty() {
@@ -201,9 +235,9 @@ impl Ide {
             }
             let (snapshot, _) = self.snapshot_for(&ecosystems);
             let requirement = Requirement {
-                tool: tool.clone(),
+                tool: tool.to_owned(),
                 role: Role::Service,
-                constraint: Constraint::Any,
+                constraint,
                 source: RequirementSource::service("language server runtime"),
                 architecture: None,
             };
@@ -253,5 +287,34 @@ impl Ide {
         out.sort();
         out.dedup();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_runtime_may_carry_a_minimum_version() {
+        let (tool, constraint) = runtime_requirement("java>=25");
+        assert_eq!(tool, "java");
+        assert!(constraint.admits(Some("25.0.1")) && !constraint.admits(Some("21.0.9")));
+        let (tool, constraint) = runtime_requirement("node");
+        assert_eq!((tool, constraint), ("node", Constraint::Any));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_home_follows_links_to_the_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let jdk = dir.path().join("jdk-21");
+        std::fs::create_dir_all(jdk.join("bin")).unwrap();
+        std::fs::write(jdk.join("bin/java"), "").unwrap();
+        std::fs::create_dir_all(dir.path().join("usr/bin")).unwrap();
+        std::os::unix::fs::symlink(jdk.join("bin/java"), dir.path().join("usr/bin/java")).unwrap();
+        assert_eq!(
+            tool_home(&dir.path().join("usr/bin/java")),
+            Some(std::fs::canonicalize(&jdk).unwrap())
+        );
     }
 }

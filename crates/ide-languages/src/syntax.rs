@@ -39,6 +39,7 @@ pub enum GrammarId {
     JavaScript,
     CSharp,
     Python,
+    Java,
     /// JSON and JSON with comments (one grammar; comments are flagged by
     /// the format checks for strict JSON).
     Json,
@@ -49,13 +50,14 @@ pub enum GrammarId {
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 10] = [
+    pub const ALL: [GrammarId; 11] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
         GrammarId::CSharp,
         GrammarId::Python,
+        GrammarId::Java,
         GrammarId::Json,
         GrammarId::Yaml,
         GrammarId::Toml,
@@ -71,6 +73,7 @@ impl GrammarId {
             "javascript" => Some(GrammarId::JavaScript),
             "c_sharp" => Some(GrammarId::CSharp),
             "python" => Some(GrammarId::Python),
+            "java" => Some(GrammarId::Java),
             "json" => Some(GrammarId::Json),
             "yaml" => Some(GrammarId::Yaml),
             "toml" => Some(GrammarId::Toml),
@@ -87,6 +90,7 @@ impl GrammarId {
             GrammarId::JavaScript => "javascript",
             GrammarId::CSharp => "c_sharp",
             GrammarId::Python => "python",
+            GrammarId::Java => "java",
             GrammarId::Json => "json",
             GrammarId::Yaml => "yaml",
             GrammarId::Toml => "toml",
@@ -112,6 +116,17 @@ impl GrammarId {
                 "mod_item",
             ],
             GrammarId::Python => &["function_definition", "class_definition"],
+            GrammarId::Java => &[
+                "method_declaration",
+                "constructor_declaration",
+                "compact_constructor_declaration",
+                "lambda_expression",
+                "class_declaration",
+                "record_declaration",
+                "interface_declaration",
+                "enum_declaration",
+                "annotation_type_declaration",
+            ],
             GrammarId::CSharp => &[
                 "method_declaration",
                 "constructor_declaration",
@@ -177,6 +192,10 @@ impl GrammarId {
             GrammarId::Python => (
                 tree_sitter_python::LANGUAGE.into(),
                 catch_all_last(tree_sitter_python::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::Java => (
+                tree_sitter_java::LANGUAGE.into(),
+                catch_all_last(tree_sitter_java::HIGHLIGHTS_QUERY),
             ),
             GrammarId::Json => (
                 tree_sitter_json::LANGUAGE.into(),
@@ -1002,6 +1021,37 @@ mod tests {
     }
 
     #[test]
+    fn highlights_java() {
+        let doc = Document::from_text(
+            "package shop;\n\n@Deprecated\npublic class Main {\n    // n\n    static int total(String s) { return s.length() + 42; }\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Java).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "class"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(classes_for(&tree, &doc, "Main"), vec![HighlightClass::Type]);
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "String"),
+            vec![HighlightClass::Type]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "Deprecated"),
+            vec![HighlightClass::Attribute]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+    }
+
+    #[test]
     fn highlights_typescript() {
         let doc = Document::from_text("interface Point { x: number }\nconst p = 42;\n");
         let mut tree = SyntaxTree::new(GrammarId::TypeScript).unwrap();
@@ -1218,6 +1268,7 @@ pub fn grammar_for_fence(tag: &str) -> Option<GrammarId> {
     match tag.trim().to_ascii_lowercase().as_str() {
         "rust" | "rs" => Some(GrammarId::Rust),
         "python" | "py" => Some(GrammarId::Python),
+        "java" => Some(GrammarId::Java),
         "csharp" | "cs" | "c#" | "c_sharp" => Some(GrammarId::CSharp),
         "typescript" | "ts" => Some(GrammarId::TypeScript),
         "tsx" => Some(GrammarId::Tsx),

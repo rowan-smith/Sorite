@@ -21,7 +21,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 
 Detection looks only at the path, never at contents, and falls back to plain text. Registrations that would steal an existing extension or id are rejected, so an extension cannot silently take over `.rs`.
 
-Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text) and Python (`py`, `pyi`, `pyw`) are bundled extensions, so each can be turned off on its own.
+Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text) Python (`py`, `pyi`, `pyw`) and Java (`java`) are bundled extensions, so each can be turned off on its own.
 
 ## Providers
 
@@ -113,6 +113,27 @@ Python is dynamic: Pyright cannot see attributes created at run time, and import
 Python 3.13 (with `venv` and pytest 9.1.1) and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1 and Pyright 1.1.414 for the real-toolchain tests.
 :::
 
+## Java
+
+Maven reactors, Gradle builds and loose `.java` files (crate `ide-lang-java`). Nothing runs when a folder opens: `pom.xml`, Gradle scripts and sources are read as text, so Maven and Gradle never run to discover anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter Java grammar (`tree-sitter-java` 0.23.5, MIT), in the shared syntax service | Nothing |
+| Projects | One project per build: the top `pom.xml` and its `<modules>` (or Maven 4 `<subprojects>`); a Gradle settings script and its `include`d projects, or a lone build script; loose sources outside any build. Targets: each module, each class with a `main` method (Spring Boot applications marked), the Gradle `application` main class, and each module's test sources. Properties, profiles and script-computed values are shown as unresolved | Nothing (works before trust) |
+| JDK | Found by the shared probes (`JAVA_HOME`, `/usr/lib/jvm`, SDKMAN, jenv, asdf, mise, `java_home`, the registry). Chosen per project as a `java` program or a JDK folder; a runtime without `javac` is refused. `.java-version`, `.sdkmanrc`, `maven.compiler.release`, the Maven toolchains declaration and Gradle's `JavaLanguageVersion.of(..)` are requirements | — |
+| Tasks | Maven `compile`, `test` (also per module), `package`, `exec:java` and `spring-boot:run`; Gradle `build`, `test` (also per project), `run` and `bootRun`; loose files with `javac` (classes go to a temporary folder) and the source launcher. A project's `mvnw` or `gradlew` is preferred. Each task gets `JAVA_HOME` for the JDK the project resolved. Compiler problems, uncaught exceptions and JUnit reports (Surefire and Gradle) become problems and test results with locations | Trust, the JDK, Maven or Gradle |
+| Semantic | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) (EPL-2.0): diagnostics, completion, hover, definition, references, formatting, rename and code actions across modules. It compiles the project with the project's JDK; its own Java runtime is resolved separately. Its index is kept under the configuration folder (`server-data/jdtls/`), never in the workspace | Trust, `jdtls` (its launcher needs Python 3 and, for 1.64, Java 25) |
+| Debug | Not yet: task 019. JVM launch and attach plans exist as data (JDWP on loopback only; attach refuses any other host) | — |
+
+Set up: install a JDK (for example Eclipse Temurin), Maven or Gradle (or keep the project's wrapper), and JDT LS (unpack its archive into `~/.local/share/jdtls`, `/opt/jdtls`, or a folder named by `JDTLS_HOME`). Choose a JDK in the Development Environment view if the project should not use the one found.
+
+Limits: running one module of a Maven reactor resolves its sibling modules from the local repository, so run `mvn install` once first (the task says so when it fails). Gradle runs only main classes the build names (`application`, Spring Boot). JDT's rename leaves out files with syntax errors.
+
+:::info Tested versions
+OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3 and JDT LS 1.64.0 on Linux. CI installs Temurin 17 and 25, Gradle 8.14.3 and JDT LS 1.64.0 (checksum pinned) for the real-toolchain tests.
+:::
+
 ## The capability contract
 
 ```rust
@@ -142,7 +163,7 @@ enum ProviderKind { Syntax, Semantic }
 Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):
 
 - `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models, `ServerConfig`, `ResolvedTools`, and small support helpers. It depends only on `ide-contracts`.
-- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, and later `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
+- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), and later `ide-lang-javascript` and `ide-lang-cpp`. They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-language-api/tests/dependencies.rs` enforces this.
 - `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
 - Providers never search `PATH`: the host passes the installations the toolchain service resolved (`ResolvedTools`); see [toolchains](./toolchains.md#consumers-as-built-013d).
 

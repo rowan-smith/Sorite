@@ -83,6 +83,12 @@ impl ConfigPaths {
         self.dir.join("schemas")
     }
 
+    /// Language servers' private state (JDT LS's workspace index), one
+    /// folder per server and workspace folder.
+    pub fn server_data(&self) -> PathBuf {
+        self.dir.join("server-data")
+    }
+
     pub fn workbench_state(&self) -> PathBuf {
         self.dir.join("workbench.toml")
     }

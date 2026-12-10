@@ -117,7 +117,7 @@ jobs:
       - name: Language ecosystems build one at a time (ADR 0042)
         if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
         run: |
-          for f in "" rust dotnet python; do
+          for f in "" rust dotnet python java; do
             echo "features: [$f]"
             cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
           done
@@ -197,6 +197,26 @@ jobs:
             https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-linux-amd64.tar.gz
           tar -xzf "$RUNNER_TEMP/netcoredbg.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
+      - name: Install JDKs 17 and 25 (25 last, the default)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+      - name: Install Gradle 8.14.3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Install Eclipse JDT LS 1.64.0 (checksum pinned)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/jdtls.tar.gz" \
+            https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz
+          echo "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd  $RUNNER_TEMP/jdtls.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/jdtls"
+          tar -xzf "$RUNNER_TEMP/jdtls.tar.gz" -C "$RUNNER_TEMP/jdtls"
+          echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
+          mvn --version
       - uses: Swatinem/rust-cache@v2
       - name: Opt-in tests that need real language servers
         run: cargo test --locked -p ide-core --test session -- --ignored
@@ -209,6 +229,12 @@ jobs:
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test python_real -- --ignored
+      - name: Java vertical slice against a real JDK, Maven, Gradle and JDT LS
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() }}

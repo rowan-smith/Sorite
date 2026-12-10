@@ -32,7 +32,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 013E | Language compatibility matrices and toolchain checkpoint | Done; checkpoint approved by the owner 2026-12-10 |
 | P0 fix | Windows console windows and background launch storms | Fixed; check on Windows hardware open |
 | WSL fix | .NET, C# server and WebView issues found under WSL2/WSLg | Partly fixed; causes confirmed separately from hypotheses; owner details awaited |
-| 014 | Java bundled vertical slice | Pending |
+| 014 | Java bundled vertical slice | Done (limits listed) |
 | 015 | JavaScript and TypeScript bundled vertical slice | Pending |
 | 016 | C and C++ bundled vertical slice | Pending |
 | 017 | Rust, .NET and Python integration improvements | Pending |
@@ -1350,6 +1350,78 @@ No executable extension runtime, remote transport, external AI protocol or SDK l
 - The matrices record what the tests show. A cell is only as current as its data file, and every later language package must update its file in the same commit (the queue rule).
 - The .NET and Python debugging cells rest on CI-runner evidence alone.
 - The PATH-order change was checked with synthetic discovery tests and the real suites locally. CI run 48425807500 on `4e2f69b` confirmed it against the jobs that had failed. The Windows test fix `a353dbd` is checked by the extended run on the close-out commit, which was started when this section was written.
+
+## 014 — Java bundled vertical slice
+
+**Result:** done (limits listed). Java is the first ecosystem written directly in its own crate, `ide-lang-java` ([ADR 0042](../adr/0042-ecosystem-language-crates.md)), behind the default-on feature `java`. Maven reactors, Gradle builds and loose sources are discovered statically; JDKs come from the shared toolchain service; Maven, Gradle and `javac` tasks report problems and JUnit results; Eclipse JDT LS gives the language features across modules. There is no Java debugger yet (019): JVM launch and attach plans exist as data. Design and set-up: [languages, Java](../architecture/languages.md#java).
+
+**Commit:** this commit (`phase3(014)`).
+
+### What was built
+
+- **Crate.** `crates/ide-lang-java`: `providers.rs` (projects, JDK selection, JDT LS settings), `model.rs` (`pom.xml`, Gradle settings and build scripts, Java sources read as text), `tasks.rs` (tasks and the output parser), `jvm.rs` (launch and attach plans), `requirements.rs` and `probes.toml`. The Java requirement readers and probe file moved here from `ide-languages`; `.tool-versions` and mise stay shared there. It depends only on `ide-language-api`, `ide-toolchains` and parsing crates; `crates/ide-language-api/tests/dependencies.rs` still passes.
+- **Grammar.** `tree-sitter-java` 0.23.5 (MIT) stays in `ide-languages` (`GrammarId::Java`), because the shared syntax service highlights Java before a provider is active. The bundled manifest is `extensions/java-language/extension.toml`.
+- **Discovery.** One project per build: the top `pom.xml` and its modules (Maven 3 `<modules>`, Maven 4 `<subprojects>`); a Gradle settings script and its `include`s, or a lone build script; loose sources outside any build. Targets: modules (with release and module references), main classes (from sources walked on disk, bounded to 4,000 files; Spring Boot marked from the parent, starters, plugin or `@SpringBootApplication`), Gradle `application` main classes, and test sources. Profiles, property-valued releases and script-set project folders are reported as unresolved.
+- **JDK.** Selection tool `java`; a JDK folder or its `bin/java` is accepted, a runtime without `javac` refused. A selected JDK that disappears is reported missing with guidance.
+- **Tasks.** Maven `compile`, `test` (also per module), `package`, `exec:java`, `spring-boot:run`; Gradle `build`, `test` (also per project), `run`, `bootRun`; loose sources with `javac -d <temp>` and the source launcher. Wrappers (`mvnw`, `gradlew`) are preferred. Task ids name only discovered modules and classes; anything else is refused. The parser reads Maven and javac problems (with javac's `symbol:`/`location:` lines and caret column), uncaught exceptions mapped to the first project frame, missing or too-old JDK guidance, and fresh `TEST-*.xml` reports (DTDs refused, at most 256 files of 16 MiB, Gradle's `name()` normalised).
+- **JDT LS.** Settings give the project's selected JDK as the default runtime and Gradle's Java home, so the server's own JVM never sets the project's JDK or language level.
+
+### Shared changes (generic, recorded here)
+
+- `LanguageProvider::task_home_variables` (default empty): Java declares `("JAVA_HOME", "java")`; the core sets it from the tool the project resolved (`TaskEnvironment.homes`, links resolved), unless the task sets it. Maven and Gradle then use the JDK Sorite shows, not a global `JAVA_HOME`.
+- `ServerConfig.runtimes` entries may carry a minimum version (`java>=25`), resolved as a service requirement.
+- `{data}` in server arguments becomes `<config>/server-data/<server>/<folder>-<hash>`: JDT LS keeps its index outside the workspace, and two folders with the same name never share one.
+- No new commands or settings: Java tasks are provider tasks and use the existing registry, settings and invalidations (`Tasks`, `Projects`).
+
+### Decisions and findings
+
+- **JDT LS 1.64.0 needs Java 25.** Its launcher still checks for 21, but its OSGi bundles require JavaSE 25 (its log: `Require-Capability: osgi.ee ... version=25`), and with Java 21 it exits before initialising. The runtime requirement is `java>=25`; without one the server gets the launch `PATH` and reports what it lacks.
+- **Running one module of a Maven reactor.** `exec:java` with `-am` runs on every module (the aggregator first, which fails), so the run task uses `-pl <module>` only, which resolves sibling modules from the local repository. When they are missing, the task says to run `mvn install` once. Spring Boot's `spring-boot:run` has the same limit.
+- **Source trees are walked on disk.** The workspace snapshot stops at depth 4, above Java package folders. The walk skips build output, hidden folders and nested builds.
+
+### Provider, version and licence records
+
+| Component | Version tested | Licence | Bundled | Catalogue (013C) |
+|---|---|---|---|---|
+| `tree-sitter-java` | 0.23.5 | MIT | yes (crate) | — |
+| Eclipse JDT LS | 1.64.0 | EPL-2.0 | no, user installs | deferred: `jdtls` |
+| JDK (OpenJDK, Temurin) | 21, 25 | GPL-2.0 with Classpath Exception | no | deferred: `temurin-jdk` (no distribution chosen) |
+| Maven, Gradle | 3.9.11, 8.14.3 | Apache-2.0 | no | deferred: `maven`, `gradle` |
+| Java debug adapter (`com.microsoft.java.debug`) | — | EPL-1.0 | no | deferred to 019: `java-debug` |
+
+Catalogue entries need the 013C licence review and the owner's maintainer decision; none was added.
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Maven multi-module, Gradle multi-project, standalone | `ide-lang-java` `a_maven_reactor_is_one_project_with_its_modules_mains_and_tests`, `a_gradle_build_follows_its_settings_and_application_plugin`, `loose_sources_outside_any_build_are_a_standalone_project`; real: `java_real` (below) |
+| JDK discovery and selection through the shared service; requirement readers | probes and readers in the crate; `a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused`; `ide-languages` requirement tests (Java cases); `maven_ranges_bound_both_ends` |
+| Server JDK is a service requirement, project JDK unchanged | `jdtls_compiles_the_project_with_its_own_jdk_not_the_servers`, `jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace`, core `a_server_runtime_may_carry_a_minimum_version` |
+| Build, run, test with structured results | `java_real` `a_maven_reactor_builds_tests_and_reports_problems`, `a_gradle_build_runs_its_application_and_reports_test_failures`; parser unit tests |
+| Missing JDK, trust, cancel | `java_real` `a_jre_is_refused_and_a_vanished_jdk_is_reported_missing`, `loose_sources_run_with_the_projects_jdk_cancel_and_need_trust` (also checks `JAVA_HOME`) |
+| Multi-module completion and definition; hover, diagnostics, references, format, rename | `java_real` `jdt_ls_understands_the_reactor_across_modules` |
+| JVM launch and attach plans (no debugger claimed) | `jvm.rs` unit tests; `ide-lang-java` `tests/jvm_real.rs` (a debug launch listens on loopback and prints its port) |
+| Spring Boot recognition and run task | discovery and task unit tests; not run against a real Spring Boot application (below) |
+| Highlighting | `ide-languages` `highlights_java` |
+| Test tiers and selection | `tools/ci/test-tiers.toml` (`java_real`, `jvm_real` opt-in), `test_selection.py`, CI feature loop builds `ide-languages` with `java` alone |
+
+### Commands run (Linux x86_64 VM; OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3, JDT LS 1.64.0)
+
+- `cargo test -p ide-lang-java`: 29 pass. `cargo test -p ide-languages -p ide-language-api`: pass. `cargo test -p ide-languages --no-default-features --features java --lib`: 76 pass.
+- `cargo test -p ide-core`: 419 pass, 0 fail, 29 ignored (opt-in).
+- `cargo test -p ide-core --test java_real -- --ignored --test-threads=1`: 6 pass (the JDT LS test about 10 s once the server's index is warm; first run several minutes).
+- `cargo test -p ide-lang-java --test jvm_real -- --ignored`: 1 pass.
+- `cargo clippy --workspace --all-targets -- -D warnings`; `ide-languages` with no ecosystem and with `java` alone: clean. `python3 -m unittest discover -s tools/ci`: 29 pass. `tools/docs/language_matrix.py --check`: pass.
+
+### Limitations
+
+- Real tools checked on Linux only; CI runs the real suite on Ubuntu (Temurin 17 and 25, Gradle 8.14.3, JDT LS 1.64.0 pinned by checksum).
+- Spring Boot applications are recognised and get `spring-boot:run`/`bootRun` tasks, but no real Spring Boot application was run (it needs the Spring Boot artefacts from Maven Central).
+- Running one Maven reactor module needs its siblings installed; Gradle runs only main classes the build names.
+- No Java debugger (019), bytecode viewer (023), coverage or packages (027 to 029).
+- JDT LS needs Python 3 for its launcher; a JDT LS older than 1.64 runs on 21 but still gets a Java 25 preferred.
+- Generated sources are left to JDT LS; Sorite does not mark them as generated.
 
 ## P0 fix — Windows console windows and background launch storms
 

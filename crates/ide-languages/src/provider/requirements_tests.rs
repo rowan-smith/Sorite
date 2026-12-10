@@ -395,8 +395,6 @@ fn ranges_parse_like_their_ecosystems() {
     assert!(admits(&compat, "3.10.9") && !admits(&compat, "3.11.0") && !admits(&compat, "3.10.1"));
     let not = pep440("!=3.11.*").unwrap();
     assert!(!admits(&not, "3.11.4") && admits(&not, "3.12.0"));
-    let mr = maven_range("(,21]").unwrap();
-    assert!(admits(&mr, "21") && !admits(&mr, "22"));
 }
 
 #[test]

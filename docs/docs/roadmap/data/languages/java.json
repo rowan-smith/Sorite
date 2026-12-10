@@ -7,43 +7,88 @@
   "provisioning": "discover-only",
   "cells": {
     "syntax": {
-      "status": "planned",
-      "summary": "Tree-sitter grammar.",
-      "package": "014"
+      "status": "verified",
+      "summary": "Tree-sitter Java highlighting from the bundled grammar (tree-sitter-java 0.23.5, in the shared syntax service).",
+      "evidence": [
+        "test:crates/ide-languages/src/syntax.rs::highlights_java"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "language-versions": {
-      "status": "planned",
-      "summary": "Language levels per project.",
-      "package": "014"
+      "status": "partial",
+      "summary": "Compiler release, Maven toolchains, Gradle language version, .java-version and .sdkmanrc read; JDT LS compiles with the project's JDK.",
+      "detail": "A release set by a property, a profile or a computed Gradle value is reported as unresolved, not evaluated.",
+      "evidence": [
+        "test:crates/ide-lang-java/src/providers/tests.rs::jdtls_compiles_the_project_with_its_own_jdk_not_the_servers",
+        "test:crates/ide-lang-java/src/model.rs::a_pom_with_a_doctype_or_property_release_is_not_guessed"
+      ]
     },
     "sdk-versions": {
-      "status": "planned",
-      "summary": "SDK or compiler selection per project.",
-      "package": "014"
+      "status": "verified",
+      "summary": "JDKs found by the shared probes and chosen per project; a JRE is refused; tasks get JAVA_HOME for the JDK the project resolved.",
+      "evidence": [
+        "test:crates/ide-core/tests/java_real.rs::loose_sources_run_with_the_projects_jdk_cancel_and_need_trust",
+        "test:crates/ide-core/tests/java_real.rs::a_jre_is_refused_and_a_vanished_jdk_is_reported_missing",
+        "test:crates/ide-lang-java/src/providers/tests.rs::a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, OpenJDK 21 and 25)"
+      ]
     },
     "targets-runtimes": {
-      "status": "planned",
-      "summary": "Targets and runtimes per project.",
-      "package": "014"
+      "status": "partial",
+      "summary": "Modules, main classes, Spring Boot applications and test sources are targets; one JDK per project.",
+      "detail": "No test matrix across JDKs.",
+      "evidence": [
+        "test:crates/ide-lang-java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
+      ]
     },
     "project-build": {
-      "status": "planned",
-      "summary": "Project and build system import.",
-      "package": "014, P4-009"
+      "status": "verified",
+      "summary": "Maven reactors, Gradle builds and loose sources found statically; compile, test, package, run and bootRun tasks, wrappers preferred.",
+      "detail": "Running one module of a Maven reactor needs its sibling modules installed (mvn install); Gradle runs only classes the build names.",
+      "evidence": [
+        "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
+        "test:crates/ide-core/tests/java_real.rs::a_gradle_build_runs_its_application_and_reports_test_failures",
+        "test:crates/ide-core/tests/java_real.rs::running_one_reactor_module_explains_the_missing_sibling_install",
+        "test:crates/ide-lang-java/src/providers/tests.rs::a_gradle_build_follows_its_settings_and_application_plugin"
+      ],
+      "platforms": [
+        "Linux x86_64 (container, Maven 3.9.11, Gradle 8.14.3)"
+      ]
     },
     "semantic": {
-      "status": "planned",
-      "summary": "Language service.",
-      "package": "014"
+      "status": "verified",
+      "summary": "JDT LS 1.64.0: diagnostics, completion, hover, definition, references, formatting and rename across modules.",
+      "evidence": [
+        "test:crates/ide-core/tests/java_real.rs::jdt_ls_understands_the_reactor_across_modules",
+        "test:crates/ide-lang-java/src/lib.rs::jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace"
+      ],
+      "platforms": [
+        "Linux x86_64 (container)"
+      ],
+      "detail": "Its Java 25 runtime is a service requirement resolved apart from the project's JDK."
     },
     "refactoring-inspections": {
-      "status": "planned",
-      "summary": "Server refactorings and inspections.",
-      "package": "014"
+      "status": "implemented",
+      "summary": "Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings.",
+      "detail": "JDT's rename leaves out files with syntax errors.",
+      "evidence": [
+        "test:crates/ide-core/tests/java_real.rs::jdt_ls_understands_the_reactor_across_modules"
+      ]
     },
     "debugging-testing": {
-      "status": "planned",
-      "summary": "Debugging and test results.",
+      "status": "partial",
+      "summary": "JUnit results from Surefire and Gradle reports with failure locations; JVM launch and loopback-only attach plans. No Java debugger until 019.",
+      "evidence": [
+        "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
+        "test:crates/ide-lang-java/src/tasks/tests.rs::fresh_junit_reports_become_results_with_project_locations",
+        "test:crates/ide-lang-java/tests/jvm_real.rs::a_launch_plan_runs_and_a_debug_launch_listens_on_loopback"
+      ],
       "package": "019, 026"
     },
     "profiling-coverage": {
@@ -57,24 +102,30 @@
       "package": "028, 029"
     },
     "framework-intelligence": {
-      "status": "planned",
-      "summary": "Framework-aware navigation and inspections.",
+      "status": "partial",
+      "summary": "Spring Boot applications recognised (parent, starters, plugin, @SpringBootApplication) and run with spring-boot:run or bootRun; no Spring or Jakarta model.",
+      "evidence": [
+        "test:crates/ide-lang-java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
+      ],
       "package": "P4-021"
     },
     "os-architecture": {
-      "status": "planned",
-      "summary": "Platform limits recorded with the package.",
-      "package": "014"
+      "status": "partial",
+      "summary": "Real JDK, Maven, Gradle and JDT LS checked on Linux x86_64 only; fixture suites run on macOS and Windows CI runners.",
+      "evidence": [
+        "doc:docs/docs/roadmap/phase-3-validation.md#014--java-bundled-vertical-slice"
+      ]
     },
     "toolchain": {
       "status": "implemented",
-      "summary": "SDKMAN, jenv, asdf, mise, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read.",
+      "summary": "SDKMAN, jenv, asdf, mise, /usr/lib/jvm, java_home and the registry probed; .java-version, .sdkmanrc, Maven and Gradle requirements read.",
       "detail": "No JDK distribution is chosen for managed installs.",
       "evidence": [
         "test:crates/ide-toolchains/tests/discovery.rs::version_managers_are_found_with_path_reduced_to_system_folders",
         "test:crates/ide-toolchains/tests/discovery.rs::vendor_locators_use_the_registry_and_fixed_programs",
         "doc:docs/docs/roadmap/phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment",
-        "doc:docs/docs/roadmap/phase-3-validation.md#013b--project-requirement-detection-and-version-resolution"
+        "doc:docs/docs/roadmap/phase-3-validation.md#013b--project-requirement-detection-and-version-resolution",
+        "doc:docs/docs/roadmap/phase-3-validation.md#014--java-bundled-vertical-slice"
       ]
     }
   }

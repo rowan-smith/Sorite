@@ -950,13 +950,14 @@ impl Ide {
             // by `task_environment` before anything runs).
             let environment = self.task_environment(provider.as_ref().map(|(_, p)| p));
             let path_var = environment.path_value();
+            let homes = environment.homes;
             let Some(scope) = self.scope_check_for(Permission::WorkspaceExecution, &run.root)
             else {
                 continue;
             };
             let spawned = std::thread::Builder::new()
                 .name("task-launch".into())
-                .spawn(move || launch(&run, provider, &supervisor, path_var, &scope));
+                .spawn(move || launch(&run, provider, &supervisor, path_var, homes, &scope));
             if let Err(err) = spawned {
                 log::error!("could not start task thread: {err}");
             }
@@ -1485,6 +1486,7 @@ fn prepare(
     run: &RunShared,
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     path_var: Option<OsString>,
+    homes: Vec<(String, PathBuf)>,
 ) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
     let config = &run.config;
     let root = &run.root;
@@ -1524,6 +1526,16 @@ fn prepare(
         }
     };
     args.extend(config.extra_args.iter().cloned());
+    // Homes of resolved tools the provider declares (JAVA_HOME), unless
+    // the provider's plan or the task's own variables set them.
+    for (name, home) in homes {
+        if !env.iter().any(|(n, _)| *n == name)
+            && !config.env.iter().any(|v| v.name == name)
+            && let Some(value) = home.to_str()
+        {
+            env.push((name, value.to_owned()));
+        }
+    }
     if let Some(rel) = &config.cwd {
         cwd = root
             .join(relative_inside(rel).ok_or("the working directory is outside the workspace")?);
@@ -1611,9 +1623,10 @@ fn launch(
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     supervisor: &Supervisor,
     path_var: Option<OsString>,
+    homes: Vec<(String, PathBuf)>,
     scope: &crate::trust::ScopeCheck,
 ) {
-    let (spec, parser) = match prepare(run, provider, path_var) {
+    let (spec, parser) = match prepare(run, provider, path_var, homes) {
         Ok(prepared) => prepared,
         Err(reason) => return finish(run, RunState::Failed(reason)),
     };
