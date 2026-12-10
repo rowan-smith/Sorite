@@ -37,7 +37,10 @@ fn gcc_clang_and_msvc_problems_are_read() {
     );
     let d = diagnostics(&items);
     assert_eq!(d.len(), 5, "{d:?}");
-    assert_eq!(d[0].0, "/w/build/../src/ops.h");
+    assert_eq!(
+        d[0].0,
+        Path::new("/w/build").join("../src/ops.h").to_string_lossy()
+    );
     assert_eq!((d[0].1, d[0].2, d[0].3), (3, Some(12), TaskSeverity::Error));
     assert_eq!(d[1].3, TaskSeverity::Warning);
     assert_eq!(d[2].3, TaskSeverity::Note);
@@ -53,7 +56,10 @@ fn make_directory_changes_move_relative_paths() {
         &mut parser,
         "make[1]: Entering directory '/w/lib'\nops.c:2:1: error: unknown type name 'in'\n",
     );
-    assert_eq!(diagnostics(&items)[0].0, "/w/lib/ops.c");
+    assert_eq!(
+        diagnostics(&items)[0].0,
+        Path::new("/w/lib").join("ops.c").to_string_lossy()
+    );
 }
 
 #[test]
@@ -252,7 +258,10 @@ fn cmake_tasks_need_a_configure_and_ask_for_the_codemodel() {
     let args = plan.invocation.args.join(" ");
     assert!(args.contains("-DCMAKE_BUILD_TYPE=Debug"), "{args}");
     assert!(args.contains("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"));
-    assert!(args.contains("-DCMAKE_CXX_COMPILER=/usr/bin/g++-13"));
+    assert!(args.contains(&format!(
+        "-DCMAKE_CXX_COMPILER={}",
+        Path::new("/usr/bin").join("g++-13").display()
+    )));
     assert!(args.contains("-fsanitize=address,undefined"));
     assert!(model::file_api_query(&root.join("build-asan")).is_file());
 

@@ -131,7 +131,7 @@ Set up: install a JDK (for example Eclipse Temurin), Maven or Gradle (or keep th
 Limits: running one module of a Maven reactor resolves its sibling modules from the local repository, so run `mvn install` once first (the task says so when it fails). Gradle runs only main classes the build names (`application`, Spring Boot). JDT's rename leaves out files with syntax errors.
 
 :::info Tested versions
-OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3 and JDT LS 1.64.0 on Linux. CI installs Temurin 17 and 25, Gradle 8.14.3 and JDT LS 1.64.0 (checksum pinned) for the real-toolchain tests.
+OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3 and 9.2.0 and JDT LS 1.64.0 on Linux. Gradle must support the JDK it runs on: Gradle 8 does not run on JDK 25. CI installs Temurin 17 and 25, Gradle 9.2.0 and JDT LS 1.64.0 (checksum pinned) for the real-toolchain tests.
 :::
 
 ## JavaScript and TypeScript
