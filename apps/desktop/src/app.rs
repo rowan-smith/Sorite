@@ -8,11 +8,10 @@ use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use ide_ai::commands::AiCommand;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
-use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
+use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError};
 use ide_core::extensions::ExtensionState;
 use ide_core::keybindings::KeyChord;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
-use ide_core::search::SearchLimits;
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
 use ide_workbench::keys::Platform;
 use ide_workbench::model::app_menu;
@@ -25,9 +24,7 @@ use crate::editor_host::{self, ViewState};
 use crate::tasks_ui::{
     self, DraftAction, TaskDraft, TasksAction, TasksPanel, TerminalAction, TerminalPanel,
 };
-use crate::workflows::{
-    self, FindAction, FindBar, Picked, Picker, Review, ReviewAction, SearchAction, SearchPanel,
-};
+use crate::workflows::{self, FindAction, FindBar, Picked, Picker, Review, ReviewAction};
 use crate::{Args, style};
 use ide_workbench::model::layouts::Layouts;
 use ide_workbench::model::palette::Palette;
@@ -253,7 +250,8 @@ pub struct AxiomApp {
     /// The find bar's matches (char ranges, at most the core's
     /// `MAX_DOCUMENT_MATCHES`), recomputed only when they can change.
     find_count: Option<(ide_core::search::SearchQuery, DocumentId, u64, Found)>,
-    search: SearchPanel,
+    pub(crate) search: ide_workbench::model::search::Search,
+    pub(crate) problems: ide_workbench::model::problems::Problems,
     applied_theme: String,
     was_focused: bool,
     allow_close: bool,
@@ -332,7 +330,8 @@ impl AxiomApp {
             terminal: TerminalPanel::default(),
             find: FindBar::default(),
             find_count: None,
-            search: SearchPanel::default(),
+            search: Default::default(),
+            problems: Default::default(),
             applied_theme: String::new(),
             was_focused: true,
             allow_close: false,
@@ -664,52 +663,49 @@ impl AxiomApp {
 
     /// Search Everywhere's hand-over: workspace search for `pattern`.
     pub(super) fn search_for(&mut self, pattern: &str) {
-        self.search.fields.pattern = pattern.to_owned();
         self.show_view("search");
-        self.search.focus = true;
-        let query = self.search.fields.query();
-        if let Err(err) = self.ide.search_workspace(&query, SearchLimits::default()) {
+        if let Err(err) = self.search.search_for(&mut self.ide, pattern) {
             self.notify(Notice::Warning(err));
         }
     }
 
     fn search_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(root) = self.ide.workspace().map(|w| w.root().to_path_buf()) else {
+        use crate::search_ui::SearchAction;
+        if self.ide.roots().is_empty() {
+            ui.weak("Open a folder to search its files.");
             return;
-        };
-        let state = self.ide.search_state().clone();
-        let Some(action) = workflows::search_panel(ui, &mut self.search, &state, &root) else {
+        }
+        let Some(action) =
+            crate::search_ui::show(ui, &mut self.search, &mut self.labels, &self.ide)
+        else {
             return;
         };
         match action {
             SearchAction::Run => {
-                let query = self.search.fields.query();
-                if let Err(err) = self.ide.search_workspace(&query, SearchLimits::default()) {
+                if let Err(err) = self.search.run(&mut self.ide) {
                     self.notify(Notice::Warning(err));
                 }
             }
-            SearchAction::Cancel => self.ide.cancel_search(),
-            SearchAction::Open { path, line, column } => match self.ide.open_file(&path) {
+            SearchAction::Cancel => self.search.cancel(&mut self.ide),
+            SearchAction::Toggle(toggle) => {
+                if let Err(err) = self.search.toggle(&mut self.ide, toggle) {
+                    self.notify(Notice::Warning(err));
+                }
+            }
+            SearchAction::Open(open) => match self.ide.open_file(&open.path) {
                 Ok(doc) => {
                     self.show_document(doc);
-                    self.ide.go_to_line(doc, line, Some(column));
+                    self.ide
+                        .go_to_line(doc, open.line + 1, Some(open.column + 1));
+                    let view = self.views.entry(doc).or_default();
+                    view.scroll_to_caret = true;
                 }
                 Err(err) => self.notify(Notice::Error(err.to_string())),
             },
-            SearchAction::ReplaceAll => {
-                let query = self.search.fields.query();
-                match self
-                    .ide
-                    .proposal_from_search(&query, &self.search.fields.replacement)
-                {
-                    Ok(proposal) => self.review(proposal),
-                    Err(err) => self.notify(Notice::Warning(err)),
-                }
-            }
-            SearchAction::Close => {
-                self.ide.cancel_search();
-                self.hide_view("search");
-            }
+            SearchAction::Replace(only) => match self.search.replace(&self.ide, only.as_deref()) {
+                Ok(proposal) => self.review(proposal),
+                Err(err) => self.notify(Notice::Warning(err)),
+            },
         }
     }
 
@@ -1538,74 +1534,41 @@ impl AxiomApp {
     }
 
     fn problems_panel(&mut self, ui: &mut egui::Ui) {
-        let files = self.ide.problems();
-        let count = |severity: Severity| {
-            files
-                .iter()
-                .flat_map(|f| &f.problems)
-                .filter(|p| p.severity == severity)
-                .count()
+        use crate::problems_ui::ProblemsAction;
+        let Some(action) =
+            crate::problems_ui::show(ui, &mut self.problems, &mut self.labels, &self.ide)
+        else {
+            return;
         };
-        let mut jump = None;
-        ui.horizontal(|ui| {
-            ui.strong("Problems");
-            ui.weak(format!(
-                "{} errors, {} warnings, {} other",
-                count(Severity::Error),
-                count(Severity::Warning),
-                count(Severity::Information) + count(Severity::Hint)
-            ));
-            if self.ide.problems_dropped() > 0 {
-                ui.weak(format!(
-                    "({} more files not shown)",
-                    self.ide.problems_dropped()
-                ));
+        match action {
+            ProblemsAction::Open(open) => {
+                let events = self.ide.open_problem(&open.path, open.position);
+                self.handle_ide_events(events);
             }
-            if ui.small_button("×").on_hover_text("Close").clicked() {
-                self.hide_view("problems");
+            ProblemsAction::QuickFix(open) => {
+                let events = self.ide.open_problem(&open.path, open.position);
+                self.handle_ide_events(events);
+                let doc = self
+                    .ide
+                    .documents()
+                    .find(|d| d.path == open.path)
+                    .map(|d| d.id);
+                match doc.map(|d| self.ide.request_code_actions(d)) {
+                    Some(Ok(())) => {}
+                    Some(Err(err)) => self.notify(Notice::Warning(err)),
+                    None => self.notify(Notice::Warning("The file could not be opened".into())),
+                }
             }
-        });
-        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-        egui::ScrollArea::vertical()
-            .id_salt("problems")
-            .show(ui, |ui| {
-                if files.is_empty() {
-                    ui.weak("No problems reported by language servers.");
+            ProblemsAction::Inspection(choice) => {
+                if let Err(err) = ide_workbench::model::problems::apply(&mut self.ide, &choice) {
+                    self.notify(Notice::Warning(err));
                 }
-                for file in &files {
-                    let shown = root
-                        .as_ref()
-                        .and_then(|r| file.path.strip_prefix(r).ok())
-                        .unwrap_or(&file.path)
-                        .display()
-                        .to_string();
-                    egui::CollapsingHeader::new(format!("{shown} ({})", file.problems.len()))
-                        .id_salt(("problems-file", &file.path))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for problem in &file.problems {
-                                let icon = match problem.severity {
-                                    Severity::Error => "error",
-                                    Severity::Warning => "warning",
-                                    Severity::Information => "info",
-                                    Severity::Hint => "hint",
-                                };
-                                let text = format!(
-                                    "{icon} {}:{}  {}",
-                                    problem.position.line + 1,
-                                    problem.position.character + 1,
-                                    problem.message.lines().next().unwrap_or_default()
-                                );
-                                if ui.selectable_label(false, text).clicked() {
-                                    jump = Some((file.path.clone(), problem.position));
-                                }
-                            }
-                        });
+            }
+            ProblemsAction::Profile(profile) => {
+                if let Err(err) = self.ide.set_inspection_profile(&profile) {
+                    self.notify(Notice::Warning(err));
                 }
-            });
-        if let Some((path, position)) = jump {
-            let events = self.ide.open_problem(&path, position);
-            self.handle_ide_events(events);
+            }
         }
     }
 

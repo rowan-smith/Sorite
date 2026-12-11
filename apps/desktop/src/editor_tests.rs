@@ -1084,12 +1084,10 @@ fn undo_works_after_jumping_from_the_problems_panel() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 3);
     let problem = h.state().ide.problems()[0].problems[0].clone();
+    let (message, detail) = ide_workbench::model::problems::row_text(&problem);
     let row = format!(
-        "{} {}:{}  {}",
-        format!("{:?}", problem.severity).to_lowercase(),
-        problem.position.line + 1,
-        problem.position.character + 1,
-        problem.message.lines().next().unwrap()
+        "{} {message} {detail}",
+        ide_workbench::model::problems::severity_label(problem.severity)
     );
     h.get_by_label(&row).click();
     frames(&mut h, 2);

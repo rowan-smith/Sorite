@@ -749,12 +749,7 @@ impl AxiomApp {
             }
             Action::ShowView(view) => self.show_view(view),
             Action::Search(text) => {
-                self.search.fields.pattern = (*text).to_owned();
-                let query = self.search.fields.query();
-                if let Err(err) = self
-                    .ide
-                    .search_workspace(&query, ide_core::search::SearchLimits::default())
-                {
+                if let Err(err) = self.search.search_for(&mut self.ide, text) {
                     error = Some(err);
                 }
             }

@@ -265,6 +265,8 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
     frames(&mut h, 2);
     h.get_by_label("Search in files").type_text("old");
     h.step();
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
     h.get_by_label("Replace with").click();
     h.step();
     h.get_by_label("Replace with").type_text("fresh");
@@ -307,6 +309,144 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
         fs::read_to_string(&main).unwrap(),
         "fn main() {\n    old();\n}\n"
     );
+}
+
+/// NF-015: Find in Files from the keyboard: the field, Down into the
+/// grouped results, Left and Right fold a file, Enter opens the match.
+#[test]
+fn find_in_files_results_are_reached_and_opened_with_the_keyboard() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let f = fixture();
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
+    frames(&mut h, 2);
+    h.get_by_label("Search in files").type_text("old");
+    h.key_press(Key::Enter);
+    wait_until(
+        &mut h,
+        "search results",
+        |app| matches!(app.ide.search_state(), ide_core::search::SearchState::Done(r) if r.hits.len() == 2),
+    );
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 1 match");
+    h.get_by_role_and_label(Role::TreeItem, "src/util.rs 1 match");
+    h.get_by_role_and_label(Role::TreeItem, "Line 2: old();");
+    h.get_by_label_contains("2 matches in");
+
+    // Down from the field selects the first file; Left folds it.
+    h.get_by_label("Search in files").click();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    let first = h
+        .query_by(|n| n.is_focused())
+        .and_then(|n| n.accesskit_node().label())
+        .expect("a focused result");
+    let file = first.split(' ').next().unwrap().to_owned();
+    h.key_press(Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert_eq!(h.get_all_by_role(Role::TreeItem).count(), 3);
+    h.key_press(Key::ArrowRight);
+    frames(&mut h, 2);
+    assert_eq!(h.get_all_by_role(Role::TreeItem).count(), 4);
+    // Down to the file's match, Enter opens it at the match.
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert_eq!(active_path(h.state()), Some(f.root.join(&file)));
+    let line = if file.ends_with("main.rs") { 1 } else { 0 };
+    let column = if file.ends_with("main.rs") { 4 } else { 7 };
+    assert_eq!(caret(h.state()), (line, column));
+
+    // Match case searches again: nothing has "OLD".
+    h.get_by_label("Search in files").click();
+    frames(&mut h, 1);
+    h.get_by_label("Search in files").type_text("x");
+    h.key_press(Key::Backspace);
+    h.get_by_label("Match case").click();
+    frames(&mut h, 2);
+    assert!(h.state().search.fields.case_sensitive);
+}
+
+/// NF-015: Problems from the keyboard: filters, the inspection menu
+/// (Shift+F10) turns a rule off, and Quick Fixes asks the server.
+#[test]
+fn problems_are_filtered_and_inspections_change_from_the_menu() {
+    use egui::accesskit::Role;
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn main() {\n    let x = ERROR;\n    // LINT\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "two problems", |app| {
+        app.ide
+            .problems()
+            .iter()
+            .map(|f| f.problems.len())
+            .sum::<usize>()
+            == 2
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 2);
+    h.get_by_label("1 error, 1 warning, 0 other");
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 2 problems");
+    h.get_by_role_and_label(Role::TreeItem, "Warning lint warning fake-lint 42 [3:8]");
+
+    // Hide errors with the filter toggle.
+    h.get_by_label("Show errors").click();
+    frames(&mut h, 2);
+    h.get_by_label("Showing 1 of 2 problems");
+    h.get_by_label("Show errors").click();
+    frames(&mut h, 2);
+
+    // Keyboard only: the tree's tab stop, Down twice to the warning,
+    // Shift+F10, Turn Off its rule.
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 2 problems")
+        .focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    frames(&mut h, 2);
+    h.get_by_label("Turn Off “fake-lint/42”").click();
+    wait_until(&mut h, "the rule off", |app| {
+        app.ide
+            .problems()
+            .iter()
+            .map(|f| f.problems.len())
+            .sum::<usize>()
+            == 1
+    });
+    frames(&mut h, 2);
+    h.get_by_label("1 error, 0 warnings, 0 other");
+    let settings = fs::read_to_string(f.config.join("settings.toml")).unwrap();
+    assert!(
+        settings.contains("\"fake-lint/42\" = \"off\""),
+        "{settings}"
+    );
+
+    // Quick Fixes from the error's menu asks the server at the problem.
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 1 problem")
+        .focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    frames(&mut h, 2);
+    h.get_by_label("Show Quick Fixes").click();
+    wait_until(&mut h, "code actions", |app| {
+        matches!(app.dialog, Some(Dialog::CodeActions(_)))
+    });
+    assert_eq!(caret(h.state()), (1, 12));
 }
 
 #[test]
@@ -822,7 +962,7 @@ fn semantic_features_through_the_real_ui() {
     });
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 2);
-    h.get_by_label_contains(&format!("{} (1)", native("src/main.rs")));
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "src/main.rs 1 problem");
     h.get_by_label_contains("fake error").click();
     frames(&mut h, 2);
     assert_eq!(caret(h.state()), (3, 12));

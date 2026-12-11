@@ -4,10 +4,10 @@
 //! These are presentation only: every action calls the core, which owns
 //! searching, edits and file operations.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use eframe::egui::{self, Key, RichText};
-use ide_core::search::{SearchQuery, SearchState};
+use ide_core::search::SearchQuery;
 use ide_core::transaction::{EditProposal, FilePreview};
 
 /// Search options shared by the find bar and find in files.
@@ -175,126 +175,6 @@ pub fn find_bar(
                 });
             }
         });
-    action
-}
-
-#[derive(Debug, Default)]
-pub struct SearchPanel {
-    pub fields: QueryFields,
-    pub focus: bool,
-}
-
-pub enum SearchAction {
-    Run,
-    Cancel,
-    Open {
-        path: PathBuf,
-        line: usize,
-        column: usize,
-    },
-    /// Review replacing every result.
-    ReplaceAll,
-    Close,
-}
-
-pub fn search_panel(
-    ui: &mut egui::Ui,
-    panel: &mut SearchPanel,
-    state: &SearchState,
-    root: &Path,
-) -> Option<SearchAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.strong("Find in Files");
-        if ui.small_button("×").on_hover_text("Close").clicked() {
-            action = Some(SearchAction::Close);
-        }
-    });
-    let response = named(
-        ui.add(
-            egui::TextEdit::singleline(&mut panel.fields.pattern)
-                .hint_text("Search")
-                .desired_width(f32::INFINITY),
-        ),
-        "Search in files",
-    );
-    if std::mem::take(&mut panel.focus) {
-        response.request_focus();
-    }
-    if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        action = Some(SearchAction::Run);
-    }
-    named(
-        ui.add(
-            egui::TextEdit::singleline(&mut panel.fields.replacement)
-                .hint_text("Replace with")
-                .desired_width(f32::INFINITY),
-        ),
-        "Replace with",
-    );
-    ui.horizontal(|ui| {
-        panel.fields.options(ui);
-        if ui.button("Search").clicked() {
-            action = Some(SearchAction::Run);
-        }
-    });
-    match state {
-        SearchState::Idle => {}
-        SearchState::Running => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Searching…");
-                if ui.button("Stop").clicked() {
-                    action = Some(SearchAction::Cancel);
-                }
-            });
-        }
-        SearchState::Failed(message) => {
-            ui.colored_label(ui.visuals().warn_fg_color, message);
-        }
-        SearchState::Done(results) => {
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{} results in {} files searched",
-                    results.hits.len(),
-                    results.files_searched
-                ));
-                if !results.hits.is_empty() && ui.button("Replace All…").clicked() {
-                    action = Some(SearchAction::ReplaceAll);
-                }
-            });
-            if let Some(reason) = &results.truncated {
-                ui.label(
-                    RichText::new(format!("Incomplete: {reason}"))
-                        .small()
-                        .weak(),
-                );
-            }
-            let row =
-                ui.text_style_height(&egui::TextStyle::Body) + crate::style::spacing(ui.ctx()).s;
-            egui::ScrollArea::vertical()
-                .id_salt("search-results")
-                .auto_shrink(false)
-                .show_rows(ui, row, results.hits.len(), |ui, range| {
-                    for hit in &results.hits[range] {
-                        let shown = hit.path.strip_prefix(root).unwrap_or(&hit.path);
-                        let text = format!(
-                            "{}:{}  {}",
-                            shown.display(),
-                            hit.line + 1,
-                            hit.preview.trim()
-                        );
-                        if ui.selectable_label(false, text).clicked() {
-                            action = Some(SearchAction::Open {
-                                path: hit.path.clone(),
-                                line: hit.line + 1,
-                                column: hit.columns.start + 1,
-                            });
-                        }
-                    }
-                });
-        }
-    }
     action
 }
 
