@@ -110,6 +110,37 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[Workspace],
         ),
         ("view.toggleOutput", "Toggle Output", "View", &[]),
+        // The toolbar (UI-005). Run starts the selected run target (a
+        // task, until the run configurations of Phase 3 018); Stop and
+        // Restart act on what runs.
+        ("run.start", "Run", "Run", &[Workspace]),
+        ("run.restart", "Restart", "Run", &[Workspace]),
+        ("run.stop", "Stop", "Run", &[Workspace]),
+        (
+            "run.selectTarget",
+            "Select Run Configuration…",
+            "Run",
+            &[Workspace],
+        ),
+        ("search.everywhere", "Search Everywhere", "Go", &[]),
+        ("app.menu", "Application Menu", "View", &[]),
+        (
+            "workspace.selectProject",
+            "Switch Project…",
+            "Workspace",
+            &[],
+        ),
+        ("vcs.branches", "Branches…", "Version Control", &[Workspace]),
+        ("app.settings", "Settings…", "Preferences", &[]),
+        (
+            "app.keyboardShortcuts",
+            "Keyboard Shortcuts",
+            "Preferences",
+            &[],
+        ),
+        ("app.openSettings", "Open Settings File", "Preferences", &[]),
+        ("app.restart", "Restart Sorite", "File", &[]),
+        ("app.exit", "Exit", "File", &[]),
     ]
 };
 

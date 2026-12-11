@@ -56,6 +56,24 @@ fn page() -> String {
             out.push('\n');
         }
     }
+    // The native workbench's own commands (toolbar, tool windows).
+    out.push_str(
+        "\n## Native workbench\n\nThe native workbench's own commands. They give way to the shortcuts above on a clash and are rebound the same way. \
+         Open **Keyboard Shortcuts** from Settings in the toolbar to see and change every shortcut.\n\n\
+         | Command | Windows and Linux | macOS | Id |\n|---|---|---|---|\n",
+    );
+    for (id, chord) in ide_workbench::model::keymap::FRONTEND_DEFAULTS {
+        let title = ide_workbench::model::shell::SHELL_COMMANDS
+            .iter()
+            .find(|(c, ..)| c == id)
+            .map_or(*id, |(_, t, ..)| *t);
+        let chord = ide_core::keybindings::KeyChord::parse(chord).unwrap();
+        out.push_str(&format!(
+            "| {title} | {} | {} | `{id}` |\n",
+            keys::label(&chord, Platform::Other),
+            keys::label(&chord, Platform::Mac)
+        ));
+    }
     out
 }
 

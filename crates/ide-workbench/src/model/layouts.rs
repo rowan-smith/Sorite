@@ -44,6 +44,12 @@ impl Layouts {
         self.root.as_deref()
     }
 
+    /// Folders opened recently, most recent first (bounded by the core),
+    /// shared with the WebView workbench.
+    pub fn recent(&self) -> &[PathBuf] {
+        &self.state.recent
+    }
+
     /// Write the layout if it changed since it was loaded or saved. Errors
     /// are returned for a notice; the layout stays in use.
     pub fn save(&mut self) -> std::io::Result<bool> {
@@ -69,6 +75,14 @@ impl Layouts {
         self.root = root.map(Path::to_owned);
         self.layout = native_first(self.state.layout_for(root));
         self.stored = self.layout.clone();
+        if let Some(root) = root
+            && self.state.recent.first().map(PathBuf::as_path) != Some(root)
+        {
+            self.state.remember_folder(root);
+            self.state
+                .save(&self.file)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+        }
         Ok(())
     }
 }
@@ -120,6 +134,11 @@ mod tests {
         assert_eq!(dock_of(&again.layout, "explorer"), Dock::Right);
         let other = Layouts::load(&file, Some(&b));
         assert_eq!(dock_of(&other.layout, "explorer"), Dock::Left);
+        assert_eq!(
+            other.recent(),
+            std::slice::from_ref(&b),
+            "the opened folder is recent"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

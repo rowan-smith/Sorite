@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 125 working, 26 partial, 31 missing.
+Totals: 138 working, 26 partial, 31 missing.
 
 ## Commands
 
@@ -18,48 +18,48 @@ Totals: 125 working, 26 partial, 31 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| AI: Allow Sharing Debugger State… | `ai.allowDebuggerSharing` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Allow Inline Suggestions in This Folder… | `ai.allowInline` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Edit Selection… | `ai.editSelection` | palette, menu bar | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Build Failure | `ai.explainBuildFailure` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Debugger State | `ai.explainDebuggerState` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Diagnostics | `ai.explainDiagnostic` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Prediction | `ai.explainPrediction` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Selection | `ai.explainSelection` | palette, menu bar | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Symbol | `ai.explainSymbol` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Explain Test Failure | `ai.explainTestFailure` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Generate Tests | `ai.generateTests` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Inline Suggestion | `ai.inlineSuggest` | palette, menu bar, key | palette, main menu, key | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Review Changes | `ai.reviewChanges` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Stop Sharing Debugger State | `ai.stopDebuggerSharing` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Stop Inline Suggestions | `ai.stopInline` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Suggest Fix from Debugger | `ai.suggestDebugFix` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Suggest Fix | `ai.suggestFix` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Toggle Agent | `ai.toggleAgent` | palette, menu bar | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
-| AI: Toggle Chat | `ai.toggleChat` | palette, menu bar, key | palette, main menu, key | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Allow Sharing Debugger State… | `ai.allowDebuggerSharing` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Allow Inline Suggestions in This Folder… | `ai.allowInline` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Edit Selection… | `ai.editSelection` | palette, application menu | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Build Failure | `ai.explainBuildFailure` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Debugger State | `ai.explainDebuggerState` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Diagnostics | `ai.explainDiagnostic` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Prediction | `ai.explainPrediction` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Selection | `ai.explainSelection` | palette, application menu | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Symbol | `ai.explainSymbol` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Test Failure | `ai.explainTestFailure` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Generate Tests | `ai.generateTests` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Inline Suggestion | `ai.inlineSuggest` | palette, application menu, key | palette, main menu, key | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Review Changes | `ai.reviewChanges` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Stop Sharing Debugger State | `ai.stopDebuggerSharing` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Stop Inline Suggestions | `ai.stopInline` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Suggest Fix from Debugger | `ai.suggestDebugFix` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Suggest Fix | `ai.suggestFix` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Toggle Agent | `ai.toggleAgent` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Toggle Chat | `ai.toggleChat` | palette, application menu, key | palette, main menu, key | working | Right bar: AI tool window; editor context menu | NF-020 |
 
 ### Debug
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Pause | `debug.pause` | palette, menu bar, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
-| Start or Continue Debugging | `debug.startOrContinue` | palette, menu bar, key | palette, main menu, toolbar, key | working | Toolbar: Debug | UI-005 |
-| Step Into | `debug.stepInto` | palette, menu bar, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
-| Step Out | `debug.stepOut` | palette, menu bar, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
-| Step Over | `debug.stepOver` | palette, menu bar, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
-| Stop Debugging | `debug.stop` | palette, menu bar, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
-| Toggle Breakpoint | `debug.toggleBreakpoint` | palette, menu bar, key | palette, main menu, key | working | Editor gutter | NF-017 |
+| Pause | `debug.pause` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Start or Continue Debugging | `debug.startOrContinue` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: Debug | UI-005 |
+| Step Into | `debug.stepInto` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Step Out | `debug.stepOut` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Step Over | `debug.stepOver` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Stop Debugging | `debug.stop` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Toggle Breakpoint | `debug.toggleBreakpoint` | palette, application menu, key | palette, main menu, key | working | Editor gutter | NF-017 |
 
 ### Edit
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Find | `edit.find` | palette, menu bar, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
-| Redo | `edit.redo` | palette, menu bar, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
-| Replace | `edit.replace` | palette, menu bar, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
-| Select All | `edit.selectAll` | palette, menu bar, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
-| Undo | `edit.undo` | palette, menu bar, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
-| Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, menu bar | palette, main menu | working | Application menu (toolbar) | UI-005 |
+| Find | `edit.find` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Redo | `edit.redo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Replace | `edit.replace` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Select All | `edit.selectAll` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Undo | `edit.undo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
 | Delete Line | `editor.deleteLine` | none | page command (palette) | missing | Editor: keys | NF-013 |
 | Duplicate Line | `editor.duplicateLine` | none | page command (palette) | missing | Editor: keys and context menu | NF-013 |
 | Move Line Down | `editor.moveLineDown` | none | page command (palette) | missing | Editor: keys | NF-013 |
@@ -70,84 +70,100 @@ Totals: 125 working, 26 partial, 31 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Manage Extensions | `extensions.manage` | palette, menu bar | palette, main menu | working | Settings: Extensions | NF-022 |
+| Manage Extensions | `extensions.manage` | palette, application menu | palette, main menu | working | Settings: Extensions | NF-022 |
 
 ### File
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Close Editor | `file.close` | palette, menu bar, key | palette, main menu, tab menu, key | working | Application menu (toolbar); editor tab menu | UI-005 |
+| Exit | `app.exit` | toolbar | none (native shell only) | working | Application menu | UI-005 |
+| Restart Sorite | `app.restart` | toolbar | none (native shell only) | working | Application menu | UI-005 |
+| Close Editor | `file.close` | palette, application menu, key | palette, main menu, tab menu, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Compare with Saved | `file.compareWithSaved` | external-change prompt only (Compare) | page command (palette) | partial | Editor tab menu; Search Everywhere actions | NF-024 |
-| Delete File… | `file.delete` | palette, menu bar, Explorer menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
-| New File | `file.new` | palette, menu bar, key, Explorer menu | palette, main menu, Explorer menu, key | working | Application menu (toolbar) | UI-005 |
-| Open Folder… | `file.openFolder` | palette, menu bar, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
-| Recover Unsaved Changes… | `file.recover` | palette, menu bar | palette, main menu | working | Application menu (toolbar) | UI-005 |
-| Rename File… | `file.rename` | palette, menu bar, Explorer menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
-| Save | `file.save` | palette, menu bar, key | palette, main menu, tab menu, toolbar, key | working | Application menu (toolbar); editor tab menu | UI-005 |
-| Save All | `file.saveAll` | palette, menu bar, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
-| Save As… | `file.saveAs` | palette, menu bar, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
+| Delete File… | `file.delete` | palette, application menu, Explorer menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
+| New File | `file.new` | palette, application menu, key, Explorer menu | palette, main menu, Explorer menu, key | working | Application menu (toolbar) | UI-005 |
+| Open Folder… | `file.openFolder` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
+| Recover Unsaved Changes… | `file.recover` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
+| Rename File… | `file.rename` | palette, application menu, Explorer menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
+| Save | `file.save` | palette, application menu, key | palette, main menu, tab menu, toolbar, key | working | Application menu (toolbar); editor tab menu | UI-005 |
+| Save All | `file.saveAll` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
+| Save As… | `file.saveAs` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Download Schema for This File | `schema.download` | none | page command (palette) | missing | Editor: notice action; Search Everywhere actions | NF-014 |
 
 ### Go
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Go to File… | `go.quickOpen` | palette, menu bar, key | palette, main menu, key | working | Search Everywhere: files | UI-005 |
-| Go to Line… | `go.toLine` | palette, menu bar, key | palette, main menu, key | working | Editor: keys; Search Everywhere | UI-005 |
-| Go to Symbol in Workspace… | `go.workspaceSymbol` | palette, menu bar | page command (palette) | working | Search Everywhere: symbols | UI-005 |
+| Go to File… | `go.quickOpen` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: files | UI-005 |
+| Go to Line… | `go.toLine` | palette, application menu, key | palette, main menu, key | working | Editor: keys; Search Everywhere | UI-005 |
+| Go to Symbol in Workspace… | `go.workspaceSymbol` | palette, application menu | page command (palette) | working | Search Everywhere: symbols | UI-005 |
+| Search Everywhere | `search.everywhere` | toolbar | none (native shell only) | working | Toolbar: Search Everywhere | UI-005 |
 
 ### Language
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Show Hover | `editor.showHover` | palette, menu bar, key | palette, main menu, key | working | Editor: keys | NF-014 |
-| Show Parameter Hints | `editor.signatureHelp` | palette, menu bar, key | palette, main menu, key | working | Editor: keys | NF-014 |
-| Trigger Suggestions | `editor.triggerSuggest` | palette, menu bar, key | palette, main menu, key | working | Editor: keys | NF-014 |
+| Show Hover | `editor.showHover` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
+| Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
+| Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Extract… | `language.extract` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Find References | `language.findReferences` | palette, menu bar, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Find References | `language.findReferences` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Fix All | `language.fixAll` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Format Document | `language.formatDocument` | palette, menu bar, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Format Document | `language.formatDocument` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Format Selection | `language.formatSelection` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Go to Implementations | `language.goToImplementations` | palette | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
-| Go to Definition | `language.gotoDefinition` | palette, menu bar, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Go to Definition | `language.gotoDefinition` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Move… | `language.move` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Organize Imports | `language.organizeImports` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Quick Fix… | `language.quickFix` | palette, menu bar, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Quick Fix… | `language.quickFix` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Refactor… | `language.refactor` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Remove Unused Imports | `language.removeUnusedImports` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Rename Symbol… | `language.renameSymbol` | palette, menu bar, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
-| Restart Language Servers | `language.restartServers` | palette, menu bar | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
+| Rename Symbol… | `language.renameSymbol` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Show Subtypes | `language.showSubtypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Show Supertypes | `language.showSupertypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 
+### Preferences
+
+| Command | Id | Native today | WebView today | State | Unified place | Package |
+|---|---|---|---|---|---|---|
+| Keyboard Shortcuts | `app.keyboardShortcuts` | toolbar | none (native shell only) | working | Application menu; Settings menu | UI-005 |
+| Open Settings File | `app.openSettings` | toolbar | none (native shell only) | working | Application menu; Settings menu | UI-005 |
+| Settings… | `app.settings` | toolbar | none (native shell only) | working | Toolbar: Settings | UI-005 |
+
 ### Run
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Run Build Task | `tasks.build` | palette, menu bar, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
-| Configure Tasks… | `tasks.configure` | palette, menu bar | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
-| Run Task… | `tasks.runTask` | palette, menu bar | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
-| Run Test Task | `tasks.test` | palette, menu bar | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
+| Restart | `run.restart` | toolbar | none (native shell only) | working | Toolbar: Restart (while a task runs) | UI-005 |
+| Select Run Configuration… | `run.selectTarget` | toolbar | none (native shell only) | working | Toolbar: run configuration selector | UI-005 |
+| Run | `run.start` | toolbar | none (native shell only) | working | Toolbar: Run | UI-005 |
+| Stop | `run.stop` | toolbar | none (native shell only) | working | Toolbar: Stop (while something runs) | UI-005 |
+| Run Build Task | `tasks.build` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
+| Configure Tasks… | `tasks.configure` | palette, application menu | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
+| Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
+| Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 
 ### Search
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Find in Files | `search.findInFiles` | palette, menu bar, key | palette, main menu, key | working | Left bar: Search tool window | NF-015 |
+| Find in Files | `search.findInFiles` | palette, application menu, key | palette, main menu, key | working | Left bar: Search tool window | NF-015 |
 
 ### Terminal
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| New Terminal | `terminal.new` | palette, menu bar, key | palette, main menu, key | working | Bottom dock: Terminal toolbar | NF-016 |
+| New Terminal | `terminal.new` | palette, application menu, key | palette, main menu, key | working | Bottom dock: Terminal toolbar | NF-016 |
 
 ### Version Control
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | Toggle Line Annotations (Blame) | `vcs.annotate` | none | page command (palette) | missing | Editor gutter: context menu | NF-019 |
+| Branches… | `vcs.branches` | toolbar | none (native shell only) | working | Toolbar: branch selector | UI-005 |
 | Compare with Revision… | `vcs.compareWithRevision` | none | page command (palette) | missing | Editor tab menu; Git tool window | NF-019 |
 | Show File History | `vcs.fileHistory` | none | page command (palette) | missing | Project tool window and editor: context menu | NF-019 |
 | Show Repository History | `vcs.history` | none | page command (palette) | missing | Git tool window: History | NF-019 |
@@ -164,35 +180,36 @@ Totals: 125 working, 26 partial, 31 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Next Editor | `app.nextTab` | palette, menu bar, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
-| Previous Editor | `app.previousTab` | palette, menu bar, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
+| Application Menu | `app.menu` | toolbar | none (native shell only) | working | Toolbar: Sorite mark and menu button | UI-005 |
+| Next Editor | `app.nextTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
+| Previous Editor | `app.previousTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
 | Open Markdown Preview | `markdown.preview` | none | page command (palette) | missing | Editor workspace: Markdown preview tab | NF-021 |
-| Command Palette | `view.commandPalette` | palette, menu bar, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
-| Toggle Distraction-Free Mode | `view.distractionFree` | palette, menu bar | page command (palette) | working | Application menu: View | UI-005 |
+| Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
+| Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
 | Show Local History | `view.localHistory` | rail tab (no command yet) | page command (palette) | partial | Left bar, registered: Local history | UI-004 |
 | Show Outline | `view.outline` | none | page command (palette) | missing | Right bar, contextual: Structure; breadcrumbs | NF-014 |
-| Reopen Closed Editor | `view.reopenClosedEditor` | palette, menu bar | page command (palette) | working | Editor tab menu; keys | UI-007 |
-| Reset Layout | `view.resetLayout` | palette, menu bar | page command (palette) | working | Application menu: View | UI-005 |
+| Reopen Closed Editor | `view.reopenClosedEditor` | palette, application menu | page command (palette) | working | Editor tab menu; keys | UI-007 |
+| Reset Layout | `view.resetLayout` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Select Color Theme | `view.selectTheme` | View menu: Theme submenu | page command (palette) | partial | Settings: Appearance | NF-023 |
 | Show Project | `view.showExplorer` | palette | none (native shell only) | working | Left bar: Project | UI-004 |
 | Show Output | `view.showOutput` | palette | none (native shell only) | working | Bottom dock: Output | UI-004 |
-| Split Editor | `view.splitEditor` | palette, menu bar | page command (palette) | working | Editor tab menu | UI-007 |
-| Toggle Debug Panel | `view.toggleDebug` | palette, menu bar, key | palette, main menu, key | working | Left bar, bottom: Debug (opens the dock) | UI-004 |
+| Split Editor | `view.splitEditor` | palette, application menu | page command (palette) | working | Editor tab menu | UI-007 |
+| Toggle Debug Panel | `view.toggleDebug` | palette, application menu, key | palette, main menu, key | working | Left bar, bottom: Debug (opens the dock) | UI-004 |
 | Toggle Local History | `view.toggleHistory` | palette | none (native shell only) | working | Bar menu: Local History (off the bar by default) | UI-004 |
-| Toggle Left Side Bar | `view.toggleLeftSideBar` | palette, menu bar | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
+| Toggle Left Side Bar | `view.toggleLeftSideBar` | palette, application menu | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
 | Toggle Output | `view.toggleOutput` | palette | none (native shell only) | working | Bottom dock tab: Output | UI-004 |
-| Toggle Bottom Panel | `view.togglePanel` | palette, menu bar | page command (palette) | working | Bottom dock header | UI-004 |
-| Pin or Unpin Editor | `view.togglePinEditor` | palette, menu bar | page command (palette) | working | Editor tab menu | UI-007 |
+| Toggle Bottom Panel | `view.togglePanel` | palette, application menu | page command (palette) | working | Bottom dock header | UI-004 |
+| Pin or Unpin Editor | `view.togglePinEditor` | palette, application menu | page command (palette) | working | Editor tab menu | UI-007 |
 | Toggle Problems Panel | `view.toggleProblems` | palette, key | palette, main menu, key | working | Left bar, bottom: Problems (opens the dock) | UI-004 |
 | Toggle Project | `view.toggleProject` | palette | none (native shell only) | working | Left bar: Project | UI-004 |
 | Toggle References | `view.toggleReferences` | palette | none (native shell only) | working | Bottom dock tab: References | UI-004 |
-| Toggle Right Side Bar | `view.toggleRightSideBar` | palette, menu bar | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
+| Toggle Right Side Bar | `view.toggleRightSideBar` | palette, application menu | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
 | Toggle Search | `view.toggleSearch` | palette | none (native shell only) | working | Left bar: Search | UI-004 |
 | Toggle Sticky Scroll | `view.toggleStickyScroll` | none | page command (palette) | missing | Editor: keys; Settings: Editor | NF-014 |
-| Toggle Tasks Panel | `view.toggleTasks` | palette, menu bar, key | palette, main menu, key | working | Left bar, bottom: Run (opens the dock) | UI-004 |
+| Toggle Tasks Panel | `view.toggleTasks` | palette, application menu, key | palette, main menu, key | working | Left bar, bottom: Run (opens the dock) | UI-004 |
 | Toggle Terminal | `view.toggleTerminal` | palette | none (native shell only) | working | Left bar, bottom: Terminal (opens the dock) | UI-004 |
-| Toggle Light/Dark Theme | `view.toggleTheme` | palette, menu bar | palette, main menu | working | Settings: Appearance | NF-023 |
+| Toggle Light/Dark Theme | `view.toggleTheme` | palette, application menu | palette, main menu | working | Settings: Appearance | NF-023 |
 | Show Development Environment | `view.toolchains` | none | page command (palette) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |
 
 ### Workspace
@@ -200,12 +217,13 @@ Totals: 125 working, 26 partial, 31 missing.
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
-| Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, menu bar | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
-| Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, menu bar | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
+| Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
+| Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Open Workspace… | `workspace.openFile` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
-| Restrict This Workspace | `workspace.restrict` | palette, menu bar | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
+| Restrict This Workspace | `workspace.restrict` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Save Workspace As… | `workspace.saveAs` | palette | page command (palette) | working | Application menu | UI-005 |
-| Trust This Workspace | `workspace.trust` | palette, menu bar | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
+| Switch Project… | `workspace.selectProject` | toolbar | none (native shell only) | working | Toolbar: project selector | UI-005 |
+| Trust This Workspace | `workspace.trust` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 
 ## Views
 

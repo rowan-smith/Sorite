@@ -1,0 +1,165 @@
+//! The global toolbar (UI-005, unified UI U5): which items it has, the
+//! command behind each, and which give way first in a narrow window.
+//!
+//! Left to right: the Sorite mark, the application menu, the project
+//! selector, the branch selector, Search Everywhere, the run target
+//! selector, Run, Debug, Stop and Restart while something runs, and
+//! Settings. An item is present only when what it acts on exists: no
+//! project selector without a workspace, no branch selector without a
+//! repository, no run controls without a workspace.
+
+/// A toolbar item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Mark,
+    Menu,
+    Project,
+    Branch,
+    Search,
+    Target,
+    Run,
+    Debug,
+    Stop,
+    Restart,
+    Settings,
+}
+
+/// One item: its slot, the registered command it runs (popups open from
+/// their command too, so a key or the palette opens them), and its
+/// priority (higher stays longer when the toolbar is narrow).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub slot: Slot,
+    pub command: &'static str,
+    pub priority: u8,
+}
+
+/// What decides which items exist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct State {
+    pub workspace: bool,
+    pub repository: bool,
+    /// A task run or a debug session is live: Stop is shown.
+    pub running: bool,
+    /// What runs can be restarted (a task run).
+    pub restartable: bool,
+}
+
+/// Commands that open the toolbar's popups.
+pub const MENU: &str = "app.menu";
+pub const PROJECTS: &str = "workspace.selectProject";
+pub const BRANCHES: &str = "vcs.branches";
+pub const SETTINGS: &str = "app.settings";
+
+/// The items, left to right.
+pub fn entries(state: State) -> Vec<Entry> {
+    let e = |slot, command, priority| Entry {
+        slot,
+        command,
+        priority,
+    };
+    let mut out = vec![e(Slot::Mark, MENU, 2), e(Slot::Menu, MENU, 10)];
+    if state.workspace {
+        out.push(e(Slot::Project, PROJECTS, 6));
+    }
+    if state.repository {
+        out.push(e(Slot::Branch, BRANCHES, 4));
+    }
+    out.push(e(Slot::Search, "search.everywhere", 7));
+    if state.workspace {
+        out.push(e(Slot::Target, "run.selectTarget", 5));
+        out.push(e(Slot::Run, "run.start", 9));
+        out.push(e(Slot::Debug, ide_core::commands::ids::DEBUG_START, 9));
+        if state.running {
+            out.push(e(Slot::Stop, "run.stop", 9));
+        }
+        if state.restartable {
+            out.push(e(Slot::Restart, "run.restart", 3));
+        }
+    }
+    out.push(e(Slot::Settings, SETTINGS, 8));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::components::{Fit, overflow};
+
+    fn slots(state: State) -> Vec<Slot> {
+        entries(state).iter().map(|e| e.slot).collect()
+    }
+
+    #[test]
+    fn items_exist_only_for_what_they_act_on() {
+        use Slot::*;
+        assert_eq!(slots(State::default()), [Mark, Menu, Search, Settings]);
+        let ws = State {
+            workspace: true,
+            ..State::default()
+        };
+        assert_eq!(
+            slots(ws),
+            [Mark, Menu, Project, Search, Target, Run, Debug, Settings]
+        );
+        let all = State {
+            workspace: true,
+            repository: true,
+            running: true,
+            restartable: true,
+        };
+        assert_eq!(
+            slots(all),
+            [
+                Mark, Menu, Project, Branch, Search, Target, Run, Debug, Stop, Restart, Settings
+            ]
+        );
+    }
+
+    #[test]
+    fn a_narrow_toolbar_keeps_the_menu_and_run_controls_longest() {
+        let items = entries(State {
+            workspace: true,
+            repository: true,
+            running: true,
+            restartable: true,
+        });
+        let fits: Vec<Fit> = items
+            .iter()
+            .map(|e| Fit {
+                width: 40.0,
+                priority: e.priority,
+            })
+            .collect();
+        let shown = |w: f32| -> Vec<Slot> {
+            overflow(&fits, w, 4.0, 40.0)
+                .shown
+                .into_iter()
+                .map(|i| items[i].slot)
+                .collect()
+        };
+        assert_eq!(shown(1000.0).len(), items.len());
+        assert_eq!(
+            shown(4.0 * 44.0 + 40.0 + 4.0),
+            [Slot::Menu, Slot::Run, Slot::Debug, Slot::Stop]
+        );
+    }
+
+    #[test]
+    fn every_command_is_registered() {
+        let mut ide = ide_core::Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(
+                std::env::temp_dir().join(format!("nf-toolbar-{}", std::process::id())),
+            ),
+        ));
+        crate::model::shell::register_commands(&mut ide);
+        for e in entries(State {
+            workspace: true,
+            repository: true,
+            running: true,
+            restartable: true,
+        }) {
+            assert!(ide.commands().get(e.command).is_some(), "{}", e.command);
+        }
+    }
+}

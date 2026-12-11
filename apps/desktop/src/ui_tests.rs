@@ -60,6 +60,16 @@ fn wait_until(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&Axi
     }
 }
 
+/// Run frames until a node whose label contains `text` is in the tree.
+fn wait_for_label_containing(h: &mut Harness<'static, AxiomApp>, text: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while h.query_by_label_contains(text).is_none() {
+        assert!(Instant::now() < deadline, "no node labelled with {text:?}");
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A workspace-relative path as the UI shows it on this platform.
 fn native(path: &str) -> String {
     path.replace('/', std::path::MAIN_SEPARATOR_STR)
@@ -550,7 +560,9 @@ fn the_tasks_panel_shows_provider_tasks_and_their_toolchain() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     // `cargo` runs these tests, so it is on PATH; nothing is run to find it.
-    h.get_by_label_contains("Toolchain: cargo");
+    // The projects may be found again once version control (the toolbar's
+    // branch selector) has found Git: the line follows.
+    wait_for_label_containing(&mut h, "Toolchain: cargo");
     h.get_by_label("Start");
 }
 
@@ -597,6 +609,10 @@ fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     h.get_by_label_contains("A .venv environment is in the project");
+    // The line settles once the projects are found again after
+    // version control found Git (the toolbar's branch selector).
+    wait_for_label_containing(&mut h, "Toolchain");
+    wait_for_label_containing(&mut h, "Use:");
     h.get_by_label("Use:").click();
     frames(&mut h, 2);
     h.get_by_label(".venv (Python 3.13.1)").click();

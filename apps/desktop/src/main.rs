@@ -174,6 +174,53 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
+/// Options that start the window the same way again (Restart Sorite);
+/// the rest (a path, perf runs, the gallery) are left out.
+const KEPT_OPTIONS: &[&str] = &[
+    "--profile",
+    "--renderer",
+    "--presenter",
+    "--window-size",
+    "--caret",
+];
+
+/// The arguments of the next start: the kept options, then `workspace`.
+fn restart_args(
+    original: impl IntoIterator<Item = std::ffi::OsString>,
+    workspace: Option<&std::path::Path>,
+) -> Vec<std::ffi::OsString> {
+    let mut out = Vec::new();
+    let mut args = original.into_iter();
+    while let Some(arg) = args.next() {
+        if arg.to_str().is_some_and(|a| KEPT_OPTIONS.contains(&a)) {
+            if let Some(value) = args.next() {
+                out.push(arg);
+                out.push(value);
+            }
+        } else if arg
+            .to_str()
+            .is_some_and(|a| a.starts_with("--perf-") && a != "--perf-startup")
+        {
+            // Perf options with a value: skip the value too.
+            args.next();
+        }
+    }
+    if let Some(w) = workspace {
+        out.push(w.as_os_str().to_owned());
+    }
+    out
+}
+
+/// Start this program again, on `workspace` (Restart Sorite). The new
+/// process is independent of this one, which is exiting.
+pub(crate) fn start_again(workspace: Option<&std::path::Path>) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    std::process::Command::new(exe)
+        .args(restart_args(std::env::args_os().skip(1), workspace))
+        .spawn()
+        .map(|_| ())
+}
+
 /// Windowing libraries load some system libraries at runtime and panic if
 /// they are missing. Add an actionable hint to those panics.
 fn install_panic_hint() {
@@ -286,5 +333,42 @@ fn main() -> std::process::ExitCode {
             eprintln!("axiom: could not start the window: {err}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::restart_args;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    #[test]
+    fn restart_keeps_the_window_options_and_opens_the_workspace() {
+        let given: Vec<OsString> = [
+            "--renderer",
+            "glow",
+            "--perf-typing",
+            "50",
+            "--gallery",
+            "/old/folder",
+            "--window-size",
+            "800x600",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let args = restart_args(given, Some(Path::new("/now/here")));
+        let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(
+            args,
+            [
+                "--renderer",
+                "glow",
+                "--window-size",
+                "800x600",
+                "/now/here"
+            ]
+        );
+        assert!(restart_args(Vec::<OsString>::new(), None).is_empty());
     }
 }

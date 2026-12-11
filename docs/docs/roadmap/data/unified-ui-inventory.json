@@ -3,238 +3,280 @@
  "commands": {
   "ai.allowDebuggerSharing": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.allowInline": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.editSelection": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainBuildFailure": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainDebuggerState": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainDiagnostic": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainPrediction": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainSelection": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainSymbol": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.explainTestFailure": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.generateTests": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.inlineSuggest": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.reviewChanges": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.stopDebuggerSharing": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.stopInline": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.suggestDebugFix": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.suggestFix": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.toggleAgent": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
   "ai.toggleChat": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
   },
+  "app.exit": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu",
+   "package": "UI-005",
+   "note": "Closes the window through the unsaved-changes check"
+  },
+  "app.keyboardShortcuts": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu; Settings menu",
+   "package": "UI-005",
+   "note": "The key map listed by command, category and key"
+  },
+  "app.menu": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Sorite mark and menu button",
+   "package": "UI-005",
+   "note": ""
+  },
   "app.nextTab": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor tabs: keys",
    "package": "UI-007",
    "note": ""
   },
+  "app.openSettings": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu; Settings menu",
+   "package": "UI-005",
+   "note": "Opens settings.toml until the NF-023 settings dialog"
+  },
   "app.previousTab": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor tabs: keys",
    "package": "UI-007",
+   "note": ""
+  },
+  "app.restart": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu",
+   "package": "UI-005",
+   "note": "Starts the same program again on the same workspace after the window closes"
+  },
+  "app.settings": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Settings",
+   "package": "UI-005",
    "note": ""
   },
   "debug.pause": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "UI-005",
    "note": ""
   },
   "debug.startOrContinue": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: Debug",
    "package": "UI-005",
    "note": ""
   },
   "debug.stepInto": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "UI-005",
    "note": ""
   },
   "debug.stepOut": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "UI-005",
    "note": ""
   },
   "debug.stepOver": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "UI-005",
    "note": ""
   },
   "debug.stop": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "UI-005",
    "note": ""
   },
   "debug.toggleBreakpoint": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor gutter",
    "package": "NF-017",
    "note": ""
   },
   "edit.find": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
   },
   "edit.redo": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
   },
   "edit.replace": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
   },
   "edit.selectAll": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
   },
   "edit.undo": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
   },
   "edit.undoLastChangeSet": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
@@ -269,14 +311,14 @@
   },
   "editor.showHover": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys",
    "package": "NF-014",
    "note": ""
   },
   "editor.signatureHelp": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys",
    "package": "NF-014",
    "note": ""
@@ -290,21 +332,21 @@
   },
   "editor.triggerSuggest": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys",
    "package": "NF-014",
    "note": ""
   },
   "extensions.manage": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Settings: Extensions",
    "package": "NF-022",
    "note": ""
   },
   "file.close": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Application menu (toolbar); editor tab menu",
    "package": "UI-005",
    "note": ""
@@ -318,77 +360,77 @@
   },
   "file.delete": {
    "native": "working",
-   "native_entry": "palette, menu bar, Explorer menu",
+   "native_entry": "palette, application menu, Explorer menu",
    "place": "Project tool window: context menu; application menu",
    "package": "UI-007",
    "note": ""
   },
   "file.new": {
    "native": "working",
-   "native_entry": "palette, menu bar, key, Explorer menu",
+   "native_entry": "palette, application menu, key, Explorer menu",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
   },
   "file.openFolder": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
   },
   "file.recover": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
   },
   "file.rename": {
    "native": "working",
-   "native_entry": "palette, menu bar, Explorer menu",
+   "native_entry": "palette, application menu, Explorer menu",
    "place": "Project tool window: context menu; application menu",
    "package": "UI-007",
    "note": ""
   },
   "file.save": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Application menu (toolbar); editor tab menu",
    "package": "UI-005",
    "note": ""
   },
   "file.saveAll": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
   },
   "file.saveAs": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
   },
   "go.quickOpen": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Search Everywhere: files",
    "package": "UI-005",
    "note": ""
   },
   "go.toLine": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys; Search Everywhere",
    "package": "UI-005",
    "note": ""
   },
   "go.workspaceSymbol": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Search Everywhere: symbols",
    "package": "UI-005",
    "note": ""
@@ -402,7 +444,7 @@
   },
   "language.findReferences": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -416,7 +458,7 @@
   },
   "language.formatDocument": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -437,7 +479,7 @@
   },
   "language.gotoDefinition": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -458,7 +500,7 @@
   },
   "language.quickFix": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -479,14 +521,14 @@
   },
   "language.renameSymbol": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
   },
   "language.restartServers": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Status bar: language service item; application menu",
    "package": "UI-004",
    "note": ""
@@ -526,6 +568,34 @@
    "package": "NF-021",
    "note": ""
   },
+  "run.restart": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Restart (while a task runs)",
+   "package": "UI-005",
+   "note": "Interim run controls until Phase 3 018"
+  },
+  "run.selectTarget": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: run configuration selector",
+   "package": "UI-005",
+   "note": "Lists the tasks the language modules found; interim until Phase 3 018"
+  },
+  "run.start": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Run",
+   "package": "UI-005",
+   "note": "Its own key (Ctrl+F5); F5 stays Debug"
+  },
+  "run.stop": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Stop (while something runs)",
+   "package": "UI-005",
+   "note": ""
+  },
   "schema.download": {
    "native": "missing",
    "native_entry": "none",
@@ -533,44 +603,51 @@
    "package": "NF-014",
    "note": ""
   },
+  "search.everywhere": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Search Everywhere",
+   "package": "UI-005",
+   "note": "All, Files, Symbols, Actions; the palette and quick open shortcuts open it on their category"
+  },
   "search.findInFiles": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Left bar: Search tool window",
    "package": "NF-015",
    "note": ""
   },
   "tasks.build": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Toolbar: run configuration selector and Run",
    "package": "UI-005",
    "note": ""
   },
   "tasks.configure": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Run and debug configurations dialog",
    "package": "Phase 3 018",
    "note": ""
   },
   "tasks.runTask": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Toolbar: run configuration selector and Run",
    "package": "UI-005",
    "note": ""
   },
   "tasks.test": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Toolbar: run configuration selector and Run",
    "package": "UI-005",
    "note": ""
   },
   "terminal.new": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Bottom dock: Terminal toolbar",
    "package": "NF-016",
    "note": ""
@@ -581,6 +658,13 @@
    "place": "Editor gutter: context menu",
    "package": "NF-019",
    "note": ""
+  },
+  "vcs.branches": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: branch selector",
+   "package": "UI-005",
+   "note": "The provider's branch and remote operations first, the rest in a submenu; a form, a review of the plan, then run"
   },
   "vcs.compareWithRevision": {
    "native": "missing",
@@ -661,14 +745,14 @@
   },
   "view.commandPalette": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Search Everywhere: actions (one picker)",
    "package": "UI-005",
    "note": ""
   },
   "view.distractionFree": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Application menu: View",
    "package": "UI-005",
    "note": ""
@@ -696,14 +780,14 @@
   },
   "view.reopenClosedEditor": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Editor tab menu; keys",
    "package": "UI-007",
    "note": ""
   },
   "view.resetLayout": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Application menu: View",
    "package": "UI-005",
    "note": ""
@@ -731,14 +815,14 @@
   },
   "view.splitEditor": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Editor tab menu",
    "package": "UI-007",
    "note": ""
   },
   "view.toggleDebug": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Left bar, bottom: Debug (opens the dock)",
    "package": "UI-004",
    "note": ""
@@ -752,7 +836,7 @@
   },
   "view.toggleLeftSideBar": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Activity bar: selected tool collapses its window",
    "package": "UI-004",
    "note": ""
@@ -766,14 +850,14 @@
   },
   "view.togglePanel": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Bottom dock header",
    "package": "UI-004",
    "note": ""
   },
   "view.togglePinEditor": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Editor tab menu",
    "package": "UI-007",
    "note": ""
@@ -801,7 +885,7 @@
   },
   "view.toggleRightSideBar": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Activity bar: selected tool collapses its window",
    "package": "UI-004",
    "note": ""
@@ -822,7 +906,7 @@
   },
   "view.toggleTasks": {
    "native": "working",
-   "native_entry": "palette, menu bar, key",
+   "native_entry": "palette, application menu, key",
    "place": "Left bar, bottom: Run (opens the dock)",
    "package": "UI-004",
    "note": ""
@@ -836,7 +920,7 @@
   },
   "view.toggleTheme": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Settings: Appearance",
    "package": "NF-023",
    "note": ""
@@ -857,14 +941,14 @@
   },
   "workspace.allowSharing": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Status bar: trust and sharing item; project tool window: folder menu",
    "package": "UI-004",
    "note": ""
   },
   "workspace.denySharing": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Status bar: trust and sharing item; project tool window: folder menu",
    "package": "UI-004",
    "note": ""
@@ -878,7 +962,7 @@
   },
   "workspace.restrict": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Status bar: trust and sharing item; project tool window: folder menu",
    "package": "UI-004",
    "note": ""
@@ -890,9 +974,16 @@
    "package": "UI-005",
    "note": ""
   },
+  "workspace.selectProject": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: project selector",
+   "package": "UI-005",
+   "note": "Folders of the workspace, add, open, recent projects; no close until the core offers one"
+  },
   "workspace.trust": {
    "native": "working",
-   "native_entry": "palette, menu bar",
+   "native_entry": "palette, application menu",
    "place": "Status bar: trust and sharing item; project tool window: folder menu",
    "package": "UI-004",
    "note": ""

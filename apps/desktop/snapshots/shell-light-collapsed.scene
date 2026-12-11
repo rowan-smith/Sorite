@@ -1,15 +1,12 @@
 # tree
-Button "File"
-Button "Edit"
-Button "Go"
-Button "View"
-Button "Workspace"
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
 Button "Run"
-Button "Code"
-Button "AI"
 Button "Start or Continue Debugging"
-Button "Run Test Task"
-Button "Run Build Task"
+Button "Settings…"
 Button "Restricted"
 Button "Sharing <state>"
 Label "LF"
@@ -37,9 +34,10 @@ MultilineTextInput "Editor: main.rs"
   TextRun "}\n"
   TextRun "\n"
 # fills
-0 0 1280 28 #eef1f5ff
+0 0 1280 44 #eef1f5ff
+500 8 180 28 #ffffffff
 0 776 1280 24 #e8edf3ff
-0 28 48 752 #e8edf3ff
-1232 28 48 752 #e8edf3ff
-40 28 1204 752 #f8f9fbff
-48 36 792 40 #dfdad0ff
+0 44 48 736 #e8edf3ff
+1232 44 48 736 #e8edf3ff
+40 44 1204 736 #f8f9fbff
+48 52 792 40 #dfdad0ff

@@ -14,6 +14,10 @@ use ide_core::keybindings::KeyChord;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::search::SearchLimits;
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
+use ide_workbench::keys::Platform;
+use ide_workbench::model::palette::Category;
+use ide_workbench::model::run::Running;
+use ide_workbench::model::toolbar::{self, Slot};
 
 use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
 use crate::editor_host::{self, ViewState};
@@ -145,6 +149,12 @@ enum Dialog {
     },
     RunTask(Picker),
     TaskEditor(Box<TaskDraft>),
+    /// An operation from the branch selector (UI-005).
+    VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
+    /// The key map: every command's shortcut, filterable and editable.
+    KeyboardShortcuts {
+        filter: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +209,17 @@ pub struct AxiomApp {
     history: ide_workbench::model::history::HistoryView,
     /// Gives focus back where it was when a dialog closes (UI-003).
     dialog_focus: crate::components::DialogFocus,
+    /// Every shortcut the window answers to and shows (UI-005).
+    keymap: ide_workbench::model::keymap::NativeKeymap,
+    /// The toolbar's run target and the run it started (UI-005).
+    run: ide_workbench::model::run::RunControls,
+    /// Start again once the window has closed (Restart Sorite).
+    restart: bool,
+    /// A toolbar popup its command asked to open (a key, the palette).
+    toolbar_open: Option<ide_workbench::model::toolbar::Slot>,
+    /// Operations the branch selector started, reported when they end
+    /// (bounded by the core's run list).
+    vcs_pending: Vec<u64>,
     /// The component gallery, when asked for (`--gallery`).
     gallery: Option<crate::gallery::Gallery>,
     /// The reference list last seen (title, length): a new one shows the
@@ -260,6 +281,11 @@ impl AxiomApp {
             output: Default::default(),
             history: Default::default(),
             dialog_focus: Default::default(),
+            keymap: Default::default(),
+            run: Default::default(),
+            restart: false,
+            toolbar_open: None,
+            vcs_pending: Vec::new(),
             gallery: args.gallery.then(Default::default),
             locations_seen: None,
             tasks: TasksPanel::default(),
@@ -591,6 +617,17 @@ impl AxiomApp {
         }
     }
 
+    /// Search Everywhere's hand-over: workspace search for `pattern`.
+    pub(super) fn search_for(&mut self, pattern: &str) {
+        self.search.fields.pattern = pattern.to_owned();
+        self.show_view("search");
+        self.search.focus = true;
+        let query = self.search.fields.query();
+        if let Err(err) = self.ide.search_workspace(&query, SearchLimits::default()) {
+            self.notify(Notice::Warning(err));
+        }
+    }
+
     fn search_panel(&mut self, ui: &mut egui::Ui) {
         let Some(root) = self.ide.workspace().map(|w| w.root().to_path_buf()) else {
             return;
@@ -820,6 +857,40 @@ impl AxiomApp {
                 }
             }
             ids::DEBUG_STOP => self.debug_action(DebugAction::Stop),
+            // The toolbar (UI-005).
+            "run.start" => self.run_start(),
+            "run.stop" => self.run_stop(),
+            "run.restart" => {
+                self.run_stop();
+                self.run_start();
+            }
+            "search.everywhere" => self.open_palette(Palette::everywhere(Category::All, "")),
+            toolbar::MENU => self.toolbar_open = Some(Slot::Menu),
+            toolbar::PROJECTS => self.toolbar_open = Some(Slot::Project),
+            toolbar::BRANCHES => self.toolbar_open = Some(Slot::Branch),
+            toolbar::SETTINGS => self.toolbar_open = Some(Slot::Settings),
+            "run.selectTarget" => self.toolbar_open = Some(Slot::Target),
+            "app.openSettings" => {
+                let path = self.ide.config_paths().settings();
+                if path.is_file() {
+                    self.open_file(&path);
+                } else {
+                    self.notify(Notice::Info(format!(
+                        "No settings file yet: settings are the defaults. Create {} to change them.",
+                        path.display()
+                    )));
+                }
+            }
+            "app.keyboardShortcuts" => {
+                self.dialog = Some(Dialog::KeyboardShortcuts {
+                    filter: String::new(),
+                })
+            }
+            "app.exit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            "app.restart" => {
+                self.restart = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             ids::DEBUG_PAUSE => self.debug_action(DebugAction::Pause),
             ids::DEBUG_STEP_OVER => self.debug_action(DebugAction::StepOver),
             ids::DEBUG_STEP_INTO => self.debug_action(DebugAction::StepIn),
@@ -943,7 +1014,7 @@ impl AxiomApp {
                         meta: modifiers.mac_cmd || (platform == Platform::Mac && modifiers.command),
                     },
                 );
-                match keys::route(self.ide.keymap(), &press, focus, platform) {
+                match keys::route(self.keymap.get(&self.ide), &press, focus, platform) {
                     Some(command) => {
                         commands.push(command.to_owned());
                         false
@@ -1039,31 +1110,91 @@ impl AxiomApp {
 
     // ---- panels -----------------------------------------------------------------
 
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
+    /// The installed themes, the current one checked.
+    pub(super) fn theme_menu(&mut self, ui: &mut egui::Ui) {
+        let current = self.ide.theme().id.clone();
+        let themes: Vec<_> = self
+            .ide
+            .themes()
+            .iter()
+            .map(|t| {
+                (
+                    t.id.clone(),
+                    ide_workbench::model::tokens::theme_label(t).to_owned(),
+                )
+            })
+            .collect();
+        for (id, label) in themes {
+            if ui.radio(current == id, label).clicked() {
+                if let Err(err) = self.ide.set_theme(&id) {
+                    self.notices.push((Notice::Error(err), Instant::now()));
+                }
+                ui.close();
+            }
+        }
+    }
+
+    /// The application menu of the toolbar (U5): the everyday file and
+    /// project commands first, then every menu of the workbench. Titles
+    /// and shortcuts come from the command registry and the key map, so a
+    /// remapped key shows here.
+    pub(super) fn app_menu(&mut self, ui: &mut egui::Ui) {
         let mut command: Option<String> = None;
         let mut view_toggle: Option<&'static str> = None;
-        // Titles and effective shortcuts come from the command registry,
-        // so remapped keys show up here.
-        let labels: HashMap<String, String> = self
+        let mut open_recent: Option<PathBuf> = None;
+        let platform = Platform::current();
+        let keymap = self.keymap.get(&self.ide).clone();
+        let labels: HashMap<String, (String, String)> = self
             .ide
             .commands()
             .iter()
             .map(|c| {
-                let label = match &c.shortcut {
-                    Some(s) => format!("{}   {s}", c.title),
-                    None => c.title.clone(),
-                };
-                (c.id.clone(), label)
+                let key = ide_workbench::model::keymap::shortcut_label(&keymap, &c.id, platform)
+                    .unwrap_or_default();
+                (c.id.clone(), (c.title.clone(), key))
             })
             .collect();
-        egui::MenuBar::new().ui(ui, |ui| {
+        let recent: Vec<PathBuf> = self.shell.layouts.recent().to_vec();
+        {
             let mut item = |ui: &mut egui::Ui, id: &str, _: &str| {
-                let label = labels.get(id).map_or(id, String::as_str);
-                if ui.button(label).clicked() {
+                // An entry appears only when its command exists.
+                let Some((title, key)) = labels.get(id) else {
+                    return;
+                };
+                if ui
+                    .add(egui::Button::new(title).shortcut_text(key))
+                    .clicked()
+                {
                     command = Some(id.to_owned());
                     ui.close();
                 }
             };
+            item(ui, ids::NEW_FILE, "");
+            item(ui, ids::OPEN_FOLDER, "");
+            item(ui, "workspace.openFile", "");
+            ui.menu_button("Recent Projects", |ui| {
+                if recent.is_empty() {
+                    ui.weak("No recent projects");
+                }
+                for folder in &recent {
+                    let name = folder.file_name().map_or_else(
+                        || folder.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    if ui
+                        .button(&name)
+                        .on_hover_text(folder.display().to_string())
+                        .clicked()
+                    {
+                        open_recent = Some(folder.clone());
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+            item(ui, ids::SAVE, "");
+            item(ui, ids::SAVE_ALL, "");
+            ui.separator();
             ui.menu_button("File", |ui| {
                 item(ui, ids::NEW_FILE, "");
                 item(ui, ids::OPEN_FOLDER, "");
@@ -1127,28 +1258,7 @@ impl AxiomApp {
                 item(ui, "view.reopenClosedEditor", "");
                 ui.separator();
                 item(ui, ids::TOGGLE_THEME, "");
-                ui.menu_button("Theme", |ui| {
-                    let current = self.ide.theme().id.clone();
-                    let themes: Vec<_> = self
-                        .ide
-                        .themes()
-                        .iter()
-                        .map(|t| {
-                            (
-                                t.id.clone(),
-                                ide_workbench::model::tokens::theme_label(t).to_owned(),
-                            )
-                        })
-                        .collect();
-                    for (id, label) in themes {
-                        if ui.radio(current == id, label).clicked() {
-                            if let Err(err) = self.ide.set_theme(&id) {
-                                self.notices.push((Notice::Error(err), Instant::now()));
-                            }
-                            ui.close();
-                        }
-                    }
-                });
+                ui.menu_button("Theme", |ui| self.theme_menu(ui));
                 item(ui, ids::MANAGE_EXTENSIONS, "");
                 if ui.button("Development Environment").clicked() {
                     self.dialog = Some(Dialog::DevEnvironment {
@@ -1231,7 +1341,16 @@ impl AxiomApp {
                 ui.separator();
                 item(ui, ids::AI_AGENT, "");
             });
-        });
+            ui.separator();
+            item(ui, "app.keyboardShortcuts", "");
+            item(ui, "app.openSettings", "");
+            ui.separator();
+            item(ui, "app.restart", "");
+            item(ui, "app.exit", "");
+        }
+        if let Some(folder) = open_recent {
+            self.open_path(&folder);
+        }
         if let Some(id) = view_toggle {
             let available = self.available_views();
             self.shell.toggle_view(id, &|v| available.contains(v));
@@ -1338,6 +1457,42 @@ impl AxiomApp {
         self.show_view("tasks");
         self.tasks.run = Some(run);
         self.tasks.tab = tasks_ui::TaskTab::Output;
+    }
+
+    /// Run starts the toolbar's selected target (UI-005).
+    fn run_start(&mut self) {
+        self.discover_tasks();
+        let targets = ide_workbench::model::run::targets(self.ide.task_configs());
+        let runs = self.ide.task_runs();
+        let controls = self.run.controls(&targets, &runs, self.ide.debug_session());
+        match controls.target {
+            Some(target) => match self.ide.run_task(&target.task) {
+                Ok(run) => {
+                    self.run.last = Some(run);
+                    self.show_run(run);
+                }
+                Err(err) => self.notify(Notice::Warning(err)),
+            },
+            None => self.notify(Notice::Info(
+                "Nothing to run yet: the language modules found no run targets".into(),
+            )),
+        }
+    }
+
+    /// Stop ends the debug session, else the run Run started (or the
+    /// latest active one).
+    fn run_stop(&mut self) {
+        let targets = ide_workbench::model::run::targets(self.ide.task_configs());
+        let runs = self.ide.task_runs();
+        match self
+            .run
+            .controls(&targets, &runs, self.ide.debug_session())
+            .running
+        {
+            Some(Running::Debug) => self.debug_action(DebugAction::Stop),
+            Some(Running::Task(run, _)) => self.ide.cancel_task(run),
+            None => {}
+        }
     }
 
     fn run_task(&mut self, task: &ide_core::tasks::TaskId) {
@@ -1592,11 +1747,8 @@ impl AxiomApp {
             ui.vertical_centered(|ui| {
                 brand(ui);
                 let palette = self
-                    .ide
-                    .commands()
-                    .iter()
-                    .find(|c| c.id == ids::COMMAND_PALETTE)
-                    .and_then(|c| c.shortcut.clone())
+                    .keymap
+                    .label(ids::COMMAND_PALETTE, Platform::current())
                     .map(|s| format!(" Press {s} for the command palette."))
                     .unwrap_or_default();
                 ui.weak(format!("Open a file from the Explorer.{palette}"));
@@ -1833,6 +1985,9 @@ impl AxiomApp {
                 });
                 if keep_open {
                     next = Some(Dialog::ConfirmExit);
+                } else if !self.allow_close {
+                    // Cancelled: a Restart Sorite that asked is dropped too.
+                    self.restart = false;
                 }
             }
             Dialog::SaveConflict { id, external } => {
@@ -2279,6 +2434,16 @@ impl AxiomApp {
                     Picked::Cancelled => self.ide.close_locations(),
                     Picked::Nothing => next = Some(Dialog::Definitions(picker)),
                 }
+            }
+            Dialog::VcsOperation(form) => {
+                next = self
+                    .operation_dialog(ctx, modal, form, escape)
+                    .map(Dialog::VcsOperation);
+            }
+            Dialog::KeyboardShortcuts { filter } => {
+                next = self
+                    .shortcuts_dialog(ctx, modal, filter, escape)
+                    .map(|filter| Dialog::KeyboardShortcuts { filter });
             }
             Dialog::GoToLine { mut input } => {
                 let mut submit = false;
@@ -3093,6 +3258,7 @@ impl eframe::App for AxiomApp {
             return;
         }
         self.follow_locations();
+        self.follow_vcs_runs();
         self.shell_frame(ui);
 
         // Before the dialog draws: it may move focus into itself.
@@ -3106,6 +3272,12 @@ impl eframe::App for AxiomApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.ide.shutdown();
+        if self.restart {
+            let workspace = self.ide.workspace().map(|w| w.root().to_path_buf());
+            if let Err(err) = crate::start_again(workspace.as_deref()) {
+                log::error!("could not start Sorite again: {err}");
+            }
+        }
     }
 }
 
@@ -3138,6 +3310,9 @@ mod agent_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;
+
+#[path = "toolbar_ui.rs"]
+mod toolbar_ui;
 
 #[path = "history_ui.rs"]
 mod history_ui;

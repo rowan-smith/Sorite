@@ -75,15 +75,51 @@ pub fn matches(chord: &KeyChord, press: &Press, platform: Platform) -> bool {
         && press.key == chord.key
 }
 
-/// How a chord reads on `platform`: `Ctrl+Shift+P`, or `⌘⇧P` on macOS.
+/// How a key is written for people on `platform` (its title): the
+/// core's key names (`Backtick`, `ArrowUp`) are for settings files.
+pub fn key_title(key: &str, platform: Platform) -> &str {
+    let mac = platform == Platform::Mac;
+    match key {
+        "Backtick" => "`",
+        "Minus" => "-",
+        "Plus" => "+",
+        "Equals" => "=",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "Backslash" => "\\",
+        "Semicolon" => ";",
+        "ArrowUp" if mac => "↑",
+        "ArrowDown" if mac => "↓",
+        "ArrowLeft" if mac => "←",
+        "ArrowRight" if mac => "→",
+        "ArrowUp" => "Up",
+        "ArrowDown" => "Down",
+        "ArrowLeft" => "Left",
+        "ArrowRight" => "Right",
+        "Escape" if mac => "⎋",
+        "Escape" => "Esc",
+        "Enter" if mac => "↩",
+        "Backspace" if mac => "⌫",
+        "Delete" if mac => "⌦",
+        "Tab" if mac => "⇥",
+        "PageUp" => "Page Up",
+        "PageDown" => "Page Down",
+        other => other,
+    }
+}
+
+/// How a chord reads on `platform`: `Ctrl+Shift+P`, or `⌘⇧P` on macOS,
+/// with each key's title.
 pub fn label(chord: &KeyChord, platform: Platform) -> String {
+    let key = key_title(&chord.key, platform);
     match platform {
         Platform::Mac => format!(
             "{}{}{}{}",
             if chord.primary { "⌘" } else { "" },
             if chord.alt { "⌥" } else { "" },
             if chord.shift { "⇧" } else { "" },
-            chord.key
+            key
         ),
         Platform::Other => {
             let mut parts = Vec::new();
@@ -96,7 +132,7 @@ pub fn label(chord: &KeyChord, platform: Platform) -> String {
             if chord.shift {
                 parts.push("Shift");
             }
-            parts.push(&chord.key);
+            parts.push(key);
             parts.join("+")
         }
     }
@@ -254,8 +290,8 @@ mod tests {
         assert_eq!(label(&c, Platform::Other), "Ctrl+Shift+P");
         assert_eq!(label(&c, Platform::Mac), "⌘⇧P");
         let c = chord("Alt+Backslash");
-        assert_eq!(label(&c, Platform::Other), "Alt+Backslash");
-        assert_eq!(label(&c, Platform::Mac), "⌥Backslash");
+        assert_eq!(label(&c, Platform::Other), "Alt+\\");
+        assert_eq!(label(&c, Platform::Mac), "⌥\\");
         assert_eq!(label(&chord("Ctrl+Alt+S"), Platform::Other), "Ctrl+Alt+S");
     }
 
@@ -363,5 +399,18 @@ mod tests {
         let save = rows.iter().find(|r| r.0 == "file.save").unwrap();
         assert_eq!(save.2, "⌘S");
         assert!(rows.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn keys_are_written_with_their_titles() {
+        assert_eq!(
+            label(&chord("Ctrl+Shift+Backtick"), Platform::Other),
+            "Ctrl+Shift+`"
+        );
+        assert_eq!(label(&chord("Ctrl+Shift+Backtick"), Platform::Mac), "⌘⇧`");
+        assert_eq!(label(&chord("Alt+ArrowUp"), Platform::Other), "Alt+Up");
+        assert_eq!(label(&chord("Alt+ArrowUp"), Platform::Mac), "⌥↑");
+        assert_eq!(label(&chord("Ctrl+Period"), Platform::Other), "Ctrl+.");
+        assert_eq!(label(&chord("F5"), Platform::Other), "F5");
     }
 }

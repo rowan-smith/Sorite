@@ -28,7 +28,7 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
-| AI: Inline Suggestion | Alt+Backslash | ⌥Backslash | `ai.inlineSuggest` |
+| AI: Inline Suggestion | Alt+\ | ⌥\ | `ai.inlineSuggest` |
 | AI: Toggle Chat | Ctrl+Shift+I | ⌘⇧I | `ai.toggleChat` |
 
 ## Debug
@@ -81,7 +81,7 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 | Find References | Shift+F12 | ⇧F12 | `language.findReferences` |
 | Format Document | Alt+Shift+F | ⌥⇧F | `language.formatDocument` |
 | Go to Definition | F12 | F12 | `language.gotoDefinition` |
-| Quick Fix… | Ctrl+Period | ⌘Period | `language.quickFix` |
+| Quick Fix… | Ctrl+. | ⌘. | `language.quickFix` |
 | Rename Symbol… | F2 | F2 | `language.renameSymbol` |
 
 ## Run
@@ -100,16 +100,29 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
-| New Terminal | Ctrl+Shift+Backtick | ⌘⇧Backtick | `terminal.new` |
+| New Terminal | Ctrl+Shift+` | ⌘⇧` | `terminal.new` |
 
 ## View
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
-| Next Editor | Ctrl+Tab | ⌘Tab | `app.nextTab` |
-| Previous Editor | Ctrl+Shift+Tab | ⌘⇧Tab | `app.previousTab` |
+| Next Editor | Ctrl+Tab | ⌘⇥ | `app.nextTab` |
+| Previous Editor | Ctrl+Shift+Tab | ⌘⇧⇥ | `app.previousTab` |
 | Command Palette | Ctrl+Shift+P | ⌘⇧P | `view.commandPalette` |
 | Focus Editor | Ctrl+1 | ⌘1 | `view.focusEditor` |
 | Toggle Debug Panel | Ctrl+Shift+D | ⌘⇧D | `view.toggleDebug` |
 | Toggle Problems Panel | Ctrl+Shift+M | ⌘⇧M | `view.toggleProblems` |
 | Toggle Tasks Panel | Ctrl+Shift+U | ⌘⇧U | `view.toggleTasks` |
+
+## Native workbench
+
+The native workbench's own commands. They give way to the shortcuts above on a clash and are rebound the same way. Open **Keyboard Shortcuts** from Settings in the toolbar to see and change every shortcut.
+
+| Command | Windows and Linux | macOS | Id |
+|---|---|---|---|
+| Run | Ctrl+F5 | ⌘F5 | `run.start` |
+| Restart | Ctrl+Shift+F5 | ⌘⇧F5 | `run.restart` |
+| Stop | Ctrl+F2 | ⌘F2 | `run.stop` |
+| Search Everywhere | Ctrl+Shift+A | ⌘⇧A | `search.everywhere` |
+| Toggle Project | Alt+1 | ⌥1 | `view.toggleProject` |
+| Toggle Terminal | Alt+F12 | ⌥F12 | `view.toggleTerminal` |

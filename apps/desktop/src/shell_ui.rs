@@ -129,7 +129,11 @@ impl AxiomApp {
                     self.search.focus = true;
                 }
             }
-            ShellRun::SymbolPicker => self.open_quick_open("#"),
+            ShellRun::SymbolPicker => {
+                if self.ide.workspace().is_some() {
+                    self.open_palette(Palette::everywhere(palette::Category::Symbols, ""));
+                }
+            }
         }
         if (self.active() != before
             || matches!(id, "view.splitEditor" | ids::NEXT_TAB | ids::PREVIOUS_TAB))
@@ -144,6 +148,14 @@ impl AxiomApp {
     }
 
     pub(super) fn open_palette(&mut self, palette: Palette) {
+        // Search Everywhere lists files: the core lists them once, in the
+        // background, and keeps the list fresh.
+        if palette.category().is_some()
+            && self.ide.workspace().is_some()
+            && let Err(err) = self.ide.request_file_list()
+        {
+            self.notify(Notice::Error(err.to_string()));
+        }
         if self
             .shell
             .focus
@@ -157,9 +169,6 @@ impl AxiomApp {
     pub(super) fn open_quick_open(&mut self, initial: &str) {
         if self.ide.workspace().is_none() {
             return;
-        }
-        if let Err(err) = self.ide.request_file_list() {
-            self.notify(Notice::Error(err.to_string()));
         }
         self.open_palette(Palette::quick_open(initial));
     }
@@ -183,15 +192,11 @@ impl AxiomApp {
         let available = self.available_views();
         let avail = |v: &str| available.contains(v);
         let chrome = crate::style::colors(ui.ctx());
-        egui::Panel::top("menu")
+        egui::Panel::top("toolbar")
+            .exact_size(crate::style::sizes(ui.ctx()).toolbar)
             .frame(egui::Frame::side_top_panel(ui.style()).fill(chrome.toolbar))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    self.menu_bar(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.run_toolbar(ui);
-                    });
-                });
+                ui.horizontal_centered(|ui| self.toolbar(ui));
             });
         egui::Panel::bottom("status")
             .exact_size(crate::style::sizes(ui.ctx()).status_bar)
@@ -598,54 +603,6 @@ impl AxiomApp {
         }
     }
 
-    /// Build, test and debug, bound to the existing commands.
-    fn run_toolbar(&mut self, ui: &mut egui::Ui) {
-        if self.ide.workspace().is_none() {
-            return;
-        }
-        let live = self
-            .ide
-            .debug_session()
-            .is_some_and(|s| s.state().is_live());
-        let titles: std::collections::HashMap<String, (String, Option<String>)> = self
-            .ide
-            .commands()
-            .iter()
-            .map(|c| (c.id.clone(), (c.title.clone(), c.shortcut.clone())))
-            .collect();
-        let mut run = None;
-        // Right to left: the last button first.
-        let mut button = |ui: &mut egui::Ui, id: &str, text: &str, enabled: bool| {
-            let (title, shortcut) = titles.get(id).cloned().unwrap_or_default();
-            let hover = match shortcut {
-                Some(s) => format!("{title} ({s})"),
-                None => title,
-            };
-            let response = ui
-                .add_enabled(enabled, egui::Button::new(text))
-                .on_hover_text(&hover);
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &hover));
-            if response.clicked() {
-                run = Some(id.to_owned());
-            }
-        };
-        if live {
-            button(ui, ids::DEBUG_STOP, "Stop", true);
-            button(ui, ids::DEBUG_PAUSE, "Pause", true);
-        }
-        button(
-            ui,
-            ids::DEBUG_START,
-            if live { "Continue" } else { "Debug" },
-            true,
-        );
-        button(ui, ids::TEST_TASK, "Test", true);
-        button(ui, ids::BUILD_TASK, "Build", true);
-        if let Some(id) = run {
-            self.run_command(&id, &ui.ctx().clone());
-        }
-    }
-
     /// The core's status items in its order; clicking one runs its
     /// command.
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -871,65 +828,110 @@ impl AxiomApp {
             Command(String),
             File(PathBuf),
             Symbol(u64, usize),
+            /// The hand-over to workspace search.
+            Search(String),
         }
         let mut rows: Vec<(String, String, Row)> = Vec::new();
         let mut empty: Option<String> = None;
-        match p.mode() {
-            Mode::Commands => {
-                let scene = self.command_scene();
-                let registry = self.ide.commands();
-                let listed = wb_commands::listed_in(registry.iter(), MenuLocation::Palette);
-                for c in wb_commands::filter(listed, p.query()) {
-                    if !wb_commands::enabled_in(c, &scene) {
-                        continue;
+        let workspace = self.ide.workspace().is_some();
+        let present = palette::categories(workspace);
+        // In All every category adds a few rows, named in their detail.
+        let (all, limit) = match p.mode() {
+            Mode::All(_) => (true, palette::ALL_LIMIT),
+            _ => (false, palette::LIMIT),
+        };
+        let tag = |kind: &str, detail: String| -> String {
+            match (all, detail.is_empty()) {
+                (false, _) => detail,
+                (true, true) => kind.to_owned(),
+                (true, false) => format!("{kind} · {detail}"),
+            }
+        };
+        let (commands_text, files_text, symbols_text) = match p.mode() {
+            Mode::All(t) => (Some(t), Some(t), Some(t)),
+            Mode::Commands => (Some(p.query()), None, None),
+            Mode::Files(t) => (None, Some(t), None),
+            Mode::Symbols(t) => (None, None, Some(t)),
+            Mode::Choose(_) => (None, None, None),
+        };
+        if let Some(text) = commands_text {
+            let scene = self.command_scene();
+            self.keymap.get(&self.ide);
+            let registry = self.ide.commands();
+            let listed = wb_commands::listed_in(registry.iter(), MenuLocation::Palette);
+            let platform = ide_workbench::keys::Platform::current();
+            for c in wb_commands::filter(listed, text) {
+                if rows.len() >= limit {
+                    break;
+                }
+                if !wb_commands::enabled_in(c, &scene) {
+                    continue;
+                }
+                let key = self.keymap.label(&c.id, platform).unwrap_or_default();
+                rows.push((
+                    c.title.clone(),
+                    tag("Action", key),
+                    Row::Command(c.id.clone()),
+                ));
+            }
+            if rows.is_empty() && !all {
+                empty = Some("No matching commands".into());
+            }
+        }
+        if let Some(text) = files_text.filter(|t| !all || !t.trim().is_empty()) {
+            let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+            let before = rows.len();
+            for path in self.ide.quick_open(text, limit) {
+                let shown = root
+                    .as_ref()
+                    .and_then(|r| path.strip_prefix(r).ok())
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                rows.push((shown, tag("File", String::new()), Row::File(path)));
+            }
+            if rows.len() == before && !all {
+                empty = Some(if self.ide.file_list_ready() {
+                    "No matching files".into()
+                } else {
+                    "Listing files…".into()
+                });
+            }
+        }
+        if let Some(text) = symbols_text.filter(|t| !all || !t.trim().is_empty()) {
+            let search = self.ide.workspace_symbols();
+            if let Some(s) = search.filter(|s| s.query == text.trim()) {
+                let note = palette::symbol_note(s);
+                for (i, item) in s.items.iter().take(limit).enumerate() {
+                    let mut detail = item.kind.to_owned();
+                    if item.external {
+                        detail.push_str(" · outside the workspace");
+                    }
+                    if let Some(note) = note {
+                        detail.push_str(&format!(" · {note}"));
                     }
                     rows.push((
-                        c.title.clone(),
-                        c.shortcut.clone().unwrap_or_default(),
-                        Row::Command(c.id.clone()),
+                        format!("{}  {}", item.name, item.path.display()),
+                        tag("Symbol", detail),
+                        Row::Symbol(s.generation, i),
                     ));
                 }
-                if rows.is_empty() {
-                    empty = Some("No matching commands".into());
-                }
             }
-            Mode::Files(text) => {
-                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-                for path in self.ide.quick_open(text, palette::LIMIT) {
-                    let shown = root
-                        .as_ref()
-                        .and_then(|r| path.strip_prefix(r).ok())
-                        .unwrap_or(&path)
-                        .display()
-                        .to_string();
-                    rows.push((shown, String::new(), Row::File(path)));
-                }
-                if rows.is_empty() {
-                    empty = Some(if self.ide.file_list_ready() {
-                        "No matching files".into()
-                    } else {
-                        "Listing files…".into()
-                    });
-                }
+            if !all {
+                empty = palette::symbol_status(search, text.trim());
             }
-            Mode::Symbols(text) => {
-                let search = self.ide.workspace_symbols();
-                if let Some(s) = search.filter(|s| s.query == text) {
-                    for (i, item) in s.items.iter().take(palette::LIMIT).enumerate() {
-                        let mut detail = item.kind.to_owned();
-                        if item.external {
-                            detail.push_str(" · outside the workspace");
-                        }
-                        rows.push((
-                            format!("{}  {}", item.name, item.path.display()),
-                            detail,
-                            Row::Symbol(s.generation, i),
-                        ));
-                    }
-                }
-                empty = palette::symbol_status(search, text);
-            }
-            Mode::Choose(_) => {}
+        }
+        if p.category().is_some()
+            && let Some(text) = palette::handover(p.query(), workspace)
+        {
+            rows.push((
+                text,
+                "Search".into(),
+                Row::Search(p.query().trim().to_owned()),
+            ));
+        }
+        if all && rows.is_empty() {
+            empty = Some("Type to search files, symbols and actions".into());
         }
         p.clamp(rows.len());
 
@@ -940,6 +942,28 @@ impl AxiomApp {
         let mut outcome = Outcome::Stay;
         let modal = egui::Modal::new(egui::Id::unique("sorite-palette")).show(ctx, |ui| {
             ui.set_width(crate::style::sizes(ui.ctx()).dialog);
+            if let Some(current) = p.category() {
+                ui.horizontal(|ui| {
+                    for c in &present {
+                        let on = *c == current;
+                        let r = ui.add(egui::Button::selectable(on, c.title()));
+                        r.widget_info(|| WidgetInfo::labeled(Role::Tab, true, c.title()));
+                        components::mark_selected(ui, &r, on);
+                        if r.clicked() {
+                            p.set_category(*c, now);
+                        }
+                    }
+                    ui.weak("Tab switches");
+                });
+                // Tab and Shift+Tab move between categories.
+                ui.input_mut(|i| {
+                    if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
+                        p.cycle_category(&present, -1, now);
+                    } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
+                        p.cycle_category(&present, 1, now);
+                    }
+                });
+            }
             let mut query = p.query().to_owned();
             let field = ui.add(
                 egui::TextEdit::singleline(&mut query)
@@ -974,9 +998,9 @@ impl AxiomApp {
             egui::ScrollArea::vertical()
                 .max_height(crate::style::sizes(ui.ctx()).list)
                 .show(ui, |ui| {
-                    if let Some(text) = &empty
-                        && rows.is_empty()
-                    {
+                    // Set only when the category itself has no rows (the
+                    // hand-over row may still be listed).
+                    if let Some(text) = &empty {
                         ui.weak(text);
                     }
                     for (i, (text, detail, _)) in rows.iter().enumerate() {
@@ -1019,6 +1043,7 @@ impl AxiomApp {
                             Err(err) => self.notify(Notice::Warning(err)),
                         }
                     }
+                    Row::Search(query) => self.search_for(&query),
                 }
             }
         }

@@ -23,6 +23,7 @@ ide-core.workspace = true
 ide-ai.workspace = true
 ide-editor-view.workspace = true
 ide-workbench.workspace = true
+ide-vcs.workspace = true
 eframe.workspace = true
 rfd.workspace = true
 log.workspace = true
