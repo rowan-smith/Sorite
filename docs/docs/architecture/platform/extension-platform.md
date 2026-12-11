@@ -271,7 +271,7 @@ No runtime is selected. This section fixes what a runtime must satisfy and how c
 | X-6 | The real containment is stated to the user: fault isolation and security sandboxing are different claims. |
 | X-7 | Runs on Linux x86_64, macOS arm64 and x64, Windows x64. |
 | X-8 | Works when the workspace is remote: `runs_on` decides where logic runs. |
-| X-9 | Compatible with `unsafe_code = "forbid"` for Sorite's own code and with dependency review. |
+| X-9 | Compatible with `unsafe_code = "forbid"` for Sorite's own code (no new [unsafe exception](../../adr/0064-unsafe-rust-exception-policy.md)) and with dependency review. |
 | X-10 | Licence of the runtime and of the SDK boundary is compatible with AGPL-3.0-or-later and the relicensing plan. This needs owner or legal review. |
 | X-11 | Authors can debug and test extensions with ordinary tools. |
 | X-12 | The contract descriptions can be generated for it. |

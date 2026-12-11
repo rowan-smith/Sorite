@@ -130,14 +130,24 @@ egui_kittest = { version = "0.38", default-features = false, features = ["eframe
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "system_fonts"] }
 
+# Unsafe Rust only as registered exceptions (ADR 0064,
+# docs/docs/development/unsafe-exceptions.md): forbidden here; an exception
+# crate copies this set with `unsafe_code = "deny"`. tools/ci/unsafe_check.py
+# checks every workspace and crate against it.
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
 
 [profile.release]
 lto = "thin"

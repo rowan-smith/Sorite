@@ -197,7 +197,9 @@ pub(crate) enum Step {
         op: ResourceOp,
         /// The source must still be this version.
         basis: Option<Stamp>,
-        history: Option<super::history::DeleteCapture>,
+        /// Boxed: much larger than the other fields (on Windows it made
+        /// every step several times the size of an undo step).
+        history: Option<Box<super::history::DeleteCapture>>,
     },
     Undo(Done),
 }
@@ -789,7 +791,7 @@ impl Ide {
             .iter()
             .map(|p| Step::Do {
                 history: match &p.op {
-                    ResourceOp::Delete { path, .. } => self.history_delete_plan(path),
+                    ResourceOp::Delete { path, .. } => self.history_delete_plan(path).map(Box::new),
                     _ => None,
                 },
                 op: p.op.clone(),

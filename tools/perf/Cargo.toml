@@ -12,3 +12,6 @@ publish.workspace = true
 ide-core.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

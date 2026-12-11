@@ -125,7 +125,7 @@ Evaluation:
 - **Licences.** Apache-2.0 WITH LLVM-exception is outside today's `deny.toml` allow list (which has Apache-2.0). Adding it needs a review (licensing question 4). Wasmer and wasmi are MIT or MIT/Apache-2.0.
 - **Proprietary extensions.** The extension is a separate binary module and links no Sorite code. It links its own guest bindings, generated from WIT. Whether a module loaded into Sorite's process is a separate work is licensing question 1. A permissive licence for the WIT files and guest bindings is licensing question 2.
 - **Remote.** The module is portable, so it can run on either side. Host calls that touch files must run where the workspace is.
-- **Unsafe code.** The runtime uses `unsafe` internally. `unsafe_code = "forbid"` applies to Sorite's own crates, and the dependency is reviewed like `rustix` (X-9).
+- **Unsafe code.** The runtime uses `unsafe` internally. `unsafe_code = "forbid"` applies to Sorite's own crates (outside the registered exceptions of [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)), and the dependency is reviewed like `rustix` (X-9).
 
 ### 4. Supervised external processes with a versioned protocol
 

@@ -27,3 +27,6 @@ eframe = { version = "=0.38.0", default-features = false, features = ["default_f
 [dev-dependencies]
 serde_json = "1"
 egui_kittest = { version = "=0.38.0", features = ["eframe"] }
+
+[lints]
+workspace = true

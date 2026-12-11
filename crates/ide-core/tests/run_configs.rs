@@ -798,16 +798,22 @@ fn the_secrets_file_is_private_and_is_made_private_again_when_it_was_not() {
     let mut ide = open(&f);
     ide.set_run_secret("db", Some("hunter22".into())).unwrap();
     let path = ConfigPaths::at(&f.config).run_secrets();
-    assert!(ide_private_file::is_owner_only(&path).unwrap());
+    assert!(
+        ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap()
+    );
     // Writing again replaces the file; the new one is private too.
     ide.set_run_secret("api", Some("k3y".into())).unwrap();
-    assert!(ide_private_file::is_owner_only(&path).unwrap());
+    assert!(
+        ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap()
+    );
     drop(ide);
     widen_access(&path);
-    assert!(!ide_private_file::is_owner_only(&path).unwrap());
+    assert!(
+        !ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap()
+    );
     let ide = open(&f);
     assert!(
-        ide_private_file::is_owner_only(&path).unwrap(),
+        ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap(),
         "made private on load"
     );
     let issues = ide.run_configuration_file_issues();

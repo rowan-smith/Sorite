@@ -1,6 +1,6 @@
 # Unsafe exception policy: implementation queue (UP-001 to UP-008)
 
-**Status: approved by the owner on 2026-12-11 with the amendments recorded in ADR 0064 ("Owner decision"); revised queue accepted at 09:21Z with UP-002 additions (aggregate CI result that fails on skipped required jobs, CODEOWNERS, exact ruleset steps, honest approval wording). No further planning review needed.** UP-001, UP-002 and UP-003 run together at the next safe integration point. UP-004 and UP-005 run alongside Phase 3 hardening. UP-006 stays gated on UP-005's findings and a separate approval. UP-007 is investigative. UP-008 amends the existing Phase 4H evaluation. Temporary operational queue (the same exception to AGENTS.md as the other next-impl queues); permanent documentation lives in /docs/docs/.
+**UP-001, UP-002, UP-003 and UP-008 done 2026-12-11 (see the validation ledger, "Unsafe policy").** Status: approved by the owner on 2026-12-11 with the amendments recorded in ADR 0064 ("Owner decision"); revised queue accepted at 09:21Z with UP-002 additions (aggregate CI result that fails on skipped required jobs, CODEOWNERS, exact ruleset steps, honest approval wording). No further planning review needed.** UP-001, UP-002 and UP-003 run together at the next safe integration point. UP-004 and UP-005 run alongside Phase 3 hardening. UP-006 stays gated on UP-005's findings and a separate approval. UP-007 is investigative. UP-008 amends the existing Phase 4H evaluation. Temporary operational queue (the same exception to AGENTS.md as the other next-impl queues); permanent documentation lives in /docs/docs/.
 
 Sources: ADR 0064 (/docs/docs/adr/0064-unsafe-rust-exception-policy.md), the register (/docs/docs/development/unsafe-exceptions.md) and the limitations review (/docs/docs/roadmap/unsafe-exception-review.md), written from `claude/project-thread-yyz7ay` at `6f35b83`.
 
@@ -12,14 +12,10 @@ These packages touch `ide-process`, `ide-core`, CI and a new leaf crate, which t
 
 | Package | When | Gate |
 |---|---|---|
-| UP-001 Adopt the policy in the canonical docs, skills and 036 | Next safe integration point, with UP-002/003 | Approved |
-| UP-002 Compiler-first enforcement, register mirror, boundary check, cross-platform Clippy | Same, landed together with UP-003 | Approved |
-| UP-003 E-01: handle-based access lists, policy gaps | Same, landed together with UP-002 | Approved |
 | UP-004 E-02: Windows suspended start and job assignment | Alongside Phase 3 hardening, after UP-002 | Approved in principle; ships only after independent soundness review |
 | UP-005 Windows safe path pinning for reads and saves (no `unsafe`) | Alongside Phase 3 hardening, after UP-002 | Approved |
 | UP-006 E-03: Windows handle-based save publication | Only after UP-005's findings | **Separate owner approval required** |
 | UP-007 Unix session ownership without `unsafe` | Investigative, any time after UP-002 | Approved as investigation; no exception |
-| UP-008 Amend P4H-006 (allocator) with the policy | With UP-001 (documentation) | Approved |
 
 ## Worker protocol
 

@@ -1,6 +1,6 @@
 # Unsafe exception register
 
-**Status: in force under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), accepted in principle by the owner on 2026-12-11 with amendments.** The CI mirror (`unsafe-exceptions.toml`) and the boundary check arrive with ticket UP-002; until then this page is the record and the existing crate lints are the enforcement.
+**Status: in force under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), accepted by the owner on 2026-12-11 with amendments.** This page is the record. `unsafe-exceptions.toml` at the repository root mirrors it for CI, where `tools/ci/unsafe_check.py` enforces it on every push next to the compiler lints (UP-002). Change both together.
 
 This is the list of every place where first-party Rust may use `unsafe`. **An approval covers the named modules and operations only, never the crate around them.** Anything not listed here as Approved must not contain `unsafe` in shipped code.
 
@@ -14,7 +14,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 
 | Id | Exception | Module | Platforms | Category | Status |
 |---|---|---|---|---|---|
-| E-01 | Owner-only access list for the run secrets file | `crates/ide-private-file/src/lib.rs`, module `imp` (Windows) | Windows | Security | **Approved** 2026-12-11, temporary |
+| E-01 | Owner-only access list for the run secrets file | `crates/ide-private-file/src/lib.rs`, module `imp::sys` (Windows) | Windows | Security | **Approved** 2026-12-11, temporary |
 | E-02 | Suspended start before job assignment | `crates/ide-sys/src/windows/job.rs` (proposed) | Windows | Correctness | **Approved in principle** 2026-12-11 |
 | E-03 | Handle-based save publication | `crates/ide-sys/src/windows/fs.rs` (proposed) | Windows | Correctness (data integrity) | Candidate, conditional, **unapproved** |
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
@@ -25,12 +25,12 @@ The reasoning for each is in the [limitations review](../roadmap/unsafe-exceptio
 ### E-01: owner-only access list (`ide-private-file`)
 
 - **Why.** On Windows a file inherits its folder's access list, which outside the profile often lets every user read it. The run secrets file (ADR 0063) needs a protected list with one entry for the current user, and checking it needs the same calls. No safe API exists in `std` or the tree.
-- **Approved operations today:** `OpenProcessToken`, `GetCurrentProcess`, `CloseHandle`, `GetTokenInformation(TokenUser)`, `IsValidSid`, `SetEntriesInAclW`, `SetNamedSecurityInfoW`, `GetNamedSecurityInfoW`, `GetSecurityDescriptorControl`, `GetAclInformation`, `GetAce`, `EqualSid`, `LocalFree`, and reads of the ACE header and `ACCESS_ALLOWED_ACE` fields.
-- **Approved change (UP-003):** handle-based operations: `SetSecurityInfo` and `GetSecurityInfo` on a `File` opened with `WRITE_DAC`/`READ_CONTROL`, verifying through the same handle that the list was applied. The path-based calls are removed once callers pass the handle, where no caller still needs a path.
-- **Safe interface.** `restrict_to_owner(&Path)`, `is_owner_only(&Path)` (handle-taking forms added by UP-003); Unix uses safe `0600`.
-- **Invariants.** Token handle closed exactly once; `TOKEN_USER` buffer aligned for its type and outliving the SID pointer into it; `LocalFree` exactly once for system-allocated lists and descriptors (RAII guard); the ACE is read only after its header says `ACCESS_ALLOWED_ACE`. No global state; safe from several threads (tested).
-- **Tests.** `crates/ide-private-file/tests/owner_only.rs` on Windows CI: one full-access entry, every `icacls` widening detected and repaired, inherited folder access not leaking, reduced owner access not reported private, missing path, many files, threads.
-- **Open gaps** (UP-003): Windows clippy not run in CI; two blocks with two unsafe operations each; access list set by path; module `# Safety` section missing.
+- **Approved operations:** `GetCurrentProcess`, `OpenProcessToken`, `CloseHandle`, `GetTokenInformation(TokenUser)`, `IsValidSid`, `SetEntriesInAclW`, `SetSecurityInfo`, `GetSecurityInfo`, `GetSecurityDescriptorControl`, `GetAclInformation`, `GetAce`, `EqualSid`, `LocalFree`, and reads of `TOKEN_USER`, the ACE header and `ACCESS_ALLOWED_ACE` fields through pointers those calls returned. Since UP-003 (2026-12-11) the access list is set and read **through the open file** (`SetSecurityInfo`/`GetSecurityInfo` on a handle opened with `WRITE_DAC`/`READ_CONTROL`); the path-based `SetNamedSecurityInfoW`/`GetNamedSecurityInfoW` are removed and no longer approved.
+- **Safe interface.** `create_new(&Path) -> File` (a new file, private before anything is written; on Windows it shares only deletion, so no other process can open it while it is written), `open_existing(&Path) -> File` (no links or reparse points), `restrict(&File)` (sets the list, then verifies it through the same handle and fails if it does not read back as owner-only), `is_owner_only(&File)`. Unix uses safe `0600` through `fchmod`.
+- **Invariants.** Token handle closed exactly once (`Token` guard); `TOKEN_USER` buffer aligned for its type and outliving the SID pointer into it; `LocalFree` exactly once for system-allocated lists and descriptors (`Local` guard); an ACE's SID cannot outlive the list it points into (borrowed `Entry`); the ACE is read only after its header says `ACCESS_ALLOWED_ACE`. Each block holds one unsafe operation. No global state; safe from several threads (tested). Documented in the module's `# Safety` section.
+- **Tests.** `crates/ide-private-file/tests/owner_only.rs` on Windows CI: one full-access entry, every `icacls` widening detected and repaired, inherited folder access not leaking, reduced owner access not reported private, a handle without `WRITE_DAC` refused, a change that cannot be read back reported as an error, no other handle can read a new file while it is written, reparse points refused, no handles left after 1,000 calls, missing path, many files, threads. Unix: links and FIFOs refused, the open file changed even after its path moves.
+- **Residual risks (recorded, not closed).** Windows sharing keeps others from reading or writing the new file while it is written, but not from opening it only for the right to change its access list: a user to whom the folder's inherited access already grants full control could, in the moment between creation and `restrict`, open such a handle and keep it. Closing that needs the file created with its access list in place (`CreateFileW` with security attributes), a new operation that would need approval. A file owned by another user is not checked for its owner. Both are reviewed when 036 retires the entry.
+- **Closed gaps (UP-003):** Windows Clippy with the policy lints in CI; blocks split to one operation each; the list set and checked by handle; the module `# Safety` section.
 - **Fallback.** None weaker: if the access list cannot be set or verified, no secret is written (as today).
 - **Exit.** Retire when Phase 3 036 stores Windows secrets in Credential Manager and removes the Windows secrets file. If the credential store is unavailable on Windows, secrets are refused with a visible error; Sorite never falls back silently to weaker storage.
 - **Approved by** the owner, 2026-12-11 (ADR 0063, Phase 3 018), confirmed with the handle-based rework in ADR 0064's owner decision. **Re-review:** next phase checkpoint, and when 036 lands.
@@ -74,8 +74,8 @@ Checked on 2026-12-11 through the GitHub API (`rowan-smith/Sorite`, public, user
 |---|---|
 | Ruleset "Main" on the default branch | Active: no deletion, no force push, changes by pull request only (one approval, code-owner review, stale approvals dismissed, squash merge) |
 | Bypass | The owner may bypass the ruleset always |
-| Required status checks | **None** in the ruleset |
-| `CODEOWNERS` file | **None**, so "code-owner review" has nothing to enforce |
+| Required status checks | **None** in the ruleset (the owner action below adds `CI result`) |
+| `CODEOWNERS` file | Added with UP-002 (`.github/CODEOWNERS`): workflows, CI tooling, lint tables, toolchain, `deny.toml`, this register and its mirror, ADR 0064 and the exception crates |
 | Integration branches (`claude/project-thread-*`) | No protection or ruleset |
 
 **Limitations to know:**
@@ -94,4 +94,17 @@ Checked on 2026-12-11 through the GitHub API (`rowan-smith/Sorite`, public, user
 | Independent soundness review | **Procedural**: recorded in the validation ledger; GitHub does not enforce it |
 | Identity separation between the owner and Claude sessions | **Not provided**: sessions use the owner's credentials |
 
-The owner has acknowledged the bypass and single-maintainer limits (2026-12-11); no extra repository administration is added to work around them. UP-002 adds `CODEOWNERS` for the workflows, lint configuration, this register and the enforcement tooling, and writes here the exact ruleset change for the owner (require the `CI result` check) once the check exists. Repository settings are the owner's to change; sessions only verify them read-only.
+The owner has acknowledged the bypass and single-maintainer limits (2026-12-11); no extra repository administration is added to work around them.
+
+### What `CI result` checks
+
+`CI result` is the one check to require. The plan job publishes every job and platform leg it selected; `CI result` fails when any of them was skipped, cancelled or never ran, and when any job failed. Jobs the plan did not select are listed as not applicable. The selected jobs always include the **Unsafe boundary check** (register, lint tables, sources, patches, configuration, and the seeded lint cases), and every Rust change selects Clippy on Linux, Windows and macOS, whatever the tier.
+
+### Owner action: require the check
+
+Repository settings are the owner's to change; sessions only verify them read-only afterwards and record the result here. The check name `CI result` already reports on every push. Steps, to confirm against the live settings:
+
+1. Settings → Rules → Rulesets → **Main** (target: default branch).
+2. Enable **Require status checks to pass**; add the check **`CI result`** with source **GitHub Actions**. Leave "Require branches to be up to date before merging" off (it adds rebases without adding safety here).
+3. Keep the existing rules (pull request with code-owner review, block force pushes, restrict deletions) and the existing bypass entry, which the owner has acknowledged.
+4. Leave "Do not require status checks on creation" off.

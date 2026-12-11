@@ -2,6 +2,7 @@
 
 - Status: Accepted by the owner on 2026-12-11 (in principle at 08:42Z with amendments; revised text, register, review and queue accepted at 09:21Z)
 - Date: 2026-12-11
+- Enforcement: in force on the integration branch from 2026-12-11 with UP-001 to UP-003 (policy lints in every workspace, `unsafe-exceptions.toml`, `tools/ci/unsafe_check.py`, Clippy on Windows and macOS for every Rust change, a `CI result` that fails when a selected job is skipped). Results: [validation ledger](../roadmap/phase-3-validation.md#unsafe-policy-up-001-to-up-003).
 - Supersedes: the sentence "`unsafe` is forbidden in workspace crates" in [ADR 0001](./0001-rust-workspace-boundaries.md), the first Rust rule in the [coding standards](../development/coding-standards.md), and the exception paragraph of [ADR 0063](./0063-run-configurations.md) (re-homed as register entry E-01). Nothing else in those documents changes.
 
 ## Context

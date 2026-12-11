@@ -1879,6 +1879,28 @@ The native frontend's request NF-R12 (backlog: core typing rules for several car
 - `typing_vectors.rs` checks the core against the WebView editor's 1,650 multi-caret cases (`typing-vectors-multicaret.json`, generated from CodeMirror and `conveniences.ts` on the native frontend branch, never rewritten by the core). 1,548 match exactly. The other 102 are the two deliberate differences in [known limitations](./limitations.md#editing); for the per-caret ones the core's text must also equal running the single-caret command at each caret in turn.
 - Tests: `ide-text` lib 51 (6 new), `ide-core` `replica` 23 (1 new), `semantics` 18, `session` 26, `history` 4, `search` 7, `transactions` 12, `commands` 6, lib 135; `typing_vectors` 2.
 
+## Unsafe policy (UP-001 to UP-003)
+
+ADR 0064's first packages, run after the 019 approval and NF-R12. The policy documents came from the planning branch (merge `0739726`).
+
+- **UP-003 (E-01).** `ide-private-file` works on open files only: `create_new`, `open_existing` (no links), `restrict(&File)` (sets the protected list with `SetSecurityInfo`, then reads it back through the same handle with `GetSecurityInfo` and fails if it is not owner-only), `is_owner_only(&File)`. `SetNamedSecurityInfoW`/`GetNamedSecurityInfoW` are gone. Unix uses `fchmod` and opens with `O_NOFOLLOW | O_NONBLOCK`. On Windows the temporary secrets file shares only deletion while it is written. `fsio::replace_private_file` creates the temporary file through `create_new`; `make_private` opens once and checks and fixes through that handle. Every block holds one operation; the `sys` module has a `# Safety` section.
+- **UP-002.** Policy lints (`unsafe_code` forbid, `unsafe_op_in_unsafe_fn`, five Clippy unsafe lints at deny) in every workspace: root, src-tauri, session-host, both hosts, the native-frontend experiments and webview-lab, and `tools/perf` now inherits them. `unsafe-exceptions.toml` mirrors the register. `tools/ci/unsafe_check.py` (18 seeded tests) checks lint tables, sources (string literals too in macro crates), operations in registered modules, patches, lint-lowering config, and register consistency. `tools/ci/unsafe_lint_cases.py` seeds five ways unsafe can hide. `CI result` now fails when a selected job or platform leg is skipped, cancelled or missing (`tools/ci/ci_result.py`, 7 tests). Clippy runs on Windows and macOS for every Rust change. Added `.github/CODEOWNERS`.
+- **Findings.**
+  - rustc does not apply `unsafe_code` to code that another crate's `macro_rules!` or proc-macro expands to. The boundary check is the control there: it scans first-party macro crates, including strings. A local macro, a build-script `include!` and `#[cfg(windows)]` code are refused by the lint.
+  - The first Windows Clippy pass found two Windows-only defects that CI had never linted, both fixed: a loop that never looped in the toolchain unpacker, and an oversized enum variant in `resources.rs`.
+- **Independent review.** A separate review session that did not write the code read every `unsafe` block of `ide-private-file` and its callers. It found all 18 blocks sound and the module within E-01's operations. It raised three should-fix points, all dealt with in this change:
+  - Cloud-synced files carry a reparse point and were refused; only links are refused now.
+  - A folder failed with the wrong error; folders now open with backup semantics and are refused as `InvalidInput`, and the tests assert the kind.
+  - The comments overstated what sharing keeps out; this is now a recorded residual risk in the register.
+  - Notes kept open: a file owned by another user is not checked for its owner; Unix opens read-only, so a `0200` file reports an error.
+- **UP-001.** The policy wording is now in the coding standards, dependencies, components, ADR 0001 (note), ADR 0063 (pointer to E-01), ADRs 0010 and 0012, process supervision, the hardening page, AGENTS.md, and the rust-engineering, security and code-review skills. Amendments went to 036 (Windows secrets to Credential Manager, E-01 retires, no silent weaker fallback, Unix-only file fallback) and P4H-006 (UP-008).
+- **Checks.**
+  - `tools/ci` tests: 62 pass. `unsafe_check.py` passes on the repository. The seeded cases pass locally on Linux (`cfg-windows` runs on the Windows runner).
+  - `ide-private-file` Linux tests: 18 pass. `ide-core` `run_configs`: 15 pass.
+  - Clippy with `-D warnings`: clean for the root workspace, src-tauri and session-host on Linux, and for the Windows-specific crates on `x86_64-pc-windows-gnu`.
+  - Not run here: the Windows tests of `ide-private-file` (CI only), macOS Clippy, and the native-frontend experiments, which no CI job builds.
+- **Owner action.** Require the `CI result` check in the ruleset; the steps are on the [register page](../development/unsafe-exceptions.md#owner-action-require-the-check).
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
