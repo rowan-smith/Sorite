@@ -150,6 +150,10 @@ pub struct WorkbenchLayout {
     /// true (on its bar) or false (hidden from the bars, still reachable
     /// from View and the palette). A view not listed uses its default.
     pub bar: BTreeMap<String, bool>,
+    /// Small per-view option values, keyed by view-qualified names such
+    /// as `explorer.view` = `project` or `explorer.follow` = `true`.
+    /// Unknown keys are kept; see [`MAX_LAYOUT_OPTIONS`].
+    pub options: BTreeMap<String, String>,
     /// Distraction-free: only the editors are shown.
     pub zen: bool,
 }
@@ -163,6 +167,10 @@ pub struct WorkspaceLayout {
 
 /// Views a layout may place or order (bounded state).
 pub const MAX_LAYOUT_VIEWS: usize = 64;
+/// Per-view options a layout keeps.
+pub const MAX_LAYOUT_OPTIONS: usize = 32;
+/// Longest option key or value, in bytes.
+pub const MAX_LAYOUT_OPTION_BYTES: usize = 64;
 
 impl Default for WorkbenchLayout {
     fn default() -> Self {
@@ -179,6 +187,7 @@ impl Default for WorkbenchLayout {
             docks: BTreeMap::new(),
             order: Vec::new(),
             bar: BTreeMap::new(),
+            options: BTreeMap::new(),
             zen: false,
         }
     }
@@ -214,6 +223,15 @@ impl WorkbenchLayout {
         while self.bar.len() > MAX_LAYOUT_VIEWS {
             let last = self.bar.keys().next_back().cloned().unwrap_or_default();
             self.bar.remove(&last);
+        }
+        let fits = |s: &str| {
+            !s.is_empty() && s.len() <= MAX_LAYOUT_OPTION_BYTES && !s.chars().any(char::is_control)
+        };
+        self.options
+            .retain(|key, value| fits(key) && (value.is_empty() || fits(value)));
+        while self.options.len() > MAX_LAYOUT_OPTIONS {
+            let last = self.options.keys().next_back().cloned().unwrap_or_default();
+            self.options.remove(&last);
         }
         self
     }
@@ -1025,6 +1043,59 @@ mod tests {
         let old: WorkbenchLayout =
             toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
         assert!(old.bar.is_empty());
+    }
+
+    #[test]
+    fn view_options_round_trip_per_workspace_and_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        let mut layout = WorkbenchLayout::default();
+        layout
+            .options
+            .insert("explorer.view".into(), "project".into());
+        layout
+            .options
+            .insert("explorer.follow".into(), "true".into());
+        layout.options.insert("someone.else".into(), "kept".into());
+        layout.options.insert("bad\nkey".into(), "x".into());
+        layout
+            .options
+            .insert("long".into(), "v".repeat(MAX_LAYOUT_OPTION_BYTES + 1));
+        layout
+            .options
+            .insert("k".repeat(MAX_LAYOUT_OPTION_BYTES + 1), "x".into());
+        for i in 0..(MAX_LAYOUT_OPTIONS + 10) {
+            layout.options.insert(format!("z.{i:03}"), "1".into());
+        }
+        let mut state = WorkbenchState::default();
+        state.set_layout(Some(Path::new("/w")), layout);
+        state.save(&path).unwrap();
+        let loaded = WorkbenchState::load(&path).layout_for(Some(Path::new("/w")));
+        assert_eq!(
+            loaded.options.get("explorer.view").map(String::as_str),
+            Some("project")
+        );
+        assert_eq!(
+            loaded.options.get("explorer.follow").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            loaded.options.get("someone.else").map(String::as_str),
+            Some("kept")
+        );
+        assert!(!loaded.options.contains_key("bad\nkey"));
+        assert!(!loaded.options.contains_key("long"));
+        assert!(
+            loaded
+                .options
+                .keys()
+                .all(|k| k.len() <= MAX_LAYOUT_OPTION_BYTES)
+        );
+        assert_eq!(loaded.options.len(), MAX_LAYOUT_OPTIONS);
+        // A file written before the key existed loads with no options.
+        let old: WorkbenchLayout =
+            toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
+        assert!(old.options.is_empty());
     }
 
     #[test]
