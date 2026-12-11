@@ -315,7 +315,7 @@ These appear in the specification or the prototype but nothing in Sorite backs t
 | Recent projects | Application menu; project selector | Recent folders exist in the native app's own menu; no shared list in the core for both frontends | UI-005 (request to the Phase 3 owner) |
 | Git branch selector | Toolbar | Version control has no native view yet; the branch is shown in the status bar | UI-005 (read-only selector), NF-019 |
 | Run configuration selector | Toolbar | Run configurations do not exist; tasks and debug targets do | UI-005 (interim, over tasks), Phase 3 018 |
-| Notification centre | Right bar: Notifications | Notices are a bounded list in each frontend; no shared notification service | UI-006 |
+| Notification centre | Right bar: Notifications | Built in UI-006 on the core's notification service (NF-R8); no operating-system notifications, no persistence across restarts, no grouping by source | UI-006 |
 | Tests tool window | Left bar, registered | Test results appear in task output; no test explorer | Phase 3 026 |
 | HTTP tools, architecture visualisation, hierarchies, dependencies, resources | Right bar, contextual | Not implemented | Phase 3 and Phase 4 packages |
 | Native macOS menu bar | macOS menu bar | Needs the `muda` dependency, not approved | Owner decision |

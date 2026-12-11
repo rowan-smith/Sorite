@@ -8,7 +8,7 @@ Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/uni
 
 :::info[Status]
 
-UI-001 to UI-005 are done. UI-006 and UI-007 follow; the queue stops at UI-008 for the owner's review.
+UI-001 to UI-006 are done. UI-007 follows; the queue stops at UI-008 for the owner's review.
 
 :::
 
@@ -20,6 +20,7 @@ Rows here are added when a package cannot verify something on real hardware, wit
 |---|---|---|---|---|---|
 | UV-2 | The UI-004 shell in a real window on Windows and macOS (bars, collapse, small windows, layout kept) | Only Linux under Xvfb here; CI runs the kittest suite on the three systems but not a real window | Linux Xvfb screenshots (see UI-004); kittest on three systems in CI | Open the app on each system, walk the bars by keyboard and pointer, shrink the window | UI-008 (real-window check in the deep tier) |
 | UV-3 | The UI-005 toolbar, Search Everywhere and branch operations in a real window on Windows and macOS, and the macOS key titles (⌘) in menus and tooltips | Only Linux under Xvfb here | Linux Xvfb screenshots (see UI-005); kittest on three systems in CI | Open the app on each system, use every toolbar item by keyboard and pointer, rebind a key | UI-008 (real-window check in the deep tier) |
+| UV-4 | The UI-006 notification centre, transient notifications and their screen-reader announcements in a real window on Windows and macOS, and with a real screen reader on each system | Only Linux under Xvfb here; live regions are checked in the accessibility tree, not heard | Linux Xvfb screenshots (see UI-006); kittest on three systems in CI | Run a task and a failing build on each system with NVDA, Narrator, VoiceOver and Orca; check errors interrupt and results wait | UI-008 (real window), NF-027 (screen readers, with PV-5) |
 | UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
 
 ## UI-001: Audit, feature inventory and baseline measurements
@@ -376,3 +377,62 @@ Not re-run in this package. Search Everywhere reuses the same core calls as the 
 - No Close Project entry until the core can close a workspace; no recent-files or settings category in Search Everywhere until providers exist; no native macOS menu bar (`muda` unapproved).
 - Keyboard Shortcuts shows chords as the key map stores them (`Ctrl+F5`) in the editing control and the platform's way in the toolbar and menus; a chord already used elsewhere is taken without asking first.
 - Operation progress is reported when the operation ends (a notification), not live; the version-control tool window (NF-016) shows runs in full.
+
+## UI-006: Notification service, notification centre and shared progress
+
+### Changed files
+
+- `crates/ide-workbench/src/model/notifications.rs` (new): `Centre` reads the core's notifications by revision (`pull`: changed entries and the ids still alive), keeps unread marks, the newest-first order, the keyboard selection and the transient queue; `is_transient`, `TransientLevels`, `plain`/`plain_line` (plain-text shaping), `age`, `status_entry` (the status bar's progress).
+- `crates/ide-workbench/src/model/{views,shell,events}.rs`: the Notifications view on the right bar (`WINDOW_VIEWS`: a view of the window, not of the presentation registry), the command `view.toggleNotifications`, `Invalidation::Notifications` routed to the view and to `Effects::notifications`.
+- `apps/desktop/src/notifications_ui.rs` (new): the tool window (virtualised cards, Dismiss, Dismiss All, actions, Cancel, navigation, keyboard), transient notifications and the window's own messages through `Ide::notify`. `components.rs`: `notification` takes a title, a source and the model's levels (Success added) and is a live region; `level_look`. `app.rs`: the old notice overlay and its list are gone. `shell_ui.rs`: the badge, the status bar's progress, the view. `labels.rs`, `icons.rs`: `show_within`, `button_side`.
+- Tests: model tests in `notifications.rs` (14); `notifications_tests.rs` (new, 7); `ui_tests.rs` live-region test on the new component; scene snapshots regenerated (the bell on the right bar).
+- Docs: [Notifications architecture](../architecture/notifications.md) (new), [Notifications guide](../guides/notifications.md) (new), [shared contracts](../architecture/platform/shared-contracts.md) (the store, invalidation 1.2), [native frontend shell](../architecture/native-frontend.md#shell), inventory.
+
+Fixes found on the way: `20fa9d0` (a long folder name in the Project header widened a squeezed tool window, so the small-window scene snapshot differed on CI by the temporary folder's random name; the name is now cut; `a_long_folder_name_does_not_widen_the_project_window`), `3b611bb` (the run target selector showed "No run targets" in a fresh folder until the Run tool window asked for discovery; `the_run_target_selector_lists_tasks_of_a_fresh_workspace`). Both regression tests fail without their fix.
+
+### Shared-crate requests
+
+- **NF-R8** (agreed with the Phase 3 owner and landed by them at `f100080` and `083961d`, merged at `83d93c9`): `ide_core::notifications`, a bounded store in the core with `Ide::notify`, progress, finish, `notifications_since`, dismiss, cancel through the operation and actions run as the source; `Invalidation::Notifications` (vocabulary 1.2); `native.transient_notifications` with its schema; `awaited` on the spec. Sources wired: every core notice, task runs, version control runs, toolchain installs, file operations. Left out on purpose by the owner: history restores (a reviewed proposal shows its outcome) and AI runs (the AI panel reports them).
+
+### Decisions
+
+- **The core owns notifications; the window owns attention.** Unread marks, order, selection and what appears transiently are per window; entries, bounds, redaction, actions and cancellation are the core's. A second window (or the WebView) reads the same store.
+- **Transient only for errors and awaited outcomes**, at the levels the setting allows; at most three at once; errors stay until dismissed, others 8 seconds; dismissing one leaves it in the centre.
+- **Window messages are notifications too** (source `workbench`, awaited, deduplicated by text), so there is one list and one overlay.
+- **The centre is a window view.** It is not in the presentation registry (the WebView workbench is frozen and has no centre), so `offered` always offers it.
+- **A frontend command named by an action** is checked by the core (`run_notification_action` answers `NotHandledByCore`), then carried out by the window.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Notification fields: level, source, title, text, time, actions, target, progress | Core `tests/notifications.rs` (owner); `Item::from_core`; cards in `the_centre_counts_unread_lists_and_dismisses` |
+| Sources wired from what exists | Core tests (owner); `a_running_task_reports_progress_and_cancels_from_the_centre`, `a_task_the_person_ran_reports_its_outcome_transiently` (real processes) |
+| Centre: newest first, level icon, time, actions, dismiss, dismiss all, badge | `rows_are_newest_first_and_unread_until_seen`, `the_centre_counts_unread_lists_and_dismisses` |
+| Activating goes to the target | `actions_run_their_command_and_activation_navigates` (file, line and column), `the_centre_works_from_the_keyboard` (a tool window) |
+| Actions run registered commands under the caller's restrictions | `actions_run_their_command_and_activation_navigates`; extension caller in the core's tests |
+| Transient only for awaited results and errors; levels setting | `only_errors_and_awaited_outcomes_appear_transiently` (model and application), `the_setting_chooses_the_transient_levels`, `a_transient_notification_shows_once_per_revision` |
+| Repeats deduplicated with a count; bounded history | `a_repeat_moves_to_the_top_and_is_unread_again`, `the_list_is_bounded_and_keeps_running_operations`, the `(2×)` row in `the_centre_counts_unread_lists_and_dismisses` |
+| Untrusted text bounded, plain, redacted; extensions attributed | `text_is_shaped_as_bounded_plain_text`, `an_extension_is_named_as_the_source`; redaction in the core |
+| Status-bar progress opens the centre; cancellation through the operation | `the_status_bar_shows_what_runs`, `a_running_task_reports_progress_and_cancels_from_the_centre` |
+| Keyboard-only use; live-region announcement | `the_centre_works_from_the_keyboard`, `keyboard_selection_moves_within_the_list`, `notices_are_announced_to_assistive_technology` |
+| Flood of 10,000 from one source | `a_flood_from_one_source_stays_within_the_bound_and_is_fast` (model), `a_flood_from_one_source_stays_bounded_and_typing_stays_responsive` (application) |
+| A closed centre costs nothing per notification beyond the store | The centre pulls on `Invalidation::Notifications` only (`pulls` counter checked in the flood test); a hidden view builds no rows |
+
+Inventory: `view.toggleNotifications` added as working; the planned "Notification centre" line now says what is built and what is not.
+
+### Checks run
+
+`cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` is clean; `cargo fmt --check` is clean. `xvfb-run -a cargo test -p axiom-desktop` and `cargo test -p ide-workbench` pass. Docs `npm run build` passes. Real window: Linux under Xvfb, debug build, a small Cargo project run from the toolbar: the centre after a successful run (dark and light), a failed build (error card and transient notification), and a transient success, in `/mnt/project-files/unified-ui/ui-006-*.png`, shared with the owner in the thread.
+
+### Measurements
+
+Advisory, debug build, Linux VM under Xvfb, kittest (not a real window): with 10,000 notifications from one source reported, then the centre open, the slowest of 20 typed keys took 4.1 to 4.4 ms over three runs (each key is one frame: input, layout, the visible cards). The centre held 500 entries, the core 500. Not compared with the [UI-001 baseline](#ui-001-baseline) yet: the kit's workloads have no notification load; UI-008 adds one.
+
+### Pending verification and limitations
+
+- UV-4: Windows and macOS real windows, and real screen readers (above).
+- No operating-system notifications, no persistence across restarts, no grouping by source (folding by key only).
+- Language server starts, AI runs and history restores do not notify (their views report them); a server crash or extension failure arrives through its core notice.
+- A settings change to `native.transient_notifications` is applied at the next change of notifications, not at once.
+

@@ -21,6 +21,7 @@ module.exports = {
       items: [
         'guides/setup-and-capabilities',
         'guides/toolbar',
+        'guides/notifications',
         'guides/tasks',
         'guides/debugging',
         'guides/ai',
@@ -55,6 +56,7 @@ module.exports = {
         'architecture/security',
         'architecture/desktop-web',
         'architecture/native-frontend',
+        'architecture/notifications',
         'architecture/native-rendering',
         {
           type: 'category',
