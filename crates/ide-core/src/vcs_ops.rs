@@ -610,6 +610,17 @@ impl Ide {
         {
             self.vcs.ops.runs.remove(pos);
         }
+        let mut spec = crate::notifications::NotificationSpec::new(
+            crate::notifications::NotificationLevel::Info,
+            crate::notifications::NotificationSource::Subsystem("vcs"),
+            view.plan.label.clone(),
+            "Running",
+        );
+        spec.progress = Some(crate::notifications::NotificationProgress {
+            fraction: None,
+            cancellable: true,
+        });
+        spec.awaited = true;
         self.vcs.ops.runs.push_back(RunView {
             id: run,
             target: view.target,
@@ -617,6 +628,7 @@ impl Ide {
             summary: view.plan.summary,
             state: RunState::Running { progress: None },
         });
+        self.notify_operation(spec, Some(crate::notifications::Operation::Vcs(run)));
         self.vcs.ops.version += 1;
         self.vcs.version += 1;
         self.mark(crate::invalidations::Invalidation::Vcs);

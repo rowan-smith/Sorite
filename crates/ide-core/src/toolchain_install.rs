@@ -389,6 +389,7 @@ impl Ide {
         let stall = self.managed.stall;
         let flag = Arc::clone(&cancel);
         let job_key = key.clone();
+        let job_key_label = (key.tool.clone(), key.version.clone());
         std::thread::Builder::new()
             .name("toolchain-install".into())
             .spawn(move || {
@@ -460,7 +461,33 @@ impl Ide {
         });
         self.managed.version += 1;
         self.mark(crate::invalidations::Invalidation::Toolchains);
+        let verb = match action {
+            JobAction::Install => "Installing",
+            JobAction::Repair => "Repairing",
+            JobAction::Remove => "Removing",
+        };
+        let mut spec = crate::notifications::NotificationSpec::new(
+            crate::notifications::NotificationLevel::Info,
+            crate::notifications::NotificationSource::Subsystem("toolchains"),
+            format!("{verb} {} {}", job_key_label.0, job_key_label.1),
+            "Starting",
+        );
+        spec.progress = Some(crate::notifications::NotificationProgress {
+            fraction: None,
+            cancellable: true,
+        });
+        spec.awaited = true;
+        self.notify_operation(spec, Some(crate::notifications::Operation::Install(id)));
         Ok(id)
+    }
+
+    /// One installation job, while it is kept.
+    pub fn managed_job(&self, id: u64) -> Option<JobView> {
+        self.managed
+            .jobs
+            .iter()
+            .find(|j| j.view.id == id)
+            .map(|j| j.view.clone())
     }
 
     /// Take job updates (owner thread, bounded bookkeeping); a finished

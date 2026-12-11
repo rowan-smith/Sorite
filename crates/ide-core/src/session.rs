@@ -526,6 +526,7 @@ pub struct Ide {
     /// Views, activities, status items and settings sections (PF-010).
     pub(crate) presentation: crate::presentation::PresentationRegistry,
     pub(crate) output: crate::output::OutputLog,
+    pub(crate) notifications: crate::notifications::Notifications,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -754,6 +755,7 @@ impl Ide {
             )))),
             presentation: crate::presentation::PresentationRegistry::builtin(),
             output: crate::output::OutputLog::default(),
+            notifications: crate::notifications::Notifications::default(),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -2575,6 +2577,10 @@ impl Ide {
         self.toolchains_tick(&mut events);
         self.managed_tick();
         self.requirements_tick(&mut events);
+        // After tasks, version control and installs took their results.
+        if self.notifications_running() {
+            self.sync_operation_notifications();
+        }
         for event in self.services.poll(now) {
             match event {
                 ManagerEvent::Ready { key } => {

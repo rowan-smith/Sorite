@@ -21,3 +21,15 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The view is built once, natively, on the unified shell (after UI-008 and NF-018); the WebView workbench is not extended. **Place: the AI right tool window (U11) and the AI assistance settings page (U16).** New tools and workflows are registered commands; approvals keep fixed first-party chrome.
+
+## Amendment 2026-12-11: Phase 3A checkpoint (F-2)
+
+Accepted by the owner at the PF-016 checkpoint (/docs/docs/roadmap/phase-3a-validation.md#owner-decisions-2026-12-11). The interop seam's in-process traits (`ExternalAgent`, `ExternalToolSource`, PF-015) are an internal seam only and must not become a production integration boundary that permits blocking callbacks. Before any real external AI adapter is introduced:
+
+- every potentially blocking operation runs outside the owner thread;
+- communication uses bounded, asynchronous channels;
+- cancellation, deadlines, backpressure and late-result rejection are enforced;
+- a stalled or hostile adapter cannot compromise editing responsiveness;
+- regression tests demonstrate each of these properties (a stalled adapter, a flooding adapter, a late result after cancellation, typing latency while an adapter hangs).
+
+A real adapter still needs its own ADR and the owner's separate approval; no external AI protocol is selected.

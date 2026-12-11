@@ -621,6 +621,11 @@ pub struct NativeSettings {
     /// `auto` (blink for 10 s after input on a GPU, steady on software
     /// rendering), `blink`, or `steady`.
     pub caret: String,
+    /// Notification levels that may appear transiently over the workbench
+    /// (`info`, `success`, `warning`, `error`); the rest only go to the
+    /// notification centre. The frontend still shows transiently only
+    /// errors and results the person is waiting on.
+    pub transient_notifications: Vec<String>,
 }
 
 impl Default for NativeSettings {
@@ -628,6 +633,9 @@ impl Default for NativeSettings {
         Self {
             renderer: "auto".into(),
             caret: "auto".into(),
+            transient_notifications: ["error", "warning", "success", "info"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 }

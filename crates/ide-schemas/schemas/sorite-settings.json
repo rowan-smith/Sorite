@@ -95,7 +95,8 @@
       "description": "The native app (`[native]`), read before its first window. The WebView app ignores it.",
       "properties": {
         "renderer": {"type": "string", "default": "auto", "description": "`auto`, `glow` or `wgpu`. Anything else is treated as `auto`, with a diagnostic."},
-        "caret": {"type": "string", "default": "auto", "description": "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`."}
+        "caret": {"type": "string", "default": "auto", "description": "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`."},
+        "transient_notifications": {"type": "array", "items": {"enum": ["info", "success", "warning", "error"]}, "uniqueItems": true, "default": ["error", "warning", "success", "info"], "description": "Notification levels that may appear briefly over the workbench; the others only go to the notification centre. Even then only errors and results you are waiting for appear."}
       }
     },
     "toolchains": {
