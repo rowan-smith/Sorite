@@ -147,6 +147,17 @@ pub struct LineMarks {
     /// Tint across the whole width of the line, over the current line.
     pub background: Option<Rgba>,
     pub gutter: Vec<Mark>,
+    /// Indentation guides on this line.
+    pub guides: Option<Guides>,
+}
+
+/// Indentation guides of a line: a vertical line at the start of each of
+/// `levels` indentation levels, `unit` columns apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guides {
+    pub levels: u8,
+    pub unit: u8,
+    pub color: Rgba,
 }
 
 /// What the view reads from the authoritative document. Every read is

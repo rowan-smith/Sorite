@@ -23,8 +23,8 @@ use ide_core::documents::DocumentId;
 use ide_core::theme::EditorTheme;
 use ide_core::{Ide, Notice};
 use ide_editor_view::{
-    A11yLimits, A11yTree, Action, Colors, Inlay, LineDeco, LineMarks, Mark, MarkShape, Motion,
-    Rgba, Scene, Sel, Shared, Source, Style, View,
+    A11yLimits, A11yTree, Action, Colors, Guides, Inlay, LineDeco, LineMarks, Mark, MarkShape,
+    Motion, Rgba, Scene, Sel, Shared, Source, Style, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 use ide_workbench::model::folding::{self, FoldCommand, Folding};
@@ -38,6 +38,9 @@ const HOVER_DELAY: f32 = 0.5;
 const COMPLETION_ROWS: f32 = 10.0; // not a size: a row count
 /// How far the pointer may move between the clicks of a double click.
 const CLICK_SLOP: f32 = 4.0; // not a size: a pointer tolerance
+
+/// Opacity of indentation guides over the text colour.
+const GUIDE_ALPHA: f32 = 0.16; // not a size: an opacity
 /// Lines per block of core decorations fetched at once (per frame).
 const DECO_BLOCK: usize = 64;
 
@@ -269,6 +272,9 @@ struct Extras {
     predicted_failure: Option<u32>,
     unreachable: Vec<std::ops::RangeInclusive<u32>>,
     notes: BTreeMap<u32, (String, bool)>,
+    /// Indentation guides when the setting is on: the indent unit in
+    /// columns and the guide colour.
+    guides: Option<(u8, Rgba)>,
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
     /// The decorations of a line in its byte offsets, sorted by start, for
@@ -290,12 +296,20 @@ impl Extras {
             predicted_failure: None,
             unreachable: Vec::new(),
             notes: BTreeMap::new(),
+            guides: None,
             blocks: RefCell::default(),
             lines: RefCell::default(),
         };
         let Some(doc) = ide.document(id) else {
             return out;
         };
+        if ide.settings().editor.indent_guides {
+            let unit = match ide.indent_unit_of(id) {
+                ide_core::text::IndentUnit::Spaces(n) => n.max(1),
+                ide_core::text::IndentUnit::Tab => 0,
+            };
+            out.guides = Some((unit, guide_color(&out.theme)));
+        }
         out.paused = ide
             .debug_position()
             .filter(|(path, _)| *path == doc.path)
@@ -492,6 +506,21 @@ impl Source for AppSource<'_> {
                 column: 1,
             });
         }
+        if let Some((unit, color)) = e.guides {
+            let unit = if unit == 0 {
+                self.tab
+            } else {
+                usize::from(unit)
+            };
+            let levels = guide_columns(&self.core, line, self.tab) / unit.max(1);
+            if levels > 0 {
+                out.guides = Some(Guides {
+                    levels: levels.min(MAX_GUIDE_LEVELS) as u8,
+                    unit: unit.min(usize::from(u8::MAX)) as u8,
+                    color,
+                });
+            }
+        }
         // Fold markers: open blocks that can fold, and folded ones.
         let folded = self.folding.is_folded(line);
         if folded || self.folding.end(&self.core, line, self.tab).is_some() {
@@ -545,6 +574,17 @@ pub fn show(
             .collect();
         if cache.palette.as_ref() != Some(&palette) {
             cache.palette = Some(palette);
+            cache.invalidate();
+        }
+        // Rainbow brackets in the shared tones, in the WebView's order
+        // (yellow, purple, teal, green, red, blue).
+        let rainbow = ide.settings().editor.rainbow_brackets.then(|| {
+            use ide_core::languages::IconTone as T;
+            let p = &crate::style::tokens(&ctx).palette;
+            [T::Yellow, T::Purple, T::Teal, T::Green, T::Red, T::Blue].map(|t| p.tone(t).0)
+        });
+        if cache.rainbow != rainbow {
+            cache.rainbow = rainbow;
             cache.invalidate();
         }
     }
@@ -1287,6 +1327,35 @@ pub fn show(
         popups(ui, ide, id, state, &font_id, &mut output);
     }
     output
+}
+
+/// Guides drawn at most (the WebView editor's `MAX_GUIDE_LEVELS`).
+const MAX_GUIDE_LEVELS: usize = 32;
+
+/// Lines looked at above and below a blank line for its guides.
+const GUIDE_REACH: usize = 64;
+
+/// The indentation whose guides `line` shows: its own, or for a blank
+/// line the smaller of the nearest non-blank lines around it, so guides
+/// run through gaps (the WebView editor's `guideLevels`).
+fn guide_columns(src: &dyn Source, line: usize, tab: usize) -> usize {
+    use ide_editor_view::structure::indent_of;
+    if let Some(cols) = indent_of(src, line, tab) {
+        return cols;
+    }
+    let before = (line.saturating_sub(GUIDE_REACH)..line)
+        .rev()
+        .find_map(|l| indent_of(src, l, tab))
+        .unwrap_or(0);
+    let after = (line + 1..src.len_lines().min(line + 1 + GUIDE_REACH))
+        .find_map(|l| indent_of(src, l, tab))
+        .unwrap_or(0);
+    before.min(after)
+}
+
+/// The guide colour: the text colour at a sixth, as the WebView's 16%.
+pub(crate) fn guide_color(theme: &EditorTheme) -> Rgba {
+    tint(rgba(theme.foreground), GUIDE_ALPHA)
 }
 
 /// CodeMirror's fold keys, as in the WebView editor: Ctrl+Shift+[ and ]

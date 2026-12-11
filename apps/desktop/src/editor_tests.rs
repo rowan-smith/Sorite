@@ -1104,3 +1104,24 @@ fn undo_works_after_jumping_from_the_problems_panel() {
     }
     assert_eq!(active_text(h.state()), "{\"a\": 1}\n", "undone");
 }
+
+#[test]
+fn indent_guides_follow_the_setting() {
+    let text = "fn a() {\n    if x {\n        y();\n\n        z();\n    }\n}\n";
+    let guides = |settings: &str| {
+        let (_dir, h) = editor_in("doc.rs", text, settings, None);
+        let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
+        let color = crate::editor_host::guide_color(&theme);
+        h.state()
+            .editor
+            .scene()
+            .below
+            .iter()
+            .filter(|r| r.w == 1.0 && r.color == color)
+            .count()
+    };
+    // Lines 1 and 5 have one level, 2 and 4 two, and the blank line 3
+    // takes the smaller of its neighbours (two): 1 + 2 + 2 + 2 + 1.
+    assert_eq!(guides(""), 8);
+    assert_eq!(guides("[editor]\nindent_guides = false\n"), 0);
+}
