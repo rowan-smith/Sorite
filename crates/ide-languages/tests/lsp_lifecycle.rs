@@ -39,6 +39,8 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         inherit_env: Vec::new(),
         runtimes: Vec::new(),
         env: Vec::new(),
+        initialization_options: None,
+        approved: None,
     }
 }
 
@@ -265,6 +267,8 @@ fn missing_server_is_reported_once_and_not_retried() {
         inherit_env: Vec::new(),
         runtimes: Vec::new(),
         env: Vec::new(),
+        initialization_options: None,
+        approved: None,
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");

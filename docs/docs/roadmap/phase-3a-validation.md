@@ -27,7 +27,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-011 | Provider header, supervised services and execution targets | Done (limits listed) |
 | PF-012 | One outbound client and one redaction module | Done (limits listed) |
 | PF-013 | Manifest format 4 | Done (limits listed) |
-| PF-014 | Declared protocol adapters | Pending |
+| PF-014 | Declared protocol adapters | Done (limits listed) |
 | PF-015 | AI platform registries and the interoperability seam | Pending |
 | PF-016 | Phase 3A checkpoint | Pending |
 
@@ -1103,3 +1103,69 @@ About 3 KiB per installed inactive extension (0.30 MiB for 100), against about 8
 - The consent prompt exists only in the WebView frontend; egui shows the state and a pointer to it.
 - Declared limits are stored and capped but enforce nothing yet: nothing runs extension code.
 - The native consent dialog was not exercised in a real desktop session here; the core rule it relies on is tested.
+
+## PF-014: Declared protocol adapters
+
+Commit `pf(014)`. Environment as in PF-001.
+
+**Earlier extended CI:** run 48693215100 on `5a9d7f1` (PF-012, PF-013 and the merged unified UI plan): every job passed except the Windows WebView development build, still running when this section was written.
+
+### What was built
+
+- **Manifest** (`ide-extensions/src/adapters.rs`): `[[contributes.adapters]]` in format 4 with `kind` (`language-server` or `debug-adapter`), the languages it serves (only ones the same extension contributes), a **tool name**, an argument list, `initialization_options` (language servers) and `adapter_type` plus a `launch` table (debug adapters). Validation refuses paths, unknown variables, NUL, more than 32 arguments or 512 bytes each, options over 16 KiB, a missing permission, a second adapter of one kind for a language, and adapters in older formats. New permissions `process.languageServer` and `process.debugAdapter` (class Privileged, process).
+- **Approvals** (`install.rs`): kept with the grant they belong to (`AdapterApproval`: adapter, resolved path, identity, launch digest), so withdrawing a grant withdraws them.
+- **Program identity** (`ide-process/src/identity.rs`): SHA-256 of programs up to 4 MiB, else size and modification time, in a text form that says which.
+- **Providers** (`ide-languages/src/provider/declared.rs`): a declared adapter is a `LanguageProvider` with `Origin::Extension` registered in the same `ProviderRegistry` (new `origin()` trait method with a built-in default, `remove_declared`, `is_declared`). Language servers give a `ServerConfig` with the tool name; debug adapters discover one project per folder holding files of the language and plan single-file launches from the `launch` table.
+- **Server launch** (`ide-language-api`, `lsp/manager.rs`): `ServerConfig` gains `initialization_options` (sent in `initialize`) and `approved`; the manager refuses to start or automatically restart a server whose program no longer has the approved identity.
+- **Host** (`ide-core/src/declared_adapters.rs`): registers the active extensions' adapters on every rebuild; resolves the tool through the user's override, else the launch `PATH`; refuses programs inside open roots or the extension's folder; checks the grant and compares path, identity and launch digest with the approval before every start (`launch_config` for language servers, used by attach, retry and reconfigure; `approve_declared_plan` for `debug_program` and `debug_artifact`). A difference withdraws the grant and says what changed. `set_tool_override` accepts tools that installed adapters declare.
+- **Consent**: `Ide::extension_adapters` lists what each adapter would start; the confirmation key includes those programs, identities and launch digests. The session host's native prompt lists them ("runs with your full privileges and is not sandboxed") and returns the key; `grant_extension` grants only if the key still matches what the prompt showed.
+- **Labels**: `LanguageStatus.third_party` and the wire field `thirdParty`; the WebView status bar appends "(third-party)" (a label, no new UI). Diagnostic sources gain "(third-party, from the extension's name)".
+- **Activation**: after extensions change, open documents' languages fire `onLanguage`, so a language that became available for an already open document wakes its extension (the PF-013 core test was updated for this).
+- **Schema**: `sorite-extension.json` covers adapters and the two permissions.
+
+### Decisions
+
+- **Approval belongs to the grant.** Recording it with the per-workspace grant reuses PF-013's consent path: a change revokes the grant, the extension shows "needs consent", and turning it on shows the new program in the native prompt.
+- **Identity form.** Hashing every start of a large server (a 50 MB binary) on the owner thread is too costly, so programs over 4 MiB are identified by size and modification time; the record says which. A same-size rewrite that restores the modification time defeats that form (stated below).
+- **Adapters serve only their own extension's languages.** This gives built-in precedence without a special case: a user extension cannot register a built-in language id, and a capability binding to a compiled-in provider wins over an adapter for the same role.
+- **The compatibility matrix row type** is a fixed section of the matrix page ("Unverified by Sorite"), not a per-language data file, because it describes every language an adapter may serve.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Executable only through the toolchain service; never from the package or workspace | `programs_in_the_workspace_or_the_extension_and_missing_ones_are_refused`; manifest: `declared_adapters_are_data_and_refuse_anything_else` (path tool refused); schema negative in `broken_files_get_real_problems` |
+| Structured arguments, literal, bounded variables | `options_are_sent_as_data_and_arguments_as_written` (program receives `$(touch pwned)`, `a;b|c && d`, nothing created); `a_declared_language_server_runs_after_consent_with_its_program_shown`; unknown variable, NUL and size cases in the manifest test |
+| Explicit consent and workspace trust | `a_declared_language_server_runs_after_consent_with_its_program_shown` (nothing before consent), `a_restricted_workspace_starts_nothing` |
+| Prompt discloses program, arguments, privileges | `AdapterDisclosure::text` checked in the first core test; the session host prompt lists every adapter and carries the key |
+| Reauthorisation on material change | `any_change_to_the_approved_program_or_launch_asks_again` (program replaced, tool resolving elsewhere, arguments changed, permission added); `a_replaced_program_is_not_restarted_after_a_crash` (restart path); `a_declared_debug_adapter_debugs_a_file_after_consent` (replaced adapter refused) |
+| Third-party labels | Core test checks the diagnostic source and `language_status().third_party`; Vitest `labels a server an extension declared as third-party` |
+| Same registry and header, `Origin::Extension`, supervised policy | `declared` unit tests; `provider_headers()` checked after disabling; crash, restart cap, idle stop in `crash_loops_stop_at_the_restart_limit_and_idle_servers_stop` |
+| Hostile server suite reused | `a_hostile_declared_server_is_cut_off_like_any_other` (oversized, bad JSON, truncated frames) |
+| Built-in providers unchanged and first | Manifest test refuses an adapter for `rust`; the existing language suites pass unchanged |
+| Reference extension with fake server and adapter | The manifest in `crates/ide-core/tests/declared_adapters.rs` (fake LSP and fake DAP installed as user tools) |
+| Negative cases typed | `AdapterRefusal` (not declared, not granted, not found, inside workspace, inside package, changed); manifest problems with key paths |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` (root, `session-host`, `src-tauri`, egui app) | Clean |
+| `cargo test -p ide-extensions -p ide-process -p ide-languages -p ide-language-api -p ide-schemas -p ide-contracts` | Passed (new: `declared_lsp` 4, `declared` unit 2, identity unit 2, adapters unit 2, registry 12) |
+| `cargo test -p ide-core`, each test target separately, and `--lib` | All passed (new: `declared_adapters` 5; `extensions` updated as described) |
+| `cargo test` in `session-host`; `src-tauri` targets `extensions`, `language`, `presentation`, `capabilities` and `--lib` (contract regenerated) | Passed |
+| `npx tsc --noEmit`; `npx vitest run` | Clean; 1432 tests |
+| `python3 tools/docs/language_matrix.py --check`; `python3 -m unittest` in `tools/ci` | ok |
+
+### Measurements
+
+None taken. Nothing runs at start-up: adapters register providers only for active extensions, and programs start on a document or debug request. Identity hashing costs one read of programs up to 4 MiB per start; larger programs cost one `stat`.
+
+### Limitations and unverified behaviour
+
+- No real third-party server or adapter was run; the mechanism is tested with the fake server and adapter installed as user tools. The matrix marks such languages unverified.
+- The size-and-time identity for programs over 4 MiB does not detect a same-size replacement that restores the modification time. Between the final check and the spawn there is a short window in which the file could change.
+- The debug adapter path is checked before each session; debug sessions do not restart automatically, so there is no restart path to re-check.
+- The consent prompt exists in the WebView frontend's host only; egui shows "needs consent" and points there.
+- A declared debug adapter only launches single files; attach and project build artifacts from declared adapters are not supported.
+- Tested on Linux only here; Windows and macOS run in extended CI.

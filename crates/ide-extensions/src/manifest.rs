@@ -284,6 +284,9 @@ pub struct Contributes {
     /// Capability contracts bound to compiled-in providers (format 3).
     #[serde(default)]
     pub capabilities: Vec<CapabilityContribution>,
+    /// Declared language servers and debug adapters (format 4, PF-014).
+    #[serde(default)]
+    pub adapters: Vec<crate::adapters::AdapterContribution>,
 }
 
 /// A contract bound to a trusted, compiled-in provider (format 3).
@@ -756,6 +759,12 @@ impl RawManifest {
                     p.error(field, ManifestError::NeedsFormat4(field));
                 }
             }
+            if !self.contributes.adapters.is_empty() {
+                p.error(
+                    "contributes.adapters",
+                    ManifestError::NeedsFormat4("contributes.adapters"),
+                );
+            }
             for (i, setting) in self.contributes.settings.iter().enumerate() {
                 if setting.scope.is_some()
                     || matches!(
@@ -1129,6 +1138,15 @@ impl Manifest {
             "settings",
             c.settings.iter().map(|d| d.id.as_str()),
         );
+        check_ids(
+            p,
+            "adapter",
+            "adapters",
+            c.adapters.iter().map(|d| d.id.as_str()),
+        );
+        for (path, id, message) in crate::adapters::problems(self) {
+            p.error(path, invalid("adapter", &id, message));
+        }
 
         for (i, theme) in c.themes.iter().enumerate() {
             if theme.label.len() > MAX_TEXT {

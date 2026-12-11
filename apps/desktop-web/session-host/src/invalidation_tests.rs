@@ -531,6 +531,8 @@ fn every_semantic_and_server_diagnostic_change_is_marked() {
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
                 env: Vec::new(),
+                initialization_options: None,
+                approved: None,
             }),
         )],
         ..Default::default()

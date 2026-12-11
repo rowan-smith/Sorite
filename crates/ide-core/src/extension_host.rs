@@ -51,6 +51,23 @@ impl Ide {
     /// tell frontends.
     pub(crate) fn extensions_changed(&mut self) {
         self.rebuild_contributions();
+        // A language that just became available may be one an open
+        // document already uses: wake its extension as opening it would.
+        let open: std::collections::BTreeSet<String> = self
+            .documents
+            .values()
+            .map(|d| d.language.to_string())
+            .collect();
+        let mut woke = false;
+        for language in open {
+            woke |= !self
+                .extensions
+                .activate(&ActivationEvent::Language(language), None)
+                .is_empty();
+        }
+        if woke {
+            self.rebuild_contributions();
+        }
         self.mark(Invalidation::Extensions);
         self.mark(Invalidation::Registry {
             registry: RegistryKind::Capabilities,
@@ -102,9 +119,36 @@ impl Ide {
         self.extensions.consent_request(id)
     }
 
-    /// The operation a confirmation of granting `id`'s permissions names.
-    pub fn extension_grant_key(request: &ConsentRequest) -> String {
-        format!("extension.grant:{}", request.install.key())
+    /// The operation a confirmation of granting `id`'s permissions names:
+    /// the installation and, when it declares adapters, the programs and
+    /// launch configurations the prompt showed, so approving one program
+    /// never approves another that replaced it meanwhile (PF-014).
+    pub fn extension_grant_key(&self, request: &ConsentRequest) -> String {
+        let adapters: Vec<String> = self
+            .extension_adapters(&request.extension)
+            .iter()
+            .map(|d| {
+                format!(
+                    "{}={}|{}|{}",
+                    d.adapter,
+                    d.program
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                    d.identity.as_deref().unwrap_or(""),
+                    d.launch
+                )
+            })
+            .collect();
+        if adapters.is_empty() {
+            format!("extension.grant:{}", request.install.key())
+        } else {
+            format!(
+                "extension.grant:{}:{}",
+                request.install.key(),
+                adapters.join(";")
+            )
+        }
     }
 
     /// Grant `id` what it asks for in this workspace. `confirmed` is the
@@ -114,7 +158,8 @@ impl Ide {
         let cx = crate::access::user();
         let confirmation = match (confirmed, self.extension_consent(id)) {
             (true, Some(request)) => {
-                Some(self.confirm_for_user(&cx, &Self::extension_grant_key(&request), None))
+                let key = self.extension_grant_key(&request);
+                Some(self.confirm_for_user(&cx, &key, None))
             }
             _ => None,
         };
@@ -142,14 +187,14 @@ impl Ide {
                 request.name
             ));
         }
-        self.check_confirmed(
-            cx,
-            Request::new(AccessClass::Command),
-            &Self::extension_grant_key(&request),
-            confirmation,
-        )
-        .map_err(|e| reason(&e))?;
+        // The programs are resolved again: what is approved is what the
+        // confirmation named, or nothing.
+        let disclosures = self.extension_adapters(&request.extension);
+        let key = self.extension_grant_key(&request);
+        self.check_confirmed(cx, Request::new(AccessClass::Command), &key, confirmation)
+            .map_err(|e| reason(&e))?;
         self.extensions.grant(&request.install)?;
+        self.approve_adapters(&request.install, &disclosures);
         self.save_extension_identity();
         self.extensions_changed();
         Ok(())

@@ -137,6 +137,16 @@ fn broken_files_get_real_problems() {
     assert!(!problems("sorite-extension", Format::Toml, &engine).is_empty());
     let v3 = "manifest_version = 3\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\nengine = \"^0.1\"\nactivation = [\"onStartup\"]\n";
     assert!(!problems("sorite-extension", Format::Toml, v3).is_empty());
+    // Declared adapters (PF-014): a tool name, never a path or a command.
+    let adapter = "manifest_version = 4\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\npermissions = [{ name = \"process.languageServer\", reason = \"x\" }]\n[host]\napi = \"^0.1\"\n[[contributes.languages]]\nid = \"go\"\nname = \"Go\"\nextensions = [\"go\"]\n[[contributes.adapters]]\nid = \"gopls\"\nkind = \"language-server\"\nlanguages = [\"go\"]\ntool = \"gopls\"\nargs = [\"serve\"]\n";
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, adapter),
+        Vec::<String>::new()
+    );
+    let path = adapter.replace("tool = \"gopls\"", "tool = \"/usr/bin/gopls\"");
+    assert!(!problems("sorite-extension", Format::Toml, &path).is_empty());
+    let command = adapter.replace("args = [", "command = \"sh -c gopls\"\nargs = [");
+    assert!(!problems("sorite-extension", Format::Toml, &command).is_empty());
 }
 
 #[test]

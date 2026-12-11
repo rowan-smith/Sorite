@@ -493,7 +493,7 @@ fn main() -> Result<(), String> {
         Some(server) => {
             let mut samples = Vec::new();
             for i in 0..n.min(10) {
-                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None, inherit_env: Vec::new(), runtimes: Vec::new(), env: Vec::new() }));
+                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None, inherit_env: Vec::new(), runtimes: Vec::new(), env: Vec::new(), initialization_options: None, approved: None }));
                 ide.open_workspace(&root).map_err(|e| e.to_string())?;
                 ide.set_workspace_trust(true).map_err(|e| e.to_string())?;
                 let started = Instant::now();

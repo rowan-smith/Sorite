@@ -142,7 +142,65 @@ Unknown fields are rejected, so a manifest written for a future runtime (for exa
 
 ### Providers
 
-A language may name one provider per role: `project`, `toolchain`, `semantic`, `tasks`, `debug`, `prediction`, `ai_context`, through `providers` (format 2) or capability bindings (format 3 and later). Values are qualified ids of **providers compiled into the IDE**. A manifest cannot name a program, script or library. An unknown id, a provider that does not offer that role, or a newer contract skips that language with a warning; the rest of the extension and other extensions still load. See [language capabilities](./languages.md#providers).
+A language may name one provider per role: `project`, `toolchain`, `semantic`, `tasks`, `debug`, `prediction`, `ai_context`, through `providers` (format 2) or capability bindings (format 3 and later). Values are qualified ids of **providers compiled into the IDE**. A manifest cannot name a script or library, and names a program only as a declared adapter's tool (below). An unknown id, a provider that does not offer that role, or a newer contract skips that language with a warning; the rest of the extension and other extensions still load. See [language capabilities](./languages.md#providers).
+
+### Declared adapters
+
+A format 4 manifest may declare a language server or debug adapter **the user installed**, speaking the protocol Sorite already implements (Tier 1, PF-014). It is data: no code from the extension runs.
+
+```toml
+permissions = [
+  { name = "process.languageServer", reason = "Runs gopls, which you installed" },
+  { name = "process.debugAdapter", reason = "Runs Delve's debug adapter" },
+]
+
+[[contributes.adapters]]
+id = "gopls"
+kind = "language-server"          # or "debug-adapter"
+languages = ["go"]                # languages this extension contributes
+tool = "gopls"                    # a tool name, never a path
+args = ["serve"]                  # passed as written; {root} and {data} are replaced
+initialization_options = { staticcheck = true }   # data, at most 16 KiB
+
+[[contributes.adapters]]
+id = "delve"
+kind = "debug-adapter"
+languages = ["go"]
+tool = "dlv-dap"
+adapter_type = "go"               # the adapterID
+launch = { program = "{program}", cwd = "{cwd}" }   # data; only these variables
+```
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant H as Frontend host (native prompt)
+  participant C as Core
+  U->>H: Turn the extension on
+  C->>C: Resolve each tool (override, else PATH); refuse workspace or extension folders
+  H->>U: Permissions, reasons, resolved programs, arguments, "full privileges, not sandboxed"
+  U->>H: Allow
+  H->>C: Grant, with the key of what was shown
+  C->>C: Record program path, identity and launch digest with the grant
+  Note over C: Later, before every start and restart
+  C->>C: Same path, identity and launch? Root trusted? Else withdraw the grant and ask again
+```
+
+| Rule | Detail |
+|---|---|
+| Program | Found by the toolchain service: the user's override for the tool (settings or Development Environment), else the launch `PATH` (absolute entries only). A program inside an open workspace folder or inside the extension's own folder is refused. A missing tool is reported with how to fix it |
+| Arguments | A list of at most 32, 512 bytes each, no NUL. No shell: `$(…)`, `;` and `|` reach the program as text. Only `{root}` (the server's folder) and `{data}` (a private folder under the user's configuration) are replaced; any other `{name}` is an error |
+| Options | `initialization_options` (language servers) and `launch` (debug adapters, with `{program}` and `{cwd}`) are tables of at most 16 KiB, sent as data |
+| Permission | `process.languageServer` or `process.debugAdapter`, required by the manifest and granted per workspace in the native prompt, which lists each resolved program |
+| Trust | The root must allow running programs, as for every language server and debugger |
+| Identity | The approval records the program's path and identity (SHA-256 for programs up to 4 MiB, else size and modification time; the record says which) and a digest of the launch configuration. A difference in any of them, including the tool resolving elsewhere, withdraws the grant before the start; the supervisor re-checks the identity before each automatic restart too |
+| Precedence | An adapter serves only languages its own extension contributes. Built-in languages keep their providers, and a binding to a compiled-in provider wins over an adapter for the same role |
+| Labels | Results are marked "third-party, from (extension name)" in the language status and in diagnostic sources |
+| Debugging | A declared debug adapter discovers a project per folder that holds files of its language and debugs single files; attaching is not supported |
+
+:::warning
+Consent and supervision are not a sandbox. An approved program runs with your full privileges, as every language server and debugger does today. The prompt says so.
+:::
 
 ## Bundled extensions
 

@@ -95,6 +95,8 @@ fn language_server_logs_and_stderr_are_kept() {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     let mut ide = Ide::new(options);

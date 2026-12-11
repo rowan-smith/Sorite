@@ -50,6 +50,13 @@ static UNVERSIONED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // The arguments exactly as received, one per line (declared adapter
+    // tests check that nothing interpreted them).
+    if let Some(i) = args.iter().position(|a| a == "--record-args")
+        && let Some(path) = args.get(i + 1)
+    {
+        let _ = std::fs::write(path, args[1..].join("\n"));
+    }
     if args.iter().any(|a| a == "--sleeper") {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));

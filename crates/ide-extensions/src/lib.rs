@@ -21,6 +21,7 @@
 //! extension directory, never from the opened workspace.
 
 pub mod activation;
+pub mod adapters;
 pub mod aliases;
 pub mod contracts;
 mod diagnostics;
@@ -38,8 +39,9 @@ use ide_contracts::wire::AccessClass;
 use ide_contracts::{ExtensionId, InstallId};
 
 pub use activation::ActivationEvent;
+pub use adapters::{AdapterContribution, AdapterKind};
 pub use diagnostics::{Diagnostic, Severity, validate};
-pub use install::{Grants, Installations, Provenance};
+pub use install::{AdapterApproval, Grants, Installations, Provenance};
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
     COMMAND_ICONS, CapabilityContribution, CommandAction, CommandContext, CommandContribution,
@@ -150,6 +152,8 @@ pub struct ActiveContributions {
     /// Capability bindings, format 2 language references migrated
     /// (see [`Manifest::capability_bindings`]).
     pub capabilities: Vec<Contributed<contracts::CapabilityBinding>>,
+    /// Declared language servers and debug adapters (active extensions).
+    pub adapters: Vec<Contributed<AdapterContribution>>,
 }
 
 impl ActiveContributions {
@@ -163,6 +167,7 @@ impl ActiveContributions {
             || self.commands.iter().any(|c| by(&c.extension_id))
             || self.settings.iter().any(|c| by(&c.extension_id))
             || self.capabilities.iter().any(|c| by(&c.extension_id))
+            || self.adapters.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -225,6 +230,10 @@ impl ExtensionRegistry {
 
     pub fn installations_mut(&mut self) -> &mut Installations {
         &mut self.installs
+    }
+
+    pub fn grants(&self) -> &Grants {
+        &self.grants
     }
 
     pub fn grants_mut(&mut self) -> &mut Grants {
@@ -850,6 +859,11 @@ impl ExtensionRegistry {
                     item,
                 }));
             if record.is_active() {
+                out.adapters
+                    .extend(c.adapters.iter().cloned().map(|item| Contributed {
+                        extension_id: record.id.clone(),
+                        item,
+                    }));
                 out.decorations
                     .extend(c.decorations.iter().cloned().map(|item| Contributed {
                         extension_id: record.id.clone(),

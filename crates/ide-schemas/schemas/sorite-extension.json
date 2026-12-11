@@ -47,7 +47,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "pattern": "^(workspace\\.read|workspace\\.structure|workspace\\.propose|commands\\.run|vcs\\.read|debug\\.read|terminal\\.read|tasks\\.read|ai\\.tools|ai\\.context|ai\\.workflows|ai\\.model|process\\.launch:[a-z0-9][a-z0-9._+-]{0,63}|network:[a-z0-9.-]+|secrets:[a-z0-9._-]{1,64})$",
+            "pattern": "^(workspace\\.read|workspace\\.structure|workspace\\.propose|commands\\.run|vcs\\.read|debug\\.read|terminal\\.read|tasks\\.read|ai\\.tools|ai\\.context|ai\\.workflows|ai\\.model|process\\.languageServer|process\\.debugAdapter|process\\.launch:[a-z0-9][a-z0-9._+-]{0,63}|network:[a-z0-9.-]+|secrets:[a-z0-9._-]{1,64})$",
             "patternErrorMessage": "A permission from the documented table, such as `workspace.read` or `process.launch:gopls`."
           },
           "reason": {"type": "string", "minLength": 1, "maxLength": 200}
@@ -159,7 +159,27 @@
             }
           }
         },
-        "capabilities": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["contract", "version", "provider"], "properties": {"contract": {"type": "string", "pattern": "^sorite(\\.[a-z][A-Za-z0-9]*)+$"}, "version": {"type": "integer", "minimum": 1}, "provider": {"$ref": "#/definitions/providerId"}, "languages": {"type": "array", "items": {"$ref": "#/definitions/localId"}}}}}
+        "capabilities": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["contract", "version", "provider"], "properties": {"contract": {"type": "string", "pattern": "^sorite(\\.[a-z][A-Za-z0-9]*)+$"}, "version": {"type": "integer", "minimum": 1}, "provider": {"$ref": "#/definitions/providerId"}, "languages": {"type": "array", "items": {"$ref": "#/definitions/localId"}}}}},
+        "adapters": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "Format 4: a language server or debug adapter you install, started by Sorite after you approve the program it resolves to. Needs `process.languageServer` or `process.debugAdapter`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "languages", "tool"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "kind": {"enum": ["language-server", "debug-adapter"]},
+              "languages": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/definitions/localId"}},
+              "tool": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$", "description": "The tool name, found by the toolchain service; never a path."},
+              "args": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 512}, "description": "Passed as written; only `{root}` and `{data}` are replaced."},
+              "initialization_options": {"type": "object", "description": "Language servers: initializationOptions, as data."},
+              "adapter_type": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Debug adapters: the adapterID."},
+              "launch": {"type": "object", "description": "Debug adapters: launch arguments; strings may use `{program}` and `{cwd}`."}
+            }
+          }
+        }
       }
     }
   },
@@ -175,7 +195,8 @@
       "conflicts": {"not": {}},
       "permissions": {"not": {}},
       "activation": {"not": {}},
-      "limits": {"not": {}}
+      "limits": {"not": {}},
+      "contributes": {"properties": {"adapters": {"not": {}}}}
     }
   },
   "definitions": {
