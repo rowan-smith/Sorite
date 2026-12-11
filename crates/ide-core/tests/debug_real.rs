@@ -192,7 +192,7 @@ fn debugpy_stops_inspects_steps_and_ends() {
     let main = f.root.join("main.py");
     f.ide.toggle_breakpoint(&main, 5).unwrap();
     f.ide
-        .debug_program("axiom.python/project#.", &main)
+        .debug_program("sorite.python/project#.", &main)
         .unwrap();
     wait(
         &mut f.ide,
@@ -641,7 +641,7 @@ fn debugpy_predictions_match_the_run() {
         f.ide.toggle_breakpoint(&main, line).unwrap();
     }
     f.ide
-        .debug_program("axiom.python/project#.", &main)
+        .debug_program("sorite.python/project#.", &main)
         .unwrap();
     // debugpy shows values with repr(), which can run program code, so
     // prediction uses locals only once the user opened them.

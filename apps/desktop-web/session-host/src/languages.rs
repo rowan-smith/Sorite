@@ -75,6 +75,9 @@ pub struct WireLanguageStatus {
     pub generated: Option<WireGenerated>,
     /// Indentation and save behaviour (EditorConfig or settings).
     pub editing: WireEditing,
+    /// The language server was declared by an extension (PF-014):
+    /// "third-party, from <extension>".
+    pub third_party: Option<String>,
 }
 
 /// How typing and saving treat a document.
@@ -182,6 +185,7 @@ impl Owner {
                 regenerate: g.regenerate.into(),
             }),
             editing: self.editing_of(id),
+            third_party: s.third_party,
         }
     }
 

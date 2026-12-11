@@ -471,12 +471,12 @@ fn main() -> Result<(), String> {
     for (name, tool, args) in [
         (
             "agent_list_files_workspace",
-            "axiom__list_files__v1",
+            "sorite__list_files__v1",
             json!({}),
         ),
         (
             "agent_search_text_no_match",
-            "axiom__search_text__v1",
+            "sorite__search_text__v1",
             json!({"query": "no_such_text_anywhere"}),
         ),
     ] {
@@ -493,7 +493,7 @@ fn main() -> Result<(), String> {
         Some(server) => {
             let mut samples = Vec::new();
             for i in 0..n.min(10) {
-                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None, inherit_env: Vec::new(), runtimes: Vec::new(), env: Vec::new() }));
+                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None, inherit_env: Vec::new(), runtimes: Vec::new(), env: Vec::new(), initialization_options: None, approved: None }));
                 ide.open_workspace(&root).map_err(|e| e.to_string())?;
                 ide.set_workspace_trust(true).map_err(|e| e.to_string())?;
                 let started = Instant::now();
@@ -649,9 +649,11 @@ fn report(
 }
 
 /// Phase 3A budget B-4: whole-tree memory of a session with `count`
-/// installed declarative extensions (one command and one decoration each,
-/// like the bundled TODO example). Run once per count in a fresh process;
-/// the difference between counts is the retained cost per extension.
+/// installed format 4 declarative extensions (one command and one
+/// decoration each, like the bundled TODO example) that stay inactive:
+/// each activates only on its own command, which nothing runs. Run once per
+/// count in a fresh process; the difference between counts is the retained
+/// cost per inactive extension.
 fn extensions_memory(count: usize) -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let config = dir.path().join("config");
@@ -663,9 +665,10 @@ fn extensions_memory(count: usize) -> Result<(), String> {
         fs::write(
             ext.join("extension.toml"),
             format!(
-                "manifest_version = 1\nid = \"perf.synthetic-{i:03}\"\nname = \"Synthetic {i}\"\n\
-                 version = \"0.1.0\"\nengine = \"^0.1\"\npublisher = \"perf\"\n\
-                 description = \"Synthetic declarative extension for memory measurement.\"\n\n\
+                "manifest_version = 4\nid = \"perf.synthetic-{i:03}\"\nname = \"Synthetic {i}\"\n\
+                 version = \"0.1.0\"\npublisher = \"perf\"\n\
+                 description = \"Synthetic declarative extension for memory measurement.\"\n\
+                 activation = [\"onCommand:insert\"]\n\n[host]\napi = \"^0.1\"\n\n\
                  [[contributes.decorations]]\nid = \"markers\"\npattern = \"\\\\bMARK{i}\\\\b\"\nstyle = \"warning\"\n\n\
                  [[contributes.commands]]\nid = \"insert\"\ntitle = \"Insert marker {i}\"\n\
                  action = {{ insert_text = \"MARK{i}\" }}\n"
@@ -678,15 +681,22 @@ fn extensions_memory(count: usize) -> Result<(), String> {
     ide.open_workspace(&root).map_err(|e| e.to_string())?;
     std::thread::sleep(Duration::from_millis(500));
     let after = memory_json("session with an empty folder");
-    let installed = ide
-        .extensions()
-        .records()
+    let synthetic =
+        |e: &&ide_core::extensions::ExtensionRecord| e.id.starts_with("perf.synthetic-");
+    let records = ide.extensions().records();
+    let installed = records
         .iter()
-        .filter(|e| e.id.starts_with("perf.synthetic-") && e.is_active())
+        .filter(synthetic)
+        .filter(|e| e.is_enabled())
+        .count();
+    let active = records
+        .iter()
+        .filter(synthetic)
+        .filter(|e| e.is_active())
         .count();
     println!(
         "{}",
-        json!({"extensions": count, "installed": installed, "memory": [before, after]})
+        json!({"extensions": count, "installed": installed, "active": active, "memory": [before, after]})
     );
     drop(ide);
     Ok(())

@@ -42,6 +42,7 @@ pub struct Catalog {
 
 /// Fetch the provider's model list. Blocking; run it off the UI thread.
 pub fn list_models(
+    kind: ProviderKind,
     provider: &ProviderConfig,
     secret: Option<&Secret>,
     timeouts: Timeouts,
@@ -53,7 +54,7 @@ pub fn list_models(
         if cancel.is_cancelled() {
             return Err(AiError::Cancelled);
         }
-        let url = match (provider.kind, &after) {
+        let url = match (kind, &after) {
             (ProviderKind::Anthropic, Some(after)) => {
                 // Ids come from the provider; keep them URL-safe.
                 if !after
@@ -76,7 +77,7 @@ pub fn list_models(
             timeouts,
         )
         .header("Accept", "application/json");
-        match (provider.kind, secret) {
+        match (kind, secret) {
             (ProviderKind::Anthropic, Some(secret)) => {
                 call = call.header("x-api-key", secret.expose()).header(
                     "anthropic-version",
@@ -124,8 +125,7 @@ pub fn list_models(
                 output_tokens: entry["max_tokens"].as_u64(),
             });
         }
-        let more =
-            provider.kind == ProviderKind::Anthropic && value["has_more"].as_bool() == Some(true);
+        let more = kind == ProviderKind::Anthropic && value["has_more"].as_bool() == Some(true);
         if !more {
             return Ok(catalog);
         }

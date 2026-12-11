@@ -1,0 +1,37 @@
+# A format 3 manifest using every format 3 field (capability bindings and
+# command metadata), kept so later formats keep reading it.
+manifest_version = 3
+id = "example.tools"
+name = "Tools"
+version = "1.0.0"
+engine = "^0.1"
+requires = ["axiom.rust"]
+
+[[contributes.languages]]
+id = "lang"
+name = "Lang"
+extensions = ["lang"]
+provider_contract = 3
+providers = { tasks = "axiom.rust/cargo" }
+
+[[contributes.capabilities]]
+contract = "sorite.testing"
+version = 1
+provider = "example.tools/tests"
+languages = ["lang"]
+
+[[contributes.commands]]
+id = "stamp"
+title = "Insert Stamp"
+action = { insert_text = "stamp" }
+description = "Inserts a stamp at the caret."
+category = "Edit"
+icon = "tag"
+key = "Ctrl+Alt+S"
+when = ["editor", "selection"]
+menus = ["palette", "editorContext"]
+
+[[contributes.settings]]
+id = "level"
+title = "Level"
+value = { integer = { default = 3, min = 0, max = 10 } }

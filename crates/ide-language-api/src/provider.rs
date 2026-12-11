@@ -40,7 +40,7 @@ pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
     ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 0);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
-/// `axiom.rust/project`.
+/// `sorite.rust/project`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProviderId(Arc<str>);
 
@@ -432,6 +432,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// The provider contract version this provider was written for.
     fn contract(&self) -> ide_contracts::ContractVersion {
         PROVIDER_CONTRACT
+    }
+
+    /// Who supplies it: compiled in, or declared by an extension's
+    /// manifest (PF-014), which the host treats as untrusted data.
+    fn origin(&self) -> ide_contracts::Origin {
+        ide_contracts::Origin::BuiltIn
     }
 
     fn roles(&self) -> &[ProviderRole];

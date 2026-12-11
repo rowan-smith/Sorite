@@ -91,7 +91,7 @@ fn a_solution_groups_its_projects_with_kinds_frameworks_and_references() {
     let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["axiom.csharp/project#.", "axiom.csharp/project#tools/Gen"]
+        ["sorite.csharp/project#.", "sorite.csharp/project#tools/Gen"]
     );
     let shop = &projects[0];
     assert_eq!(
@@ -303,8 +303,8 @@ fn fake_dotnet(dir: &Path, sdks: &[&str]) -> std::ffi::OsString {
 
 fn status(project_dir: &Path, path: std::ffi::OsString, tfm: &str) -> ToolchainStatus {
     let project = ProjectDescriptor {
-        id: "axiom.csharp/project#.".into(),
-        provider: id("axiom.csharp/project"),
+        id: "sorite.csharp/project#.".into(),
+        provider: id("sorite.csharp/project"),
         root: project_dir.to_path_buf(),
         language: LanguageId::new("csharp"),
         toolchain: None,

@@ -22,13 +22,15 @@ Window title, UI text, tool guidance ("Sorite never installs SDKs"), the label o
 |---|---|---|
 | `axiom` binary, `axiom-desktop`, `axiom-perf` packages, Linux app id `axiom` | Command line, scripts, desktop files, CI | Renaming breaks launchers and scripts |
 | Config directory `<platform config dir>/axiom`, `.axiom-config` fallback, `AXIOM_CONFIG_DIR` | Settings, trust, toolchains, recovery records | Renaming loses existing settings and trust decisions |
-| Extension and provider ids `axiom.rust`, `axiom.csharp/…`, publisher `axiom` | Extension manifests, settings that select providers | Persisted and referenced by manifests |
-| AI tool ids `axiom.read_range`, `axiom.list_files`, … | Sent to the model, recorded in audits | Wire names; changing them changes saved audits |
 | Debug adapter `clientID` `axiom`, language server `clientInfo.name` `axiom` | Sent to adapters and servers | Some tools key behaviour on the client id |
 | Temporary file prefix `.axiom-` | Short-lived files next to saved files | Harmless; changing it needs no migration but brings no benefit |
 | Test-only variables (`AXIOM_DEBUG_REPAINT`, …) and the `AxiomApp` type | Development only | Internal |
 
 Saved files and recovery records already use `sorite-save` and `sorite-recovery`.
+
+## Renamed: extension, provider and AI tool ids
+
+PF-013 moved Sorite's own extension ids (`sorite.rust`, `sorite.todo-highlights`, …), provider ids (`sorite.rust/cargo`) and AI tool ids (`sorite.read_range`, wire name `sorite__read_range__v1`) from `axiom.*` to `sorite.*`, with the migration described below. The old ids are aliases for one manifest format: settings (`disabled_extensions`, `theme`), key bindings naming a command and user manifests that name an old id keep working, and a manifest using one gets a diagnostic. `sorite.*` extension ids are reserved for built-in extensions. Manifest format 5 refuses the old ids.
 
 ## Changing an identifier later
 

@@ -353,7 +353,7 @@ fn wire_types_round_trip() {
 fn caller_records_carry_identity_only() {
     let ext = ExtensionId::parse("acme.tools").unwrap();
     assert_eq!(
-        Caller::Extension(ext.clone()).record(),
+        Caller::Extension(ide_contracts::InstallId::new("local-1", ext.clone())).record(),
         CallerRecord::Extension { id: ext }
     );
     assert_eq!(

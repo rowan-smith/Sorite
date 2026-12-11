@@ -49,7 +49,10 @@ fn agent() -> Caller {
 }
 
 fn extension() -> Caller {
-    Caller::Extension(ide_core::access::ExtensionId::parse("acme.tool").unwrap())
+    Caller::Extension(ide_core::access::InstallId::new(
+        "local-1",
+        ide_core::access::ExtensionId::parse("acme.tool").unwrap(),
+    ))
 }
 
 const CLASSES: [AccessClass; 11] = [
@@ -185,7 +188,7 @@ fn confused_deputy_through_first_party_commands() {
             let err = f.ide.execute_command_as(&chain, id, None).unwrap_err();
             assert!(
                 err.contains("cannot run commands")
-                    || err.contains("no permissions")
+                    || err.contains("holds no grant")
                     || err.contains("needs your confirmation"),
                 "{id}: {err}"
             );
@@ -409,8 +412,13 @@ fn the_check_is_the_only_place_that_decides() {
                 && !matches!(
                     name.as_str(),
                     // The module; the user-path wrappers taking the host's
-                    // native-dialog flag; the agent's approved plan.
-                    "access.rs" | "vcs_ops.rs" | "supporting.rs" | "ai_tools.rs"
+                    // native-dialog flag (VCS operations, schema download,
+                    // extension consent); the agent's approved plan.
+                    "access.rs"
+                        | "vcs_ops.rs"
+                        | "supporting.rs"
+                        | "ai_tools.rs"
+                        | "extension_host.rs"
                 )
             {
                 offenders.push(format!("{name}:{}: {line}", n + 1));

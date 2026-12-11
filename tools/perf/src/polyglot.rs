@@ -511,7 +511,7 @@ pub fn run(
         wait(&mut ide, SLOW, |ide| {
             matches!(ide.projects(), ProjectsState::Ready(_))
         });
-        match run_task(&mut ide, "axiom.rust/project#rust#build") {
+        match run_task(&mut ide, "sorite.rust/project#rust#build") {
             Some(build) => {
                 let lib = ws.root.join("rust/calc/src/lib.rs");
                 match debug_scenario(

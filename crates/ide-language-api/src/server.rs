@@ -33,6 +33,14 @@ pub struct ServerConfig {
     /// runtimes' folders first, `DOTNET_ROOT`…). Filled by the host from
     /// [`Self::runtimes`]; never passed to project tasks.
     pub env: Vec<(String, String)>,
+    /// `initializationOptions` sent in `initialize`, as data (a declared
+    /// adapter's options, PF-014). `None` sends none.
+    pub initialization_options: Option<serde_json::Value>,
+    /// The identity of the program the user approved
+    /// ([`ide_process::ExecutableIdentity`] text), for a program a
+    /// manifest declared. The host refuses to start or restart the server
+    /// when the program no longer matches. `None` for compiled-in servers.
+    pub approved: Option<String>,
 }
 
 impl ServerConfig {
@@ -48,6 +56,8 @@ impl ServerConfig {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }
     }
 

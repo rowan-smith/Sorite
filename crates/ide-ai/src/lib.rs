@@ -13,6 +13,7 @@
 //! The editor core does not depend on this crate; the desktop app wires them.
 
 pub mod agent;
+pub mod agents;
 mod anthropic;
 pub mod catalog;
 pub mod commands;
@@ -26,10 +27,13 @@ pub mod inline;
 pub mod model;
 mod openai;
 pub mod permission;
+pub mod providers;
 pub mod registry;
+pub mod run;
 pub mod service;
 pub mod tools;
 pub mod wire;
+pub mod workflows;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

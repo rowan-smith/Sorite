@@ -11,11 +11,14 @@ publish.workspace = true
 [dependencies]
 ide-contracts.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 semver.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 log.workspace = true
+sha2.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -94,6 +94,11 @@ pub mod templates;
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
+#[path = "declared_adapters.rs"]
+pub(crate) mod declared_adapters;
+#[path = "extension_host.rs"]
+pub(crate) mod extension_host;
+
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
 #[path = "project_requirements.rs"]
@@ -226,6 +231,9 @@ pub struct LanguageStatus {
     /// A lockfile: the tool that writes it and the command that
     /// regenerates it (shown, never run by Sorite).
     pub generated: Option<ide_languages::formats::Lockfile>,
+    /// The language server was declared by an extension (PF-014):
+    /// "third-party, from <extension name>".
+    pub third_party: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -507,6 +515,9 @@ pub struct Ide {
     /// Proposals waiting for review, change journals (PF-008).
     pub(crate) proposals: crate::proposals::ProposalStore,
     pub(crate) capabilities: crate::capabilities::CapabilityState,
+    /// The AI session: every AI run, owned and polled here (PF-015).
+    /// `None` only while [`Ide::with_ai`] lends it out.
+    ai: Option<Box<crate::ai_session::AiSession>>,
     /// Views, activities, status items and settings sections (PF-010).
     pub(crate) presentation: crate::presentation::PresentationRegistry,
     pub(crate) output: crate::output::OutputLog,
@@ -633,7 +644,16 @@ impl Ide {
 
         let mut disabled = settings.disabled_extensions.clone();
         disabled.extend(profile.extensions.disabled.iter().cloned());
-        let mut extensions = ExtensionRegistry::new();
+        let (installs, installs_error) =
+            ide_extensions::Installations::load(&paths.extension_installs());
+        let (grants, grants_error) = ide_extensions::Grants::load(&paths.extension_grants());
+        for error in [installs_error, grants_error].into_iter().flatten() {
+            notices.push(Notice::Warning(format!(
+                "Extension permissions were reset: {error}"
+            )));
+        }
+        // No folder is open yet: grants for "no workspace" until one is.
+        let mut extensions = ExtensionRegistry::with_identity(installs, grants, "");
         for manifest in BUNDLED_EXTENSIONS {
             extensions.add(ExtensionSource::Bundled, manifest, &disabled);
         }
@@ -645,6 +665,19 @@ impl Ide {
                 "could not read extensions from {}: {err}",
                 paths.extensions().display()
             )));
+        }
+        if let Err(err) = extensions
+            .installations_mut()
+            .save(&paths.extension_installs())
+        {
+            notices.push(Notice::Warning(format!(
+                "could not save extension installations: {err}"
+            )));
+        }
+        for record in extensions.records() {
+            for note in &record.notes {
+                notices.push(Notice::Info(format!("{}: {note}", record.id)));
+            }
         }
 
         let (selections, selections_error) = toolchains::load(&paths.toolchain_selections());
@@ -711,6 +744,9 @@ impl Ide {
             resources: resources::ResourceState::default(),
             proposals: crate::proposals::ProposalStore::default(),
             capabilities: crate::capabilities::CapabilityState::builtin(),
+            ai: Some(Box::new(crate::ai_session::AiSession::new(Arc::clone(
+                &waker,
+            )))),
             presentation: crate::presentation::PresentationRegistry::builtin(),
             output: crate::output::OutputLog::default(),
             tools: tool_discovery::ToolDiscovery::new(
@@ -1258,7 +1294,15 @@ impl Ide {
         text: ide_text::Document,
         fingerprint: Option<Fingerprint>,
     ) -> DocumentId {
-        let language = self.detect_language(&canonical, Some(&text)).clone();
+        let mut language = self.detect_language(&canonical, Some(&text)).clone();
+        // Opening a document of a language wakes the extensions waiting
+        // for it (PF-013), before the document picks its providers.
+        if self.activate_extensions(
+            &ide_extensions::ActivationEvent::Language(language.id.as_str().to_owned()),
+            None,
+        ) {
+            language = self.detect_language(&canonical, Some(&text)).clone();
+        }
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let text_revision = text.revision();
@@ -2270,6 +2314,7 @@ impl Ide {
                 syntax_too_large: false,
                 semantic: SemanticStatus::NoServer,
                 generated: None,
+                third_party: None,
             };
         };
         let definition = self.languages.get(&doc.language);
@@ -2322,6 +2367,9 @@ impl Ide {
             syntax_too_large,
             semantic,
             generated: ide_languages::formats::classify(&doc.path).and_then(|c| c.lockfile),
+            third_party: definition
+                .and_then(|d| d.server.as_ref())
+                .and_then(|server| self.third_party_label(&server.id)),
         }
     }
 
@@ -2437,11 +2485,21 @@ impl Ide {
                 }
             }
         };
-        let server = self.server_config_for(&server, &language, &root);
         let key = ServiceKey {
             target: self.target_of(&root),
-            root,
+            root: root.clone(),
             server_id: server.id.clone(),
+        };
+        let server = match self.launch_config(&server, &language, &root) {
+            Ok(server) => server,
+            Err(reason) => {
+                if self.reported_failures.insert(key) {
+                    self.notices.push(Notice::Warning(format!(
+                        "{reason}. Syntax highlighting still works; semantic features are unavailable."
+                    )));
+                }
+                return;
+            }
         };
         // The server runs at its root and can reach everything below it.
         if let Err(reason) = self.authorize_scope(Permission::WorkspaceExecution, &key.root) {
@@ -2498,6 +2556,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
         self.flush_structured();
@@ -2973,6 +3032,8 @@ impl Ide {
             return false;
         };
         let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        // A server an extension declared is labelled as third-party (PF-014).
+        let third_party = self.third_party_label(&key.server_id);
         let relative = match self.owner_root(&path) {
             Some(w) => path.strip_prefix(w.root()).unwrap_or(&path).to_path_buf(),
             None => path,
@@ -3014,7 +3075,13 @@ impl Ide {
                         range: start..end,
                         severity,
                         message: d.message,
-                        source: d.source,
+                        source: match &third_party {
+                            Some(label) => Some(format!(
+                                "{} ({label})",
+                                d.source.as_deref().unwrap_or(&key.server_id)
+                            )),
+                            None => d.source,
+                        },
                         code,
                     }),
                     _ => {
@@ -3203,10 +3270,59 @@ impl Ide {
             self.recovery_deadline(),
             self.watch.next_deadline(),
             self.vcs.next_deadline(),
+            self.ai
+                .as_ref()
+                .and_then(|ai| ai.next_deadline(Instant::now())),
         ]
         .into_iter()
         .flatten()
         .min()
+    }
+
+    // ---- AI session (PF-015) ----------------------------------------------
+
+    /// The AI session the core owns: frontends read its state here.
+    pub fn ai(&self) -> &crate::ai_session::AiSession {
+        self.ai.as_deref().expect("the AI session is lent out")
+    }
+
+    /// The AI session, for intents that need no other core state.
+    pub fn ai_mut(&mut self) -> &mut crate::ai_session::AiSession {
+        self.mark(crate::invalidations::Invalidation::Ai);
+        self.ai.as_deref_mut().expect("the AI session is lent out")
+    }
+
+    /// Run an intent that needs the session and the core together (the
+    /// session acts through the core's checked interfaces). Marks the AI
+    /// invalidation when the session's state moved.
+    pub fn with_ai<R>(
+        &mut self,
+        f: impl FnOnce(&mut crate::ai_session::AiSession, &mut Ide) -> R,
+    ) -> R {
+        let mut ai = self.ai.take().expect("the AI session is lent out");
+        let before = ai.version();
+        let result = f(&mut ai, self);
+        if ai.version() != before {
+            self.mark(crate::invalidations::Invalidation::Ai);
+        }
+        self.ai = Some(ai);
+        result
+    }
+
+    /// What the AI session produced since the last call: notices and
+    /// proposals to open for review.
+    pub fn take_ai_outputs(&mut self) -> Vec<crate::ai_session::AiOutput> {
+        self.ai
+            .as_deref_mut()
+            .map(crate::ai_session::AiSession::take_outputs)
+            .unwrap_or_default()
+    }
+
+    fn ai_tick(&mut self, now: Instant) {
+        if self.ai.as_ref().is_some_and(|ai| ai.idle()) {
+            return;
+        }
+        self.with_ai(|ai, ide| ai.poll_owned(ide, now));
     }
 
     /// Which sources want a wakeup, and why (tests and diagnostics).
@@ -3344,7 +3460,22 @@ impl Ide {
                 (native.run)(self, &crate::commands::NativeCall { id, active, cx })
                     .map(|()| CommandOutcome::Done)
             }
-            CommandHandler::Declarative(action) => self.run_declarative(action, &source, active),
+            CommandHandler::Declarative(action) => {
+                // Invoking an extension's command wakes it (PF-013).
+                if let crate::commands::CommandSource::Extension(extension) = &source
+                    && let Some(local) = self
+                        .commands
+                        .get(id)
+                        .and_then(|d| d.id.strip_prefix(&format!("{extension}/")))
+                        .map(str::to_owned)
+                {
+                    self.activate_extensions(
+                        &ide_extensions::ActivationEvent::Command(local),
+                        Some(extension),
+                    );
+                }
+                self.run_declarative(action, &source, active)
+            }
             CommandHandler::Frontend => Ok(CommandOutcome::NotHandledByCore),
             CommandHandler::Endpoint => Err(format!(
                 "`{id}` needs an extension runtime this build does not have"
@@ -3432,6 +3563,8 @@ impl Ide {
     }
 
     pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
+        let id = ide_extensions::aliases::resolve(id).0;
+        let id = id.as_str();
         let theme = self
             .themes
             .iter()
@@ -3453,15 +3586,29 @@ impl Ide {
         let _ = self.set_theme(next);
     }
 
+    /// Enable or disable an extension. Disabling deactivates it and
+    /// removes everything it registered; enabling lists it again, and it
+    /// activates on its events. An extension that asks for permissions
+    /// stays waiting until [`Ide::grant_extension`].
     pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
-        if self.extensions.set_enabled(id, enabled)? {
+        let id = ide_extensions::aliases::resolve(id).0;
+        if self.extensions.set_enabled(&id, enabled)? {
             if enabled {
-                self.settings.disabled_extensions.remove(id);
+                self.settings.disabled_extensions.remove(&id);
+                if let Some(old) = self
+                    .settings
+                    .disabled_extensions
+                    .iter()
+                    .find(|d| ide_extensions::aliases::current(d).as_deref() == Some(&id))
+                    .cloned()
+                {
+                    self.settings.disabled_extensions.remove(&old);
+                }
             } else {
-                self.settings.disabled_extensions.insert(id.to_owned());
+                self.settings.disabled_extensions.insert(id.clone());
             }
             self.persist_settings();
-            self.rebuild_contributions();
+            self.extensions_changed();
         }
         Ok(())
     }
@@ -3477,6 +3624,7 @@ impl Ide {
     /// languages and stop language work no active language owns.
     fn rebuild_contributions(&mut self) {
         let contributions = self.extensions.active_contributions();
+        let declared = self.register_declared_adapters(&contributions);
 
         let mut languages = self.base_languages.clone();
         for contributed in &contributions.languages {
@@ -3545,6 +3693,13 @@ impl Ide {
                     ),
                 );
                 continue;
+            }
+            // Adapters this extension declares for this language (PF-014);
+            // a binding to a compiled-in provider wins.
+            for ((extension, language, role), id) in &declared {
+                if *extension == contributed.extension_id && *language == item.id {
+                    references.entry(*role).or_insert_with(|| id.to_string());
+                }
             }
             let providers = match self.providers.resolve(&references) {
                 Ok(providers) => providers,
@@ -3615,7 +3770,8 @@ impl Ide {
         let wanted = self
             .settings
             .theme
-            .clone()
+            .as_deref()
+            .map(|t| ide_extensions::aliases::resolve(t).0)
             .unwrap_or_else(|| self.profile.theme.clone());
         self.theme = self
             .themes
@@ -3779,6 +3935,9 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
+        if let Some(ai) = self.ai.as_deref_mut() {
+            ai.shutdown();
+        }
         self.debug.shutdown();
         self.prediction.shutdown();
         self.subsystems_shutdown();
@@ -3823,6 +3982,7 @@ impl Ide {
                     roots: &self.roots,
                     trust: &self.trust,
                     state: &self.access,
+                    extensions: &self.extensions,
                 },
                 &mut self.invalidations,
                 &mut self.exclusions,

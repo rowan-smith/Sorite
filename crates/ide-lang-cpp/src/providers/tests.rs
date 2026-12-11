@@ -58,7 +58,7 @@ fn cmake_projects_are_read_statically_until_configured() {
     let projects = discover(root);
     assert_eq!(projects.len(), 1, "{projects:?}");
     let p = &projects[0];
-    assert_eq!(p.id, "axiom.cpp/project#.");
+    assert_eq!(p.id, "sorite.cpp/project#.");
     assert_eq!(p.language.as_str(), "cpp");
     assert_eq!(System::of(p), Some(System::Cmake));
     let package = &p.targets[0];
@@ -186,10 +186,10 @@ fn meson_make_database_and_loose_projects() {
     assert_eq!(
         ids,
         [
-            "axiom.cpp/project#db",
-            "axiom.cpp/project#loose",
-            "axiom.cpp/project#mes",
-            "axiom.cpp/project#mk"
+            "sorite.cpp/project#db",
+            "sorite.cpp/project#loose",
+            "sorite.cpp/project#mes",
+            "sorite.cpp/project#mk"
         ]
     );
     let systems: Vec<Option<System>> = projects.iter().map(System::of).collect();
@@ -220,7 +220,7 @@ fn meson_make_database_and_loose_projects() {
 fn compilers_are_chosen_from_resolved_tools_only() {
     let project = ProjectDescriptor {
         id: "p".into(),
-        provider: id("axiom.cpp/project"),
+        provider: id("sorite.cpp/project"),
         root: PathBuf::from("/w"),
         language: LanguageId::new("c"),
         targets: Vec::new(),

@@ -303,7 +303,7 @@ fn service(provider: Arc<MockProvider>, kind: ProviderKind) -> AiService {
         enabled: true,
         providers: vec![ProviderConfig {
             id: id.clone(),
-            kind,
+            kind: kind.into(),
             endpoint: Endpoint::parse("https://api.example.com/v1").unwrap(),
             secret: Some(SecretSource::Env("KEY".into())),
             api_version: None,

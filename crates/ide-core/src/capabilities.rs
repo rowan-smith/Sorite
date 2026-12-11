@@ -272,7 +272,7 @@ pub fn caller_key(caller: &Caller) -> String {
     match caller {
         Caller::User => "user".into(),
         Caller::FirstParty(feature) => format!("first-party:{feature}"),
-        Caller::Extension(id) => format!("extension:{id}"),
+        Caller::Extension(install) => format!("extension:{}", install.key()),
         Caller::Agent { run, .. } => format!("agent:{run}"),
         _ => "unknown".into(),
     }

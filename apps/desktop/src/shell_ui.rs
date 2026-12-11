@@ -230,7 +230,7 @@ impl AxiomApp {
         let shown = self.shell.views.frame(&layout, &avail);
         for s in &shown {
             if s.build && s.id == "ai" {
-                self.ai.load_history(&self.ide);
+                self.ide.with_ai(|ai, ide| ai.load_history(ide));
             }
             if s.build && matches!(s.id, "tasks" | "debug") {
                 self.discover_tasks();

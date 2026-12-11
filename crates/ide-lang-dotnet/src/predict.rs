@@ -40,7 +40,7 @@ pub(crate) struct CSharpPrediction {
 impl CSharpPrediction {
     pub(crate) fn new() -> Self {
         Self {
-            id: ide_language_api::support::builtin_id("axiom.csharp/predict"),
+            id: ide_language_api::support::builtin_id("sorite.csharp/predict"),
         }
     }
 }

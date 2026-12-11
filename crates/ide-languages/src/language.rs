@@ -247,7 +247,7 @@ mod tests {
                     grammar: Some(grammar),
                     server: None,
                     providers: LanguageProviders::default(),
-                    source: DefinitionSource::Extension("axiom.javascript".into()),
+                    source: DefinitionSource::Extension("sorite.javascript".into()),
                 })
                 .unwrap();
         }

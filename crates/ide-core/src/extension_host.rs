@@ -1,0 +1,236 @@
+//! The platform host's side of extensions (PF-013): installation records
+//! and grants in the user's configuration, the workspace grants are read
+//! for, consent, and activation events.
+//!
+//! Extensions are declarative (Tier 0): activating one registers its
+//! behaviour into the core's registries ([`Ide::rebuild_contributions`]),
+//! deactivating it (disable, lost consent, a failed update) removes
+//! everything it registered. Activation runs on opening a document, a
+//! change of workspace folders, invoking an extension's command or asking
+//! for a view's data: never on the typing path.
+
+use std::path::Path;
+
+use ide_extensions::{ActivationEvent, ConsentRequest};
+
+use super::Ide;
+use crate::access::{AccessClass, CallContext, Caller, Confirmation, Request, reason};
+use crate::invalidations::{Invalidation, RegistryKind};
+
+/// Names a `*` pattern is compared with, per folder.
+const MAX_LISTED: usize = 512;
+
+impl Ide {
+    /// The key grants are stored under for the open workspace: its saved
+    /// definition, else its first folder; empty with no folder.
+    pub(crate) fn extension_workspace_key(&self) -> String {
+        self.definition
+            .as_deref()
+            .or_else(|| self.roots.first().map(|r| r.root()))
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Persist installation records and grants after they changed.
+    pub(crate) fn save_extension_identity(&mut self) {
+        let installs = self.paths.extension_installs();
+        let grants = self.paths.extension_grants();
+        if let Err(err) = self.extensions.installations_mut().save(&installs) {
+            self.notices.push(crate::Notice::Warning(format!(
+                "could not save extension installations: {err}"
+            )));
+        }
+        if let Err(err) = self.extensions.grants_mut().save(&grants) {
+            self.notices.push(crate::Notice::Warning(format!(
+                "could not save extension permissions: {err}"
+            )));
+        }
+    }
+
+    /// Everything listed or registered from extensions changed: rebuild and
+    /// tell frontends.
+    pub(crate) fn extensions_changed(&mut self) {
+        self.rebuild_contributions();
+        // A language that just became available may be one an open
+        // document already uses: wake its extension as opening it would.
+        let open: std::collections::BTreeSet<String> = self
+            .documents
+            .values()
+            .map(|d| d.language.to_string())
+            .collect();
+        let mut woke = false;
+        for language in open {
+            woke |= !self
+                .extensions
+                .activate(&ActivationEvent::Language(language), None)
+                .is_empty();
+        }
+        if woke {
+            self.rebuild_contributions();
+        }
+        self.mark(Invalidation::Extensions);
+        self.mark(Invalidation::Registry {
+            registry: RegistryKind::Capabilities,
+        });
+    }
+
+    /// Wake the inactive extensions `event` names (with their
+    /// requirements) and register their behaviour. `only` limits it to one
+    /// extension. Returns whether any woke.
+    pub(crate) fn activate_extensions(
+        &mut self,
+        event: &ActivationEvent,
+        only: Option<&str>,
+    ) -> bool {
+        let woke = self.extensions.activate(event, only);
+        if woke.is_empty() {
+            return false;
+        }
+        log::info!("activated {} on {}", woke.join(", "), event.name());
+        self.extensions_changed();
+        true
+    }
+
+    /// The workspace folders changed: read grants for the new workspace
+    /// and wake extensions whose `onWorkspaceContains` path now exists
+    /// (a bounded check of names, not a scan).
+    pub(crate) fn extensions_roots_changed(&mut self) {
+        let key = self.extension_workspace_key();
+        let generation = self.extensions.generation();
+        self.extensions.set_workspace(&key);
+        let mut changed = self.extensions.generation() != generation;
+        for path in self.extensions.pending_workspace_paths() {
+            let found = self.roots.iter().any(|r| contains(r.root(), &path));
+            if found {
+                let woke = self
+                    .extensions
+                    .activate(&ActivationEvent::WorkspaceContains(path.clone()), None);
+                changed |= !woke.is_empty();
+            }
+        }
+        if changed {
+            self.extensions_changed();
+        }
+    }
+
+    /// What enabling `id` asks the user to approve in this workspace, if
+    /// anything (its permissions with the manifest's reasons).
+    pub fn extension_consent(&self, id: &str) -> Option<ConsentRequest> {
+        self.extensions.consent_request(id)
+    }
+
+    /// The operation a confirmation of granting `id`'s permissions names:
+    /// the installation and, when it declares adapters, the programs and
+    /// launch configurations the prompt showed, so approving one program
+    /// never approves another that replaced it meanwhile (PF-014).
+    pub fn extension_grant_key(&self, request: &ConsentRequest) -> String {
+        let adapters: Vec<String> = self
+            .extension_adapters(&request.extension)
+            .iter()
+            .map(|d| {
+                format!(
+                    "{}={}|{}|{}",
+                    d.adapter,
+                    d.program
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                    d.identity.as_deref().unwrap_or(""),
+                    d.launch
+                )
+            })
+            .collect();
+        if adapters.is_empty() {
+            format!("extension.grant:{}", request.install.key())
+        } else {
+            format!(
+                "extension.grant:{}:{}",
+                request.install.key(),
+                adapters.join(";")
+            )
+        }
+    }
+
+    /// Grant `id` what it asks for in this workspace. `confirmed` is the
+    /// frontend host's flag that the user approved [`Ide::extension_consent`]
+    /// in its own native prompt (never web content).
+    pub fn grant_extension(&mut self, id: &str, confirmed: bool) -> Result<(), String> {
+        let cx = crate::access::user();
+        let confirmation = match (confirmed, self.extension_consent(id)) {
+            (true, Some(request)) => {
+                let key = self.extension_grant_key(&request);
+                Some(self.confirm_for_user(&cx, &key, None))
+            }
+            _ => None,
+        };
+        self.grant_extension_as(&cx, id, confirmation)
+    }
+
+    /// [`Ide::grant_extension`] for `cx` with the user's confirmation. Only
+    /// the person can grant: an extension or agent in the chain cannot,
+    /// whatever it holds.
+    pub fn grant_extension_as(
+        &mut self,
+        cx: &CallContext,
+        id: &str,
+        confirmation: Option<Confirmation>,
+    ) -> Result<(), String> {
+        let request = self
+            .extension_consent(id)
+            .ok_or_else(|| format!("`{id}` asks for nothing that is not granted"))?;
+        if cx.chain().any(|c| *c != Caller::User) {
+            return Err("only you can grant an extension's permissions".into());
+        }
+        if confirmation.is_none() {
+            return Err(format!(
+                "enabling {} needs your approval of its permissions",
+                request.name
+            ));
+        }
+        // The programs are resolved again: what is approved is what the
+        // confirmation named, or nothing.
+        let disclosures = self.extension_adapters(&request.extension);
+        let key = self.extension_grant_key(&request);
+        self.check_confirmed(cx, Request::new(AccessClass::Command), &key, confirmation)
+            .map_err(|e| reason(&e))?;
+        self.extensions.grant(&request.install)?;
+        self.approve_adapters(&request.install, &disclosures);
+        self.save_extension_identity();
+        self.extensions_changed();
+        Ok(())
+    }
+
+    /// Withdraw what `id` was granted in this workspace; it stops until
+    /// the user approves again.
+    pub fn revoke_extension(&mut self, id: &str) -> Result<(), String> {
+        let install = self
+            .extensions
+            .records()
+            .iter()
+            .find(|r| r.id == id && r.install.is_some() && !r.is_built_in())
+            .and_then(|r| r.install.clone())
+            .ok_or_else(|| format!("`{id}` is not an installed extension"))?;
+        self.extensions.revoke(&install);
+        self.save_extension_identity();
+        self.extensions_changed();
+        Ok(())
+    }
+}
+
+/// Whether `root` contains `path` (its last segment may use `*`).
+fn contains(root: &Path, path: &str) -> bool {
+    let (parent, name) = match path.rsplit_once('/') {
+        Some((parent, name)) => (root.join(parent), name),
+        None => (root.to_path_buf(), path),
+    };
+    if !name.contains('*') {
+        return parent.join(name).exists();
+    }
+    let Ok(entries) = std::fs::read_dir(&parent) else {
+        return false;
+    };
+    entries
+        .filter_map(Result::ok)
+        .take(MAX_LISTED)
+        .any(|e| ide_extensions::activation::name_matches(name, &e.file_name().to_string_lossy()))
+}

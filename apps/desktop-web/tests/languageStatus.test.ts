@@ -3,7 +3,7 @@ import { editingBadge, generatedBadge, languageBadge, schemaBadge } from "../src
 import type { WireLanguageStatus, WireSchemaStatus, WireService } from "../src/bridge/protocol";
 
 const SETTINGS = { indentUnit: "    ", tabSize: 4, editorconfig: [], endOfLine: null, trimTrailingWhitespace: false, insertFinalNewline: false, unsupported: [] };
-const status = (service: WireService): WireLanguageStatus => ({ language: "rust", parsed: true, syntaxTooLarge: false, service, schema: null, generated: null, editing: SETTINGS });
+const status = (service: WireService): WireLanguageStatus => ({ language: "rust", parsed: true, syntaxTooLarge: false, service, schema: null, generated: null, editing: SETTINGS, thirdParty: null });
 
 describe("language status badge", () => {
   it("is hidden without a server", () => {
@@ -18,6 +18,13 @@ describe("language status badge", () => {
   it("flags failures with the message", () => {
     expect(languageBadge(status({ state: "failed", server: "csharp-ls", message: "not found" }))).toEqual({ text: "csharp-ls: failed", title: "not found", problem: true });
     expect(languageBadge(status({ state: "crashed", server: "x", message: "boom" }))?.problem).toBe(true);
+  });
+  it("labels a server an extension declared as third-party", () => {
+    const declared = { ...status({ state: "running", server: "example.go/gopls" }), thirdParty: "third-party, from Go" };
+    const badge = languageBadge(declared);
+    expect(badge?.text).toBe("example.go/gopls: running (third-party)");
+    expect(badge?.title).toContain("third-party, from Go");
+    expect(languageBadge({ ...declared, service: { state: "noServer" } })).toBeNull();
   });
 });
 

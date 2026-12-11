@@ -81,7 +81,7 @@ fn a_maven_reactor_is_one_project_with_its_modules_mains_and_tests() {
     let projects = discover(dir.path());
     assert_eq!(projects.len(), 1, "{projects:?}");
     let p = &projects[0];
-    assert_eq!(p.id, "axiom.java/project#.");
+    assert_eq!(p.id, "sorite.java/project#.");
     assert_eq!(p.language.as_str(), "java");
     let expected: Vec<(TargetKind, String, String)> = [
         (TargetKind::Package, "shop", "."),
@@ -142,7 +142,7 @@ fn a_gradle_build_follows_its_settings_and_application_plugin() {
     let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["axiom.java/project#.", "axiom.java/project#tools/gen"]
+        ["sorite.java/project#.", "sorite.java/project#tools/gen"]
     );
     let p = &projects[0];
     let names: Vec<(TargetKind, String, String)> = shape(p);
@@ -183,7 +183,7 @@ fn loose_sources_outside_any_build_are_a_standalone_project() {
     let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["axiom.java/project#scripts", "axiom.java/project#shop"]
+        ["sorite.java/project#scripts", "sorite.java/project#shop"]
     );
     let loose = &projects[0];
     assert_eq!(
@@ -223,8 +223,8 @@ pub(crate) fn fake_jdk(root: &Path, version: &str, with_javac: bool) -> PathBuf 
 
 fn project_at(root: &Path) -> ProjectDescriptor {
     ProjectDescriptor {
-        id: "axiom.java/project#.".into(),
-        provider: id("axiom.java/project"),
+        id: "sorite.java/project#.".into(),
+        provider: id("sorite.java/project"),
         root: root.to_path_buf(),
         language: LanguageId::new("java"),
         toolchain: None,

@@ -109,7 +109,7 @@ pub(crate) struct JsProjects {
 impl JsProjects {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.javascript/project"),
+            id: id("sorite.javascript/project"),
         }
     }
 }
@@ -560,7 +560,7 @@ pub(crate) struct NodeToolchain {
 impl NodeToolchain {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.javascript/toolchain"),
+            id: id("sorite.javascript/toolchain"),
         }
     }
 }
@@ -675,7 +675,7 @@ pub(crate) struct TsSemantic {
 impl TsSemantic {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.javascript/typescript-language-server"),
+            id: id("sorite.javascript/typescript-language-server"),
         }
     }
 }

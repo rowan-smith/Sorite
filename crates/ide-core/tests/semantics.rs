@@ -62,6 +62,8 @@ fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) 
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     let mut ide = Ide::new(options);

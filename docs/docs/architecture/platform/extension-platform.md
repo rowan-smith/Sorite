@@ -1,5 +1,5 @@
 ---
-title: Extension platform (proposed)
+title: Extension platform
 sidebar_label: Extension platform
 ---
 
@@ -7,7 +7,7 @@ sidebar_label: Extension platform
 
 :::info[Status]
 
-Proposed in [ADR 0055](../../adr/0055-extension-platform.md). Manifest formats 1 to 3, discovery, enablement and the contract table are **Existing** ([extensions](../extensions.md)). The executable runtime is **Open**: requirements and candidates are below, and no runtime is selected.
+Accepted in [ADR 0055](../../adr/0055-extension-platform.md). Manifest format 4 (host API range, `requires` and `conflicts`, permissions with reasons, per-workspace grants with native consent, activation events, limits), the typed lifecycle and install identity are **Existing** since PF-013, and Tier 1 declared language servers and debug adapters since PF-014 ([extensions](../extensions.md)); formats 1 to 3 still load. Views declared in manifests are **Proposed** (P4 packages). The executable runtime is **Open**: requirements and candidates are below, and no runtime is selected.
 
 :::
 
@@ -28,7 +28,7 @@ flowchart LR
 |---|---|---|---|
 | Built in | First-party features registering native handlers | In process, trusted | Proposed (the registries) |
 | 0. Declarative | Data the host interprets: themes, icons, keymaps, snippets, language and file mappings, grammar references, decoration rules, commands with fixed actions, settings schemas, menus, declarative views, workflows, toolchain probes, schema associations | No | Existing in part (formats 1 to 3) |
-| 1. Declared adapters | Descriptions of how to start a tool the user already has, speaking a protocol Sorite already implements: language servers, debug adapters, later test and formatter protocols | A user-installed program, supervised, only in a trusted workspace | Proposed; needs the owner's decision (audit R-11) |
+| 1. Declared adapters | Descriptions of how to start a tool the user already has, speaking a protocol Sorite already implements: language servers, debug adapters, later test and formatter protocols | A user-installed program, supervised, only in a trusted workspace | Existing for language servers and debug adapters (PF-014) |
 | 2. Executable | Extension logic behind the contracts: providers, capability handlers, command handlers, view models | Yes, in a runtime | Open |
 | 3. Custom views | An extension's own interface in an isolated surface | Yes, isolated from the workbench | Proposed as a boundary; built after Tier 2 |
 
@@ -62,9 +62,13 @@ Tiers 0 and 1 need no new runtime and cover a large part of the ecosystem: most 
 Views, activities, status items and settings sections now register in the core ([shapes](./interfaces.md#presentation-in-ide-core)). A declarative view names a registered query for its data; the core bounds and attributes every page, and frontends draw it as text. The tree kind is drawn by the WebView; the other kinds are specified and come with NF-022 and P4-035. Manifest format 3 has no `[[contributes.views]]` yet, so only in-process registrants (tests today) can add views; isolated views stay refused until an enforceable boundary exists.
 :::
 
-## Manifest (format 4, proposed)
+## Manifest (format 4)
 
-Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading unchanged, as today. Unknown fields stay errors.
+Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading, upgraded in memory to format 4 with no permissions and start-up activation. Unknown fields stay errors.
+
+:::note[What PF-013 implemented]
+Everything in the example below except `[[contributes.views]]`, which stays an unknown field (an error) until its package, and the `onContract`, `onDebug` and `onTask` events, which need an executable runtime. The [extensions reference](../extensions.md#manifest-reference-format-4) is the authoritative field list. The lifecycle below is the target; today an extension moves through Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed and Disabled, and the idle and crash states arrive with a runtime.
+:::
 
 ```toml
 manifest_version = 4
@@ -119,7 +123,7 @@ Reserved and rejected until the runtime is decided: a `[runtime]` table naming a
 ### Identity
 
 - An extension id is `publisher.name`. One validator, in `ide-contracts`.
-- Built-in ids move from `axiom.*` to `sorite.*` with an alias table, the way formats 1 and 2 were migrated, so saved settings keep working.
+- Built-in ids moved from `axiom.*` to `sorite.*` (PF-013) with an alias table, the way formats 1 and 2 were migrated, so saved settings keep working; each old id in use produces one warning.
 - Ids become security principals once permissions attach to them, so a publisher is verified before any distribution channel exists ([security model](./security-model.md#extension-identity-and-package-integrity)).
 
 ## Lifecycle
@@ -215,6 +219,8 @@ A manifest may declare a user-installed language server or debug adapter. The ru
 2. Arguments are a **structured list**. There is no shell, no command string and no interpolation beyond a fixed documented set of variables.
 3. Starting requires **explicit consent and workspace trust**. The prompt shows the resolved executable, its arguments, and that the program runs **with the user's full privileges and is not sandboxed**.
 4. A **material change** to the resolved executable (path or content identity), the launch configuration or the requested permissions invalidates consent and requires reauthorisation.
+
+Implemented by PF-014 as the owner fixed it; the fields are in the [extensions reference](../extensions.md#declared-adapters). An adapter registers a provider with `Origin::Extension` through the same registry and header as compiled-in providers, serves only languages its own extension contributes (so it never replaces a built-in provider), and runs under the same supervised-service policy, bounded transports and server-command allowlist as every language server. Its results are labelled third-party in the status bar and in diagnostics.
 
 ## Developer experience
 

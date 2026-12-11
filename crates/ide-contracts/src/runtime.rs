@@ -149,6 +149,46 @@ impl Deadline {
     }
 }
 
+/// One installation of an extension, as the platform host identified it
+/// (ADR 0055, PF-013). Grants attach to this, never to the extension id a
+/// manifest declares for itself: two packages declaring the same id are
+/// two installations. Only the host constructs one, from its installation
+/// records; nothing read from a manifest or request can (there is no
+/// `Deserialize`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstallId {
+    key: String,
+    extension: ExtensionId,
+}
+
+impl InstallId {
+    /// For the platform host only: `key` is the host's installation key
+    /// (`builtin:<id>` for extensions compiled into Sorite).
+    pub fn new(key: impl Into<String>, extension: ExtensionId) -> Self {
+        Self {
+            key: key.into(),
+            extension,
+        }
+    }
+
+    /// The host's installation key.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The extension id the installation declares (a display and
+    /// addressing name).
+    pub fn extension(&self) -> &ExtensionId {
+        &self.extension
+    }
+}
+
+impl std::fmt::Display for InstallId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.extension, self.key)
+    }
+}
+
 /// Who a request is for. Set by the trusted host at the entry boundary,
 /// never read from request data (there is no `Deserialize`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -158,7 +198,8 @@ pub enum Caller {
     User,
     /// A built-in feature, named for diagnostics.
     FirstParty(&'static str),
-    Extension(ExtensionId),
+    /// An extension installation; the host builds it from its records.
+    Extension(InstallId),
     Agent {
         run: u64,
         provider: String,
@@ -174,7 +215,9 @@ impl Caller {
             Caller::FirstParty(feature) => CallerRecord::FirstParty {
                 feature: (*feature).to_owned(),
             },
-            Caller::Extension(id) => CallerRecord::Extension { id: id.clone() },
+            Caller::Extension(install) => CallerRecord::Extension {
+                id: install.extension().clone(),
+            },
             Caller::Agent {
                 run,
                 provider,
@@ -315,7 +358,7 @@ mod tests {
     fn delegation_narrows_and_is_bounded() {
         let ctx = CallContext::new(Caller::User, CancelToken::new(), Deadline::NONE);
         let now = Instant::now();
-        let ext = ExtensionId::parse("acme.tools").unwrap();
+        let ext = InstallId::new("test", ExtensionId::parse("acme.tools").unwrap());
         let d = ctx
             .delegate(
                 Caller::Extension(ext.clone()),

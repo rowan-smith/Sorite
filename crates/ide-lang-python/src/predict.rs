@@ -34,7 +34,7 @@ pub(crate) struct PythonPrediction {
 impl PythonPrediction {
     pub(crate) fn new() -> Self {
         Self {
-            id: ide_language_api::support::builtin_id("axiom.python/predict"),
+            id: ide_language_api::support::builtin_id("sorite.python/predict"),
         }
     }
 }

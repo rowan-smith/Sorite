@@ -1,7 +1,7 @@
 //! Typed tools for agent runs.
 //!
 //! A tool has four separate parts:
-//! - **description**: a versioned, qualified id (`axiom.read_range@1`), the
+//! - **description**: a versioned, qualified id (`sorite.read_range@1`), the
 //!   JSON schema the model sees, what it returns, the access it needs and
 //!   its limits ([`ToolDef`]);
 //! - **validation**: strict deserialization into a typed input, refusing
@@ -101,7 +101,7 @@ impl PartialEq for ToolDef {
 }
 
 impl ToolDef {
-    /// `axiom.read_range@1`.
+    /// `sorite.read_range@1`.
     pub fn qualified(&self) -> String {
         format!("{}@{}", self.id, self.version)
     }
@@ -188,7 +188,7 @@ pub struct PageInput {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunTask {
-    /// A configured task's stable id, as listed by `axiom.project_info`.
+    /// A configured task's stable id, as listed by `sorite.project_info`.
     pub task_id: String,
 }
 
@@ -197,7 +197,7 @@ pub struct RunTask {
 /// its typed input back with [`ToolInput::typed`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolInput {
-    /// The tool's id (`axiom.read_range`).
+    /// The tool's id (`sorite.read_range`).
     pub tool: String,
     pub args: Value,
     summary: String,
@@ -602,20 +602,24 @@ mod tests {
 
     fn registry() -> ToolRegistry {
         ToolRegistry::new(vec![
-            def("axiom.read_range", ToolAccess::Read, validate::read_range),
-            def("axiom.search_text", ToolAccess::Read, validate::search_text),
-            def("axiom.project_info", ToolAccess::Read, |d, a| {
+            def("sorite.read_range", ToolAccess::Read, validate::read_range),
+            def(
+                "sorite.search_text",
+                ToolAccess::Read,
+                validate::search_text,
+            ),
+            def("sorite.project_info", ToolAccess::Read, |d, a| {
                 validate::none(d, a, "projects and tasks")
             }),
             ToolDef {
                 limits: limits(crate::edit::MAX_PLAN_BYTES, 4 * KIB, 20, 5),
                 ..def(
-                    "axiom.propose_edit",
+                    "sorite.propose_edit",
                     ToolAccess::Propose,
                     validate::propose_edit,
                 )
             },
-            def("axiom.run_task", ToolAccess::Execute, validate::run_task),
+            def("sorite.run_task", ToolAccess::Execute, validate::run_task),
         ])
     }
 
@@ -632,7 +636,7 @@ mod tests {
             );
             assert_eq!(registry.by_wire_name(&name), Some(def));
         }
-        assert_eq!(registry.tools()[0].wire_name(), "axiom__read_range__v1");
+        assert_eq!(registry.tools()[0].wire_name(), "sorite__read_range__v1");
     }
 
     #[test]
@@ -640,60 +644,63 @@ mod tests {
         let registry = registry();
         let ok = registry
             .parse(&call(
-                "axiom__read_range__v1",
+                "sorite__read_range__v1",
                 json!({"path": "src/a.rs", "start_line": 1, "end_line": 3}),
             ))
             .unwrap();
-        assert!(ok.1.is("axiom.read_range"));
+        assert!(ok.1.is("sorite.read_range"));
         assert_eq!(ok.1.summary(), "src/a.rs lines 1-3");
         assert_eq!(ok.1.paths(), vec!["src/a.rs"]);
         let err = |name: &str, args: Value| registry.parse(&call(name, args)).unwrap_err().kind;
         assert_eq!(err("shell__v1", json!({})), ToolErrorKind::UnknownTool);
         assert_eq!(
             err(
-                "axiom__read_range__v1",
+                "sorite__read_range__v1",
                 json!({"path": "a", "start_line": 1, "end_line": 2, "sudo": true})
             ),
             ToolErrorKind::InvalidInput
         );
         assert_eq!(
             err(
-                "axiom__read_range__v1",
+                "sorite__read_range__v1",
                 json!({"path": "../etc/passwd", "start_line": 1, "end_line": 2})
             ),
             ToolErrorKind::InvalidInput
         );
         assert_eq!(
             err(
-                "axiom__read_range__v1",
+                "sorite__read_range__v1",
                 json!({"path": "/etc/passwd", "start_line": 1, "end_line": 2})
             ),
             ToolErrorKind::InvalidInput
         );
         assert_eq!(
             err(
-                "axiom__read_range__v1",
+                "sorite__read_range__v1",
                 json!({"path": "a", "start_line": 3, "end_line": 1})
             ),
             ToolErrorKind::InvalidInput
         );
         assert_eq!(
-            err("axiom__search_text__v1", json!({"query": "x".repeat(2000)})),
+            err(
+                "sorite__search_text__v1",
+                json!({"query": "x".repeat(2000)})
+            ),
             ToolErrorKind::Limit
         );
         assert_eq!(
             err(
-                "axiom__run_task__v1",
+                "sorite__run_task__v1",
                 json!({"task_id": "t", "args": ["--evil"]})
             ),
             ToolErrorKind::InvalidInput
         );
         assert_eq!(
-            err("axiom__project_info__v1", json!({"x": 1})),
+            err("sorite__project_info__v1", json!({"x": 1})),
             ToolErrorKind::InvalidInput
         );
         assert_eq!(
-            err("axiom__propose_edit__v1", json!({"explanation": "x"})),
+            err("sorite__propose_edit__v1", json!({"explanation": "x"})),
             ToolErrorKind::InvalidInput,
             "a proposal must change something"
         );
@@ -713,7 +720,7 @@ mod tests {
                 debugger: None,
             },
         );
-        assert!(framed.starts_with("<tool-output tool=\"axiom.read_range@1\""));
+        assert!(framed.starts_with("<tool-output tool=\"sorite.read_range@1\""));
         assert_eq!(framed.matches("</tool-output>").count(), 1);
     }
 }

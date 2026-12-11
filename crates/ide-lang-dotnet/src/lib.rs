@@ -36,7 +36,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::DotnetTasks::new()),
         Arc::new(providers::DotnetDebug::new()),
         Arc::new(predict::CSharpPrediction::new()),
-        Arc::new(ServerProvider::new("axiom.csharp/csharp-ls", csharp_ls())),
+        Arc::new(ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())),
     ]
 }
 
