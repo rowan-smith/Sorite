@@ -1,0 +1,24 @@
+# Example declarative extension bundled with the IDE. It uses only the public
+# manifest format; the core gives it no special treatment.
+manifest_version = 4
+id = "sorite.todo-highlights"
+name = "TODO Highlights"
+version = "0.1.0"
+publisher = "sorite"
+description = "Highlights TODO, FIXME and HACK markers and adds a command to insert one."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
+
+[[contributes.decorations]]
+id = "markers"
+pattern = "\\b(TODO|FIXME|HACK)\\b"
+style = "warning"
+
+[[contributes.commands]]
+id = "insert-todo"
+title = "Insert TODO Comment"
+action = { insert_text = "// TODO: " }

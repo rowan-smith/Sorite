@@ -14,7 +14,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | Package | Scope | Status |
 |---|---|---|
 | EM-001 | Reconcile the plan with the repository; baseline | Done |
-| EM-002 | Manifest format 5 and trusted classification | Pending |
+| EM-002 | Manifest format 5 and trusted classification | Done |
 | EM-003 | Categories and the extension query | Pending |
 | EM-004 | Extensions view model | Pending |
 | EM-004A | Extension settings model | Pending |
@@ -99,3 +99,42 @@ AXIOM_CONFIG_DIR=$(mktemp -d) xvfb-run -a target/release/axiom --perf-idle-memor
 ### Tests
 
 None beyond the existing suites, as the package specifies. `cargo clippy -p axiom-perf -- -D warnings` and `cargo fmt --check` pass; the docs build passes.
+
+## EM-002 — Manifest format 5 and trusted classification
+
+**Result:** done. Manifest format 5 adds discovery metadata, trust is derived by the host, and every bundled manifest is format 5. Reference: [Extensions, discovery metadata and trust](../architecture/extensions.md#discovery-metadata-and-trust-format-5).
+
+### What was built
+
+- `ide_extensions::metadata`: `authors`, `categories`, `tags`, `license`, `repository`, `homepage` and `[compatibility] platforms`, with the bounds of the specification. A format 5 field in formats 1 to 4 is the existing "needs a newer format" error (`NeedsFormat5`). Formats 4 and 5 share the `[host]` rule.
+- `ide_extensions::categories`: the closed vocabulary (18 ids, `editor` included). EM-003 adds derivation and the query.
+- **Licence check.** Three options were evaluated: a bespoke parser, display-only text, and the maintained `spdx` crate. The crate was chosen ([dependencies](../development/dependencies.md)): default features off, no licence texts, one small dependency. A bespoke parser would have to copy and maintain the SPDX lists, and display-only text could not refuse invalid values.
+- **Platform compatibility:** a mismatch makes the record Incompatible with a reason that names the supported platforms and this one.
+- **Trust:** `Trust` (Bundled, Official, ThirdParty) and `ExtensionRecord::trust()`, derived from `Provenance` only. A manifest whose content cannot be read is classified by where it was found. Official is reserved for a future trust anchor, and bundled counts as official. `Trust::is_verified` is always false until signing exists. The manifest has no field that can claim any of these, so a `trust` or `verified` key is an unknown-field error.
+- **Install times:** `InstallRecord` gains `first_seen` and `last_changed` (Unix seconds, serde default). Records written before this package load with neither time.
+- **Bundled manifests** are format 5, with categories, tags, licence (`AGPL-3.0-or-later`; Solarized `AGPL-3.0-or-later AND MIT` for its palette), repository, home page and Sorite as an organisation author. Their format 4 versions are kept as fixtures in `crates/ide-extensions/tests/corpus4`.
+- **IntelliJ keymap:** `sorite.keymap-intellij` is format 5 with category `keymaps`. Its `contributes.keymaps` is unchanged, which the fixture comparison checks.
+- **JSON schema** `sorite-extension`: formats 1 to 5, the new fields, and a rule that refuses them in formats 1 to 4.
+- **Not consolidated:** `ExtensionSource` (where the host found the manifest) and `Provenance` (the identity it recorded) overlap. Merging them is not a trivial change, so `trust()` reads both and the overlap stays documented here.
+
+### Tests
+
+- `ide-extensions` `tests/metadata.rs` (10 tests):
+  - each format 5 field in each of formats 1 to 5;
+  - reading every field, with duplicates dropped;
+  - `[host]` still required and `engine` refused;
+  - 22 hostile or malformed values, including `javascript:`, `http:`, user-info and spaced links, bad and unknown SPDX, upper-case and empty tags, too many categories, empty or unknown platforms, e-mail and control characters in author names, and self-declared `trust` or `verified`;
+  - oversized tag and author lists;
+  - SPDX special values;
+  - unknown categories as warnings;
+  - platform mismatch;
+  - trust from provenance, including a `sorite.*` id in a user folder that names Sorite as its author;
+  - install times, including old records;
+  - the format 4 fixtures load with the same ids, version, publisher, permissions, activation and contributions as the bundled format 5 manifests.
+- The fuzz dictionary gains format 5 tokens, and the format 4 fixtures are fuzz seeds. `ide-schemas` `real_files` validates the new fixtures and format 5 against the schema.
+- Commands, with these results:
+  - `cargo test -p ide-extensions`: lib 35, metadata 10, registry 12 and fuzz 1 (one ignored) pass.
+  - `cargo test -p ide-schemas --test real_files` passes.
+  - The `ide-core` tests extensions, session, languages, foundations, contracts, declared_adapters, capabilities, commands and subsystems pass.
+  - `cargo clippy -p ide-extensions -p ide-schemas -p ide-core --all-targets -D warnings` passes, as do `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
+- The WebView workspaces (`session-host`, `src-tauri`) were not built locally: their lock files were refreshed and push CI builds them.

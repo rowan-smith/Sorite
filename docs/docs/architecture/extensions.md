@@ -6,7 +6,7 @@ title: Extensions
 
 Extensions contribute through a versioned manifest, `extension.toml`. Every format is **declarative**: the manifest adds data the IDE interprets (themes, language mappings, decoration rules, commands with built-in actions, settings) and names trusted providers compiled into the IDE. No extension code runs. Bundled extensions in `extensions/` use exactly the same format and validation as user extensions.
 
-Format 4 (PF-013) is current. It reserves what later tiers need (the host range, where logic runs, permissions with reasons, activation events, dependency ranges, conflicts, resource limits) and adds richer settings. Formats 1 to 3 keep loading. Format 4 is experimental until P4-035: there is no stability promise yet.
+Format 5 (EM-002, [ADR 0070](../adr/0070-extension-metadata-classification-and-discovery.md)) is current. It adds discovery metadata to format 4: authors, categories, tags, an SPDX licence, links and supported platforms. Format 4 (PF-013) reserved what later tiers need (the host range, where logic runs, permissions with reasons, activation events, dependency ranges, conflicts, resource limits) and added richer settings. Formats 1 to 4 keep loading. The format is experimental until P4-035: there is no stability promise yet.
 
 ## Lifecycle
 
@@ -54,21 +54,34 @@ Turning on an extension that asks for permissions shows them, with the manifest'
 Tier 0 extensions run no code, so today a grant only decides whether the extension is enabled. The access check already applies grants to any `Caller::Extension`, so executable tiers start from the same records.
 :::
 
-## Manifest reference (format 4)
+## Manifest reference (format 5)
 
 ```toml
-manifest_version = 4                # required: 1 to 4
+manifest_version = 5                # required: 1 to 5
 id = "example.todo"                 # required, publisher.name
 name = "TODO tools"                 # required
 version = "1.0.0"                   # required, semver
 description = "…"                   # optional
 publisher = "example"               # optional, display only
+categories = ["editor", "productivity"]  # format 5: up to 4 known ids
+tags = ["todo", "markers"]          # format 5: up to 16, a-z 0-9 -
+license = "MIT OR Apache-2.0"       # format 5: SPDX expression
+repository = "https://example.org/todo"  # format 5: https, shown, never fetched
+homepage = "https://example.org"    # format 5
 requires = ["example.base", { id = "example.lib", version = "^2" }]
 conflicts = ["other.todo"]          # cannot be enabled together
 permissions = [
   { name = "vcs.read", reason = "Shows who wrote each TODO" },
 ]
 activation = ["onLanguage:rust", "onWorkspaceContains:Cargo.toml"]
+
+[[authors]]                         # format 5: up to 16, names only
+name = "Example Ltd"
+kind = "organisation"               # person (default) | organisation
+url = "https://example.org"
+
+[compatibility]                     # format 5
+platforms = ["linux", "macos"]      # omit for all; elsewhere: Incompatible
 
 [host]
 api = "^0.1"                        # required: semver range of the extension API (0.1.0)
@@ -139,7 +152,20 @@ value = { enum = { default = "fast", values = ["fast", "exact"], labels = ["Fast
 | Language `icon` | `badge`: 1 to 3 visible characters (no spaces, control or invisible characters), such as `RS`, `C#`, `M↓`. `tone`: `green`, `blue`, `yellow`, `orange`, `purple`, `red`, `teal` or `muted`, a role the theme colours, never a colour. Read as `LanguageDefinition::icon` (`ide.languages().detect(path).icon`); without one, frontends draw a generic icon. Supporting formats (JSON, YAML, TOML, Markdown, Git files) have built-in icons |
 | Settings | Integer ranges must hold the default; enumerations have 1 to 64 distinct values with optional labels; lists bound items and length. A settings view is generated from them (`ide_extensions::setting_fields`) |
 
-Formats 1 to 3 are upgraded in memory: `engine` becomes `host.api`, no permissions, `onStartup` activation (how they behaved before). Using a field in a format older than the one that introduced it is an error, and format 4 refuses `engine`.
+Formats 1 to 3 are upgraded in memory: `engine` becomes `host.api`, no permissions, `onStartup` activation (how they behaved before). Using a field in a format older than the one that introduced it is an error, and formats 4 and 5 refuse `engine`. Formats 1 to 4 have no discovery metadata; EM-003 derives their categories from what they contribute.
+
+### Discovery metadata and trust (format 5)
+
+| Field | Rule |
+|---|---|
+| `authors` | Up to 16; `name` 1 to 128 bytes with no `@` (no e-mail addresses); `kind` `person` or `organisation`; optional https `url` |
+| `categories` | Up to 4 of `languages`, `services`, `version-control`, `themes`, `icon-packs`, `databases`, `frameworks`, `build-tools`, `debuggers`, `testing`, `code-quality`, `formatters`, `ai`, `remote-development`, `productivity`, `keymaps`, `editor`, `other`. An unknown id is a warning and is ignored |
+| `tags` | Up to 16, 1 to 32 bytes of `a-z`, `0-9` and `-`; duplicates dropped |
+| `license` | An SPDX expression up to 128 bytes, checked against the SPDX licence list with the `spdx` crate; `NOASSERTION` and `LicenseRef-…` are allowed |
+| `repository`, `homepage` | `https://` links up to 512 printable ASCII bytes, with a host and no user name. Shown, never fetched |
+| `[compatibility] platforms` | One or more of `linux`, `macos`, `windows`. On any other platform the extension is Incompatible, with the reason |
+
+None of this is a trust signal. Sorite derives trust itself (`ExtensionRecord::trust`). **Bundled** means compiled into this build. **Official** means bundled, or (once a trust anchor exists) published by Sorite. **Third party** means everything else, whatever the manifest says. **Verified** needs signing, which is deferred, so nothing is verified. A user extension cannot claim a `sorite.*` id, and a manifest has no field for trust or origin. Each user installation also records when it was first seen and when its content last changed (`InstallRecord::first_seen`, `last_changed`).
 
 Unknown fields are rejected, so a manifest written for a future runtime (for example with `[runtime]` or a `main` entry point) cannot load with weaker semantics, and nothing in a manifest can claim an origin. Limits: 256 KiB per manifest, 16 levels of nesting, 64 contributions per kind, 32 permissions and activation events, 512-byte patterns (which may not match empty text), 4 KiB strings. Theme keys are listed in [themes and decorations](./theming.md).
 
@@ -211,7 +237,7 @@ Consent and supervision are not a sandbox. An approved program runs with your fu
 
 ### Keymaps
 
-`[[contributes.keymaps]]` (format 4) names a base keymap: data only, at most 512 bindings of command id to chord. The `keymap` setting chooses one by `publisher.extension/id`. It replaces Sorite's default chord for each command it lists and takes that chord from any other command; an empty chord removes a default. Your `[keybindings]` still win. A command not registered yet (one a frontend adds later) is picked up when it registers; a chord this build cannot read is reported and skipped. If the keymap's extension is disabled or missing, Sorite's keys apply and the setting is kept for when it comes back.
+`[[contributes.keymaps]]` (format 4 and later; `sorite.keymap-intellij` is format 5 with category `keymaps`) names a base keymap: data only, at most 512 bindings of command id to chord. The `keymap` setting chooses one by `publisher.extension/id`. It replaces Sorite's default chord for each command it lists and takes that chord from any other command; an empty chord removes a default. Your `[keybindings]` still win. A command not registered yet (one a frontend adds later) is picked up when it registers; a chord this build cannot read is reported and skipped. If the keymap's extension is disabled or missing, Sorite's keys apply and the setting is kept for when it comes back.
 
 ```toml
 [[contributes.keymaps]]
@@ -228,7 +254,7 @@ One chord per command, with `Ctrl` meaning Command on macOS. Two-stroke chords a
 
 ## Bundled extensions
 
-All are format 4, built in (trusted, no consent) and active from start-up.
+All are format 5, built in (trusted, no consent) and active from start-up. Each declares categories, tags, its licence and Sorite as its author.
 
 | Extension | Contributes |
 |---|---|

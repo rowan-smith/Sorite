@@ -64,6 +64,20 @@ pub struct InstallRecord {
     pub permissions: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<String>,
+    /// When the host first saw this installation (seconds since the Unix
+    /// epoch; `None` for records written before EM-002).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_seen: Option<u64>,
+    /// When its content (digest) or requested permissions last changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_changed: Option<u64>,
+}
+
+fn now() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
 }
 
 /// What [`Installations::identify`] decided.
@@ -135,6 +149,7 @@ impl Installations {
             if content_changed || record.permissions != *permissions {
                 record.digest = digest.to_owned();
                 record.permissions = permissions.clone();
+                record.last_changed = now();
                 self.changed = true;
             }
             return Identified {
@@ -153,6 +168,8 @@ impl Installations {
             digest: digest.to_owned(),
             permissions: permissions.clone(),
             signer: None,
+            first_seen: now(),
+            last_changed: now(),
         });
         if self.records.len() > MAX_INSTALLATIONS {
             self.records.remove(0);

@@ -91,10 +91,13 @@ fn repository_files_validate_cleanly() {
     for entry in std::fs::read_dir(repo().join("extensions")).unwrap() {
         manifests.push(entry.unwrap().path().join("extension.toml"));
     }
-    for entry in std::fs::read_dir(repo().join("crates/ide-extensions/tests/corpus")).unwrap() {
-        manifests.push(entry.unwrap().path());
+    for corpus in ["corpus", "corpus4"] {
+        let dir = repo().join("crates/ide-extensions/tests").join(corpus);
+        for entry in std::fs::read_dir(dir).unwrap() {
+            manifests.push(entry.unwrap().path());
+        }
     }
-    assert!(manifests.len() >= 17);
+    assert!(manifests.len() >= 26);
     for path in manifests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
@@ -147,6 +150,22 @@ fn broken_files_get_real_problems() {
     assert!(!problems("sorite-extension", Format::Toml, &path).is_empty());
     let command = adapter.replace("args = [", "command = \"sh -c gopls\"\nargs = [");
     assert!(!problems("sorite-extension", Format::Toml, &command).is_empty());
+    // Format 5 metadata: accepted in format 5 only, links https only.
+    let v5 = v4.replace("manifest_version = 4", "manifest_version = 5").replace(
+        "permissions = [",
+        "tags = [\"go\"]\nlicense = \"MIT\"\nhomepage = \"https://go.example\"\npermissions = [",
+    );
+    let v5 = v5.replace("\"shell\"", "\"vcs.read\"");
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &v5),
+        Vec::<String>::new()
+    );
+    let in_v4 = v5.replace("manifest_version = 5", "manifest_version = 4");
+    assert!(!problems("sorite-extension", Format::Toml, &in_v4).is_empty());
+    let javascript = v5.replace("https://go.example", "javascript:alert(1)");
+    assert!(!problems("sorite-extension", Format::Toml, &javascript).is_empty());
+    let upper = v5.replace("[\"go\"]", "[\"Go\"]");
+    assert!(!problems("sorite-extension", Format::Toml, &upper).is_empty());
 }
 
 #[test]

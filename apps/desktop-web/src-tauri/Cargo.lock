@@ -1769,6 +1769,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "spdx",
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
@@ -3849,6 +3850,15 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 7.0.8",
+]
+
+[[package]]
+name = "spdx"
+version = "0.13.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25ee68a0bcb4ca2153e4ddaafe134777134e46913edbb2707e139ab5225959f6"
+dependencies = [
+ "smallvec",
 ]
 
 [[package]]
