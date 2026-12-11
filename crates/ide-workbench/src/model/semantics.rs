@@ -43,6 +43,10 @@ pub const HINT_MARGIN_LINES: usize = 60;
 /// growing).
 pub const RETRIES: u32 = 5;
 pub const RETRY_STEP: Duration = Duration::from_secs(2);
+/// A request the core took but the server never answered (a busy server
+/// may drop it, as rust-analyzer does while indexing) is asked again
+/// after this long, [`RETRIES`] times per revision.
+pub const UNANSWERED_AFTER: Duration = Duration::from_secs(2);
 
 /// Bounds on what is held for one document; more is left out (an
 /// outline that the core cut short says so itself).
@@ -203,9 +207,30 @@ struct Ask {
     asked: Option<u64>,
     retries: u32,
     retry_at: Option<Instant>,
+    /// When the last request was taken, and how many were asked again
+    /// unanswered for revision `lost.0`.
+    sent_at: Option<Instant>,
+    lost: (u64, u32),
 }
 
 impl Ask {
+    /// While the answer to this revision's request is missing: forget
+    /// the request once it has gone unanswered long enough (so it is
+    /// asked again), or say when to look again.
+    fn unanswered(&mut self, rev: u64, now: Instant, answered: bool) -> Option<Instant> {
+        if answered || self.asked != Some(rev) || self.lost.1 >= RETRIES {
+            return None;
+        }
+        let at = self.sent_at? + UNANSWERED_AFTER;
+        if now >= at {
+            self.asked = None;
+            self.lost.1 += 1;
+            None
+        } else {
+            Some(at)
+        }
+    }
+
     fn due(&self, rev: u64, now: Instant) -> bool {
         self.asked != Some(rev) && self.retry_at.is_none_or(|at| now >= at)
     }
@@ -218,6 +243,12 @@ impl Ask {
             Ok(()) => {
                 *self = Ask {
                     asked: Some(rev),
+                    sent_at: Some(now),
+                    lost: if self.lost.0 == rev {
+                        self.lost
+                    } else {
+                        (rev, 0)
+                    },
                     ..Ask::default()
                 };
                 None
@@ -257,6 +288,10 @@ pub struct Semantic {
     hints: Vec<(usize, Hint)>,
     /// The character range of the hints held (at the revision taken).
     hints_from: Option<(u64, Range<usize>)>,
+    /// When hints were last asked for, and how many requests went
+    /// unanswered for revision `.0` (see [`UNANSWERED_AFTER`]).
+    hints_sent_at: Option<Instant>,
+    hints_lost: (u64, u32),
     lenses: Vec<(usize, Lens)>,
     lenses_from: Option<u64>,
     /// Lenses with a title, and whether some still wait for one.
@@ -380,6 +415,21 @@ impl Semantic {
                 caret,
             )
         };
+        // Requests a busy server dropped are asked again (bounded).
+        let lost = [
+            self.asked
+                .tokens
+                .unanswered(rev, now, self.tokens_from == Some(rev)),
+            self.asked
+                .lenses
+                .unanswered(rev, now, self.lenses_from == Some(rev)),
+            self.asked
+                .outline
+                .unanswered(rev, now, self.outline_from == Some(rev)),
+        ];
+        for at in lost.into_iter().flatten() {
+            later(at);
+        }
         // Colours, lenses and the outline: after a typing pause.
         if typed < ASK_AFTER {
             if (wants.tokens && self.tokens_from != Some(rev))
@@ -428,11 +478,31 @@ impl Semantic {
                 self.asked.hints.as_ref().is_some_and(|(r, c)| {
                     *r == rev && c.start <= shown.start && shown.end <= c.end
                 });
+            // A request the server dropped is asked again (bounded).
+            let asked = asked && {
+                let lost = if self.hints_lost.0 == rev {
+                    self.hints_lost.1
+                } else {
+                    0
+                };
+                match self.hints_sent_at.map(|t| t + UNANSWERED_AFTER) {
+                    Some(at) if !covered && lost < RETRIES && now >= at => {
+                        self.hints_lost = (rev, lost + 1);
+                        false
+                    }
+                    Some(at) if !covered && lost < RETRIES => {
+                        later(at);
+                        true
+                    }
+                    _ => true,
+                }
+            };
             if !covered && !asked {
                 if rest < HINTS_AFTER {
                     later(now + (HINTS_AFTER - rest));
                 } else {
                     self.asked.hints = Some((rev, around.clone()));
+                    self.hints_sent_at = Some(now);
                     self.sent.hints += 1;
                     let _ = ide.request_inlay_hints(id, around.clone());
                 }
@@ -837,6 +907,34 @@ fn bounded(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unanswered_request_is_asked_again_a_bounded_number_of_times() {
+        let t0 = Instant::now();
+        let mut ask = Ask::default();
+        let mut now = t0;
+        let mut sent = 0;
+        for _ in 0..20 {
+            if ask.due(7, now) {
+                sent += 1;
+                assert_eq!(ask.answered(7, now, Ok(())), None);
+            }
+            // Never answered: looked at again once the wait is over.
+            if let Some(at) = ask.unanswered(7, now, false) {
+                assert_eq!(at, ask.sent_at.unwrap() + UNANSWERED_AFTER);
+            }
+            now += UNANSWERED_AFTER;
+        }
+        assert_eq!(sent, 1 + RETRIES, "asked once, then {RETRIES} more times");
+        // An answer stops it; a new revision starts the count again.
+        let mut ask = Ask::default();
+        ask.answered(8, t0, Ok(()));
+        assert_eq!(ask.unanswered(8, t0 + UNANSWERED_AFTER, true), None);
+        assert!(!ask.due(8, t0 + UNANSWERED_AFTER));
+        ask.lost = (8, RETRIES);
+        ask.answered(9, t0, Ok(()));
+        assert_eq!(ask.lost, (9, 0));
+    }
 
     fn doc(text: &str) -> Document {
         Document::from_text(text)
