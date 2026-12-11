@@ -20,8 +20,9 @@ apps/desktop/src/explorer.rs, editor_host.rs, present.rs, shell_ui.rs and the *_
 
 ## Functional requirements
 
-- **Project tool window** (left, first entry). Header toolbar: focused project view, all files view, Follow Active File as a persistent toggle with a visible selected state, reveal active file, collapse all, more actions. No view drop-down, no footer controls.
+- **Project tool window** (left, first entry). Header toolbar: focused project view, all files view, open files view, Follow Active File as a persistent toggle with a visible selected state, reveal active file, collapse all, more actions. No view drop-down, no footer controls.
 - **Focused project view (interim):** logical projects, modules, packages, dependencies and sources from the project providers that exist; where no provider describes a root, the view says so and shows the files. All Files is the unfiltered tree. The choice persists per workspace. P4-007 to P4-009 replace the interim source with the logical project model without changing the view.
+- **Open Files view (owner decision 2026-12-11):** the open documents, grouped by project where a provider knows the project and by root otherwise, with dirty and pinned indicators, close, and the same context menu as tabs; it reads the tab model and keeps no second list.
 - File operations, multi-root, trust badges, version-control and ignore badges, context menus, local history and drag and drop keep working in both views; the tree uses the shared virtualised tree.
 - **Editor chrome:** tab strip 36 high with dirty and pinned indicators, split groups, breadcrumb row, gutter (line numbers, breakpoints, change markers), scroll bars and the empty-editor state with the mark, all on tokens and shared components.
 - **Output** and any other delivered bottom view become dock tabs with the shared tool-window header.
@@ -60,7 +61,7 @@ apps/desktop/src/explorer.rs, editor_host.rs, present.rs, shell_ui.rs and the *_
 
 ## Required automated and manual tests
 
-- Model tests for the two project views, the toggle persistence and Follow Active File.
+- Model tests for the three project views, the toggle persistence and Follow Active File.
 - Fixtures per ecosystem with a provider (Rust, .NET, Java, JavaScript, C++) show logical structure; a root without one shows the honest fallback.
 - The existing explorer, history and editor tests still pass unchanged or are ported with a recorded reason.
 - Scene snapshots in both themes; real-window check in the deep tier.
