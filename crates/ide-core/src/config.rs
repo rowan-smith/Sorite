@@ -104,6 +104,11 @@ impl ConfigPaths {
         self.dir.join("run-configurations.toml")
     }
 
+    /// Breakpoints per workspace (019).
+    pub fn breakpoints(&self) -> PathBuf {
+        self.dir.join("breakpoints.toml")
+    }
+
     /// Secret values run configurations refer to (owner-only file).
     pub fn run_secrets(&self) -> PathBuf {
         self.dir.join("run-secrets.toml")
