@@ -1,4 +1,5 @@
-//! Tasks panel, task editor and terminal panel.
+//! The Run window's tasks (NF-016) and the task editor. The model is
+//! `ide_workbench::model::tasks`; output is drawn by the editor view.
 //!
 //! Everything here renders core state and sends intents: running,
 //! cancelling and configuring go through `Ide`, which checks trust and
@@ -6,36 +7,40 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{self, Key};
 use ide_core::Ide;
-use ide_core::languages::provider::{OutputStream, TaskAction, TaskSeverity, TestOutcome};
-use ide_core::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskId};
+use ide_core::languages::provider::{TaskAction, TaskSeverity, TestOutcome};
+use ide_core::tasks::{EnvOverride, RunId, TaskCommand, TaskConfig, TaskId};
+use ide_editor_view::View;
+use ide_workbench::model::icons::Icon;
+use ide_workbench::model::tasks::{OutputSource, Tab, Tasks, state_text};
+use ide_workbench::model::terminal::LinkTarget;
 
+use crate::components::{self, ToolItem};
+use crate::editor_host::Host;
+use crate::present::OUTPUT_SLOT;
+use crate::text_view;
 use crate::workflows::named;
 
-/// Output beyond this is not drawn (the run keeps more; see the marker).
-const DRAWN_OUTPUT: usize = 200 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TaskTab {
-    #[default]
-    Output,
-    Errors,
-    Problems,
-    Tests,
-}
-
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct TasksPanel {
-    /// The task the Run button starts.
-    pub selected: Option<TaskId>,
-    /// The run whose results are shown.
-    pub run: Option<RunId>,
-    pub tab: TaskTab,
+    pub model: Tasks,
     /// The selected task's toolchain line and the toolchains its project
     /// can use. Re-read every few seconds; reading them touches the disk
     /// (nothing is run).
     toolchain: Option<ToolchainLine>,
+    /// The output, drawn by the editor view.
+    output: Option<View>,
+    /// Keep the end of the output in view.
+    follow: bool,
+}
+
+impl std::fmt::Debug for TasksPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TasksPanel")
+            .field("model", &self.model)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -52,9 +57,15 @@ impl TasksPanel {
     pub fn refresh_toolchain(&mut self) {
         self.toolchain = None;
     }
+
+    /// Show a run just started, following its output.
+    pub fn show_run(&mut self, run: RunId) {
+        self.model.show_run(run);
+        self.follow = true;
+    }
 }
 
-/// What the tasks panel asks the app to do.
+/// What the Run window asks the app to do.
 #[derive(Debug)]
 pub enum TasksAction {
     Run(TaskId),
@@ -65,41 +76,25 @@ pub enum TasksAction {
     OpenTest(RunId, usize),
     /// Use this toolchain for the project (`None`: forget the choice).
     SelectToolchain(String, Option<PathBuf>),
-    Close,
+    /// Ctrl+click on a file:line in the output.
+    OpenLink(LinkTarget),
 }
 
-fn state_text(state: &RunState) -> String {
-    match state {
-        RunState::Exited {
-            success: true,
-            status,
-            ..
-        } => format!("succeeded ({status})"),
-        RunState::Exited { status, .. } => format!("failed ({status})"),
-        other => other.label(),
-    }
-}
-
-pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<TasksAction> {
+pub fn tasks_panel(
+    ui: &mut egui::Ui,
+    ide: &Ide,
+    panel: &mut TasksPanel,
+    host: &mut Host,
+    font_size: f32,
+) -> Vec<TasksAction> {
     let mut actions = Vec::new();
-    let configs = ide.task_configs();
-    if panel
-        .selected
-        .as_ref()
-        .is_none_or(|id| ide.task_config(id).is_none())
-    {
-        panel.selected = configs.first().map(|c| c.id.clone());
-    }
-    let runs = ide.task_runs();
-    if panel.run.is_none_or(|r| runs.iter().all(|v| v.id != r)) {
-        panel.run = runs.last().map(|r| r.id);
-    }
+    let view = panel.model.view(ide);
+    let configs = &view.configs;
+    let selected = panel.model.selected.clone();
     ui.horizontal(|ui| {
-        ui.strong("Tasks");
-        let selected_label = panel
-            .selected
+        let selected_label = selected
             .as_ref()
-            .and_then(|id| ide.task_config(id))
+            .and_then(|id| configs.iter().find(|c| &c.id == id))
             .map_or_else(|| "No tasks".to_owned(), |c| c.label.clone());
         let label = ui.label("Task:");
         egui::ComboBox::from_id_salt("task-select")
@@ -107,44 +102,61 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
             .show_ui(ui, |ui| {
                 for config in configs {
                     let text = format!("{} ({})", config.label, config.action.label());
-                    ui.selectable_value(&mut panel.selected, Some(config.id.clone()), text);
+                    ui.selectable_value(&mut panel.model.selected, Some(config.id.clone()), text);
                 }
             })
             .response
             .labelled_by(label.id);
-        let selected = panel.selected.clone();
-        if ui
-            .add_enabled(selected.is_some(), egui::Button::new("Start"))
-            .clicked()
-            && let Some(id) = selected.clone()
-        {
-            actions.push(TasksAction::Run(id));
+        let rerun = Tasks::rerun_target(&view);
+        let stop = Tasks::stoppable(&view);
+        let items = [
+            ToolItem {
+                icon: Icon::Play,
+                name: "Run Task",
+                shortcut: None,
+                priority: 5,
+                enabled: selected.is_some(),
+            },
+            ToolItem {
+                icon: Icon::Restart,
+                name: "Run Task Again",
+                shortcut: None,
+                priority: 4,
+                enabled: rerun.is_some() && stop.is_none(),
+            },
+            ToolItem {
+                icon: Icon::Stop,
+                name: "Stop Task",
+                shortcut: None,
+                priority: 4,
+                enabled: stop.is_some(),
+            },
+            ToolItem {
+                icon: Icon::Settings,
+                name: "Edit Task…",
+                shortcut: None,
+                priority: 2,
+                enabled: selected.is_some(),
+            },
+            ToolItem {
+                icon: Icon::Plus,
+                name: "New Command…",
+                shortcut: None,
+                priority: 1,
+                enabled: true,
+            },
+        ];
+        match components::toolbar(ui, "run", &items) {
+            Some(0) => actions.extend(selected.clone().map(TasksAction::Run)),
+            Some(1) => actions.extend(rerun.map(TasksAction::Run)),
+            Some(2) => actions.extend(stop.map(TasksAction::Cancel)),
+            Some(3) => actions.push(TasksAction::Configure(selected.clone())),
+            Some(4) => actions.push(TasksAction::NewCustom),
+            _ => {}
         }
-        if ui
-            .add_enabled(selected.is_some(), egui::Button::new("Edit…"))
-            .clicked()
-        {
-            actions.push(TasksAction::Configure(selected.clone()));
-        }
-        if ui.button("+ Command…").clicked() {
-            actions.push(TasksAction::NewCustom);
-        }
-        let active = panel
-            .run
-            .and_then(|r| runs.iter().find(|v| v.id == r))
-            .filter(|v| v.state.is_active());
-        if let Some(view) = active
-            && ui.button("Cancel").clicked()
-        {
-            actions.push(TasksAction::Cancel(view.id));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("×").on_hover_text("Close").clicked() {
-                actions.push(TasksAction::Close);
-            }
-        });
     });
     let project = panel
+        .model
         .selected
         .as_ref()
         .and_then(|id| ide.task_config(id))
@@ -238,108 +250,103 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
     if configs.is_empty() {
         ui.weak(
             "No tasks yet. Projects offer tasks once their language support provides them; \
-             add your own with + Command….",
+             add your own with New Command….",
         );
     }
-    let Some(view) = panel.run.and_then(|r| runs.iter().find(|v| v.id == r)) else {
+    let Some(run) = view.run() else {
         return actions;
     };
     ui.horizontal(|ui| {
-        if runs.len() > 1 {
+        if view.runs.len() > 1 {
             egui::ComboBox::from_id_salt("task-runs")
-                .selected_text(format!("Run {}", view.id.0))
+                .selected_text(format!("Run {}", run.id.0))
                 .show_ui(ui, |ui| {
-                    for run in runs.iter().rev() {
+                    for r in view.runs.iter().rev() {
                         ui.selectable_value(
-                            &mut panel.run,
-                            Some(run.id),
-                            format!(
-                                "Run {}: {} - {}",
-                                run.id.0,
-                                run.label,
-                                state_text(&run.state)
-                            ),
+                            &mut panel.model.run,
+                            Some(r.id),
+                            format!("Run {}: {} - {}", r.id.0, r.label, state_text(&r.state)),
                         );
                     }
                 });
         }
-        let duration = view
+        let duration = run
             .duration
             .map(|d| format!(" in {:.1} s", d.as_secs_f64()))
             .unwrap_or_default();
         ui.label(format!(
             "{}: {}{duration}",
-            view.label,
-            state_text(&view.state)
+            run.label,
+            state_text(&run.state)
         ));
-        ui.weak(format!("({})", view.provenance));
+        ui.weak(format!("({})", run.provenance));
     });
-    let passed = view
+    let passed = run
         .tests
         .iter()
         .filter(|t| t.result.outcome == TestOutcome::Passed)
         .count();
-    let failed = view
+    let failed = run
         .tests
         .iter()
         .filter(|t| t.result.outcome == TestOutcome::Failed)
         .count();
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut panel.tab, TaskTab::Output, "Output");
-        ui.selectable_value(&mut panel.tab, TaskTab::Errors, "Errors");
+        ui.selectable_value(&mut panel.model.tab, Tab::Output, "Output");
+        ui.selectable_value(&mut panel.model.tab, Tab::Errors, "Errors");
         ui.selectable_value(
-            &mut panel.tab,
-            TaskTab::Problems,
-            format!("Problems ({})", view.problems.len()),
+            &mut panel.model.tab,
+            Tab::Problems,
+            format!("Problems ({})", run.problems.len()),
         );
         ui.selectable_value(
-            &mut panel.tab,
-            TaskTab::Tests,
+            &mut panel.model.tab,
+            Tab::Tests,
             format!("Tests ({passed} passed, {failed} failed)"),
         );
     });
     ui.separator();
-    match panel.tab {
-        TaskTab::Output | TaskTab::Errors => {
-            let stream = if panel.tab == TaskTab::Output {
-                OutputStream::Stdout
-            } else {
-                OutputStream::Stderr
+    match panel.model.tab {
+        Tab::Output | Tab::Errors => {
+            if panel.model.sync_output(ide) {
+                ui.ctx().request_repaint();
+            }
+            let Some(buffer) = panel.model.output() else {
+                return actions;
             };
-            let text = ide.task_output(view.id, stream).unwrap_or_default();
-            let shown = if text.len() > DRAWN_OUTPUT {
-                let mut start = text.len() - DRAWN_OUTPUT;
-                while !text.is_char_boundary(start) {
-                    start += 1;
-                }
-                format!(
-                    "[… showing the last {} KiB …]\n{}",
-                    DRAWN_OUTPUT / 1024,
-                    &text[start..]
-                )
+            let ppp = ui.ctx().pixels_per_point();
+            let theme = ide_workbench::model::tokens::editor_theme(ide.theme());
+            host.prepare(ppp, font_size, &theme);
+            let muted = crate::style::tokens(ui.ctx()).palette.text_muted.0;
+            let src = OutputSource { buffer, muted };
+            let label = if panel.model.tab == Tab::Output {
+                format!("Output: {}", run.label)
             } else {
-                text
+                format!("Errors: {}", run.label)
             };
-            egui::ScrollArea::vertical()
-                .id_salt(("task-output", panel.tab == TaskTab::Output))
-                .stick_to_bottom(true)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(shown).monospace())
-                            .selectable(true)
-                            .wrap_mode(egui::TextWrapMode::Extend),
-                    );
-                });
+            let view = panel.output.get_or_insert_with(text_view::new_view);
+            let line_text = |i: usize| buffer.line(i).to_owned();
+            if let Some(link) = text_view::show(
+                ui,
+                host,
+                view,
+                &src,
+                &line_text,
+                &label,
+                OUTPUT_SLOT,
+                &mut panel.follow,
+            ) {
+                actions.push(TasksAction::OpenLink(link));
+            }
         }
-        TaskTab::Problems => {
+        Tab::Problems => {
             egui::ScrollArea::vertical()
                 .id_salt("task-problems")
                 .show(ui, |ui| {
-                    if view.problems.is_empty() {
+                    if run.problems.is_empty() {
                         ui.weak("The tool reported no problems Sorite could read.");
                     }
-                    for (i, p) in view.problems.iter().enumerate() {
+                    for (i, p) in run.problems.iter().enumerate() {
                         let d = &p.diagnostic;
                         let severity = match d.severity {
                             TaskSeverity::Error => "error",
@@ -355,28 +362,28 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
                         );
                         if p.location.is_some() {
                             if ui.selectable_label(false, text).clicked() {
-                                actions.push(TasksAction::OpenProblem(view.id, i));
+                                actions.push(TasksAction::OpenProblem(run.id, i));
                             }
                         } else {
                             ui.label(text).on_hover_text("Outside the open folder");
                         }
                     }
-                    for line in &view.malformed {
+                    for line in &run.malformed {
                         ui.weak(format!("unreadable: {line}"));
                     }
-                    if view.dropped_items > 0 {
-                        ui.weak(format!("{} more results were not kept", view.dropped_items));
+                    if run.dropped_items > 0 {
+                        ui.weak(format!("{} more results were not kept", run.dropped_items));
                     }
                 });
         }
-        TaskTab::Tests => {
+        Tab::Tests => {
             egui::ScrollArea::vertical()
                 .id_salt("task-tests")
                 .show(ui, |ui| {
-                    if view.tests.is_empty() {
+                    if run.tests.is_empty() {
                         ui.weak("No test results were reported.");
                     }
-                    for (i, t) in view.tests.iter().enumerate() {
+                    for (i, t) in run.tests.iter().enumerate() {
                         let outcome = match t.result.outcome {
                             TestOutcome::Passed => "PASS",
                             TestOutcome::Failed => "FAIL",
@@ -393,7 +400,7 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
                         );
                         if t.location.is_some() {
                             if ui.selectable_label(false, text).clicked() {
-                                actions.push(TasksAction::OpenTest(view.id, i));
+                                actions.push(TasksAction::OpenTest(run.id, i));
                             }
                         } else {
                             ui.label(text);
@@ -472,7 +479,7 @@ impl TaskDraft {
         let args: Vec<String> = if self.args.is_empty() {
             Vec::new()
         } else {
-            self.args.lines().map(str::to_owned).collect()
+            ide_workbench::model::tasks::args_from_text(&self.args)
         };
         let mut config = base.cloned().unwrap_or_else(|| {
             TaskConfig::custom(self.label.clone(), self.action, self.program.clone())

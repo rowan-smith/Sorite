@@ -554,7 +554,7 @@ fn language_acceptance(lang: &'static Lang) {
         h.get_by_label(&format!("{} ({})", config.label, config.action.label()))
             .click_accesskit();
         frames(&mut h, 3);
-        assert_eq!(h.state().tasks.selected.as_ref(), Some(&config.id));
+        assert_eq!(h.state().tasks.model.selected.as_ref(), Some(&config.id));
         h.get_by_label("Use:").click();
         frames(&mut h, 2);
         h.get_by_label_contains(".venv (Python").click();

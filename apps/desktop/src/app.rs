@@ -957,6 +957,7 @@ impl AxiomApp {
                 self.show_view("tasks");
                 let draft = self
                     .tasks
+                    .model
                     .selected
                     .as_ref()
                     .and_then(|t| self.ide.task_config(t))
@@ -1580,8 +1581,7 @@ impl AxiomApp {
 
     fn show_run(&mut self, run: ide_core::tasks::RunId) {
         self.show_view("tasks");
-        self.tasks.run = Some(run);
-        self.tasks.tab = tasks_ui::TaskTab::Output;
+        self.tasks.show_run(run);
     }
 
     /// Run starts the toolbar's selected target (UI-005).
@@ -1633,7 +1633,10 @@ impl AxiomApp {
     }
 
     fn tasks_panel(&mut self, ui: &mut egui::Ui) {
-        for action in tasks_ui::tasks_panel(ui, &self.ide, &mut self.tasks) {
+        let font_size = self.ide.settings().font_size;
+        let actions =
+            tasks_ui::tasks_panel(ui, &self.ide, &mut self.tasks, &mut self.editor, font_size);
+        for action in actions {
             match action {
                 TasksAction::Run(task) => self.run_task(&task),
                 TasksAction::Cancel(run) => self.ide.cancel_task(run),
@@ -1660,7 +1663,10 @@ impl AxiomApp {
                     }
                     self.tasks.refresh_toolchain();
                 }
-                TasksAction::Close => self.hide_view("tasks"),
+                TasksAction::OpenLink(target) => {
+                    let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+                    self.open_link_under(root.as_deref(), target);
+                }
             }
         }
     }
@@ -1768,31 +1774,40 @@ impl AxiomApp {
         }
     }
 
-    /// Ctrl+click on a terminal's file link: the file at its line.
+    /// Ctrl+click on a terminal's file link: the file at its line, under
+    /// the folder the terminal started in.
     fn open_terminal_link(
         &mut self,
         id: ide_workbench::term::TerminalId,
         target: ide_workbench::model::terminal::LinkTarget,
     ) {
+        let root = self.ide.terminal_root(id).map(Path::to_path_buf);
+        self.open_link_under(root.as_deref(), target);
+    }
+
+    /// Open a file link (web links are opened where they are clicked);
+    /// a relative path is under `root`. The core decides whether it may.
+    fn open_link_under(
+        &mut self,
+        root: Option<&Path>,
+        target: ide_workbench::model::terminal::LinkTarget,
+    ) {
         use ide_workbench::model::terminal::LinkTarget;
-        match target {
-            LinkTarget::Url(_) => {}
-            LinkTarget::File { path, line, column } => {
-                let path =
-                    ide_workbench::model::terminal::link_path(self.ide.terminal_root(id), &path);
-                match self.ide.open_file(&path) {
-                    Ok(doc) => {
-                        self.show_document(doc);
-                        if let Some(line) = line {
-                            self.ide
-                                .go_to_line(doc, line as usize, column.map(|c| c as usize));
-                        }
-                        let view = self.views.entry(doc).or_default();
-                        view.scroll_to_caret = true;
-                    }
-                    Err(err) => self.notify(Notice::Error(err.to_string())),
+        let LinkTarget::File { path, line, column } = target else {
+            return;
+        };
+        let path = ide_workbench::model::terminal::link_path(root, &path);
+        match self.ide.open_file(&path) {
+            Ok(doc) => {
+                self.show_document(doc);
+                if let Some(line) = line {
+                    self.ide
+                        .go_to_line(doc, line as usize, column.map(|c| c as usize));
                 }
+                let view = self.views.entry(doc).or_default();
+                view.scroll_to_caret = true;
             }
+            Err(err) => self.notify(Notice::Error(err.to_string())),
         }
     }
 
@@ -2695,7 +2710,7 @@ impl AxiomApp {
                 match picked {
                     Picked::Chosen(i) => {
                         let task = configs[filtered[i]].0.clone();
-                        self.tasks.selected = Some(task.clone());
+                        self.tasks.model.selected = Some(task.clone());
                         self.run_task(&task);
                     }
                     Picked::Cancelled => {}
@@ -2721,7 +2736,7 @@ impl AxiomApp {
                             None => self.ide.add_custom_task(config),
                         };
                         match result {
-                            Ok(id) => self.tasks.selected = Some(id),
+                            Ok(id) => self.tasks.model.selected = Some(id),
                             Err(err) => {
                                 draft.error = Some(err);
                                 next = Some(Dialog::TaskEditor(draft));
