@@ -308,6 +308,11 @@ pub struct View {
     top: usize,
     top_px: f32,
     scroll_x: f32,
+    /// Sticky scroll on, and the header lines pinned in the last frame
+    /// with the height they cover.
+    sticky: bool,
+    sticky_lines: Vec<usize>,
+    sticky_h: f32,
     sels: Vec<Sel>,
     goal_x: Option<f32>,
     /// Hidden line ranges, ascending and disjoint. The line before a range
@@ -366,6 +371,9 @@ impl View {
             top: 0,
             top_px: 0.0,
             scroll_x: 0.0,
+            sticky: false,
+            sticky_lines: Vec::new(),
+            sticky_h: 0.0,
             sels: vec![Sel::default()],
             goal_x: None,
             folds: Vec::new(),
@@ -475,6 +483,17 @@ impl View {
 
     pub fn folds(&self) -> &[Range<usize>] {
         &self.folds
+    }
+
+    /// Pin the headers of the scopes enclosing the top line above the
+    /// text (sticky scroll).
+    pub fn set_sticky(&mut self, on: bool) {
+        self.sticky = on;
+    }
+
+    /// The header lines pinned by the last frame, outermost first.
+    pub fn sticky_lines(&self) -> &[usize] {
+        &self.sticky_lines
     }
 
     /// Fold lines `header + 1..=end` under `header`. Carets inside move to
@@ -1719,6 +1738,16 @@ impl View {
                 self.reveal(sh, src);
                 None
             }
+            Action::Press { x, y, .. }
+                if y < self.sticky_h && x >= self.gutter && !self.sticky_lines.is_empty() =>
+            {
+                // A pinned header: go to it, as the WebView editor does.
+                let row = ((y / sh.style.row_h) as usize).min(self.sticky_lines.len() - 1);
+                let line = self.sticky_lines[row];
+                self.sels = vec![Sel::caret(Pos::new(line, 0))];
+                self.scroll_to_line(line);
+                None
+            }
             Action::Press {
                 x,
                 y,
@@ -2226,6 +2255,7 @@ impl View {
                 color: colors.gutter_bg,
             });
         }
+        self.paint_sticky(sh, src, scene);
         // The drop point of dragged text: a caret that does not blink.
         if let Some(drop) = self.drop_target()
             && let Some((x, y, h)) = self.point_of(sh, src, drop)
@@ -2243,6 +2273,86 @@ impl View {
         stats.built = sh.built - built;
         stats.hits = sh.hits - hits;
         self.stats = stats;
+    }
+
+    /// Sticky scroll: the enclosing scopes' header lines over the top of the
+    /// text, outermost first. What the frame drew under them is cut away;
+    /// each header shows its first row.
+    fn paint_sticky(&mut self, sh: &mut Shared, src: &dyn Source, scene: &mut Scene) {
+        self.sticky_lines.clear();
+        self.sticky_h = 0.0;
+        if !self.sticky {
+            return;
+        }
+        let row_h = sh.style.row_h;
+        let tab = sh.style.tab_width;
+        let max = ((self.height / row_h) as usize / 3).min(crate::structure::MAX_STICKY);
+        // Headers cover lines: settle on the line under the last header.
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let y = lines.len() as f32 * row_h;
+            let Some(top) = self.line_at(y.max(0.0)) else {
+                return;
+            };
+            lines = crate::structure::sticky_lines(src, top, tab, max);
+        }
+        if lines.is_empty() {
+            return;
+        }
+        let h = lines.len() as f32 * row_h;
+        let left = self.gutter;
+        let clip = |r: &mut Rect| {
+            if r.x + r.w <= left || r.y >= h {
+                return true;
+            }
+            if r.y + r.h <= h {
+                return false;
+            }
+            r.h -= h - r.y;
+            r.y = h;
+            true
+        };
+        scene.below.retain_mut(clip);
+        scene.above.retain_mut(clip);
+        scene.carets.retain_mut(clip);
+        scene.glyphs.retain(|g| g.x < left || g.y >= h);
+        let colors = sh.colors.clone();
+        scene.below.push(Rect {
+            x: left,
+            y: 0.0,
+            w: self.width - left,
+            h,
+            color: colors.bg,
+        });
+        scene.above.push(Rect {
+            x: left,
+            y: h - 1.0,
+            w: self.width - left,
+            h: 1.0,
+            color: colors.gutter_fg,
+        });
+        let text_x = self.gutter + Self::pad(sh) - self.scroll_x;
+        for (i, &line) in lines.iter().enumerate() {
+            let y = i as f32 * row_h;
+            let laid = self.lay(sh, src, line, 0);
+            for g in &laid.glyphs {
+                let (gx, gy) = (text_x + g.x, y + g.y);
+                if gx < left || gx >= self.width || g.y >= row_h {
+                    continue;
+                }
+                scene.glyphs.push(Quad {
+                    x: gx,
+                    y: gy,
+                    w: g.slot.w as f32,
+                    h: g.slot.h as f32,
+                    u: g.slot.u as f32,
+                    v: g.slot.v as f32,
+                    color: g.color,
+                });
+            }
+        }
+        self.sticky_lines = lines;
+        self.sticky_h = h;
     }
 
     /// One gutter mark on the first row of a line whose top is at `y`,

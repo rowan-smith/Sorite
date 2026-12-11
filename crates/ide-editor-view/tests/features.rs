@@ -546,3 +546,52 @@ fn selected_text_is_dragged_and_dropped() {
             .is_none()
     );
 }
+
+#[test]
+fn sticky_scroll_pins_the_enclosing_headers_and_goes_to_them() {
+    let mut text = String::from("mod m {\n    fn f() {\n");
+    for i in 0..60 {
+        text.push_str(&format!("        let v{i} = {i};\n"));
+    }
+    text.push_str("    }\n}\n");
+    let (src, mut sh, mut view) = setup(&text);
+    view.set_size(800.0, 400.0);
+    view.set_sticky(true);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    assert!(
+        view.sticky_lines().is_empty(),
+        "nothing above the first line"
+    );
+    view.scroll_to_line(30);
+    view.paint(&mut sh, &src, &mut scene);
+    assert_eq!(view.sticky_lines(), &[0, 1]);
+    // Nothing of the text drawn under the headers but the headers.
+    let row_h = sh.style.row_h;
+    let under: Vec<_> = scene
+        .glyphs
+        .iter()
+        .filter(|g| g.y < 2.0 * row_h && g.x >= view.gutter_width())
+        .collect();
+    let header_glyphs = "modm{fnf(){".len();
+    assert_eq!(under.len(), header_glyphs);
+    // A press on the second header moves the caret to it.
+    let x = view.gutter_width() + 20.0;
+    view.act(
+        &mut sh,
+        &src,
+        Action::Press {
+            x,
+            y: row_h * 1.5,
+            extend: false,
+            add: false,
+            clicks: 1,
+        },
+    );
+    assert_eq!(view.selections()[0].head, Pos::new(1, 0));
+    // Off: no headers.
+    view.scroll_to_line(30);
+    view.set_sticky(false);
+    view.paint(&mut sh, &src, &mut scene);
+    assert!(view.sticky_lines().is_empty());
+}

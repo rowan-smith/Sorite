@@ -61,6 +61,9 @@ fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
 /// atlas and its texture, the scene being built. Created on first use.
 pub struct Host {
     pub(crate) shared: Option<Shared>,
+    /// Sticky scroll in every editor (View > Toggle Sticky Scroll; on, as
+    /// in the WebView editor).
+    pub sticky: bool,
     presenter: Box<dyn Presenter>,
     /// Caret phase (blink after input).
     pub caret: crate::caret::Caret,
@@ -89,6 +92,7 @@ impl Host {
     pub fn with(kind: present::Kind, caret: crate::caret::Mode) -> Self {
         Self {
             shared: None,
+            sticky: true,
             presenter: present::new(kind),
             caret: crate::caret::Caret::new(caret),
             scene: Scene::default(),
@@ -639,6 +643,7 @@ pub fn show(
     let mut view = std::mem::take(&mut state.panes[pane].view);
     view.set_size(size.x, size.y);
     view.set_mark_columns(FOLD_COLUMN + 1);
+    view.set_sticky(host.sticky);
     if main {
         let now = Instant::now();
         state.folding.update(ide, id, now);

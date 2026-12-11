@@ -1125,3 +1125,37 @@ fn indent_guides_follow_the_setting() {
     assert_eq!(guides(""), 8);
     assert_eq!(guides("[editor]\nindent_guides = false\n"), 0);
 }
+
+#[test]
+fn sticky_scroll_is_on_and_toggles_for_every_editor() {
+    let mut text = String::from("fn f() {\n");
+    for i in 0..200 {
+        text.push_str(&format!("    let v{i} = {i};\n"));
+    }
+    text.push_str("}\n");
+    let (_dir, mut h) = editor_in("doc.rs", &text, "", None);
+    let id = doc_id(&h);
+    h.state_mut()
+        .views
+        .get_mut(&id)
+        .unwrap()
+        .view_mut(0)
+        .unwrap()
+        .scroll_to_line(100);
+    frames(&mut h, 2);
+    let pinned = |h: &Harness<'static, AxiomApp>| {
+        h.state().views[&id]
+            .view(0)
+            .unwrap()
+            .sticky_lines()
+            .to_vec()
+    };
+    assert_eq!(pinned(&h), vec![0]);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("view.toggleStickyScroll", &ctx);
+    frames(&mut h, 2);
+    assert!(pinned(&h).is_empty());
+    h.state_mut().run_command("view.toggleStickyScroll", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(pinned(&h), vec![0]);
+}

@@ -38,6 +38,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("editor.copyLineUp", "Copy Line Up", "Edit", &[Editor]),
         ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
         ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
+        (
+            "view.toggleStickyScroll",
+            "Toggle Sticky Scroll",
+            "View",
+            &[Editor],
+        ),
         ("editor.fold", "Fold", "View", &[Editor]),
         ("editor.unfold", "Unfold", "View", &[Editor]),
         ("editor.foldAll", "Fold All", "View", &[Editor]),

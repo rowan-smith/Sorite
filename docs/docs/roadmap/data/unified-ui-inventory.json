@@ -919,11 +919,11 @@
    "note": "One command per tool window; its key comes with the UI-005 key map"
   },
   "view.toggleStickyScroll": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu",
    "place": "Editor: keys; Settings: Editor",
-   "package": "NF-014",
-   "note": ""
+   "package": "NF-013",
+   "note": "Scopes from indentation; the outline's scopes with NF-014"
   },
   "view.toggleTasks": {
    "native": "working",

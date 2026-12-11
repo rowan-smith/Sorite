@@ -114,6 +114,7 @@ pub fn structure() -> Vec<Node> {
                 C("view.togglePinEditor"),
                 C("view.reopenClosedEditor"),
                 S,
+                C("view.toggleStickyScroll"),
                 M(
                     "Folding",
                     vec![

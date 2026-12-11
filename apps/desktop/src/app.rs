@@ -710,6 +710,11 @@ impl AxiomApp {
             ctx.request_repaint();
             return;
         }
+        if id == "view.toggleStickyScroll" {
+            self.editor.sticky = !self.editor.sticky;
+            ctx.request_repaint();
+            return;
+        }
         if let Some(command) = ide_workbench::model::folding::fold_command(id) {
             if let Some(doc) = self.active() {
                 let view = self.views.entry(doc).or_default();

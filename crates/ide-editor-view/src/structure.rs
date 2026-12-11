@@ -51,6 +51,40 @@ pub fn indent_fold_end(src: &dyn Source, line: usize, tab: usize) -> Option<usiz
     (end > line).then_some(end)
 }
 
+/// Headers pinned by sticky scroll at most (the WebView's `MAX_STICKY`).
+pub const MAX_STICKY: usize = 5;
+
+/// Lines looked at above the top line for its enclosing scopes.
+pub const MAX_STICKY_SCAN: usize = 500;
+
+/// The header lines of the indented scopes enclosing line `top`,
+/// outermost first, at most `max` (the innermost kept): each line above
+/// with less indentation than the scope inside it. A blank top line takes
+/// the indentation of the next line with text. The WebView editor's
+/// `stickyLines` without an outline.
+pub fn sticky_lines(src: &dyn Source, top: usize, tab: usize, max: usize) -> Vec<usize> {
+    if top == 0 || top >= src.len_lines() {
+        return Vec::new();
+    }
+    let mut indent = (top..src.len_lines().min(top + 51))
+        .find_map(|l| indent_of(src, l, tab))
+        .unwrap_or(usize::MAX);
+    let mut out = Vec::new();
+    let mut n = top;
+    while n > top.saturating_sub(MAX_STICKY_SCAN) && n > 0 && indent > 0 {
+        n -= 1;
+        if let Some(i) = indent_of(src, n, tab)
+            && i < indent
+        {
+            out.push(n);
+            indent = i;
+        }
+    }
+    out.reverse();
+    let skip = out.len().saturating_sub(max);
+    out.split_off(skip)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,5 +105,19 @@ mod tests {
         assert_eq!(indent_fold_end(&tabs, 0, 4), Some(2));
         assert_eq!(indent_fold_end(&tabs, 1, 4), Some(2));
         assert_eq!(indent_of(&tabs, 2, 4), Some(8));
+    }
+
+    #[test]
+    fn sticky_headers_are_the_enclosing_scopes() {
+        let src = Lines::new("mod m {\n    fn f() {\n        a;\n\n        b;\n    }\n}");
+        assert_eq!(sticky_lines(&src, 4, 4, MAX_STICKY), vec![0, 1]);
+        assert_eq!(
+            sticky_lines(&src, 3, 4, MAX_STICKY),
+            vec![0, 1],
+            "blank: next line's scope"
+        );
+        assert_eq!(sticky_lines(&src, 5, 4, MAX_STICKY), vec![0]);
+        assert_eq!(sticky_lines(&src, 4, 4, 1), vec![1], "innermost kept");
+        assert!(sticky_lines(&src, 0, 4, MAX_STICKY).is_empty());
     }
 }
