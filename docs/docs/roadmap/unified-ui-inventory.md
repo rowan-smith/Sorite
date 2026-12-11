@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 139 working, 27 partial, 34 missing.
+Totals: 144 working, 27 partial, 30 missing.
 
 ## Commands
 
@@ -60,10 +60,11 @@ Totals: 139 working, 27 partial, 34 missing.
 | Select All | `edit.selectAll` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo | `edit.undo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
-| Delete Line | `editor.deleteLine` | none | page command (palette) | missing | Editor: keys | NF-013 |
-| Duplicate Line | `editor.duplicateLine` | none | page command (palette) | missing | Editor: keys and context menu | NF-013 |
-| Move Line Down | `editor.moveLineDown` | none | page command (palette) | missing | Editor: keys | NF-013 |
-| Move Line Up | `editor.moveLineUp` | none | page command (palette) | missing | Editor: keys | NF-013 |
+| Copy Line Up | `editor.copyLineUp` | palette, application menu, key | none (native shell only) | working | Editor: keys | NF-013 |
+| Delete Line | `editor.deleteLine` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
+| Duplicate Line | `editor.duplicateLine` | palette, application menu, key | page command (palette) | working | Editor: keys and context menu | NF-013 |
+| Move Line Down | `editor.moveLineDown` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
+| Move Line Up | `editor.moveLineUp` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Surround With Template… | `editor.surroundWith` | none | page command (palette) | missing | Editor: context menu and keys | NF-013 |
 
 ### Extensions

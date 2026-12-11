@@ -77,6 +77,12 @@ pub fn structure() -> Vec<Node> {
                 C(ids::FIND_IN_FILES),
                 S,
                 C(ids::SELECT_ALL),
+                S,
+                C("editor.moveLineUp"),
+                C("editor.moveLineDown"),
+                C("editor.copyLineUp"),
+                C("editor.duplicateLine"),
+                C("editor.deleteLine"),
             ],
         ),
         M(

@@ -236,6 +236,31 @@ fn several_carets_type_as_one_undo_step() {
 }
 
 #[test]
+fn line_keys_move_copy_and_delete_lines_as_the_webview_editor() {
+    let (_dir, mut h) = editor_with("one\ntwo\nthree\n", "");
+    caret(&mut h, 5); // in "two"
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowUp);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "two\none\nthree\n");
+    assert_eq!(core_selection(&h), (1, 1));
+    h.key_press_modifiers(Modifiers::SHIFT | Modifiers::ALT, Key::ArrowDown);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "two\ntwo\none\nthree\n");
+    assert_eq!(core_selection(&h), (5, 5));
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "two\none\nthree\n");
+    // From the menu or the palette: the same command.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.moveLineDown", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "two\nthree\none\n");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "two\none\nthree\n");
+}
+
+#[test]
 fn split_panes_show_one_document_and_keep_their_own_carets() {
     let (_dir, mut h) = editor_with("one\ntwo\nthree\n", "");
     // Split Editor opens the document in a second editor group.

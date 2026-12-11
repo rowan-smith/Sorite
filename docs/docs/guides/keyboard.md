@@ -126,3 +126,8 @@ The native workbench's own commands. They give way to the shortcuts above on a c
 | Search Everywhere | Ctrl+Shift+A | ⌘⇧A | `search.everywhere` |
 | Toggle Project | Alt+1 | ⌥1 | `view.toggleProject` |
 | Toggle Terminal | Alt+F12 | ⌥F12 | `view.toggleTerminal` |
+| Move Line Up | Alt+Up | ⌥↑ | `editor.moveLineUp` |
+| Move Line Down | Alt+Down | ⌥↓ | `editor.moveLineDown` |
+| Copy Line Up | Alt+Shift+Up | ⌥⇧↑ | `editor.copyLineUp` |
+| Duplicate Line | Alt+Shift+Down | ⌥⇧↓ | `editor.duplicateLine` |
+| Delete Line | Ctrl+Shift+K | ⌘⇧K | `editor.deleteLine` |

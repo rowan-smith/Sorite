@@ -53,7 +53,16 @@ pub struct Press {
 }
 
 impl Press {
+    /// `key` as the core names it, or as a host names the arrows (`Up`,
+    /// `Down`, `Left`, `Right`: egui's names), which become `ArrowUp`...
     pub fn new(key: &str, mods: Mods) -> Self {
+        let key = match key {
+            "Up" => "ArrowUp",
+            "Down" => "ArrowDown",
+            "Left" => "ArrowLeft",
+            "Right" => "ArrowRight",
+            other => other,
+        };
         Self {
             key: key.to_owned(),
             mods,
@@ -189,7 +198,9 @@ pub fn route<'a>(
 /// command whether the menu or the window sees it first.
 pub fn allowed(command: &str, chord: &KeyChord, focus: Focus) -> bool {
     let finding = command == "edit.find" || command == "edit.replace";
-    let editing = command.starts_with("edit.") && !finding;
+    let editing = (command.starts_with("edit.")
+        || crate::model::shell::line_command(command).is_some())
+        && !finding;
     match focus {
         Focus::Dialog => false,
         Focus::Editor => true,
@@ -309,6 +320,15 @@ mod tests {
     fn press(text: &str) -> Press {
         let c = chord(text);
         Press::new(&c.key, mods(c.primary, c.shift, c.alt, false))
+    }
+
+    #[test]
+    fn arrow_keys_match_by_either_name() {
+        let c = chord("Alt+ArrowUp");
+        let alt = mods(false, false, true, false);
+        assert!(matches(&c, &Press::new("Up", alt), Platform::Other));
+        assert!(matches(&c, &Press::new("ArrowUp", alt), Platform::Other));
+        assert!(!matches(&c, &Press::new("Down", alt), Platform::Other));
     }
 
     #[test]

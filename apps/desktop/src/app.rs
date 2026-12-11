@@ -699,6 +699,17 @@ impl AxiomApp {
     }
 
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
+        if let Some(op) = ide_workbench::model::shell::line_command(id) {
+            // The focused editor computes the edit from its own text, on
+            // the next frame, through the same path as its keys.
+            if let Some(doc) = self.active() {
+                let view = self.views.entry(doc).or_default();
+                view.scripted.push(ide_editor_view::Action::Lines(op));
+                view.request_focus = true;
+            }
+            ctx.request_repaint();
+            return;
+        }
         if self.run_shell_command(id) {
             ctx.request_repaint();
             return;

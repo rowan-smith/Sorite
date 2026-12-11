@@ -10,12 +10,14 @@
 
 mod atlas;
 mod layout;
+mod lines;
 pub mod raster;
 pub mod testing;
 mod view;
 
 pub use atlas::Atlas;
 pub use layout::{Colors, LABEL_MAX_CHARS, Label, Shared, Style};
+pub use lines::{LineOp, line_op};
 pub use view::{
     A11Y_BLOCK, A11Y_RUN_CHARS, A11yLimits, A11yLine, A11yTree, Action, Motion, PaintStats, View,
 };
@@ -157,6 +159,16 @@ pub trait Source {
     fn read(&self, line: usize, range: Range<usize>, out: &mut String);
     /// Styling that intersects `range` of the line.
     fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco);
+    /// The terminator after `line` as it is in the text (`"\r\n"`, `"\n"`,
+    /// ...), or `""` for the last line. Line operations move terminators
+    /// rather than write new ones. The default is a line feed.
+    fn line_break(&self, line: usize) -> &'static str {
+        if line + 1 < self.len_lines() {
+            "\n"
+        } else {
+            ""
+        }
+    }
     /// Line-wide tint and gutter marks of a visible line.
     fn marks(&self, line: usize, out: &mut LineMarks) {
         let _ = (line, out);
@@ -216,6 +228,13 @@ pub enum Intent {
     /// Several carets: ascending, non-overlapping changes. After the edit
     /// each caret sits at the end of its inserted text.
     Changes(Vec<Change>),
+    /// A computed edit (line operations): ascending, non-overlapping
+    /// changes, then exactly these selections (positions in the text after
+    /// the changes, primary first). One undo step.
+    Replace {
+        changes: Vec<Change>,
+        selections: Vec<Sel>,
+    },
     /// Dragged text dropped: ascending, non-overlapping changes, then the
     /// inserted text of `changes[select]` selected.
     Drop {

@@ -98,6 +98,8 @@ pub enum Action {
     Preedit(String),
     Commit(String),
     AcceptGhost,
+    /// Move, copy or delete the lines of every selection.
+    Lines(crate::LineOp),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1615,6 +1617,10 @@ impl View {
             Action::Undo => Some(Intent::Undo),
             Action::Redo => Some(Intent::Redo),
             Action::AcceptGhost => self.ghost.take().map(Intent::Paste),
+            Action::Lines(op) => {
+                self.goal_x = None;
+                crate::line_op(src, &self.sels, op)
+            }
             Action::Preedit(t) => {
                 self.preedit = (!t.is_empty()).then_some(t);
                 None

@@ -33,6 +33,11 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
     use CommandContext::{Editor, Workspace};
     &[
         ("view.splitEditor", "Split Editor", "View", &[Editor]),
+        ("editor.moveLineUp", "Move Line Up", "Edit", &[Editor]),
+        ("editor.moveLineDown", "Move Line Down", "Edit", &[Editor]),
+        ("editor.copyLineUp", "Copy Line Up", "Edit", &[Editor]),
+        ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
+        ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
         (
             "workspace.addFolder",
             "Add Folder to Workspace…",
@@ -146,6 +151,20 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("app.exit", "Exit", "File", &[]),
     ]
 };
+
+/// The editor view's line operation for a line command (NF-013): the app
+/// hands it to the focused editor, which computes the edit from its text.
+pub fn line_command(id: &str) -> Option<ide_editor_view::LineOp> {
+    use ide_editor_view::LineOp;
+    Some(match id {
+        "editor.moveLineUp" => LineOp::Move(true),
+        "editor.moveLineDown" => LineOp::Move(false),
+        "editor.copyLineUp" => LineOp::Copy(true),
+        "editor.duplicateLine" => LineOp::Copy(false),
+        "editor.deleteLine" => LineOp::Delete,
+        _ => return None,
+    })
+}
 
 /// Register [`SHELL_COMMANDS`] in the core's registry (frontend kind).
 pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
