@@ -659,6 +659,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
         arguments: serde_json::json!({ "program": program }),
         cwd: f.root.clone(),
         locals_without_side_effects: false,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
     };
     h.state_mut().ide.start_debugging(plan, "notes").unwrap();
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D);
@@ -745,6 +746,7 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
         arguments: serde_json::json!({ "program": program }),
         cwd: f.root.clone(),
         locals_without_side_effects: true,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
     };
     h.state_mut().ide.start_debugging(plan, "main").unwrap();
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D);

@@ -1593,6 +1593,7 @@ impl LanguageProvider for DotnetDebug {
             cwd,
             // netcoredbg may call property getters to show a value.
             locals_without_side_effects: false,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
         })
     }
 }

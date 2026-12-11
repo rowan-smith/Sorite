@@ -32,7 +32,7 @@ use crate::native::{
     MAX_MEMORY_READ, MemoryState, MemoryView, decode_base64,
 };
 
-use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Waker};
+use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Transport, Waker};
 use crate::protocol::Message;
 
 /// Finite limits for one session. Tests inject tiny ones.
@@ -119,7 +119,27 @@ pub struct LaunchSpec {
     pub arguments: Value,
     /// Where the adapter runs (PF-011); only `Local` starts.
     pub target: ExecutionTarget,
+    /// How the adapter is reached.
+    pub transport: Transport,
 }
+
+/// An adapter's `startDebugging` request: run part of the program (a
+/// worker, a child process, the real target behind a launcher) in a new
+/// session joined to the same adapter server. The owner starts it, or
+/// refuses, and answers with [`Session::answer_child`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChildRequest {
+    pub seq: i64,
+    pub request: RequestKind,
+    /// The new session's `launch`/`attach` arguments, as the adapter gave
+    /// them.
+    pub configuration: Value,
+}
+
+/// Child requests waiting for the owner, at most; more are refused.
+const MAX_CHILD_REQUESTS: usize = 4;
+/// Size of a child's configuration, at most.
+const MAX_CHILD_CONFIGURATION: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionState {
@@ -445,6 +465,8 @@ pub enum SessionEvent {
     },
     Ended,
     Failed(String),
+    /// The adapter asked for a child session ([`Session::take_child_requests`]).
+    ChildRequested,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -538,6 +560,7 @@ pub struct Session {
     exit_code: Option<i64>,
     debuggee_pid: Option<u32>,
     refused_reverse: Vec<String>,
+    child_requests: Vec<ChildRequest>,
     /// Moves whenever `poll` handled something (PF-004).
     version: u64,
 }
@@ -613,6 +636,7 @@ impl Session {
     ) -> Result<Self, SessionError> {
         let connection = Connection::spawn(
             &spec.adapter,
+            spec.transport,
             &spec.target,
             owner,
             supervisor,
@@ -690,6 +714,7 @@ impl Session {
             exit_code: None,
             debuggee_pid: None,
             refused_reverse: Vec::new(),
+            child_requests: Vec::new(),
             version: 0,
         };
         let arguments = json!({
@@ -1597,6 +1622,64 @@ impl Session {
         Ok(())
     }
 
+    fn child_request(&self, seq: i64, arguments: &Value) -> Result<ChildRequest, String> {
+        if !matches!(
+            self.state,
+            SessionState::Configuring | SessionState::Running | SessionState::Stopped
+        ) || self.stop_requested
+        {
+            return Err("the session is ending".into());
+        }
+        if self.child_requests.len() >= MAX_CHILD_REQUESTS {
+            return Err("too many child sessions are waiting".into());
+        }
+        let request = match arguments.get("request").and_then(Value::as_str) {
+            Some("launch") => RequestKind::Launch,
+            Some("attach") => RequestKind::Attach,
+            _ => return Err("`request` must be `launch` or `attach`".into()),
+        };
+        let configuration = arguments
+            .get("configuration")
+            .filter(|c| c.is_object())
+            .ok_or("`configuration` must be an object")?;
+        if configuration.to_string().len() > MAX_CHILD_CONFIGURATION {
+            return Err("the child session's configuration is too large".into());
+        }
+        Ok(ChildRequest {
+            seq,
+            request,
+            configuration: configuration.clone(),
+        })
+    }
+
+    /// Child sessions the adapter asked for and the owner has not taken.
+    pub fn child_requests(&self) -> &[ChildRequest] {
+        &self.child_requests
+    }
+
+    /// Child sessions the adapter asked for, oldest first; each must be
+    /// answered with [`Session::answer_child`].
+    pub fn take_child_requests(&mut self) -> Vec<ChildRequest> {
+        std::mem::take(&mut self.child_requests)
+    }
+
+    /// Tell the adapter whether its child session started.
+    pub fn answer_child(&mut self, seq: i64, result: Result<(), String>) {
+        if let Err(reason) = &result {
+            self.push_console(
+                "important",
+                format!("A child session was not started: {reason}"),
+            );
+        }
+        let _ = self.connection.respond(seq, "startDebugging", result);
+    }
+
+    /// The loopback port of the adapter's server (a child session joins
+    /// it); `None` for an adapter on standard input and output.
+    pub fn server_port(&self) -> Option<u16> {
+        self.connection.server_port()
+    }
+
     /// The debuggee, once the adapter has described it.
     pub fn process(&self) -> Option<&ProcessInfo> {
         self.process.as_ref()
@@ -1729,6 +1812,17 @@ impl Session {
                     );
                     self.refused_reverse.push(command);
                     events.push(SessionEvent::Changed);
+                }
+                Incoming::StartDebugging { seq, arguments } => {
+                    match self.child_request(seq, &arguments) {
+                        Ok(request) => {
+                            self.child_requests.push(request);
+                            events.push(SessionEvent::ChildRequested);
+                        }
+                        Err(reason) => {
+                            let _ = self.connection.respond(seq, "startDebugging", Err(reason));
+                        }
+                    }
                 }
                 Incoming::Closed(reason) => self.closed(reason),
             }
@@ -2584,6 +2678,11 @@ impl Session {
             _ => {}
         }
         let _ = events;
+    }
+
+    /// Mask what `parent` masks (a child session of the same program).
+    pub fn inherit_masks(&mut self, parent: &Session) {
+        self.masked = parent.masked.clone();
     }
 
     /// Mask these values in console output from now on (every length;

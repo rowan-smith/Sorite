@@ -62,6 +62,13 @@
 //! written only on the first) and stepping by instruction (recorded as
 //! `STEP <command> <granularity>`). `--overread` answers a memory read with
 //! more bytes than asked for.
+//!
+//! Server (019): `--server` listens on a loopback port, prints
+//! `Debug server listening at 127.0.0.1:<port>` (after `--announce-after
+//! <ms>`, or never with `--never-announce`) and serves each connection as
+//! one session. With `--child`, a session's `configurationDone` asks the
+//! client for a child session (`startDebugging`, configuration with
+//! `__pendingTargetId`) instead of running; the child runs the program.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Write};
@@ -72,7 +79,9 @@ use ide_process::framing::{FrameLimits, read_frame};
 use serde_json::{Value, json};
 
 struct Adapter {
-    out: io::Stdout,
+    out: Box<dyn Write + Send>,
+    /// Launched for a `startDebugging` request of another connection.
+    is_child: bool,
     seq: i64,
     record: Option<String>,
     duplicate: bool,
@@ -286,6 +295,37 @@ fn main() {
         // Left running on purpose: the test checks the tree is killed.
         std::mem::forget(child);
     }
+    if flag("--server") {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        if let Some(delay) = value("--announce-after") {
+            std::thread::sleep(Duration::from_millis(delay.parse().unwrap_or(0)));
+        }
+        if !flag("--never-announce") {
+            println!("starting up");
+            println!("Debug server listening at 127.0.0.1:{port}");
+        }
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let args = args.clone();
+            std::thread::spawn(move || {
+                let input = stream.try_clone().expect("clone stream");
+                serve(&args, Box::new(input), Box::new(stream));
+            });
+        }
+        return;
+    }
+    serve(&args, Box::new(io::stdin()), Box::new(io::stdout()));
+}
+
+fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + Send>) {
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let value = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let delays: HashMap<String, Duration> = args
         .windows(2)
         .filter(|w| w[0] == "--delay")
@@ -295,7 +335,8 @@ fn main() {
         })
         .collect();
     let mut adapter = Adapter {
-        out: io::stdout(),
+        out,
+        is_child: false,
         seq: 0,
         record: value("--record"),
         duplicate: flag("--duplicate-responses"),
@@ -315,8 +356,7 @@ fn main() {
         threads: flag("--threads"),
         native: flag("--native"),
     };
-    let stdin = io::stdin();
-    let mut reader = BufReader::new(stdin.lock());
+    let mut reader = BufReader::new(input);
     let limits = FrameLimits::default();
     while let Ok(Some(bytes)) = read_frame(&mut reader, &limits) {
         let Ok(message) = Message::parse(&bytes) else {
@@ -387,6 +427,7 @@ fn main() {
                     adapter.respond(seq, &command, Err("no such program".into()));
                     continue;
                 }
+                adapter.is_child = arguments["__pendingTargetId"].is_string();
                 adapter.program_path = arguments["program"].as_str().unwrap_or_default().into();
                 adapter.program = std::fs::read_to_string(&adapter.program_path)
                     .unwrap_or_default()
@@ -539,7 +580,24 @@ fn main() {
             }
             "configurationDone" => {
                 adapter.respond(seq, &command, Ok(Value::Null));
-                adapter.run();
+                if flag("--child") && !adapter.is_child {
+                    // The program runs in a child session (as js-debug
+                    // does): ask the client to start one.
+                    let seq = adapter.next_seq();
+                    let configuration = json!({
+                        "type": "fake",
+                        "request": "launch",
+                        "program": adapter.program_path,
+                        "__pendingTargetId": "child-1"
+                    });
+                    adapter.write(&Message::Request {
+                        seq,
+                        command: "startDebugging".into(),
+                        arguments: json!({ "request": "launch", "configuration": configuration }),
+                    });
+                } else {
+                    adapter.run();
+                }
             }
             "threads" => {
                 adapter.respond(

@@ -100,6 +100,7 @@ fn plan(f: &Fixture, adapter_id: &str, locals_without_side_effects: bool) -> Lau
         arguments: serde_json::json!({ "program": f.program }),
         cwd: f.root.clone(),
         locals_without_side_effects,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
     }
 }
 

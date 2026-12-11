@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ide_debug::{
     AdapterCommand, Children, LaunchSpec, Limits, RequestKind, Session, SessionEvent, SessionState,
-    WatchResult,
+    Transport, WatchResult,
 };
 use ide_process::{Owner, Supervisor};
 use serde_json::json;
@@ -36,6 +36,7 @@ struct Fixture {
     program: PathBuf,
     record: PathBuf,
     supervisor: Supervisor,
+    transport: Transport,
 }
 
 fn fixture(program: &str) -> Fixture {
@@ -47,6 +48,7 @@ fn fixture(program: &str) -> Fixture {
         program: program_path,
         dir,
         supervisor: Supervisor::new(),
+        transport: Transport::Stdio,
     }
 }
 
@@ -56,6 +58,26 @@ impl Fixture {
         flags: &[&str],
         limits: Limits,
         breakpoints: &[u32],
+    ) -> Result<Session, ide_debug::SessionError> {
+        let arguments = json!({ "program": self.program });
+        self.launch(
+            flags,
+            limits,
+            breakpoints,
+            self.transport,
+            RequestKind::Launch,
+            arguments,
+        )
+    }
+
+    fn launch(
+        &self,
+        flags: &[&str],
+        limits: Limits,
+        breakpoints: &[u32],
+        transport: Transport,
+        request: RequestKind,
+        arguments: serde_json::Value,
     ) -> Result<Session, ide_debug::SessionError> {
         let mut args: Vec<String> = flags.iter().map(|f| (*f).to_owned()).collect();
         args.extend([
@@ -70,9 +92,10 @@ impl Fixture {
                 env: Vec::new(),
             },
             adapter_id: "fake".into(),
-            request: RequestKind::Launch,
-            arguments: json!({ "program": self.program }),
+            request,
+            arguments,
             target: ide_process::ExecutionTarget::Local,
+            transport,
         };
         let mut initial = BTreeMap::new();
         if !breakpoints.is_empty() {
@@ -867,4 +890,143 @@ fn registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop() {
     }
     session.stop();
     pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it() {
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let mut parent = f
+        .start(&["--server", "--child"], Limits::default(), &[2])
+        .unwrap();
+    let server = parent.adapter_pid();
+    assert!(server > 0);
+    let events = pump(&mut parent, "the child request", |s| {
+        !s.child_requests().is_empty()
+    });
+    assert!(events.contains(&SessionEvent::ChildRequested));
+    let port = parent.server_port().expect("the server's port");
+    let request = parent.take_child_requests().remove(0);
+    assert_eq!(request.request, RequestKind::Launch);
+    assert_eq!(request.configuration["__pendingTargetId"], "child-1");
+
+    // The child joins the same server; no process of its own.
+    let mut child = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[2],
+            Transport::Connect { port },
+            request.request,
+            request.configuration.clone(),
+        )
+        .unwrap();
+    parent.answer_child(request.seq, Ok(()));
+    assert_eq!(child.adapter_pid(), 0);
+    assert_eq!(child.server_port(), Some(port));
+    pump(&mut child, "the child's stop", |s| stopped_at(s, 2));
+    pump(&mut parent, "the answer", |_| {
+        f.notes().contains(&"ANSWER startDebugging true".to_owned())
+    });
+    // The parent itself never stopped.
+    assert_eq!(*parent.state(), SessionState::Running);
+
+    // Ending the child leaves the parent and its server running.
+    child.stop();
+    pump(&mut child, "the child's end", |s| !s.state().is_live());
+    parent.poll(Instant::now());
+    assert!(parent.state().is_live());
+    if cfg!(unix) {
+        assert!(alive(server));
+    }
+    parent.stop();
+    pump(&mut parent, "the end", |s| !s.state().is_live());
+    if cfg!(unix) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive(server) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(server), "the adapter server outlived its session");
+    }
+}
+
+#[test]
+fn a_refused_child_is_reported_and_a_silent_server_fails_the_session() {
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let mut parent = f
+        .start(&["--server", "--child"], Limits::default(), &[])
+        .unwrap();
+    pump(&mut parent, "the child request", |s| {
+        !s.child_requests().is_empty()
+    });
+    let request = parent.take_child_requests().remove(0);
+    parent.answer_child(request.seq, Err("too many debug sessions".into()));
+    pump(&mut parent, "the refusal", |s| {
+        s.console()
+            .any(|l| l.text.contains("too many debug sessions"))
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !f
+        .notes()
+        .contains(&"ANSWER startDebugging false".to_owned())
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the adapter never got the refusal"
+        );
+        parent.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    parent.stop();
+    pump(&mut parent, "the end", |s| !s.state().is_live());
+
+    // A server that never says where it listens: the launch times out
+    // and the process is ended.
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let limits = Limits {
+        launch_timeout: Duration::from_millis(300),
+        stop_grace: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let mut session = f
+        .start(&["--server", "--never-announce"], limits, &[])
+        .unwrap();
+    let pid = session.adapter_pid();
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert!(
+        matches!(session.state(), SessionState::Failed(_)),
+        "{:?}",
+        session.state()
+    );
+    if cfg!(unix) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(pid));
+    }
+
+    // A port nothing listens on.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[],
+            Transport::Connect { port },
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert!(
+        matches!(session.state(), SessionState::Failed(m) if m.contains("could not connect")),
+        "{:?}",
+        session.state()
+    );
 }

@@ -69,6 +69,7 @@ fn plan(f: &Fixture, request: DebugRequest) -> LaunchPlan {
         arguments: serde_json::json!({ "program": f.program }),
         cwd: f.root.clone(),
         locals_without_side_effects: false,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
     }
 }
 
