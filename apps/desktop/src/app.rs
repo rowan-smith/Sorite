@@ -19,11 +19,12 @@ use ide_workbench::model::palette::Category;
 use ide_workbench::model::run::Running;
 use ide_workbench::model::toolbar::{self, Slot};
 
-use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
+use crate::debug_ui::DebugPanel;
 use crate::editor_host::{self, ViewState};
 use crate::tasks_ui::{self, DraftAction, TaskDraft, TasksAction, TasksPanel};
 use crate::workflows::{self, FindAction, FindBar, Picked, Picker, Review, ReviewAction};
 use crate::{Args, style};
+use ide_workbench::model::debug::{self as debug_model, DebugTarget, Intent as DebugAction};
 use ide_workbench::model::layouts::Layouts;
 use ide_workbench::model::palette::Palette;
 use ide_workbench::model::shell::Shell;
@@ -965,19 +966,16 @@ impl AxiomApp {
                 self.dialog = Some(Dialog::TaskEditor(Box::new(draft)));
             }
             ids::NEW_TERMINAL => self.new_terminal(),
-            ids::DEBUG_START => {
-                let live = self
-                    .ide
-                    .debug_session()
-                    .is_some_and(|s| s.state().is_live());
-                if live {
-                    self.debug_action(DebugAction::Continue);
-                } else {
+            ids::DEBUG_START => match debug_model::start_or_continue(&self.ide) {
+                debug_model::F5::Continue => self.debug_action(DebugAction::Continue),
+                debug_model::F5::Nothing => self.show_view("debug"),
+                debug_model::F5::Start => {
                     self.show_view("debug");
                     self.discover_tasks();
                     let targets = self.debug_targets();
                     let target = self
                         .debug
+                        .model
                         .target
                         .clone()
                         .filter(|t| targets.contains(t))
@@ -989,7 +987,7 @@ impl AxiomApp {
                         )),
                     }
                 }
-            }
+            },
             ids::DEBUG_STOP => self.debug_action(DebugAction::Stop),
             // The toolbar's Run, Stop and Rerun are the core's commands
             // (Phase 3 018). Until the native run configurations (after
@@ -1671,73 +1669,37 @@ impl AxiomApp {
         }
     }
 
-    fn debug_targets(&self) -> Vec<DebugTarget> {
+    pub(crate) fn debug_targets(&self) -> Vec<DebugTarget> {
         let active = self
             .active()
             .and_then(|d| self.ide.document(d))
             .map(|d| d.path.clone());
-        debug_ui::targets(&self.ide, active)
+        debug_model::targets(&self.ide, active.as_deref())
     }
 
     fn debug_panel(&mut self, ui: &mut egui::Ui) {
         let targets = self.debug_targets();
-        for action in debug_ui::debug_panel(ui, &self.ide, &mut self.debug, &targets) {
-            self.debug_action(action);
+        let font_size = self.ide.settings().font_size;
+        let intents = crate::debug_ui::show(
+            ui,
+            &self.ide,
+            &mut self.debug,
+            &mut self.labels,
+            &mut self.editor,
+            font_size,
+            targets,
+        );
+        for intent in intents {
+            self.debug_action(intent);
         }
     }
 
-    fn debug_action(&mut self, action: DebugAction) {
-        let result = match action {
-            DebugAction::Start(target) => {
-                self.debug.target = Some(target.clone());
-                match target {
-                    DebugTarget::Program { project, path } => {
-                        self.ide.debug_program(&project, &path).map(|_| ())
-                    }
-                    DebugTarget::Artifact { run, target } => {
-                        self.ide.debug_artifact(run, &target).map(|_| ())
-                    }
-                }
-            }
-            DebugAction::Continue => self.ide.debug_continue(),
-            DebugAction::Pause => self.ide.debug_pause(),
-            DebugAction::StepOver => self.ide.debug_step_over(),
-            DebugAction::StepIn => self.ide.debug_step_in(),
-            DebugAction::StepOut => self.ide.debug_step_out(),
-            DebugAction::Stop => {
-                self.ide.debug_stop();
-                Ok(())
-            }
-            DebugAction::SelectFrame(frame) => self.ide.debug_select_frame(frame).map(|events| {
-                self.handle_ide_events(events);
-            }),
-            DebugAction::MoreFrames => self.ide.debug_load_more_frames(),
-            DebugAction::Expand(reference) => self.ide.debug_expand(reference),
-            DebugAction::Collapse(reference) => {
-                self.ide.debug_collapse(reference);
-                Ok(())
-            }
-            DebugAction::AddWatch(expression) => self.ide.debug_add_watch(&expression).map(|_| ()),
-            DebugAction::EvaluateWatch(id) => self.ide.debug_evaluate_watch(id),
-            DebugAction::RemoveWatch(id) => {
-                self.ide.debug_remove_watch(id);
-                Ok(())
-            }
-            DebugAction::SetPrediction(on) => {
-                self.ide.set_prediction_enabled(on);
-                Ok(())
-            }
-            DebugAction::SetPredictionFor(language, value) => {
-                self.ide.set_prediction_for_language(&language, value);
-                Ok(())
-            }
-            DebugAction::Close => {
-                self.hide_view("debug");
-                Ok(())
-            }
-        };
-        if let Err(err) = result {
-            self.notify(Notice::Warning(err));
+    /// Hand a debugger intent to the core through the Debugger's model
+    /// (the one debugger state); the editor follows frame changes.
+    fn debug_action(&mut self, intent: DebugAction) {
+        match self.debug.model.apply(&mut self.ide, intent) {
+            Ok(events) => self.handle_ide_events(events),
+            Err(err) => self.notify(Notice::Warning(err)),
         }
     }
 

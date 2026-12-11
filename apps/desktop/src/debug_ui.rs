@@ -1,228 +1,215 @@
-//! Debug panel: what to debug, the toolbar, call stack, variables, watch
-//! expressions and the debug console.
+//! The Debugger in the bottom dock (NF-017). The model is
+//! `ide_workbench::model::debug`: one debugger state that the editor's
+//! gutter and the toolbar read too. This draws it and forwards intents.
 //!
-//! Everything shown is core state; every button is an intent the core
-//! checks. Variables are fetched only when a scope or value is opened, and
-//! watch expressions only when the user evaluates them. Nothing here knows
-//! about a particular language or adapter.
+//! Rows (call stack, variables, watches, breakpoints, threads) are laid
+//! out by the editor view's text layout; the console is drawn by the
+//! editor view. Variables are fetched only when a node is opened, watches
+//! only when evaluated. Hiding the dock never ends a session.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Color32, Key, Role, WidgetInfo};
 use ide_core::Ide;
-use ide_core::debug::{Children, SessionState, SourceMatch, WatchResult};
-use ide_core::tasks::RunId;
+use ide_editor_view::View;
+use ide_workbench::model::debug::{
+    self as model, BreakpointKind, DebugTarget, DebugView, Debugger, Intent, Tab, VarKind,
+};
+use ide_workbench::model::icons::Icon;
 
-/// Something the user can debug.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DebugTarget {
-    /// A source program of a project (for example a Python file).
-    Program { project: String, path: PathBuf },
-    /// An executable a build reported.
-    Artifact { run: RunId, target: String },
-}
+use crate::components::{self, ToolItem, TreeKey};
+use crate::editor_host::Host;
+use crate::icons;
+use crate::labels::Labels;
+use crate::present::DEBUG_CONSOLE_SLOT;
+use crate::style;
+use crate::text_view;
+use crate::workflows::named;
 
-impl DebugTarget {
-    pub fn label(&self) -> String {
-        match self {
-            DebugTarget::Program { path, .. } => path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            DebugTarget::Artifact { target, run } => format!("{target} (build run {})", run.0),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct DebugPanel {
-    pub target: Option<DebugTarget>,
-    watch_input: String,
-    /// Variable references the user opened, for this stop.
-    expanded: BTreeSet<i64>,
-    suspend: Option<(u64, u64)>,
+    pub model: Debugger,
+    /// The console, drawn by the editor view.
+    console: Option<View>,
+    follow: bool,
 }
 
-#[derive(Debug)]
-pub enum DebugAction {
-    Start(DebugTarget),
-    Continue,
-    Pause,
-    StepOver,
-    StepIn,
-    StepOut,
-    Stop,
-    SelectFrame(i64),
-    MoreFrames,
-    Expand(i64),
-    Collapse(i64),
-    AddWatch(String),
-    EvaluateWatch(u64),
-    RemoveWatch(u64),
-    /// Prediction on or off for every language without an override.
-    SetPrediction(bool),
-    /// Override prediction for one language (`None` follows the global
-    /// setting).
-    SetPredictionFor(ide_core::languages::LanguageId, Option<bool>),
-    Close,
-}
-
-/// Targets available now: the active Python-like source file of a project
-/// whose debug provider runs sources, and executables of finished builds.
-pub fn targets(ide: &Ide, active_file: Option<PathBuf>) -> Vec<DebugTarget> {
-    let mut targets = Vec::new();
-    if let Some(path) = active_file
-        && let Some(project) = ide.single_file_debug_project(&path)
-    {
-        targets.push(DebugTarget::Program {
-            project: project.id.clone(),
-            path,
-        });
+impl std::fmt::Debug for DebugPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DebugPanel")
+            .field("model", &self.model)
+            .finish_non_exhaustive()
     }
-    let mut seen = BTreeSet::new();
-    for run in ide.task_runs().iter().rev() {
-        for artifact in run.artifacts.iter().filter(|a| !a.test) {
-            if seen.insert(artifact.target.clone()) {
-                targets.push(DebugTarget::Artifact {
-                    run: run.id,
-                    target: artifact.target.clone(),
-                });
-            }
-        }
-    }
-    targets
 }
 
-pub fn debug_panel(
+/// The execution controls, in the shared toolbar's order.
+fn controls(view: &DebugView) -> [(ToolItem<'static>, Option<Intent>); 8] {
+    let c = view.controls;
+    let item = |icon, name, shortcut, priority, enabled| ToolItem {
+        icon,
+        name,
+        shortcut,
+        priority,
+        enabled,
+    };
+    [
+        (
+            item(
+                Icon::Bug,
+                "Start Debugging",
+                Some("F5"),
+                6,
+                !c.live && c.can_start,
+            ),
+            None,
+        ),
+        (
+            item(Icon::Play, "Continue", Some("F5"), 6, c.paused),
+            Some(Intent::Continue),
+        ),
+        (
+            item(Icon::Pause, "Pause", Some("F6"), 5, c.running),
+            Some(Intent::Pause),
+        ),
+        (
+            item(Icon::StepOver, "Step Over", Some("F10"), 5, c.paused),
+            Some(Intent::StepOver),
+        ),
+        (
+            item(Icon::StepInto, "Step Into", Some("F11"), 4, c.paused),
+            Some(Intent::StepIn),
+        ),
+        (
+            item(Icon::StepOut, "Step Out", Some("Shift+F11"), 4, c.paused),
+            Some(Intent::StepOut),
+        ),
+        (
+            item(Icon::Restart, "Restart Debugging", None, 3, c.can_restart),
+            Some(Intent::Restart),
+        ),
+        (
+            item(Icon::Stop, "Stop Debugging", Some("Shift+F5"), 6, c.live),
+            Some(Intent::Stop),
+        ),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn show(
     ui: &mut egui::Ui,
     ide: &Ide,
     panel: &mut DebugPanel,
-    targets: &[DebugTarget],
-) -> Vec<DebugAction> {
-    let mut actions = Vec::new();
-    let session = ide.debug_session();
-    let state = session.map(|s| s.state().clone());
-    let live = state.as_ref().is_some_and(SessionState::is_live);
-    let paused = state == Some(SessionState::Stopped);
-    let running = state == Some(SessionState::Running);
-    // References are only valid for one stop.
-    let stop = ide
-        .debug_label()
-        .zip(session.map(|s| s.suspend_generation()))
-        .map(|((id, _), g)| (id, g));
-    if stop != panel.suspend {
-        panel.expanded.clear();
-        panel.suspend = stop;
-    }
-    if panel.target.as_ref().is_none_or(|t| !targets.contains(t)) {
-        panel.target = targets.first().cloned();
-    }
+    labels: &mut Labels,
+    host: &mut Host,
+    font_size: f32,
+    targets: Vec<DebugTarget>,
+) -> Vec<Intent> {
+    let mut intents = Vec::new();
+    let view = panel.model.view(ide, targets);
+    let c = style::colors(ui.ctx());
 
+    // Target, execution controls, session.
     ui.horizontal(|ui| {
-        ui.strong("Debug");
         let label = ui.label("Target:");
+        let chosen = panel
+            .model
+            .target
+            .as_ref()
+            .map_or_else(|| "Nothing to debug".to_owned(), DebugTarget::label);
         egui::ComboBox::from_id_salt("debug-target")
-            .selected_text(
-                panel
-                    .target
-                    .as_ref()
-                    .map_or_else(|| "Nothing to debug".to_owned(), DebugTarget::label),
-            )
+            .selected_text(chosen)
             .show_ui(ui, |ui| {
-                for target in targets {
-                    ui.selectable_value(&mut panel.target, Some(target.clone()), target.label());
+                for target in &view.targets {
+                    ui.selectable_value(
+                        &mut panel.model.target,
+                        Some(target.clone()),
+                        target.label(),
+                    );
                 }
             })
             .response
             .labelled_by(label.id);
-        if !live {
-            if ui
-                .add_enabled(panel.target.is_some(), egui::Button::new("Start Debugging"))
-                .on_hover_text("F5")
-                .clicked()
-                && let Some(target) = panel.target.clone()
-            {
-                actions.push(DebugAction::Start(target));
-            }
-        } else {
-            let button = |ui: &mut egui::Ui, enabled: bool, text: &str, key: &str| {
-                ui.add_enabled(enabled, egui::Button::new(text))
-                    .on_hover_text(key)
-                    .clicked()
-            };
-            if button(ui, paused, "Continue", "F5") {
-                actions.push(DebugAction::Continue);
-            }
-            if button(ui, running, "Pause", "F6") {
-                actions.push(DebugAction::Pause);
-            }
-            if button(ui, paused, "Step Over", "F10") {
-                actions.push(DebugAction::StepOver);
-            }
-            if button(ui, paused, "Step Into", "F11") {
-                actions.push(DebugAction::StepIn);
-            }
-            if button(ui, paused, "Step Out", "Shift+F11") {
-                actions.push(DebugAction::StepOut);
-            }
-            if button(ui, true, "Stop", "Shift+F5") {
-                actions.push(DebugAction::Stop);
+        let items = controls(&view);
+        let tools: Vec<ToolItem<'_>> = items
+            .iter()
+            .map(|(i, _)| ToolItem {
+                icon: i.icon,
+                name: i.name,
+                shortcut: i.shortcut,
+                priority: i.priority,
+                enabled: i.enabled,
+            })
+            .collect();
+        if let Some(i) = components::toolbar(ui, "debug", &tools) {
+            match &items[i].1 {
+                Some(intent) => intents.push(intent.clone()),
+                None => intents.extend(panel.model.target.clone().map(Intent::Start)),
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("×").on_hover_text("Close").clicked() {
-                actions.push(DebugAction::Close);
-            }
-        });
+        if view.sessions.len() > 1 {
+            let label = ui.label("Session:");
+            let current = view
+                .sessions
+                .iter()
+                .find(|s| s.focused)
+                .map_or_else(String::new, |s| s.text.clone());
+            egui::ComboBox::from_id_salt("debug-session")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for s in &view.sessions {
+                        let text = format!("{}{}", "  ".repeat(s.level), s.text);
+                        if ui.selectable_label(s.focused, text).clicked() {
+                            intents.push(Intent::Focus(s.id));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        }
     });
-    if targets.is_empty() && !live {
+    if view.targets.is_empty() && !view.controls.live {
         ui.weak(
             "Nothing to debug yet. Build a Rust or .NET project (its executables appear here), \
              or open a Python file of a discovered project.",
         );
     }
-    let Some(session) = session else {
-        return actions;
-    };
-    // Status line.
-    let mut status = format!(
-        "{}: {}",
-        ide.debug_label().map(|(_, l)| l).unwrap_or_default(),
-        session.state().label()
-    );
-    if let Some(stop) = session.stop_info() {
-        status.push_str(&format!(" ({})", stop.reason));
-        if let Some(text) = stop.text.as_ref().or(stop.description.as_ref()) {
-            status.push_str(&format!(": {text}"));
-        }
+    if let Some(status) = &view.status {
+        let r = ui.label(status);
+        r.widget_info(|| WidgetInfo::labeled(Role::Status, true, status));
     }
-    if let Some(code) = session.exit_code() {
-        status.push_str(&format!(" - exit code {code}"));
+    for warning in view.exception.iter().chain(&view.source_warning) {
+        ui.colored_label(c.warning, warning);
     }
-    ui.label(status);
-    if let Some(exception) = session.exception() {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            format!(
-                "Exception {}: {}",
-                exception.id,
-                exception.description.as_deref().unwrap_or("")
-            ),
-        );
-    }
-    if let Some((path, _)) = ide.debug_position()
-        && let SourceMatch::Changed(why) = ide.debug_source_match(path)
-    {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            format!("The source shown may not be the code that runs: {why}."),
-        );
-    }
+    prediction(ui, &view, &mut intents);
 
-    // Prediction of the next steps, from the source and observed values.
+    // Tabs.
     ui.horizontal(|ui| {
-        let mut on = ide.prediction_settings().enabled;
+        for tab in Tab::ALL {
+            let title = match tab {
+                Tab::Watches if !view.watches.is_empty() => {
+                    format!("{} ({})", tab.title(), view.watches.len())
+                }
+                Tab::Breakpoints if !view.breakpoints.is_empty() => {
+                    format!("{} ({})", tab.title(), view.breakpoints.len())
+                }
+                _ => tab.title().to_owned(),
+            };
+            ui.selectable_value(&mut panel.model.tab, tab, title);
+        }
+    });
+    ui.separator();
+    match panel.model.tab {
+        Tab::Variables => variables_tab(ui, panel, labels, &view, &mut intents),
+        Tab::Watches => watches_tab(ui, panel, labels, &view, &mut intents),
+        Tab::Console => console_tab(ui, ide, panel, host, font_size, &view, &mut intents),
+        Tab::Breakpoints => breakpoints_tab(ui, labels, &view, &mut intents),
+        Tab::Threads => threads_tab(ui, labels, &view, &mut intents),
+    }
+    intents
+}
+
+fn prediction(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<Intent>) {
+    let p = &view.prediction;
+    ui.horizontal(|ui| {
+        let mut on = p.enabled;
         if ui
             .checkbox(&mut on, "Predict next steps")
             .on_hover_text(
@@ -231,207 +218,435 @@ pub fn debug_panel(
             )
             .changed()
         {
-            actions.push(DebugAction::SetPrediction(on));
+            intents.push(Intent::SetPrediction(on));
         }
-        if let Some((path, _)) = ide.debug_position() {
-            let language = ide.languages().detect(path);
-            let id = language.id.clone();
-            let overridden = ide
-                .prediction_settings()
-                .languages
-                .get(id.as_str())
-                .copied();
-            let mut for_language = overridden.unwrap_or(on);
+        if let Some(language) = &p.language {
+            let mut for_language = language.on;
             if ui
                 .checkbox(&mut for_language, format!("for {}", language.name))
                 .changed()
             {
-                let value = (for_language != on).then_some(for_language);
-                actions.push(DebugAction::SetPredictionFor(id, value));
+                let value = (for_language != p.enabled).then_some(for_language);
+                intents.push(Intent::SetPredictionFor(language.id.clone(), value));
             }
         }
     });
-    if let Some(status) = crate::prediction_ui::status(ide.prediction()) {
-        let response = ui.label(status);
-        if let ide_core::prediction::PredictionView::Ready { result, .. } = ide.prediction() {
-            response.on_hover_text(crate::prediction_ui::explanation(result));
+    if let Some(status) = &p.status {
+        let r = ui.label(status);
+        if let Some(explanation) = &p.explanation {
+            r.on_hover_text(explanation);
         }
     }
+    let Some(parts) = &p.parts else {
+        return;
+    };
+    egui::CollapsingHeader::new("Prediction details")
+        .id_salt("debug-prediction")
+        .show(ui, |ui| {
+            let groups = [
+                ("Observed (read from the paused program)", &parts.observed),
+                ("From the source", &parts.from_source),
+                ("Predicted (nothing was run)", &parts.predicted),
+                ("Assumed", &parts.assumptions),
+            ];
+            for (title, lines) in groups {
+                if lines.is_empty() {
+                    continue;
+                }
+                ui.strong(title);
+                for line in lines {
+                    ui.label(format!("• {line}"));
+                }
+            }
+            if parts.truncated {
+                ui.weak("Some annotations were left out (limit reached).");
+            }
+        });
+}
 
-    ui.columns(3, |columns| {
-        // Call stack.
+fn row_height(ui: &egui::Ui) -> f32 {
+    let t = style::tokens(ui.ctx());
+    t.sizes
+        .row
+        .max((ui.text_style_height(&egui::TextStyle::Body) + t.spacing.s).round())
+}
+
+/// Paint `texts` left to right in a row's rect, after `indent`.
+fn paint_texts(
+    ui: &egui::Ui,
+    labels: &mut Labels,
+    rect: egui::Rect,
+    indent: f32,
+    texts: &[(&str, Color32)],
+) {
+    let t = style::tokens(ui.ctx());
+    let mid = rect.center().y;
+    let mut x = rect.left() + t.spacing.s + indent;
+    for (text, color) in texts {
+        let room = rect.right() - x - t.spacing.s;
+        if room < t.spacing.m {
+            break;
+        }
+        let l = labels.lay(ui.ctx(), text, *color, room);
+        let s = Labels::size(ui.ctx(), &l);
+        labels.paint(ui.painter(), egui::pos2(x, mid - s.y / 2.0), &l);
+        x += s.x + t.spacing.m;
+    }
+}
+
+fn variables_tab(
+    ui: &mut egui::Ui,
+    panel: &mut DebugPanel,
+    labels: &mut Labels,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let h = row_height(ui);
+    ui.columns(2, |columns| {
         let ui = &mut columns[0];
         ui.strong("Call stack");
         egui::ScrollArea::vertical()
             .id_salt("debug-frames")
-            .max_height(crate::style::sizes(ui.ctx()).list_short)
+            .auto_shrink(false)
             .show(ui, |ui| {
-                if !paused {
+                if !view.controls.paused {
                     ui.weak("Shown while paused.");
                 }
-                for frame in session.frames() {
-                    let place = match (&frame.path, &frame.source_name) {
-                        (Some(path), _) => format!(
-                            "{}:{}",
-                            path.file_name().unwrap_or_default().to_string_lossy(),
-                            frame.line
-                        ),
-                        (None, Some(name)) => format!("{name}:{}", frame.line),
-                        (None, None) => "no source".into(),
+                let tab = view.frames.iter().position(|f| f.selected).unwrap_or(0);
+                for (i, frame) in view.frames.iter().enumerate() {
+                    let r = components::tree_row(
+                        ui,
+                        egui::Id::unique(("sorite-", "debug-frame", frame.id)),
+                        h,
+                        &frame.text,
+                        1,
+                        None,
+                        frame.selected,
+                        i == tab,
+                    );
+                    paint_texts(ui, labels, r.rect, 0.0, &[(&frame.text, c.text)]);
+                    let next = match r.key {
+                        Some(TreeKey::Down) => view.frames.get(i + 1),
+                        Some(TreeKey::Up) => i.checked_sub(1).and_then(|j| view.frames.get(j)),
+                        _ => None,
                     };
-                    let selected = session.selected_frame() == Some(frame.id);
-                    if ui
-                        .selectable_label(selected, format!("{}  {place}", frame.name))
-                        .clicked()
-                    {
-                        actions.push(DebugAction::SelectFrame(frame.id));
+                    if r.response.clicked() {
+                        intents.push(Intent::SelectFrame(frame.id));
+                    } else if let Some(next) = next {
+                        intents.push(Intent::SelectFrame(next.id));
                     }
                 }
-                if paused && session.more_frames() && ui.button("Load more frames").clicked() {
-                    actions.push(DebugAction::MoreFrames);
+                if view.more_frames && ui.button("Load More Frames").clicked() {
+                    intents.push(Intent::MoreFrames);
                 }
             });
 
-        // Variables.
         let ui = &mut columns[1];
         ui.strong("Variables");
         egui::ScrollArea::vertical()
             .id_salt("debug-variables")
-            .max_height(crate::style::sizes(ui.ctx()).list_short)
+            .auto_shrink(false)
             .show(ui, |ui| {
-                for scope in session.scopes() {
-                    let title = if scope.expensive {
-                        format!("{} (may be slow)", scope.name)
-                    } else {
-                        scope.name.clone()
+                let selected = panel.model.selected_row;
+                let mut key = None;
+                for (i, row) in view.variables.iter().enumerate() {
+                    let expanded = match row.kind {
+                        VarKind::Node { expanded, .. } => Some(expanded),
+                        _ => None,
                     };
-                    variable_node(ui, session, panel, &mut actions, scope.reference, &title, 0);
+                    let r = components::tree_row(
+                        ui,
+                        egui::Id::unique(("sorite-", "debug-var", i)),
+                        h,
+                        &row.text,
+                        row.level + 1,
+                        expanded,
+                        i == selected,
+                        i == selected,
+                    );
+                    let indent = row.level as f32 * t.sizes.indent;
+                    let icon = t.sizes.icon;
+                    if let Some(open) = expanded {
+                        let at = egui::Rect::from_min_size(
+                            egui::pos2(
+                                r.rect.left() + t.spacing.s + indent,
+                                r.rect.center().y - icon / 2.0,
+                            ),
+                            egui::vec2(icon, icon),
+                        );
+                        icons::paint(
+                            ui.painter(),
+                            at,
+                            if open { Icon::Down } else { Icon::Chevron },
+                            c.muted,
+                        );
+                    }
+                    let color = match row.kind {
+                        VarKind::Failed | VarKind::Loading | VarKind::More => c.muted,
+                        _ => c.text,
+                    };
+                    paint_texts(
+                        ui,
+                        labels,
+                        r.rect,
+                        indent + icon + t.spacing.s,
+                        &[(&row.text, color)],
+                    );
+                    if r.response.clicked() {
+                        panel.model.selected_row = i;
+                        key = Some(model::TreeKey::Toggle);
+                    } else if let Some(k) = r.key {
+                        key = Some(match k {
+                            TreeKey::Up => model::TreeKey::Up,
+                            TreeKey::Down => model::TreeKey::Down,
+                            TreeKey::Left => model::TreeKey::Left,
+                            TreeKey::Right => model::TreeKey::Right,
+                            TreeKey::Enter => model::TreeKey::Toggle,
+                        });
+                    }
+                }
+                if let Some(k) = key {
+                    let before = panel.model.selected_row;
+                    intents.extend(panel.model.variables_key(&view.variables, k));
+                    if panel.model.selected_row != before {
+                        ui.memory_mut(|m| {
+                            m.request_focus(egui::Id::unique((
+                                "sorite-",
+                                "debug-var",
+                                panel.model.selected_row,
+                            )));
+                        });
+                    }
                 }
             });
+    });
+}
 
-        // Watch.
-        let ui = &mut columns[2];
-        ui.strong("Watch");
-        ui.weak("Evaluating runs code in the program and can change its state.");
+fn watches_tab(
+    ui: &mut egui::Ui,
+    panel: &mut DebugPanel,
+    labels: &mut Labels,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let c = style::colors(ui.ctx());
+    ui.weak("Evaluating runs code in the program and can change its state.");
+    ui.horizontal(|ui| {
+        let input = named(
+            ui.add(
+                egui::TextEdit::singleline(&mut panel.model.watch_input)
+                    .desired_width(style::sizes(ui.ctx()).field_narrow)
+                    .hint_text("expression"),
+            ),
+            "Watch expression",
+        );
+        let submit = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if (ui.button("Add Watch").clicked() || submit)
+            && !panel.model.watch_input.trim().is_empty()
+        {
+            intents.push(Intent::AddWatch(std::mem::take(
+                &mut panel.model.watch_input,
+            )));
+        }
+    });
+    let h = row_height(ui);
+    for watch in &view.watches {
         ui.horizontal(|ui| {
-            let input = crate::workflows::named(
-                ui.add(
-                    egui::TextEdit::singleline(&mut panel.watch_input)
-                        .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
-                        .hint_text("expression"),
-                ),
-                "Watch expression",
-            );
-            let submit = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Add").clicked() || submit) && !panel.watch_input.trim().is_empty() {
-                actions.push(DebugAction::AddWatch(std::mem::take(
-                    &mut panel.watch_input,
-                )));
+            if ui
+                .add_enabled(view.controls.paused, egui::Button::new("Evaluate").small())
+                .clicked()
+            {
+                intents.push(Intent::EvaluateWatch(watch.id));
+            }
+            if icons::button(
+                ui,
+                Icon::Close,
+                &format!("Remove watch {}", watch.expression),
+            )
+            .clicked()
+            {
+                intents.push(Intent::RemoveWatch(watch.id));
+            }
+            let text = format!("{} = {}", watch.expression, watch.value);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+            paint_texts(ui, labels, rect, 0.0, &[(&text, c.text)]);
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn console_tab(
+    ui: &mut egui::Ui,
+    ide: &Ide,
+    panel: &mut DebugPanel,
+    host: &mut Host,
+    font_size: f32,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    ui.horizontal(|ui| {
+        let input = named(
+            ui.add_enabled(
+                view.controls.paused,
+                egui::TextEdit::singleline(&mut panel.model.console_input)
+                    .desired_width(style::sizes(ui.ctx()).field_narrow)
+                    .hint_text("evaluate while paused"),
+            ),
+            "Evaluate in the debug console",
+        );
+        if input.lost_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter))
+            && !panel.model.console_input.trim().is_empty()
+        {
+            intents.push(Intent::Evaluate(std::mem::take(
+                &mut panel.model.console_input,
+            )));
+            panel.follow = true;
+            input.request_focus();
+        }
+        if view.console_dropped > 0 {
+            ui.weak(format!("({} earlier lines dropped)", view.console_dropped));
+        }
+    });
+    panel.model.sync_console(ide);
+    let console = &panel.model.console;
+    if console.is_empty() {
+        ui.weak("No output.");
+        return;
+    }
+    let ppp = ui.ctx().pixels_per_point();
+    let theme = ide_workbench::model::tokens::editor_theme(ide.theme());
+    host.prepare(ppp, font_size, &theme);
+    let tokens = style::tokens(ui.ctx());
+    let src = model::ConsoleSource {
+        console,
+        muted: tokens.palette.text_muted.0,
+        warning: tokens.palette.warning.0,
+    };
+    let text_view = panel.console.get_or_insert_with(text_view::new_view);
+    let line_text = |i: usize| console.line(i).to_owned();
+    // Links in the console are not followed: it is the program's output.
+    let _ = text_view::show(
+        ui,
+        host,
+        text_view,
+        &src,
+        &line_text,
+        "Debug console",
+        DEBUG_CONSOLE_SLOT,
+        &mut panel.follow,
+    );
+}
+
+fn breakpoints_tab(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let c = style::colors(ui.ctx());
+    for problem in &view.breakpoint_problems {
+        ui.colored_label(c.warning, problem);
+    }
+    if view.breakpoints.is_empty() {
+        ui.weak("No breakpoints. Press F9 on a line, or click its gutter.");
+        return;
+    }
+    if ui.button("Remove All Breakpoints").clicked() {
+        intents.push(Intent::RemoveAllBreakpoints);
+    }
+    let h = row_height(ui);
+    egui::ScrollArea::vertical()
+        .id_salt("debug-breakpoints")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for b in &view.breakpoints {
+                ui.horizontal(|ui| {
+                    let kind = match b.kind {
+                        BreakpointKind::Line => "Breakpoint",
+                        BreakpointKind::Conditional => "Conditional breakpoint",
+                        BreakpointKind::Log => "Logpoint",
+                    };
+                    if let Some((path, line)) = &b.place {
+                        let mut on = b.enabled;
+                        if named(ui.checkbox(&mut on, ""), &format!("{kind} {} on", b.text))
+                            .changed()
+                        {
+                            intents.push(Intent::SetEnabled(path.clone(), *line, on));
+                        }
+                        if icons::button(ui, Icon::Close, &format!("Remove {kind} {}", b.text))
+                            .clicked()
+                        {
+                            intents.push(Intent::RemoveBreakpoint(path.clone(), *line));
+                        }
+                    }
+                    let status = b.status.as_deref().unwrap_or("");
+                    let name = format!("{kind} {} {status}", b.text);
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), h),
+                        egui::Sense::hover(),
+                    );
+                    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name.trim()));
+                    let color = if b.enabled { c.text } else { c.muted };
+                    paint_texts(
+                        ui,
+                        labels,
+                        rect,
+                        0.0,
+                        &[(kind, c.muted), (&b.text, color), (status, c.muted)],
+                    );
+                });
             }
         });
-        for watch in session.watches() {
+}
+
+fn threads_tab(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let c = style::colors(ui.ctx());
+    let h = row_height(ui);
+    if view.sessions.len() > 1 {
+        ui.strong("Sessions");
+        for s in &view.sessions {
             ui.horizontal(|ui| {
-                let result = match &watch.result {
-                    WatchResult::NotEvaluated => "not evaluated".to_owned(),
-                    WatchResult::Pending => "…".to_owned(),
-                    WatchResult::Value { value, .. } => value.clone(),
-                    WatchResult::Error(e) => format!("error: {e}"),
-                };
-                ui.label(format!("{} = {result}", watch.expression));
-                if ui
-                    .add_enabled(paused, egui::Button::new("Evaluate").small())
-                    .clicked()
+                if s.live
+                    && icons::button(ui, Icon::Stop, &format!("Stop session {}", s.text)).clicked()
                 {
-                    actions.push(DebugAction::EvaluateWatch(watch.id));
+                    intents.push(Intent::StopSession(s.id));
                 }
-                if ui.small_button("×").on_hover_text("Remove").clicked() {
-                    actions.push(DebugAction::RemoveWatch(watch.id));
+                if ui.selectable_label(s.focused, &s.text).clicked() {
+                    intents.push(Intent::Focus(s.id));
                 }
             });
         }
-    });
-
-    ui.separator();
-    ui.strong("Debug console");
-    egui::ScrollArea::vertical()
-        .id_salt("debug-console")
-        .max_height(crate::style::sizes(ui.ctx()).list_short)
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            if session.console_dropped() > 0 {
-                ui.weak(format!(
-                    "({} earlier lines dropped)",
-                    session.console_dropped()
-                ));
-            }
-            let lines: Vec<_> = session.console().collect();
-            for line in lines.iter().skip(lines.len().saturating_sub(500)) {
-                let text = RichText::new(&line.text).monospace();
-                if line.category == "stderr" || line.category == "important" {
-                    ui.colored_label(ui.visuals().warn_fg_color, text);
-                } else {
-                    ui.label(text);
-                }
-            }
-        });
-    actions
-}
-
-fn variable_node(
-    ui: &mut egui::Ui,
-    session: &ide_core::debug::DebugSession,
-    panel: &mut DebugPanel,
-    actions: &mut Vec<DebugAction>,
-    reference: i64,
-    title: &str,
-    depth: usize,
-) {
-    let open = panel.expanded.contains(&reference);
-    let response = egui::CollapsingHeader::new(title)
-        .id_salt(("var", reference, depth))
-        .open(Some(open))
-        .show(ui, |ui| match session.children(reference) {
-            None | Some(Children::Loading) => {
-                ui.weak("…");
-            }
-            Some(Children::Failed(e)) => {
-                ui.weak(format!("unavailable: {e}"));
-            }
-            Some(Children::Loaded { items, truncated }) => {
-                for item in items {
-                    let mut text = format!("{} = {}", item.name, item.value);
-                    if let Some(t) = &item.type_name {
-                        text.push_str(&format!(": {t}"));
-                    }
-                    if item.reference > 0 && depth < 8 {
-                        if item.lazy {
-                            text.push_str(" (opening runs code)");
-                        }
-                        variable_node(
-                            ui,
-                            session,
-                            panel,
-                            actions,
-                            item.reference,
-                            &text,
-                            depth + 1,
-                        );
-                    } else {
-                        ui.label(text);
-                    }
-                }
-                if *truncated {
-                    ui.weak("(more values not shown)");
-                }
-            }
-        });
-    if response.header_response.clicked() {
-        if open {
-            panel.expanded.remove(&reference);
-            actions.push(DebugAction::Collapse(reference));
-        } else {
-            panel.expanded.insert(reference);
-            actions.push(DebugAction::Expand(reference));
+        ui.strong("Threads");
+    }
+    if view.threads.is_empty() {
+        ui.weak("Shown while a program is being debugged.");
+        return;
+    }
+    let tab = view.threads.iter().position(|t| t.selected).unwrap_or(0);
+    for (i, thread) in view.threads.iter().enumerate() {
+        let r = components::tree_row(
+            ui,
+            egui::Id::unique(("sorite-", "debug-thread", thread.id)),
+            h,
+            &thread.text,
+            1,
+            None,
+            thread.selected,
+            i == tab,
+        );
+        paint_texts(ui, labels, r.rect, 0.0, &[(&thread.text, c.text)]);
+        if r.response.clicked() || r.key == Some(TreeKey::Enter) {
+            intents.push(Intent::SelectThread(thread.id));
         }
     }
 }

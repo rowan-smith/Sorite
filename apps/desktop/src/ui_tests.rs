@@ -1182,7 +1182,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
                 .is_some_and(|s| !s.scopes().is_empty())
     });
     frames(&mut h, 2);
-    h.get_by_label_contains("notes: paused (breakpoint)");
+    h.get_by_label_contains("notes: Paused (breakpoint)");
     h.get_by_label_contains("main  notes.md:2");
     // Variables are fetched when a scope is opened.
     h.get_by_label("Locals").click();
@@ -1197,10 +1197,12 @@ fn debugging_through_the_debug_panel_and_gutter() {
     frames(&mut h, 2);
     h.get_by_label_contains("line = 2: int");
     // A watch is evaluated only when asked.
+    h.get_by_label("Watches").click();
+    frames(&mut h, 2);
     h.get_by_label("Watch expression").click();
     frames(&mut h, 1);
     h.event(egui::Event::Text("line".into()));
-    h.get_by_label("Add").click();
+    h.get_by_label("Add Watch").click();
     frames(&mut h, 2);
     h.get_by_label_contains("line = not evaluated");
     h.get_by_label("Evaluate").click();
@@ -1214,15 +1216,203 @@ fn debugging_through_the_debug_panel_and_gutter() {
     wait_until(&mut h, "the step", |app| {
         app.ide.debug_position().is_some_and(|(_, line)| line == 3)
     });
-    h.get_by_label("Continue").click();
+    h.get_by_label("Continue (F5)").click();
     wait_until(&mut h, "the end", |app| {
         app.ide
             .debug_session()
             .is_some_and(|s| *s.state() == SessionState::Ended)
     });
     frames(&mut h, 2);
-    h.get_by_label_contains("exit code 0");
-    h.get_by_label("Start Debugging");
+    h.get_by_label_contains("Ended (exit code 0)");
+    h.get_by_label("Start Debugging (F5)");
+}
+
+/// Start the fake adapter on `program` (it pauses at the first
+/// breakpoint) and wait for the stop with its scopes.
+fn debug_with_fake(h: &mut Harness<'static, AxiomApp>, f: &Fixture, program: &Path, line: u32) {
+    use ide_core::languages::provider::{DebugRequest, Invocation, LaunchPlan};
+    let plan = LaunchPlan {
+        adapter: Invocation {
+            program: fake_adapter(),
+            args: Vec::new(),
+            cwd: f.root.clone(),
+            env: Default::default(),
+        },
+        adapter_id: "fake".into(),
+        request: DebugRequest::Launch {
+            program: program.to_path_buf(),
+            args: Vec::new(),
+        },
+        arguments: serde_json::json!({ "program": program }),
+        cwd: f.root.clone(),
+        locals_without_side_effects: false,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
+    };
+    h.state_mut().ide.start_debugging(plan, "notes").unwrap();
+    h.state_mut().show_view("debug");
+    wait_until(h, "the stop", |app| {
+        app.ide.debug_position().is_some_and(|(_, l)| l == line)
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    frames(h, 2);
+}
+
+/// NF-017: the Debugger works from the keyboard and the accessibility
+/// tree; breakpoints switched off in the dock change the gutter; the
+/// console evaluates what was typed; collapsing the dock keeps the
+/// session, and a hidden Debugger builds nothing.
+#[test]
+fn the_debugger_dock_from_the_keyboard_and_the_session_outlives_it() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_workbench::model::debug;
+    let f = fixture();
+    let program = f.root.join("notes.md");
+    fs::write(&program, "a = 1\nb = 2\nc = 3\nd = 4\n").unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().open_path(&program);
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
+    h.state_mut().ide.toggle_breakpoint(&program, 4).unwrap();
+    debug_with_fake(&mut h, &f, &program, 2);
+
+    // The controls are named buttons with their keys; the tree has items.
+    for name in [
+        "Continue (F5)",
+        "Step Over (F10)",
+        "Step Into (F11)",
+        "Step Out (Shift+F11)",
+        "Stop Debugging (Shift+F5)",
+    ] {
+        h.get(by().label(name).role(Role::Button));
+    }
+    let locals = h.get(by().label("Locals").role(Role::TreeItem));
+    locals.click();
+    wait_until(&mut h, "locals", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.children(100),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 2);
+    h.get(by().label("line = 2: int").role(Role::TreeItem));
+    // Left on the open scope closes it, from the keyboard.
+    h.key_press(Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert!(h.query_by_label("line = 2: int").is_none());
+
+    // Switch the line 4 breakpoint off in the dock: the gutter follows.
+    h.get_by_label("Breakpoints (2)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Breakpoint notes.md:4 on").click();
+    frames(&mut h, 2);
+    let marks = debug::marks(&h.state().ide, &program);
+    assert!(!marks.breakpoints[&4].enabled && marks.breakpoints[&2].enabled);
+    assert_eq!(marks.paused, Some(2));
+
+    // The console evaluates what was typed.
+    h.get_by_label("Console").click();
+    frames(&mut h, 2);
+    h.get_by_label("Evaluate in the debug console").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("line".into()));
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the answer", |app| {
+        app.ide
+            .debug_session()
+            .is_some_and(|s| s.console().any(|l| l.category == "result"))
+    });
+    frames(&mut h, 3);
+    assert!(text_run_contains(&h, "> line"));
+
+    // Collapsing the dock never ends the session; hidden, nothing builds.
+    h.state_mut().hide_view("debug");
+    frames(&mut h, 2);
+    let builds = h.state().debug.model.builds;
+    frames(&mut h, 5);
+    assert_eq!(
+        h.state().debug.model.builds,
+        builds,
+        "a hidden view builds nothing"
+    );
+    assert!(debug::live(&h.state().ide));
+    // F5 continues; the disabled breakpoint does not stop it.
+    h.key_press(Key::F5);
+    wait_until(&mut h, "the end", |app| !debug::live(&app.ide));
+}
+
+/// NF-017: the editor's debugger marks (paused line, three breakpoint
+/// kinds, one off), with the Debugger's console in use, in both themes.
+#[test]
+fn the_debugger_scene_in_both_themes() {
+    use ide_core::debug::BreakpointOptions;
+    for theme in ["dark", "light"] {
+        let f = fixture();
+        fs::create_dir_all(&f.config).unwrap();
+        fs::write(
+            f.config.join("settings.toml"),
+            format!("theme = \"builtin.{theme}\"\n"),
+        )
+        .unwrap();
+        let program = f.root.join("notes.md");
+        fs::write(&program, "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n").unwrap();
+        let mut h = launch(&f);
+        h.state_mut().ide.set_workspace_trust(true).unwrap();
+        h.state_mut().open_path(&program);
+        wait_until(&mut h, "the file", |app| app.active().is_some());
+        let ide = &mut h.state_mut().ide;
+        ide.toggle_breakpoint(&program, 2).unwrap();
+        let cond = BreakpointOptions {
+            condition: Some("line == 9".into()),
+            ..BreakpointOptions::default()
+        };
+        ide.set_breakpoint(&program, 3, cond, true).unwrap();
+        let log = BreakpointOptions {
+            log_message: Some("at {line}".into()),
+            ..BreakpointOptions::default()
+        };
+        ide.set_breakpoint(&program, 4, log, true).unwrap();
+        ide.set_breakpoint(&program, 5, BreakpointOptions::default(), false)
+            .unwrap();
+        debug_with_fake(&mut h, &f, &program, 2);
+        h.get_by_label("Console").click();
+        frames(&mut h, 2);
+        h.get_by_label("Evaluate in the debug console").click();
+        frames(&mut h, 1);
+        h.event(egui::Event::Text("line".into()));
+        h.key_press(Key::Enter);
+        wait_until(&mut h, "the answer", |app| {
+            app.ide
+                .debug_session()
+                .is_some_and(|s| s.console().any(|l| l.category == "result"))
+        });
+        frames(&mut h, 3);
+        let scene = kit::editor_scene(&h);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("debugger-{theme}.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            fs::write(&path, &scene).unwrap();
+        } else {
+            let expected = fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme} debugger differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+        h.state_mut().ide.debug_stop();
+        frames(&mut h, 2);
+    }
 }
 
 #[test]
@@ -1291,7 +1481,7 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
     );
     frames(&mut h, 2);
     h.get_by_label_contains("prediction stops at line 3");
-    h.get_by_label("Stop").click();
+    h.get_by_label("Stop Debugging (Shift+F5)").click();
     frames(&mut h, 2);
 }
 
@@ -2648,7 +2838,6 @@ fn views_use_tokens_only() {
         "gallery.rs",
         "history_ui.rs",
         "labels.rs",
-        "prediction_ui.rs",
         "shell_ui.rs",
         "tasks_ui.rs",
         "workflows.rs",

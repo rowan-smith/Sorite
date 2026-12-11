@@ -15,7 +15,6 @@ mod gallery;
 mod icons;
 mod labels;
 mod macos_menu;
-mod prediction_ui;
 mod present;
 mod problems_ui;
 mod renderer;
