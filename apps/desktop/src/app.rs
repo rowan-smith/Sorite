@@ -159,6 +159,8 @@ enum Dialog {
     },
     RunTask(Picker),
     TaskEditor(Box<TaskDraft>),
+    /// The run and debug configurations (U15, after NF-018).
+    RunConfigurations(Box<ide_workbench::model::run_configs::Editor>),
     /// An operation from the branch selector (UI-005).
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
     /// The key map: every command's shortcut, filterable and editable.
@@ -230,6 +232,8 @@ pub struct AxiomApp {
     keymap: ide_workbench::model::keymap::NativeKeymap,
     /// The toolbar's run target and the run it started (UI-005).
     run: ide_workbench::model::run::RunControls,
+    /// The run configuration selection and status, read on change.
+    run_cache: run_configs_ui::RunCache,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
     /// A toolbar popup its command asked to open (a key, the palette).
@@ -317,6 +321,7 @@ impl AxiomApp {
             dialog_focus: Default::default(),
             keymap: Default::default(),
             run: Default::default(),
+            run_cache: Default::default(),
             restart: false,
             toolbar_open: None,
             vcs_pending: Vec::new(),
@@ -969,6 +974,15 @@ impl AxiomApp {
             ids::DEBUG_START => match debug_model::start_or_continue(&self.ide) {
                 debug_model::F5::Continue => self.debug_action(DebugAction::Continue),
                 debug_model::F5::Nothing => self.show_view("debug"),
+                // With run configurations, F5 debugs the selected one.
+                debug_model::F5::Start
+                    if self
+                        .ide
+                        .selected_run_configuration()
+                        .is_some_and(|e| e.config.kind.debuggable()) =>
+                {
+                    self.start_configuration(ids::DEBUG_SELECTED)
+                }
                 debug_model::F5::Start => {
                     self.show_view("debug");
                     self.discover_tasks();
@@ -998,6 +1012,17 @@ impl AxiomApp {
             ids::RUN_SELECTED if self.ide.selected_run_configuration().is_none() => {
                 self.run_start()
             }
+            ids::RUN_SELECTED | ids::RUN_RERUN | ids::DEBUG_SELECTED
+                if self.ide.selected_run_configuration().is_some() =>
+            {
+                self.start_configuration(id)
+            }
+            ids::EDIT_CONFIGURATIONS => {
+                self.dialog = Some(Dialog::RunConfigurations(Box::new(
+                    ide_workbench::model::run_configs::Editor::open(&self.ide),
+                )))
+            }
+            ids::SELECT_CONFIGURATION => self.toolbar_open = Some(Slot::Target),
             ids::RUN_STOP if !self.core_run_going() => self.run_stop(),
             ids::RUN_RERUN if self.ide.selected_run_configuration().is_none() => {
                 self.run_stop();
@@ -1304,6 +1329,9 @@ impl AxiomApp {
         if fx.projects {
             self.explorer.projects_changed();
         }
+        if fx.run {
+            self.run_cache.stale();
+        }
         for (doc, view) in &mut self.views {
             if fx
                 .semantics
@@ -1595,6 +1623,22 @@ impl AxiomApp {
     /// A run session of the core's run configurations is going.
     fn core_run_going(&self) -> bool {
         self.ide.run_sessions().iter().any(|s| !s.is_finished())
+    }
+
+    /// Run, Debug or Rerun the selected run configuration through the
+    /// core, and show where its output goes.
+    fn start_configuration(&mut self, command: &str) {
+        match self.ide.execute_command(command, self.active()) {
+            Ok(_) => {
+                self.run_cache.stale();
+                if command == ids::DEBUG_SELECTED {
+                    self.show_view("debug");
+                } else {
+                    self.show_view("tasks");
+                }
+            }
+            Err(message) => self.notify(Notice::Error(message)),
+        }
     }
 
     fn run_start(&mut self) {
@@ -2688,6 +2732,13 @@ impl AxiomApp {
                     Picked::Nothing => next = Some(Dialog::RunTask(picker)),
                 }
             }
+            Dialog::RunConfigurations(mut editor) => {
+                if self.run_config_editor(ctx, &mut editor) {
+                    next = Some(Dialog::RunConfigurations(editor));
+                } else {
+                    self.run_cache.stale();
+                }
+            }
             Dialog::TaskEditor(mut draft) => {
                 let mut action = DraftAction::None;
                 modal.show(ctx, |ui| {
@@ -3613,6 +3664,9 @@ mod shell_ui;
 
 #[path = "toolbar_ui.rs"]
 mod toolbar_ui;
+
+#[path = "run_configs_ui.rs"]
+mod run_configs_ui;
 
 #[path = "notifications_ui.rs"]
 mod notifications_ui;

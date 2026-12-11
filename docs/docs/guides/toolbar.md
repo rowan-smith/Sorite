@@ -14,8 +14,8 @@ The native workbench (the new interface; the WebView workbench stays the default
 | Project selector | The workspace's folders, add a folder, open a folder or workspace file, save the workspace, recent projects |
 | Branch selector | The current branch of the repository that holds the open file. Lists the version-control provider's branch and remote operations (for Git: create, switch, rename, delete, merge, rebase, fetch, pull, push); everything else is under **More … Operations** |
 | Search Everywhere | Files, symbols and actions in one place (**Ctrl+Shift+A**) |
-| Run configuration | The task **Run** starts. Lists the tasks the language support found for your projects, and your own commands; **Configure Tasks** edits them |
-| Run, Debug | **Ctrl+F5** runs the selected task; **F5** starts or continues debugging |
+| Run configuration | What **Run** and **Debug** start. Lists your run configurations, favourites first, and **Edit Run Configurations…**. In a folder without configurations it lists the tasks the language support found and your own commands (**Configure Tasks** edits them) |
+| Run, Debug | **Ctrl+F5** runs the selected configuration (or task); **F5** debugs it, or continues the paused debug session. A greyed-out button's tooltip says why it cannot start |
 | Stop, Restart | Shown while something runs. **Ctrl+F2** stops the debug session or the run; **Ctrl+Shift+F5** restarts the run |
 | Settings | Open Settings File, Keyboard Shortcuts, Extensions, theme |
 
@@ -23,11 +23,17 @@ On macOS the same menu also fills the system menu bar, under **Sorite**, **File*
 
 An item only appears when there is something for it to act on: no project selector without an open folder, no branch selector outside a repository. In a narrow window the least-used items move into a **⋯** menu; the menu, Run, Debug and Stop stay longest.
 
-:::note[Interim run controls]
+## Run configurations
 
-The run selector lists tasks. Saved run and debug configurations, and an editor for them, arrive with a later release; until then **Debug** uses the Debug panel's target, not the run selector's.
+**Edit Run Configurations…** opens the editor: your configurations on the left, the selected one's settings on the right.
 
-:::
+- **+** adds a configuration of a type (Launch, Test, Build, Command, Attach to Process, Compound…), or one from what the language support found in your projects.
+- Each type shows only the settings it uses: project and target, program or command, arguments (one per line, passed exactly as written), working folder, environment, runtime or SDK, console and the steps to run before.
+- Problems show as you type; **What Run starts** shows the exact command once the changes are applied.
+- A new configuration is kept on this computer unless you choose the project's shared file (`.sorite/run.toml`), which you can commit.
+- Mark a variable **Secret** to keep its value in your private secrets file: it is never shown again or written to the shared file. Leave it empty to keep the stored value.
+
+The status bar shows the selected configuration; click it to choose another.
 
 ## Branch operations
 

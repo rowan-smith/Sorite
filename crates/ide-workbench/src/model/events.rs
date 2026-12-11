@@ -76,6 +76,10 @@ pub struct Effects {
     /// discovery starts, finishes or is forgotten): the Explorer's project
     /// views read them again.
     pub projects: bool,
+    /// The run configurations, their sessions, or what decides whether
+    /// one can start (trust, folders, toolchains, tasks) may have changed:
+    /// the toolbar's selection and the run status item are read again.
+    pub run: bool,
 }
 
 /// Route one drained batch. Bounded by the batch, which the core bounds.
@@ -94,6 +98,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
                 fx.status = true;
                 fx.notifications = true;
                 fx.projects = true;
+                fx.run = true;
                 views.invalidate_all();
             }
             Invalidation::Registry {
@@ -107,7 +112,14 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
             | Invalidation::Target { .. }
             | Invalidation::Extensions => fx.status = true,
             Invalidation::Notifications => fx.notifications = true,
-            Invalidation::Tasks => fx.projects = true,
+            Invalidation::Tasks => {
+                fx.projects = true;
+                fx.run = true;
+            }
+            Invalidation::RunConfigurations
+            | Invalidation::Toolchains
+            | Invalidation::Roots
+            | Invalidation::Permissions { .. } => fx.run = true,
             Invalidation::Document { doc, revision } => fx.documents.push((doc, revision)),
             Invalidation::DocumentClosed { doc } => fx.closed.push(doc),
             Invalidation::Semantics { doc } => fx.semantics.push(doc),

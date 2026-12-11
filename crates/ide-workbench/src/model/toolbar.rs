@@ -43,6 +43,10 @@ pub struct State {
     pub running: bool,
     /// What runs can be restarted (a task run).
     pub restartable: bool,
+    /// The workspace has run configurations: the selector picks one and
+    /// Run and Debug start it (Phase 3 018); without any, the selector
+    /// lists the tasks the language modules found (UI-005).
+    pub configurations: bool,
 }
 
 /// Commands that open the toolbar's popups.
@@ -67,9 +71,15 @@ pub fn entries(state: State) -> Vec<Entry> {
     }
     out.push(e(Slot::Search, "search.everywhere", 7));
     if state.workspace {
-        out.push(e(Slot::Target, "run.selectTarget", 5));
-        out.push(e(Slot::Run, ide_core::commands::ids::RUN_SELECTED, 9));
-        out.push(e(Slot::Debug, ide_core::commands::ids::DEBUG_START, 9));
+        use ide_core::commands::ids;
+        let (select, debug) = if state.configurations {
+            (ids::SELECT_CONFIGURATION, ids::DEBUG_SELECTED)
+        } else {
+            ("run.selectTarget", ids::DEBUG_START)
+        };
+        out.push(e(Slot::Target, select, 5));
+        out.push(e(Slot::Run, ids::RUN_SELECTED, 9));
+        out.push(e(Slot::Debug, debug, 9));
         if state.running {
             out.push(e(Slot::Stop, ide_core::commands::ids::RUN_STOP, 9));
         }
@@ -107,6 +117,7 @@ mod tests {
             repository: true,
             running: true,
             restartable: true,
+            configurations: false,
         };
         assert_eq!(
             slots(all),
@@ -117,12 +128,34 @@ mod tests {
     }
 
     #[test]
+    fn with_configurations_the_selector_and_debug_act_on_them() {
+        use ide_core::commands::ids;
+        let command = |configurations, slot| {
+            entries(State {
+                workspace: true,
+                configurations,
+                ..State::default()
+            })
+            .into_iter()
+            .find(|e| e.slot == slot)
+            .unwrap()
+            .command
+        };
+        assert_eq!(command(false, Slot::Target), "run.selectTarget");
+        assert_eq!(command(false, Slot::Debug), ids::DEBUG_START);
+        assert_eq!(command(true, Slot::Target), ids::SELECT_CONFIGURATION);
+        assert_eq!(command(true, Slot::Debug), ids::DEBUG_SELECTED);
+        assert_eq!(command(true, Slot::Run), ids::RUN_SELECTED);
+    }
+
+    #[test]
     fn a_narrow_toolbar_keeps_the_menu_and_run_controls_longest() {
         let items = entries(State {
             workspace: true,
             repository: true,
             running: true,
             restartable: true,
+            configurations: false,
         });
         let fits: Vec<Fit> = items
             .iter()
@@ -153,13 +186,16 @@ mod tests {
             ),
         ));
         crate::model::shell::register_commands(&mut ide);
-        for e in entries(State {
-            workspace: true,
-            repository: true,
-            running: true,
-            restartable: true,
-        }) {
-            assert!(ide.commands().get(e.command).is_some(), "{}", e.command);
+        for configurations in [false, true] {
+            for e in entries(State {
+                workspace: true,
+                repository: true,
+                running: true,
+                restartable: true,
+                configurations,
+            }) {
+                assert!(ide.commands().get(e.command).is_some(), "{}", e.command);
+            }
         }
     }
 }

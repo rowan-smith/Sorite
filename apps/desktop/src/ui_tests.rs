@@ -1492,6 +1492,115 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
     frames(&mut h, 2);
 }
 
+/// Native run configurations (U15, after NF-018): the editor creates
+/// one through the core, the toolbar selector and status item show it,
+/// Run starts it as a core session whose output is in the Run tool
+/// window, and a configuration that cannot run says why.
+#[test]
+fn run_configurations_are_edited_selected_and_run_from_the_toolbar() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    use ide_core::commands::ids;
+    let f = fixture();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    frames(&mut h, 2);
+    // Without configurations, the selector still lists tasks and offers
+    // the editor.
+    assert!(h.state().ide.run_configurations().is_empty());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Run/Debug Configurations");
+    h.get_by_label_contains("No run configurations yet");
+
+    // Add a command configuration through the form.
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 2);
+    h.get_by_label("Command").click();
+    frames(&mut h, 2);
+    let fill = |h: &mut Harness<'static, AxiomApp>, label: &str, role: Role, text: &str| {
+        h.get(by().label(label).role(role)).click();
+        frames(h, 2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.event(egui::Event::Text(text.into()));
+        frames(h, 1);
+    };
+    fill(&mut h, "Name", Role::TextInput, "Say hello");
+    fill(
+        &mut h,
+        "Command",
+        Role::TextInput,
+        &fake_proc().to_string_lossy(),
+    );
+    let draft = match &h.state().dialog {
+        Some(Dialog::RunConfigurations(e)) => e.draft.clone().unwrap(),
+        _ => panic!("the editor closed"),
+    };
+    assert_eq!(draft.id, "say-hello", "the id follows the name");
+    // Arguments one per line.
+    if let Some(Dialog::RunConfigurations(e)) = &mut h.state_mut().dialog {
+        e.draft.as_mut().unwrap().args = "script\nout:hello from a configuration\nexit:0".into();
+    }
+    frames(&mut h, 2);
+    h.get_by_label("OK").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "saved and closed");
+    let entry = h
+        .state()
+        .ide
+        .run_configuration("say-hello")
+        .unwrap()
+        .clone();
+    assert_eq!(entry.config.args[1], "out:hello from a configuration");
+
+    // The toolbar's selector and the status item show it.
+    let selector = h.state_mut().titled(ids::SELECT_CONFIGURATION);
+    let chip = h.get(by().label(selector.as_str()).role(Role::ComboBox));
+    assert_eq!(chip.value().as_deref(), Some("Say hello"));
+    h.get_by_label("Say hello");
+
+    // Run starts a core session; its output is in the Run tool window.
+    let run = h.state_mut().titled(ids::RUN_SELECTED);
+    h.get(by().label(run.as_str()).role(Role::Button)).click();
+    wait_until(&mut h, "the session to finish", |app| {
+        app.ide
+            .run_sessions()
+            .first()
+            .is_some_and(|s| s.is_finished())
+    });
+    frames(&mut h, 3);
+    assert!(text_run_contains(&h, "hello from a configuration"));
+
+    // A configuration that cannot run: Run is off and the status item
+    // says why.
+    let mut broken = entry.config.clone();
+    broken.id = "needs-tool".into();
+    broken.name = "Needs a tool".into();
+    broken.toolchain = Some("no-such-tool".into());
+    h.state_mut()
+        .ide
+        .save_run_configuration(broken, ide_core::runconfig::Scope::Private, None)
+        .unwrap();
+    h.state_mut()
+        .ide
+        .select_run_configuration("needs-tool")
+        .unwrap();
+    frames(&mut h, 3);
+    let chip = h.get(by().label(selector.as_str()).role(Role::ComboBox));
+    assert_eq!(chip.value().as_deref(), Some("Needs a tool"));
+    assert!(
+        h.get(by().label(run.as_str()).role(Role::Button))
+            .accesskit_node()
+            .is_disabled()
+    );
+    let status = h.state().run_cache.status.clone().unwrap();
+    assert!(
+        status.problem && status.tooltip.contains("no-such-tool"),
+        "{status:?}"
+    );
+}
+
 #[test]
 fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     let f = fixture();

@@ -770,3 +770,13 @@ Deliberate deviations stay as listed at [UI-008](#ui-008-checkpoint-the-unified-
   - the two egui lists;
   - UV-1 to UV-6;
   - the NF-002 wrapping defect (before NF-026).
+
+## Native run configurations (U15) {#native-run-configurations}
+
+Run configurations now follow U15 in the native workbench. Details and tests are in the [native frontend ledger](./native-frontend-validation.md#native-run-configurations).
+
+- **Toolbar (U5).** The configuration selector lists configurations, favourites first, then **Edit Run Configurations…**. Run and Debug start the selected one, and a disabled button says why.
+- **Dialog (U15).** The list on the left has add, copy, delete and favourite. The settings on the right show only the fields the type uses. Types come from the core and the language modules; the shell has nothing language-specific. Problems show as you type, and the dialog shows what Run and Debug start. Shared and private configurations are kept apart, and secrets go to their own private file.
+- **Status bar (U17).** The run item shows the selected configuration and how many sessions run, and clicking it opens the selector.
+- **Shared components only.** The dialog, setting rows, icon buttons, tree rows and focus ring; no new bespoke control.
+- **Inventory.** 173 working, 18 partial, 25 missing, of 216.

@@ -119,6 +119,7 @@ pub fn title(id: &str) -> Option<&'static str> {
         "sorite.status.sharing" => "AI Sharing",
         "sorite.status.profile" => "Profile",
         "sorite.status.vcs" => "Version Control Status",
+        "sorite.status.run" => "Run Configuration",
         "sorite.status.caret" => "Cursor Position",
         "sorite.status.language" => "Language",
         "sorite.status.language_service" => "Language Server",
@@ -259,6 +260,18 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
                 }
                 .into(),
             );
+            Some(e)
+        }
+        // The selected run configuration and its running sessions (cheap:
+        // why it cannot run is worked out on change, by
+        // `run_configs::status_item`).
+        "sorite.status.run" => {
+            let mut e = entry(
+                id,
+                ide.run_status()?,
+                "Run configuration: click to choose another",
+            );
+            e.command = Some(ide_core::commands::ids::SELECT_CONFIGURATION.into());
             Some(e)
         }
         // Only when it is not the everyday one (U17: no constant text).

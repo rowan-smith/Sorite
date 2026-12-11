@@ -685,7 +685,7 @@
    "native_entry": "toolbar",
    "place": "Toolbar: run configuration selector",
    "package": "UI-005",
-   "note": "Lists the tasks the language modules found; interim until Phase 3 018"
+   "note": "Lists the tasks the language modules found while the workspace has no run configuration; with one, the selector lists configurations (run.selectConfiguration)"
   },
   "run.stop": {
    "native": "working",
@@ -1094,39 +1094,39 @@
    "note": "Opens the notification centre; the status-bar progress runs it too"
   },
   "run.debug": {
-   "native": "partial",
-   "native_entry": "palette, application menu",
+   "native": "working",
+   "native_entry": "toolbar, key, palette, application menu",
    "place": "Toolbar: Debug with a run configuration",
-   "package": "NF-015",
-   "note": "Runs in the core; the native toolbar adopts run configurations after NF-018"
+   "package": "NF-015, native run configurations",
+   "note": "Debugs the selected run configuration as a core session; F5 starts it when nothing is being debugged"
   },
   "run.editConfigurations": {
-   "native": "missing",
-   "native_entry": "",
+   "native": "working",
+   "native_entry": "toolbar selector, palette, application menu",
    "place": "Run / Debug Configurations dialog (U15)",
-   "package": "NF-015",
-   "note": "Native configuration editor after NF-018 (owner decision)"
+   "package": "Native run configurations",
+   "note": "List with add, copy, delete and favourite; the form shows the fields of the type, problems as you type and what Run and Debug start; shared or private on creation"
   },
   "run.rerun": {
    "native": "working",
    "native_entry": "toolbar, key",
    "place": "Toolbar: Rerun (while something runs)",
    "package": "UI-005, NF-015",
-   "note": "Without a configuration: restarts the selected target"
+   "note": "Starts the last configuration again; without a configuration, restarts the selected task"
   },
   "run.run": {
    "native": "working",
    "native_entry": "toolbar, key",
    "place": "Toolbar: Run",
    "package": "UI-005, NF-015",
-   "note": "Ctrl+F5 (F5 stays Debug). Until the native run configurations (after NF-018) a workspace without a configuration runs the selected target"
+   "note": "Ctrl+F5 (F5 stays Debug). Starts the selected run configuration as a core session; a workspace without a configuration runs the selected task"
   },
   "run.selectConfiguration": {
-   "native": "missing",
-   "native_entry": "",
+   "native": "working",
+   "native_entry": "toolbar, status bar, palette",
    "place": "Toolbar: run configuration selector",
-   "package": "NF-015",
-   "note": "A frontend picker; the toolbar lists run targets until run configurations are adopted after NF-018"
+   "package": "Native run configurations",
+   "note": "Favourites first; a configuration that cannot run says why"
   }
  },
  "views": {
@@ -1381,7 +1381,7 @@
    "native": "partial",
    "place": "Run and debug configurations dialog",
    "package": "Phase 3 018",
-   "note": "The egui app's own task editor",
+   "note": "The egui app's own task editor; run configurations have their own native editor (run.editConfigurations)",
    "native_entry": ""
   },
   "TasksPanel": {
@@ -1513,11 +1513,11 @@
    "native_entry": "status bar"
   },
   "sorite.status.run": {
-   "native": "missing",
-   "native_entry": "",
+   "native": "working",
+   "native_entry": "status bar",
    "place": "Status bar: the running configuration",
-   "package": "NF-015",
-   "note": "Shown with the native run configurations after NF-018"
+   "package": "Native run configurations",
+   "note": "The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another"
   }
  },
  "settings": {},
@@ -1569,12 +1569,6 @@
    "place": "Toolbar",
    "missing": "Version control has no native view yet; the branch is shown in the status bar",
    "package": "UI-005 (read-only selector), NF-019"
-  },
-  {
-   "name": "Run configuration selector",
-   "place": "Toolbar",
-   "missing": "Run configurations do not exist; tasks and debug targets do",
-   "package": "UI-005 (interim, over tasks), Phase 3 018"
   },
   {
    "name": "Notification centre",

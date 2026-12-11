@@ -966,6 +966,15 @@ impl AxiomApp {
         if let Some(e) = ide_workbench::model::notifications::status_entry(&self.notifications) {
             entries.insert(0, e);
         }
+        // The run item says why the selection cannot start (worked out on
+        // change, not every frame).
+        self.run_cache.refresh(&self.ide);
+        if let Some(item) = &self.run_cache.status
+            && let Some(e) = entries.iter_mut().find(|e| e.id == "sorite.status.run")
+        {
+            e.tooltip = item.tooltip.clone();
+            e.problem = item.problem;
+        }
         let error = style::colors(ui.ctx()).error;
         let mut run = None;
         let labels = &mut self.labels;
