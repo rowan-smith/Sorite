@@ -39,6 +39,7 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer"],
         Invalidation::Ai => &["ai"],
         Invalidation::Toolchains => &["toolchains"],
+        Invalidation::Notifications => &["notifications"],
         Invalidation::Output { .. }
         | Invalidation::Registry {
             registry: RegistryKind::OutputChannels,
@@ -60,6 +61,9 @@ pub struct Effects {
     pub presentation: bool,
     /// Status bar: language, connection or extension state.
     pub status: bool,
+    /// The core's notifications changed: the centre reads them (its badge
+    /// and the status bar's progress follow it even while it is hidden).
+    pub notifications: bool,
     /// Documents whose text changed: (document, revision). Editors follow
     /// them through their replica; previews of them refresh.
     pub documents: Vec<(DocumentId, u64)>,
@@ -81,6 +85,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
                 fx.commands = true;
                 fx.presentation = true;
                 fx.status = true;
+                fx.notifications = true;
                 views.invalidate_all();
             }
             Invalidation::Registry {
@@ -93,6 +98,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
             Invalidation::Language { .. }
             | Invalidation::Target { .. }
             | Invalidation::Extensions => fx.status = true,
+            Invalidation::Notifications => fx.notifications = true,
             Invalidation::Document { doc, revision } => fx.documents.push((doc, revision)),
             Invalidation::DocumentClosed { doc } => fx.closed.push(doc),
             _ => {}
@@ -175,6 +181,7 @@ mod tests {
             Invalidation::Ai,
             Invalidation::Semantics { doc: DocumentId(1) },
             Invalidation::Toolchains,
+            Invalidation::Notifications,
             Invalidation::Output {
                 channel: "notices".into(),
             },

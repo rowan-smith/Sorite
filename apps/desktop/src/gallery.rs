@@ -191,7 +191,8 @@ pub fn show(ui: &mut egui::Ui, g: &mut Gallery) {
                 (Level::Warning, "This folder is in restricted mode."),
                 (Level::Error, "The build failed."),
             ] {
-                if let Some(choice) = components::notification(ui, level, text, &["Show"]) {
+                if let Some(choice) = components::notification(ui, level, "", text, None, &["Show"])
+                {
                     g.last = match choice {
                         Some(_) => format!("show: {text}"),
                         None => format!("dismiss: {text}"),

@@ -44,7 +44,11 @@ fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> 
         assert!(
             Instant::now() < deadline,
             "timed out waiting for {what}; notices: {:?}; chat: {} / {}; debug: {:?}",
-            h.state().notices,
+            h.state()
+                .notifications
+                .rows()
+                .map(|e| e.title.clone())
+                .collect::<Vec<_>>(),
             chat_status(h.state()),
             notes(h.state()),
             h.state().ide.debug_session().map(|s| (

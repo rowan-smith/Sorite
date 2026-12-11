@@ -35,7 +35,6 @@ use ide_workbench::model::views::{self, Dock};
 
 /// Files opened from one drop on the window.
 const MAX_DROPPED_FILES: usize = 32;
-const NOTICE_TTL: Duration = Duration::from_secs(8);
 
 enum ConflictAction {
     Overwrite(ExternalVersion),
@@ -195,7 +194,12 @@ pub struct AxiomApp {
     /// The core's workspace epoch last seen (a new workspace switches the
     /// layout).
     workspace_epoch: u64,
-    notices: Vec<(Notice, Instant)>,
+    /// The notification centre (UI-006).
+    notifications: ide_workbench::model::notifications::Centre,
+    /// Transient notifications on screen: (notification, since).
+    toasts: Vec<(u64, Instant)>,
+    /// Give the centre's selected row the keyboard next frame.
+    notifications_focus: bool,
     dialog: Option<Dialog>,
     chat: ai_ui::ChatPanel,
     agent: agent_ui::AgentPanel,
@@ -277,7 +281,9 @@ impl AxiomApp {
             ),
             explorer: Default::default(),
             workspace_epoch: 0,
-            notices: Vec::new(),
+            notifications: Default::default(),
+            toasts: Vec::new(),
+            notifications_focus: false,
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
             agent: agent_ui::AgentPanel::default(),
@@ -338,19 +344,23 @@ impl AxiomApp {
             Notice::Info(t) => (ide_core::output::OutputLevel::Info, t),
         };
         self.output.note(level, text);
-        self.show_notice(notice);
+        Self::log_notice(&notice);
+        // The outcome of something done in this window: the person waits
+        // for it.
+        self.post_notice(&notice, true);
     }
 
-    /// Show a notice (the core already logged its own in `notices`).
+    /// A core notice: the core already keeps it in its notifications
+    /// (source `core`) and its `notices` channel; logged here.
     fn show_notice(&mut self, notice: Notice) {
-        match &notice {
+        Self::log_notice(&notice);
+    }
+
+    fn log_notice(notice: &Notice) {
+        match notice {
             Notice::Error(t) => log::error!("{t}"),
             Notice::Warning(t) => log::warn!("{t}"),
             Notice::Info(t) => log::info!("{t}"),
-        }
-        self.notices.push((notice, Instant::now()));
-        if self.notices.len() > 6 {
-            self.notices.remove(0);
         }
     }
 
@@ -1051,6 +1061,9 @@ impl AxiomApp {
             self.ide.take_invalidations(),
             &mut self.shell.views,
         );
+        if fx.notifications {
+            self.pull_notifications();
+        }
         if !fx.closed.is_empty() {
             let gone: Vec<DocumentId> = self
                 .shell
@@ -1130,7 +1143,7 @@ impl AxiomApp {
         for (id, label) in themes {
             if ui.radio(current == id, label).clicked() {
                 if let Err(err) = self.ide.set_theme(&id) {
-                    self.notices.push((Notice::Error(err), Instant::now()));
+                    self.notify(Notice::Error(err));
                 }
                 ui.close();
             }
@@ -1285,8 +1298,7 @@ impl AxiomApp {
                 item(ui, ids::RESTART_SERVERS, "");
                 if ui.button("Refresh Explorer").clicked() {
                     if let Err(err) = self.ide.refresh_tree() {
-                        self.notices
-                            .push((Notice::Error(err.to_string()), Instant::now()));
+                        self.notify(Notice::Error(err.to_string()));
                     }
                     ui.close();
                 }
@@ -2974,64 +2986,6 @@ impl AxiomApp {
         }
     }
 
-    fn notices_overlay(&mut self, ctx: &egui::Context) {
-        self.notices
-            .retain(|(notice, at)| matches!(notice, Notice::Error(_)) || at.elapsed() < NOTICE_TTL);
-        if self.notices.is_empty() {
-            return;
-        }
-        if self
-            .notices
-            .iter()
-            .any(|(n, _)| !matches!(n, Notice::Error(_)))
-        {
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
-        let mut dismiss = None;
-        egui::Area::new(egui::Id::unique("notices"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, {
-                let t = crate::style::tokens(ctx);
-                -egui::vec2(t.spacing.l, t.sizes.status_bar + t.spacing.l)
-            })
-            .show(ctx, |ui| {
-                for (index, (notice, _)) in self.notices.iter().enumerate() {
-                    let color = match notice {
-                        Notice::Error(_) => ui.visuals().error_fg_color,
-                        Notice::Warning(_) => ui.visuals().warn_fg_color,
-                        Notice::Info(_) => ui.visuals().text_color(),
-                    };
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_max_width(crate::style::sizes(ui.ctx()).popup);
-                        ui.horizontal(|ui| {
-                            let label = ui.add(
-                                egui::Label::new(RichText::new(notice.text()).color(color)).wrap(),
-                            );
-                            // A live region: screen readers announce the
-                            // notice when it appears (errors at once,
-                            // others when the reader is idle).
-                            let live = match notice {
-                                Notice::Error(_) => egui::accesskit::Live::Assertive,
-                                _ => egui::accesskit::Live::Polite,
-                            };
-                            ui.ctx().accesskit_node_builder(label.id, |node| {
-                                node.set_live(live);
-                            });
-                            let close = ui.small_button("×");
-                            ui.ctx().accesskit_node_builder(close.id, |node| {
-                                node.set_label("Dismiss notice");
-                            });
-                            if close.clicked() {
-                                dismiss = Some(index);
-                            }
-                        });
-                    });
-                }
-            });
-        if let Some(index) = dismiss {
-            self.notices.remove(index);
-        }
-    }
-
     /// Called at the start of a frame: in typing mode, apply one keystroke so
     /// the frame includes re-highlighting and re-layout of the edited text.
     fn perf_before_frame(&mut self) {
@@ -3267,7 +3221,8 @@ impl eframe::App for AxiomApp {
         // Before the dialog draws: it may move focus into itself.
         self.dialog_focus.track(&ctx, self.dialog.is_some());
         self.dialogs(&ctx);
-        self.notices_overlay(&ctx);
+        self.follow_notifications(&ctx);
+        self.transient_notifications(&ctx);
         self.perf_hooks(&ctx, frame);
 
         // Syntax and file work run in the background; their waker repaints.
@@ -3316,6 +3271,9 @@ mod shell_ui;
 
 #[path = "toolbar_ui.rs"]
 mod toolbar_ui;
+
+#[path = "notifications_ui.rs"]
+mod notifications_ui;
 
 #[path = "history_ui.rs"]
 mod history_ui;

@@ -75,6 +75,7 @@ pub const VIEWS: &[ViewDef] = &[
     view("outline", "Outline", Dock::Left, false),
     view("toolchains", "Development Environment", Dock::Left, false),
     view("ai", "AI Assistant", Dock::Right, true),
+    view("notifications", "Notifications", Dock::Right, true),
     view("preview", "Markdown Preview", Dock::Right, false),
     view("problems", "Problems", Dock::Bottom, true),
     view("debug", "Debug", Dock::Bottom, true),
@@ -83,6 +84,12 @@ pub const VIEWS: &[ViewDef] = &[
     view("locations", "References", Dock::Bottom, false),
     view("output", "Output", Dock::Bottom, false),
 ];
+
+/// Views of the native window itself, which the core's presentation
+/// registry does not list (the WebView workbench has none of them): always
+/// offered. The notification centre (UI-006) reads the core's notification
+/// service but is the window's own tool window.
+pub const WINDOW_VIEWS: &[&str] = &["notifications"];
 
 /// The native shell's first layout (U4 sizes; the bottom dock opens on
 /// Problems). Used when a workspace has no layout of its own yet, that is
@@ -464,7 +471,10 @@ mod tests {
             ids(views_in(&l, Dock::Left, &all)),
             ["explorer", "search", "history", "outline", "toolchains"]
         );
-        assert_eq!(ids(views_in(&l, Dock::Right, &all)), ["ai", "preview"]);
+        assert_eq!(
+            ids(views_in(&l, Dock::Right, &all)),
+            ["ai", "notifications", "preview"]
+        );
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &|id| id != "terminal")),
             ["problems", "debug", "tasks", "locations", "output"]
@@ -613,11 +623,11 @@ mod tests {
         let b = activity_bars(&l, &all);
         assert_eq!(ids(b.left), ["explorer", "search"]);
         assert_eq!(ids(b.bottom), ["problems", "debug", "tasks", "terminal"]);
-        assert_eq!(ids(b.right), ["ai"]);
+        assert_eq!(ids(b.right), ["ai", "notifications"]);
         // Views not built natively yet are absent, not disabled.
         let b = activity_bars(&l, &|id| id != "debug" && id != "ai");
         assert_eq!(ids(b.bottom), ["problems", "tasks", "terminal"]);
-        assert!(b.right.is_empty());
+        assert_eq!(ids(b.right), ["notifications"]);
     }
 
     #[test]
