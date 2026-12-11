@@ -4,7 +4,7 @@ title: Unified UI integration
 
 # Sorite — Unified IDE UI integration
 
-Status: **planned, awaiting the owner's review of this plan.** Requested by the owner on 2026-12-11. Nothing on this page is implemented by this plan; it changes work packages and their order only.
+Status: **plan adopted by the owner on 2026-12-11, with UI-008 as a separate checkpoint; implementation not started.** Requested by the owner on 2026-12-11. This page changes work packages and their order; the other owner decisions listed at the end are still open.
 
 The owner asked for three things:
 
@@ -295,7 +295,7 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 
 1. **Database tooling.** U12 lists the database explorer as an initial right-bar tool, but no database capability exists and P4-028 and P4-029 are still gated on the owner's approval. Until they are approved and delivered, there is no Database entry (rule 5). Approving them is a separate decision.
 2. **Where the unified interface is built.** This plan builds it natively only and leaves the frozen WebView workbench as it is. Say so if the WebView workbench should be restyled as well; that would build the interface twice.
-3. **The UI-008 checkpoint.** It adds one owner review before NF-013 to NF-017 continue. It can instead be folded into checkpoint B (NF-018).
+3. **The UI-008 checkpoint.** Decided 2026-12-11: kept as a separate owner review before NF-013 to NF-017 continue.
 4. **Interface font and icon set.** The prototype uses Inter and outline icons of the Lucide kind. Bundling a UI font and an icon set are new dependencies; UI-002 evaluates licences and proposes them for approval.
 5. **Whiteboard sketches.** Please supply them if they show anything the prototype does not.
 6. **Open Files view** of the earlier Architect direction: dropped by this plan, as the new reference does not have it.
