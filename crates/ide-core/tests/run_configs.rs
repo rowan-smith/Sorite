@@ -773,20 +773,43 @@ fn a_component_that_never_becomes_ready_fails_after_its_timeout_and_is_stopped()
     );
 }
 
-#[cfg(unix)]
+/// Let other users read `path` (Unix mode 0644; Windows an entry for Everyone).
+fn widen_access(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-1-0:R"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
 #[test]
 fn the_secrets_file_is_private_and_is_made_private_again_when_it_was_not() {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(None);
     let mut ide = open(&f);
     ide.set_run_secret("db", Some("hunter22".into())).unwrap();
     let path = ConfigPaths::at(&f.config).run_secrets();
-    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&path), 0o600);
+    assert!(ide_private_file::is_owner_only(&path).unwrap());
+    // Writing again replaces the file; the new one is private too.
+    ide.set_run_secret("api", Some("k3y".into())).unwrap();
+    assert!(ide_private_file::is_owner_only(&path).unwrap());
     drop(ide);
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    widen_access(&path);
+    assert!(!ide_private_file::is_owner_only(&path).unwrap());
     let ide = open(&f);
-    assert_eq!(mode(&path), 0o600, "made private on load");
+    assert!(
+        ide_private_file::is_owner_only(&path).unwrap(),
+        "made private on load"
+    );
     let issues = ide.run_configuration_file_issues();
     assert!(
         issues
@@ -794,5 +817,14 @@ fn the_secrets_file_is_private_and_is_made_private_again_when_it_was_not() {
             .any(|(p, i)| *p == path && i.severity == Severity::Warning),
         "{issues:?}"
     );
-    assert_eq!(ide.run_secret_names(), ["db"]);
+    assert_eq!(ide.run_secret_names(), ["api", "db"]);
+    // Already private: loading again reports nothing.
+    drop(ide);
+    let ide = open(&f);
+    assert!(
+        !ide.run_configuration_file_issues()
+            .iter()
+            .any(|(p, _)| *p == path),
+        "no warning for a private file"
+    );
 }

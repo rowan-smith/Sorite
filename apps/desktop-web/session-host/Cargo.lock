@@ -455,6 +455,7 @@ dependencies = [
  "ide-debug",
  "ide-extensions",
  "ide-languages",
+ "ide-private-file",
  "ide-process",
  "ide-schemas",
  "ide-terminal",
@@ -622,6 +623,13 @@ dependencies = [
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
+]
+
+[[package]]
+name = "ide-private-file"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -31,7 +31,7 @@ flowchart LR
 
 - **Shared:** `.sorite/run.toml` in each folder, `version = 1`, one `[[configuration]]` per entry. It can be committed. It never holds a secret value: an environment entry says `secret = "<name>"`, and a value that looks like a secret gets a warning.
 - **Private:** `run-configurations.toml` in the user's configuration folder, per workspace: private configurations, the selected and default ids, favourites and order. A private configuration with the same id overrides the shared one and says so.
-- **Secrets:** `run-secrets.toml` in the user's configuration folder, readable only by the person. On Linux and macOS it is written with mode `0600`, and a file found readable by others is made private when loaded, with a warning to change its secrets. On Windows it is written only inside the user's profile (whose access list gives the user, SYSTEM and administrators access); elsewhere saving a secret is refused. Values are read only when a run starts. The operating system's credential store replaces this file before production acceptance (Phase 3 036).
+- **Secrets:** `run-secrets.toml` in the user's configuration folder, readable only by the person. On Linux and macOS it is written with mode `0600`, and a file found readable by others is made private when loaded, with a warning to change its secrets. On Windows it gets a protected access list with one entry, full access for the person (nothing inherited from the folder), and the same check on load. Both come from `ide-private-file`, the one crate allowed `unsafe` (Win32 security calls; owner exception until 036). Values are read only when a run starts. The operating system's credential store replaces this file before production acceptance (Phase 3 036).
 
 A damaged entry is shown with its error and skipped; the rest of the file still loads. A file written by a newer Sorite, or one that is not valid TOML, is read-only. Saving to a shared file is refused when that file is open with unsaved changes, is a link, or is read-only. Editing, duplicating, renaming (references follow), deleting, reordering, favourites, the default and importing are core operations with the same rules from every frontend.
 
@@ -78,7 +78,7 @@ The status item `sorite.status.run` shows the selected configuration and how man
 - Attach waits for the advanced debugger (019), as does more than one debug session at a time.
 - Environment variables are not passed to debug adapters yet; 019 makes Run and Debug consistent and reports what an adapter cannot take.
 - Import reads only Sorite's own format; importers for other tools would read into the same import API.
-- Secrets live in a private file, not the operating system's credential store; on Windows the file relies on the profile's inherited access list.
+- Secrets live in a private file, not the operating system's credential store (036, which also removes `ide-private-file` and its `unsafe` exception).
 - A toolchain is `tool` or `tool>=version`; it is resolved to an installation, never a path.
 - The limit of four running tasks is provisional (reviewed in P4H-010).
 - egui and the WebView list the new commands but have no selector or dialog; the native one comes after UI-008.
