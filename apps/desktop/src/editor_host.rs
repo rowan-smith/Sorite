@@ -812,7 +812,7 @@ impl Source for AppSource<'_> {
         }
         // Fold markers: open blocks that can fold, and folded ones.
         let folded = self.folding.is_folded(line);
-        if folded || self.folding.end(&self.core, line, self.tab).is_some() {
+        if folded || self.folding.can_fold(&self.core, line, self.tab) {
             out.gutter.push(Mark {
                 shape: MarkShape::Chevron(!folded),
                 color: rgba(theme.gutter_foreground),
