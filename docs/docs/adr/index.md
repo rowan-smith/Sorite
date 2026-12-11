@@ -76,6 +76,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
 | [0062](./0062-unified-ui-reference-and-progressive-delivery.md) | Unified UI: the owner's specification and prototype replace the Architect values; built progressively on the native workbench; Phase 5 becomes polish | Accepted 2026-12-11 (UI-008 checkpoint) |
 | [0063](./0063-run-configurations.md) | Run configurations owned by the core, stored shared, private and secret | Accepted 2026-12-11 with amendments |
+| [0065](./0065-appearance-packs-and-semantic-icons.md) | Declarative appearance packs with semantic icon classification | Accepted 2026-12-11 with conditions |
 
 ## Template
 

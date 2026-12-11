@@ -77,3 +77,7 @@ Phase 4H suite and budgets; P5-001 baseline.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. This package is the final U20 comparison: every measure against the UI-001 baseline and the Phase 4H budgets, regressions investigated and fixed or explained.
+
+## Amendment 2026-12-11: appearance and icon packs
+
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Verify the appearance targets (specification section 12) with total resource accounting, with and without a third-party pack: startup, settled memory, large tree, scrolling and live switching. They are targets to verify, not results.

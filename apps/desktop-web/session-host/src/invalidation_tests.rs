@@ -296,6 +296,7 @@ fn every_debugger_change_is_marked() {
                 arguments: serde_json::json!({ "program": program }),
                 cwd: root.clone(),
                 locals_without_side_effects: false,
+                transport: ide_core::languages::provider::AdapterTransport::Stdio,
             };
             let mut w = Watch::new(
                 o,
