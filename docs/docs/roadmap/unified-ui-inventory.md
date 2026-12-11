@@ -143,7 +143,7 @@ Totals: 139 working, 27 partial, 34 missing.
 | Run | `run.run` | toolbar, key | palette, main menu, toolbar, key | working | Toolbar: Run | UI-005, NF-015 |
 | Select Run Configuration… | `run.selectConfiguration` |  | palette, main menu, toolbar | missing | Toolbar: run configuration selector | NF-015 |
 | Select Run Configuration… | `run.selectTarget` | toolbar | none (native shell only) | working | Toolbar: run configuration selector | UI-005 |
-| Stop | `run.stop` | toolbar | palette, main menu, toolbar | working | Toolbar: Stop (while something runs) | UI-005, NF-015 |
+| Stop | `run.stop` | toolbar | palette, main menu, toolbar, key | working | Toolbar: Stop (while something runs) | UI-005, NF-015 |
 | Run Build Task | `tasks.build` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
 | Configure Tasks… | `tasks.configure` | palette, application menu | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |

@@ -15,6 +15,7 @@ use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::search::SearchLimits;
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
 use ide_workbench::keys::Platform;
+use ide_workbench::model::app_menu;
 use ide_workbench::model::palette::Category;
 use ide_workbench::model::run::Running;
 use ide_workbench::model::toolbar::{self, Slot};
@@ -1168,228 +1169,132 @@ impl AxiomApp {
         }
     }
 
-    /// The application menu of the toolbar (U5): the everyday file and
-    /// project commands first, then every menu of the workbench. Titles
+    /// The application menu of the toolbar (U5), drawn from the shared
+    /// structure (`model::app_menu`, also the macOS menu bar's). Titles
     /// and shortcuts come from the command registry and the key map, so a
-    /// remapped key shows here.
+    /// remapped key shows here; an entry whose contexts do not hold is
+    /// disabled, and the core judges trust when it runs.
     pub(super) fn app_menu(&mut self, ui: &mut egui::Ui) {
-        let mut command: Option<String> = None;
-        let mut view_toggle: Option<&'static str> = None;
-        let mut open_recent: Option<PathBuf> = None;
-        let platform = Platform::current();
+        let mut picked = MenuPick::default();
         let keymap = self.keymap.get(&self.ide).clone();
-        let labels: HashMap<String, (String, String)> = self
-            .ide
-            .commands()
-            .iter()
-            .map(|c| {
-                let key = ide_workbench::model::keymap::shortcut_label(&keymap, &c.id, platform)
-                    .unwrap_or_default();
-                (c.id.clone(), (c.title.clone(), key))
-            })
-            .collect();
-        let recent: Vec<PathBuf> = self.shell.layouts.recent().to_vec();
-        {
-            let mut item = |ui: &mut egui::Ui, id: &str, _: &str| {
-                // An entry appears only when its command exists.
-                let Some((title, key)) = labels.get(id) else {
-                    return;
-                };
-                if ui
-                    .add(egui::Button::new(title).shortcut_text(key))
-                    .clicked()
-                {
-                    command = Some(id.to_owned());
-                    ui.close();
-                }
-            };
-            item(ui, ids::NEW_FILE, "");
-            item(ui, ids::OPEN_FOLDER, "");
-            item(ui, "workspace.openFile", "");
-            ui.menu_button("Recent Projects", |ui| {
-                if recent.is_empty() {
-                    ui.weak("No recent projects");
-                }
-                for folder in &recent {
-                    let name = folder.file_name().map_or_else(
-                        || folder.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    if ui
-                        .button(&name)
-                        .on_hover_text(folder.display().to_string())
-                        .clicked()
-                    {
-                        open_recent = Some(folder.clone());
+        let scene = self.command_scene();
+        let nodes = app_menu::structure();
+        self.app_menu_nodes(ui, &nodes, &keymap, &scene, &mut picked);
+        self.apply_menu_pick(picked, &ui.ctx().clone());
+    }
+
+    fn app_menu_nodes(
+        &mut self,
+        ui: &mut egui::Ui,
+        nodes: &[app_menu::Node],
+        keymap: &ide_core::keybindings::Keymap,
+        scene: &ide_workbench::model::commands::Scene,
+        picked: &mut MenuPick,
+    ) {
+        use app_menu::Node;
+        let platform = Platform::current();
+        for node in nodes {
+            match node {
+                Node::Command(id) => {
+                    let Some(shown) = app_menu::shown(&self.ide, keymap, platform, scene, id)
+                    else {
+                        continue;
+                    };
+                    let button = egui::Button::new(&shown.title)
+                        .shortcut_text(shown.shortcut.unwrap_or_default());
+                    if ui.add_enabled(shown.enabled, button).clicked() {
+                        picked.command = Some((*id).to_owned());
                         ui.close();
                     }
                 }
-            });
-            ui.separator();
-            item(ui, ids::SAVE, "");
-            item(ui, ids::SAVE_ALL, "");
-            ui.separator();
-            ui.menu_button("File", |ui| {
-                item(ui, ids::NEW_FILE, "");
-                item(ui, ids::OPEN_FOLDER, "");
-                ui.separator();
-                item(ui, ids::SAVE, "");
-                item(ui, ids::SAVE_AS, "");
-                item(ui, ids::SAVE_ALL, "");
-                ui.separator();
-                item(ui, ids::RENAME_FILE, "");
-                item(ui, ids::DELETE_FILE, "");
-                item(ui, ids::RECOVER, "");
-                ui.separator();
-                item(ui, ids::CLOSE, "");
-            });
-            ui.menu_button("Edit", |ui| {
-                item(ui, ids::UNDO, "");
-                item(ui, ids::REDO, "");
-                item(ui, ids::UNDO_TRANSACTION, "");
-                ui.separator();
-                item(ui, ids::FIND, "");
-                item(ui, ids::REPLACE, "");
-                item(ui, ids::FIND_IN_FILES, "");
-                ui.separator();
-                item(ui, ids::SELECT_ALL, "");
-            });
-            ui.menu_button("Go", |ui| {
-                item(ui, ids::QUICK_OPEN, "");
-                item(ui, "go.workspaceSymbol", "");
-                item(ui, ids::GO_TO_LINE, "");
-                item(ui, ids::GOTO_DEFINITION, "");
-                item(ui, ids::FIND_REFERENCES, "");
-                item(ui, ids::NEXT_TAB, "");
-                item(ui, ids::PREVIOUS_TAB, "");
-            });
-            ui.menu_button("View", |ui| {
-                item(ui, ids::COMMAND_PALETTE, "");
-                ui.separator();
-                // The views come from the core's list (PF-010), those this
-                // window can show, in their docks' order.
-                let available = self.available_views();
-                let layout = self.shell.layout().clone();
-                for dock in [Dock::Left, Dock::Right, Dock::Bottom] {
-                    for v in views::views_in(&layout, dock, &|id| available.contains(id)) {
-                        let mut shown =
-                            views::is_shown(&layout, v.id, &|id| available.contains(id));
-                        if ui.checkbox(&mut shown, v.title).changed() {
-                            view_toggle = Some(v.id);
+                Node::Separator => {
+                    ui.separator();
+                }
+                Node::Submenu(title, items) => {
+                    ui.menu_button(*title, |ui| {
+                        self.app_menu_nodes(ui, items, keymap, scene, picked)
+                    });
+                }
+                Node::RecentProjects => {
+                    let recent: Vec<PathBuf> = self.shell.layouts.recent().to_vec();
+                    if recent.is_empty() {
+                        ui.weak("No recent projects");
+                    }
+                    for folder in &recent {
+                        let name = folder.file_name().map_or_else(
+                            || folder.display().to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        );
+                        if ui
+                            .button(&name)
+                            .on_hover_text(folder.display().to_string())
+                            .clicked()
+                        {
+                            picked.recent = Some(folder.clone());
                             ui.close();
                         }
                     }
                 }
-                ui.separator();
-                item(ui, "view.toggleLeftSideBar", "");
-                item(ui, "view.toggleRightSideBar", "");
-                item(ui, "view.togglePanel", "");
-                item(ui, "view.distractionFree", "");
-                item(ui, "view.resetLayout", "");
-                ui.separator();
-                item(ui, "view.splitEditor", "");
-                item(ui, "view.togglePinEditor", "");
-                item(ui, "view.reopenClosedEditor", "");
-                ui.separator();
-                item(ui, ids::TOGGLE_THEME, "");
-                ui.menu_button("Theme", |ui| self.theme_menu(ui));
-                item(ui, ids::MANAGE_EXTENSIONS, "");
-                if ui.button("Development Environment").clicked() {
-                    self.dialog = Some(Dialog::DevEnvironment {
-                        version: u64::MAX,
-                        lines: Vec::new(),
-                    });
-                    ui.close();
-                }
-                if let Some(ai) = self.ide.settings().ai.as_ref() {
-                    let mut enabled = ai.enabled;
-                    if ui.checkbox(&mut enabled, "AI Enabled").changed() {
-                        self.set_ai_enabled(enabled);
+                Node::Views => {
+                    // The views come from the core's list (PF-010), those
+                    // this window can show, in their docks' order.
+                    let available = self.available_views();
+                    let layout = self.shell.layout().clone();
+                    for dock in [Dock::Left, Dock::Right, Dock::Bottom] {
+                        for v in views::views_in(&layout, dock, &|id| available.contains(id)) {
+                            let mut shown =
+                                views::is_shown(&layout, v.id, &|id| available.contains(id));
+                            if ui.checkbox(&mut shown, v.title).changed() {
+                                picked.view = Some(v.id);
+                                ui.close();
+                            }
+                        }
                     }
                 }
-            });
-            ui.menu_button("Workspace", |ui| {
-                item(ui, ids::TRUST_WORKSPACE, "");
-                item(ui, ids::RESTRICT_WORKSPACE, "");
-                item(ui, ids::ALLOW_SHARING, "");
-                item(ui, ids::DENY_SHARING, "");
-                item(ui, ids::RESTART_SERVERS, "");
-                if ui.button("Refresh Explorer").clicked() {
-                    if let Err(err) = self.ide.refresh_tree() {
-                        self.notify(Notice::Error(err.to_string()));
+                Node::Themes => self.theme_menu(ui),
+                Node::DevEnvironment => {
+                    if ui.button("Development Environment").clicked() {
+                        self.dialog = Some(Dialog::DevEnvironment {
+                            version: u64::MAX,
+                            lines: Vec::new(),
+                        });
+                        ui.close();
                     }
-                    ui.close();
                 }
-            });
-            ui.menu_button("Run", |ui| {
-                item(ui, ids::RUN_TASK, "");
-                item(ui, ids::BUILD_TASK, "");
-                item(ui, ids::TEST_TASK, "");
-                item(ui, ids::CONFIGURE_TASKS, "");
-                item(ui, ids::TOGGLE_TASKS, "");
-                ui.separator();
-                item(ui, ids::DEBUG_START, "");
-                item(ui, ids::DEBUG_PAUSE, "");
-                item(ui, ids::DEBUG_STEP_OVER, "");
-                item(ui, ids::DEBUG_STEP_INTO, "");
-                item(ui, ids::DEBUG_STEP_OUT, "");
-                item(ui, ids::DEBUG_STOP, "");
-                item(ui, ids::TOGGLE_BREAKPOINT, "");
-                item(ui, ids::TOGGLE_DEBUG, "");
-                ui.separator();
-                item(ui, ids::NEW_TERMINAL, "");
-            });
-            ui.menu_button("Code", |ui| {
-                item(ui, ids::TRIGGER_SUGGEST, "");
-                item(ui, ids::SIGNATURE_HELP, "");
-                item(ui, ids::SHOW_HOVER, "");
-                ui.separator();
-                item(ui, ids::GOTO_DEFINITION, "");
-                item(ui, ids::FIND_REFERENCES, "");
-                item(ui, ids::RENAME_SYMBOL, "");
-                item(ui, ids::QUICK_FIX, "");
-                item(ui, ids::FORMAT_DOCUMENT, "");
-            });
-            ui.menu_button("AI", |ui| {
-                item(ui, ids::AI_CHAT, "");
-                item(ui, ids::AI_EDIT_SELECTION, "");
-                item(ui, ids::AI_INLINE_SUGGEST, "");
-                item(ui, ids::AI_ALLOW_INLINE, "");
-                item(ui, ids::AI_STOP_INLINE, "");
-                ui.separator();
-                item(ui, ids::EXPLAIN_SELECTION, "");
-                item(ui, ids::AI_EXPLAIN_SYMBOL, "");
-                item(ui, ids::AI_EXPLAIN_DIAGNOSTIC, "");
-                item(ui, ids::AI_SUGGEST_FIX, "");
-                item(ui, ids::AI_GENERATE_TESTS, "");
-                item(ui, ids::AI_REVIEW_CHANGES, "");
-                item(ui, ids::AI_EXPLAIN_BUILD_FAILURE, "");
-                item(ui, ids::AI_EXPLAIN_TEST_FAILURE, "");
-                ui.separator();
-                item(ui, ids::AI_EXPLAIN_DEBUGGER, "");
-                item(ui, ids::AI_EXPLAIN_PREDICTION, "");
-                item(ui, ids::AI_DEBUG_FIX, "");
-                item(ui, ids::AI_ALLOW_DEBUGGER, "");
-                item(ui, ids::AI_STOP_DEBUGGER, "");
-                ui.separator();
-                item(ui, ids::AI_AGENT, "");
-            });
-            ui.separator();
-            item(ui, "app.keyboardShortcuts", "");
-            item(ui, "app.openSettings", "");
-            ui.separator();
-            item(ui, "app.restart", "");
-            item(ui, "app.exit", "");
+                Node::AiEnabled => {
+                    if let Some(ai) = self.ide.settings().ai.as_ref() {
+                        let mut enabled = ai.enabled;
+                        if ui.checkbox(&mut enabled, "AI Enabled").changed() {
+                            self.set_ai_enabled(enabled);
+                        }
+                    }
+                }
+                Node::RefreshExplorer => {
+                    if ui.button("Refresh Explorer").clicked() {
+                        picked.refresh = true;
+                        ui.close();
+                    }
+                }
+            }
         }
-        if let Some(folder) = open_recent {
+    }
+
+    /// Carry out what a menu (in-window or the macOS menu bar) chose.
+    pub(super) fn apply_menu_pick(&mut self, picked: MenuPick, ctx: &egui::Context) {
+        if let Some(folder) = picked.recent {
             self.open_path(&folder);
         }
-        if let Some(id) = view_toggle {
+        if let Some(id) = picked.view {
             let available = self.available_views();
             self.shell.toggle_view(id, &|v| available.contains(v));
         }
-        if let Some(id) = command {
-            self.run_command(&id, &ui.ctx().clone());
+        if picked.refresh
+            && let Err(err) = self.ide.refresh_tree()
+        {
+            self.notify(Notice::Error(err.to_string()));
+        }
+        if let Some(id) = picked.command {
+            self.run_command(&id, ctx);
         }
     }
 
@@ -3371,4 +3276,13 @@ fn explorer_for(
     let mut explorer = ide_workbench::model::explorer::Explorer::default();
     explorer.load_options(options);
     explorer
+}
+
+/// What the application menu chose, carried out after drawing.
+#[derive(Debug, Default)]
+pub(super) struct MenuPick {
+    pub(super) command: Option<String>,
+    pub(super) recent: Option<PathBuf>,
+    pub(super) view: Option<&'static str>,
+    pub(super) refresh: bool,
 }
