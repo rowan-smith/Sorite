@@ -61,6 +61,8 @@ impl Default for Limits {
 pub struct Refusal {
     pub provider: String,
     pub reason: String,
+    /// The typed reason, when the registration itself was refused.
+    pub error: Option<ide_contracts::ContractError>,
 }
 
 /// What one discovery found.
@@ -94,26 +96,28 @@ impl Registry {
         let mut refused = Vec::new();
         for provider in providers {
             let offer = provider.offer();
-            let header = built_in_header(provider.id(), offer.contract);
-            if offer.contract > CONTRACT_VERSION {
-                refused.push(Refusal {
-                    provider: provider.id().to_owned(),
-                    reason: format!(
-                        "{} needs version control contract version {}; this build implements version {}",
+            let header = built_in_header(provider.id(), offer.contract).and_then(|header| {
+                header.admit(&ContractId::parse(CONTRACT_ID)?, CONTRACT_VERSION)?;
+                Ok(header)
+            });
+            if let Err(err) = &header {
+                let reason = match err {
+                    ide_contracts::ContractError::Version { offered, .. } => format!(
+                        "{} needs version control contract version {offered}; this build implements version {CONTRACT_VERSION}",
                         provider.label(),
-                        offer.contract,
-                        CONTRACT_VERSION
                     ),
-                });
-            } else if let Err(err) = &header {
+                    err => format!("{} has an invalid id: {err}", provider.label()),
+                };
                 refused.push(Refusal {
                     provider: provider.id().to_owned(),
-                    reason: format!("{} has an invalid id: {err}", provider.label()),
+                    reason,
+                    error: Some(err.clone()),
                 });
             } else if enabled.iter().any(|p| p.id() == provider.id()) {
                 refused.push(Refusal {
                     provider: provider.id().to_owned(),
                     reason: format!("another provider already has the id `{}`", provider.id()),
+                    error: None,
                 });
             } else if let Ok(header) = header {
                 headers.push(header);

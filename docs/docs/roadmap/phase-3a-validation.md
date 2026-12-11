@@ -24,7 +24,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-008 | Unified plain-data proposals | Done (limits listed) |
 | PF-009 | Capability registry | Done (limits listed) |
 | PF-010 | Presentation registry and declarative views | Done (limits listed). Stage B approved 2026-12-11 (decisions in [Phase 3A](./phase-3a.md#stage-b-checkpoint-2026-12-11)) |
-| PF-011 | Provider header, supervised services and execution targets | Pending |
+| PF-011 | Provider header, supervised services and execution targets | Done (limits listed) |
 | PF-012 | One outbound client and one redaction module | Pending |
 | PF-013 | Manifest format 4 | Pending |
 | PF-014 | Declared protocol adapters | Pending |
@@ -890,3 +890,78 @@ The owner asked to verify that contributed views cannot use the person's permiss
 
 Run 48573384025 on `96fe0ae`: every job passed except the macOS Rust job, which GitHub never assigned a runner (twice, capacity). Dev builds came from push run 48567536155 for Linux, Windows and Apple silicon; the Intel macOS build was cancelled the same way. Re-run on the commit that follows this section; result recorded below.
 
+
+## PF-011: Provider header, supervised services and execution targets
+
+Commits `ba493dc`, `3603ee7` and the close-out `pf(011)`; CI fix `85642e3`. Environment as in PF-001. The native frontend thread asked for the toolchain and output-channel invalidations here (its temporary adapters go once it merges `3603ee7`); the API was agreed with it before coding.
+
+### What was built
+
+- **Supervision policy** (`crates/ide-process/src/supervision.rs`): `ServicePolicy` (crash budget, restart backoff and its cap, the run length that earns a fresh budget), `Supervision` (started, stopped with `Crash`, `LaunchFailure` or `LostSync`, restart due, suspend and resume) and `Decision`. Language servers use `LANGUAGE_SERVER` (3 restarts, 2 s × n up to 60 s, 2 minutes resets); the manager's own counters and constants are gone. Debug adapters use `DEBUG_ADAPTER` (no restart: a crash ends the session).
+- **Execution targets**: `ProcessSpec.target`, `ServiceKey.target`, `LaunchSpec.target`. Only `Local` launches; another target is refused with `SpawnError::Target`. `ide_process::emulate_target_locally` lets the PF-006A test target run its wrapped services here. A target's disconnection suspends its language servers (state Failed, "its target disconnected", no restart while away) and ends a debug session on it; reconnection starts the servers again.
+- **Environment allowlist**: `VIRTUAL_ENV`, `CONDA_PREFIX`, `JAVA_HOME`, `GOPATH` and `GOROOT` left the generic list in `ide-process`. Pyright declares the first two (`ServerConfig::inheriting`); Git hooks keep them through the VCS crate's own list.
+- **Provider headers**: `ProviderHeader::admit` and `ContractError::Version` in `ide-contracts`. Language providers (`LanguageProvider::contract`, `ProviderRegistry::headers`), version control (`Refusal.error`) and toolchain probe sets (`probe_header`, refused sets are logged and skipped) all admit through it. `Ide::provider_headers` merges them.
+- **Output channels and invalidations** (`crates/ide-core/src/output.rs`, a subsystem in the `Ide` field `output`): see [shared contracts](../architecture/platform/shared-contracts.md#10-error-handling-and-observability). Invalidation vocabulary 1.1 adds `Toolchains`, `Output { channel }` and `Registry { OutputChannels }`. `ide-process` now keeps a stderr line count so a reader can take only new lines (`ProcessHandle::stderr_since`).
+
+### Decisions
+
+- **Older providers are admitted.** `admit` refuses only a newer version or another contract, as the VCS registry (ADR 0034) and language contributions already did.
+- **An output entry is one message.** A multi-line notice (a settings parse error with context) stays one entry with one level and time; its text may hold newlines. Agreed with the native frontend thread.
+- **Stderr is collected on each poll**, from the bounded tail; a line that left the tail before a poll is skipped, never buffered without bound.
+- **Debug adapter output is not a channel yet.** It was optional in the request.
+
+### Places that still assume a local target
+
+| Place | What happens today |
+|---|---|
+| Tasks (`ide-core/src/tasks.rs`), project requirement checks | `ProcessSpec` with the default `Local` target |
+| Terminals (`ide-terminal`) | A local pseudo-terminal; no launch specification carries a target |
+| Git commands (`ide-vcs/src/git/command.rs`) | Default `Local` |
+| Toolchain probes and environment import (`ide-toolchains` host) | Default `Local`; probe headers say `Local` |
+| Managed toolchain installs, schema downloads | Local files and the local network |
+| Debug sessions | Target taken from the adapter's working folder (`Ide::target_of`) |
+| Test target | Registered with `emulate_target_locally`, so its services run here |
+| Search in files | Walks every root locally (PF-006A table) |
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| One policy, two service kinds, behaviour unchanged | Unit tests `crashes_back_off_then_give_up`, `a_stable_run_earns_a_fresh_budget`, `launch_failures_and_unneeded_services_are_not_restarted`, `backoff_is_capped`, `a_disconnected_target_suspends_restarts_until_it_returns`; the existing `ide-languages` lifecycle suites and `ide-debug` sessions pass unchanged, plus the policy asserts in `broken_adapters_fail_the_session_with_a_reason` |
+| Target in launch specs and service keys; only `Local` runs | `only_the_local_target_launches` (`ide-process`); `language_servers_follow_their_target_without_restart_loops` asserts the key's target |
+| Disconnected: unavailable, no restart loop; back after reconnect | `language_servers_follow_their_target_without_restart_loops` (no spawn across 30 s steps of fake time while away; one spawn after reconnection); `broken_adapters_fail_the_session_with_a_reason` (debug session ends, adapter gone) |
+| Headers on every registry; typed refusal; merged list | `admission` (`ide-contracts`), `registrations_carry_headers_and_unsupported_versions_are_refused` (`ide-languages`), `a_newer_contract_is_refused_and_a_provider_can_be_turned_off` (`ide-vcs`), `every_provider_family_has_headers` (`ide-core`) |
+| Ecosystem prefixes leave `ide-process` | `output.rs` `ALLOWED`; Pyright's `inheriting` list; Git `HOOK_TOOLCHAIN_PREFIXES` |
+| Output bounded and redacted | `channels_stay_bounded_and_report_gaps`, `the_least_recent_channel_goes_but_never_notices`; stderr lines are the redacted tail of `ide-process` |
+| Toolchain and output invalidations | `notices_are_kept_in_their_channel`, `language_server_logs_and_stderr_are_kept`, `toolchain_discovery_marks_toolchains` |
+| A workspace file cannot select or add a target | Unchanged from PF-006A: `attach_target` is crate-private; no setting or manifest names a target |
+| No synchronous workspace service call reachable from a frontend | Language, debug and toolchain calls are request and poll. The only blocking owner call in the WebView host is the bounded shutdown at exit (`app.rs`) |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets --locked -- -D warnings` | Clean |
+| `cargo test -p ide-process -p ide-contracts -p ide-vcs -p ide-languages -p ide-debug` | All passed |
+| `cargo test -p ide-core` per test target (`targets`, `output`, `contracts`, `languages`, `semantics`, `debugger`, `session`, `subsystems`, `toolchains`, `tool_discovery`, `lazy_start`, `async_core`, `vcs`) and `--lib` | All passed |
+| `cargo test --locked` in `session-host` | 9 passed |
+| `python3 -m unittest` in `tools/ci` | 29 passed |
+
+### Measurements
+
+`cargo run --release -p ide-core --features testing --example target_latency` (as in PF-006A), three runs on the PF-001 virtual machine after this package. Advisory only.
+
+| Budget | Layer | Workload | p50 | p95 | Max |
+|---|---|---|---|---|---|
+| B-1 | Core document | No injected latency | 0.004 ms | 0.014 to 0.015 ms | 0.035 to 0.100 ms |
+| B-1 | Core document | 200 ms injected latency | 0.003 ms | 0.004 ms | 0.022 to 0.154 ms |
+
+Typing still does not wait on the target. The workload has no language server, so it does not exercise the supervision path; the service tests above do.
+
+### Limitations and unverified behaviour
+
+- No transport, agent or remote feature exists; only the synthetic target is non-local, and it runs its services here.
+- Stderr reaches a channel on the next poll; a server that writes more than its tail (40 lines) between two polls loses the oldest of them from the channel (they stay out of memory by design).
+- Debug adapter output has no channel.
+- A frontend cannot append its own messages to `notices` (noted by the native frontend thread, which keeps its own bounded channel for now). Backlog candidate, not required by this package.
+- The extended tier on three operating systems runs on the close-out commit; its result is recorded with the PF-012 section.

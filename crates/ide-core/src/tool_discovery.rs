@@ -30,6 +30,52 @@ use crate::trust::Permission;
 /// Ecosystem of Git's probes.
 pub const GIT_ECOSYSTEM: &str = "git";
 
+/// The contract a toolchain probe set names in its provider header.
+pub const PROBES_CONTRACT_ID: &str = "sorite.toolchain.probes";
+
+/// The probe format this build reads, as a contract version.
+pub const PROBES_CONTRACT: ide_contracts::wire::ContractVersion =
+    ide_contracts::wire::ContractVersion::new(ide_toolchains::probe::FORMAT as u16, 0);
+
+/// The registration header of a compiled-in probe set:
+/// `sorite.toolchains/<ecosystem>`, version = its probe format.
+pub fn probe_header(
+    probes: &Probes,
+) -> Result<ide_contracts::wire::ProviderHeader, ide_contracts::wire::ContractError> {
+    use ide_contracts::wire::{ContractId, ContractVersion, Origin, ProviderHeader, QualifiedId};
+    let version = u16::try_from(probes.set.format).unwrap_or(u16::MAX);
+    Ok(ProviderHeader {
+        id: QualifiedId::parse(&format!("sorite.toolchains/{}", probes.set.ecosystem))?,
+        contract: ContractId::parse(PROBES_CONTRACT_ID)?,
+        version: ContractVersion::new(version, 0),
+        origin: Origin::BuiltIn,
+        target: ide_contracts::wire::ExecutionTarget::Local,
+    })
+}
+
+/// Admit a probe set: a valid header for the probe contract this build
+/// implements.
+fn admit_probes(probes: &Probes) -> Result<(), ide_contracts::wire::ContractError> {
+    let contract = ide_contracts::wire::ContractId::parse(PROBES_CONTRACT_ID)?;
+    probe_header(probes)?.admit(&contract, PROBES_CONTRACT)
+}
+
+impl Ide {
+    /// The header of every registered provider, across families: language
+    /// providers, version control providers and toolchain probe sets
+    /// (PF-011). For diagnostics; sorted by contract, then id.
+    pub fn provider_headers(&self) -> Vec<ide_contracts::wire::ProviderHeader> {
+        let mut all = self.language_provider_headers();
+        all.extend(self.vcs_headers().iter().cloned());
+        all.extend(all_probes().iter().filter_map(|p| probe_header(p).ok()));
+        all.sort_by(|a, b| {
+            (a.contract.to_string(), a.id.to_string())
+                .cmp(&(b.contract.to_string(), b.id.to_string()))
+        });
+        all
+    }
+}
+
 /// Every probe set the core knows: the bundled languages' and Git's.
 pub fn all_probes() -> &'static [Probes] {
     static ALL: OnceLock<Vec<Probes>> = OnceLock::new();
@@ -39,6 +85,13 @@ pub fn all_probes() -> &'static [Probes] {
             Ok(git) => all.push(git),
             Err(e) => log::error!("Git toolchain probes: {e}"),
         }
+        all.retain(|probes| match admit_probes(probes) {
+            Ok(()) => true,
+            Err(e) => {
+                log::error!("toolchain probes `{}` refused: {e}", probes.set.ecosystem);
+                false
+            }
+        });
         all
     })
 }
