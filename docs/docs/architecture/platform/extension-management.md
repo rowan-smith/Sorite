@@ -5,7 +5,7 @@ title: Extension management
 # Extension management
 
 :::info[Status]
-**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) is proposed. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
+**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
 :::
 
 Sorite is the platform; languages, version control systems, services, themes and other specialised capabilities are extensions to it, including Sorite's own. This page defines what an extension tells the manager about itself, what the manager derives from trusted data, how the user finds and filters extensions, what "disabled" guarantees and what the manager can honestly measure.
@@ -73,7 +73,7 @@ Origin and provenance shown in details: source (built in, or folder path), conte
 
 ## Categories
 
-`languages`, `services`, `version-control`, `themes`, `icon-packs`, `databases`, `frameworks`, `build-tools`, `debuggers`, `testing`, `code-quality`, `formatters`, `ai`, `remote-development`, `productivity`, `keymaps`, and `editor` (proposed in ADR 0073, for editor enhancements), and `other`.
+`languages`, `services`, `version-control`, `themes`, `icon-packs`, `databases`, `frameworks`, `build-tools`, `debuggers`, `testing`, `code-quality`, `formatters`, `ai`, `remote-development`, `productivity`, `keymaps`, and `editor` (editor enhancements, approved with ADR 0073), and `other`.
 
 Categories are for discovery only and never grant or restrict a capability. The vocabulary is versioned with the host API. When a manifest declares none, the registry derives them from contributions: languages → `languages`, themes → `themes`, `sorite.vcs.*` binding → `version-control`, debug role → `debuggers`, `sorite.files.format` → `formatters`, and so on; else `other`.
 
@@ -222,19 +222,22 @@ The core owns lifecycle, enablement, the query, filtering, sorting and details. 
 
 ## Editor enhancement extensions
 
-Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`sorite.rainbow-indents`) are bundled extensions on the compiled-in first-party model, through `sorite.decorations` version 2 ([ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md), proposed).
+Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`sorite.rainbow-indents`) are bundled extensions on the compiled-in first-party model, through `sorite.decorations` version 2 ([ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md), accepted with clarifications). Both are **disabled by default** and independent of each other.
 
 | | Rainbow Brackets | Rainbow Indents |
 |---|---|---|
 | Colours | brackets by nesting depth, skipping strings and comments (syntax spans) | guides by indentation depth |
+| Default | disabled | disabled |
 | Roles | `editor.bracketNesting.1-6` | `editor.indentNesting.1-6`, user-customisable in appearance settings |
 | Input | the core's syntax spans and text | `Ide::indent_unit_of`, language tab size and spaces/tabs settings; mixed indentation measured in visual columns |
 | Options | none | highlight the active indentation scope (off by default) |
 | When disabled | brackets use the base text style; generic bracket matching is unaffected | ordinary guides return if `editor.indent_guides` is on |
-| Migration | `editor.rainbow_brackets = true` becomes enabled; absent or false stays disabled; the old key is read as a deprecated alias, never written | new; disabled by default |
+| Migration | `editor.rainbow_brackets` initialises enablement only if no explicit extension preference exists; idempotent; never overrides a later choice; the old key is read as a deprecated alias, never written | new |
 
-The two are independent. Both compute only visible lines with bounded checkpoints, keep one cache each that is dropped on disable, and do no work while disabled. Colours never carry meaning on their own, and high-contrast themes define the roles explicitly.
+Both compute only visible lines from valid incremental checkpoints or syntax nesting; where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
+
+Markdown preview is a bundled extension enabled by default; future spell checking is an independently manageable bundled extension. Ordinary guides, bracket matching, folding and the minimap stay core settings.
 
 ## VCS change markers
 
-The gutter marks for added, modified and deleted lines are named **VCS change markers** in editor features, settings and documentation. `Ide::vcs_document_changes()` is unchanged. Markers are provider-neutral; the provider chooses the baseline (Git: the index) and declares change actions. Revert, annotations, staging and navigation are offered only when the provider declares the capability; no Git-style index or staging is assumed. Disabling a VCS provider removes its markers and contributions. Synthetic-provider tests prove independence from Git.
+The gutter marks for added, modified and deleted lines are named **VCS change markers** in editor features, settings and documentation. `Ide::vcs_document_changes()` is unchanged. Markers are provider-neutral; the provider chooses the baseline (Git: the index) and declares change actions. Revert, annotations, staging and navigation are offered only when the provider declares the capability; no Git-style index or staging is assumed. Disabling a VCS provider removes its markers and contributions. Synthetic-provider tests prove independence from Git (EM-005C); the regression test for disabling the real Git extension is in EM-009 and the Stage B checkpoint.

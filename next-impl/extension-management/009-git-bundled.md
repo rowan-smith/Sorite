@@ -8,7 +8,7 @@ Move Git from session construction to an ordinary bundled extension binding the 
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -70,3 +70,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(009): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0073 accepted)
+
+- Add the integration regression test deferred from EM-005C: disabling the real `sorite.git` extension removes its VCS change markers, decorations and contributions, and re-enabling restores them; the synthetic provider is unaffected.

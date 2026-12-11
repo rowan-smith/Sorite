@@ -41,3 +41,5 @@ Accepted with decisions D1 to D9 of the plan. Amendments:
 - **Shared query model.** Authors, publishers, categories and tags are searchable and sortable through the one core query model.
 - **Provenance-derived trust.** Bundled, official and verified stay derived from provenance; no manifest field or tag can set them.
 - **Frontends.** Both supported frontends use the same authoritative contracts; neither keeps its own filtering.
+
+Addition (2026-12-11, with ADR 0073): the owner approved the category `editor` for editor enhancements. Categories and tags stay separate from provenance-derived trust.

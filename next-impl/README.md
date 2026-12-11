@@ -101,7 +101,7 @@ Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted p
 
 ### Extension management queue (owner approval 2026-12-11)
 
-`extension-management/` holds EM-001 to EM-018 and EM-005A to EM-005C for extension management and platform modularity (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072 accepted with amendments, ADR 0073 proposed). Stage A (EM-001 to EM-006 with EM-005A to EM-005C) runs after the owner clears the Phase 3 stop that follows package 025 and before 026, by the Phase 3 queue owner; its native parts go into NF-019, NF-022 and NF-023. Stages B and C (EM-007 to EM-016) run in Phase 4 before P4-035 (see `phase-4/README.md`). Stage D (EM-017, EM-018) waits for an explicit owner decision on the runtime after P4-036. It does not interrupt current Phase 3 work. Identifiers use the prefix EM; commits `em(NNN): …`.
+`extension-management/` holds EM-001 to EM-018 and EM-005A to EM-005C for extension management and platform modularity (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072 accepted with amendments, ADR 0073 accepted with clarifications). Stage A (EM-001 to EM-006 with EM-005A to EM-005C) runs after the owner clears the Phase 3 stop that follows package 025 and before 026, by the Phase 3 queue owner; its native parts go into NF-019, NF-022 and NF-023. Stages B and C (EM-007 to EM-016) run in Phase 4 before P4-035 (see `phase-4/README.md`). Stage D (EM-017, EM-018) waits for an explicit owner decision on the runtime after P4-036. It does not interrupt current Phase 3 work. Identifiers use the prefix EM; commits `em(NNN): …`.
 
 ### Checkpoint protocol
 

@@ -82,7 +82,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0070](./0070-extension-metadata-classification-and-discovery.md) | Extension metadata (manifest format 5), provenance-derived trust and one query model | Accepted 2026-12-11 with amendments |
 | [0071](./0071-first-party-functionality-as-bundled-extensions.md) | First-party functionality as bundled extensions; the core owns shared infrastructure | Accepted 2026-12-11 with amendments |
 | [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) | Genuine deactivation, enablement scopes and honest resource attribution | Accepted 2026-12-11 with amendments |
-| [0073](./0073-editor-decoration-providers-and-nesting-colour-roles.md) | Editor decoration providers (contract version 2) and nesting colour roles | Proposed 2026-12-11 |
+| [0073](./0073-editor-decoration-providers-and-nesting-colour-roles.md) | Editor decoration providers (contract version 2) and nesting colour roles | Accepted 2026-12-11 with clarifications |
 
 ## Template
 

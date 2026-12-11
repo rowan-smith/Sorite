@@ -1,6 +1,6 @@
 # 0073: Editor decoration providers and nesting colour roles
 
-- Status: Proposed (2026-12-11), awaiting the owner's review.
+- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0033](./0033-capability-and-command-contracts.md), [0051](./0051-contribution-registries.md), [0052](./0052-core-invalidation-events.md), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md), and on ADR 0065 (appearance packs, accepted); plan: [Extension management, amendment after NF-013](../roadmap/extension-management.md#amendment-after-nf-013)
 
@@ -22,9 +22,9 @@ So the gap is a contract: a first-party provider cannot contribute computed deco
    - A manifest may bind a **compiled-in decoration provider** with `contributes.capabilities` (`contract = "sorite.decorations"`, `version = 2`, `provider = "<extension>/<name>"`), exactly as language providers are bound. The provider is code compiled into Sorite; the manifest runs nothing.
    - Two decoration kinds are added: **`Foreground(role)`** for a character range and **`Guide { column, level, role, active }`** for an indentation guide segment on a line.
    - Colours are **theme roles**, never literal colours. New role sequences `editor.bracketNesting.1` to `.6` and `editor.indentNesting.1` to `.6`, defined by every bundled theme, with fallbacks; users override them through appearance settings (ADR 0065 layering). High-contrast themes define them explicitly.
-2. **Visible-range, incremental and bounded.** Providers are asked for the visible lines only. The core decorations subsystem keeps a per-provider cache keyed by document revision, with bounded checkpoints (for example nesting depth every 256 lines) so a scroll or an edit recomputes from the nearest valid checkpoint instead of scanning the document; a bounded lookback (today's 20,000 characters) caps the cost when no checkpoint exists. Caps per provider stay as in version 1.
+2. **Visible-range, incremental and bounded.** Providers are asked for the visible lines only. The core decorations subsystem keeps a per-provider cache keyed by document revision, with bounded checkpoints (for example nesting depth every 256 lines) so a scroll or an edit recomputes from the nearest valid checkpoint instead of scanning the document. Where neither a valid checkpoint nor syntax nesting gives the correct depth, the affected colouring is omitted until it can be resolved, never guessed from a bounded lookback. Caps per provider stay as in version 1.
 3. **Lifecycle.** A provider exists only while its extension is active. Deactivation (ADR 0072) unregisters it, drops its cache and marks one decorations invalidation; a late result from an older generation is discarded.
-4. **Frontends render, never compute.** Both frontends draw the core's decorations; the frontend copies of the rainbow algorithm are retired. Ordinary indentation guides stay a core editor feature drawn as today; when `sorite.rainbow-indents` is active its guide decorations replace their colour.
+4. **Frontends render, never compute.** Both frontends draw the core's decorations; the frontend copies of the rainbow algorithm are retired (a frozen WebView copy only as a documented transitional exception). Ordinary indentation guides stay a core editor feature drawn as today; when `sorite.rainbow-indents` is active its guide decorations replace their colour.
 5. **Where the code lives.** The two first-party providers live in one small safe crate, `ide-editor-decorations`, compiled in by a Cargo feature like the language ecosystem crates (ADR 0042), depending only on `ide-text`, `ide-contracts` and the syntax spans the core passes in. No new dependency.
 6. **Category.** The standard vocabulary (ADR 0070) gains `editor` for editor enhancements; both extensions use category `editor` and tags `editor` and `appearance`. "Bundled" is shown from provenance, not as a tag.
 
@@ -37,9 +37,25 @@ So the gap is a contract: a first-party provider cannot contribute computed deco
 ## Consequences
 
 - One reusable contract for computed editor decorations; no new extension mechanism.
-- `editor.rainbow_brackets` migrates to the extension's enablement (true: enabled; absent or false: disabled, the current default) and stays readable as a deprecated alias; it is never written again.
+- `editor.rainbow_brackets` initialises the extension's enablement only when no explicit extension preference exists (true: enabled; absent or false: disabled, the default); it stays readable as a deprecated alias and is never written again.
 - Themes gain twelve role keys.
 
 ## Validation
 
 EM-005A (contract, roles, cache, crate), EM-005B (the two extensions, migration, native rendering), with "disabled is dead" tests and the measurements of ADR 0072.
+
+## Owner decisions (2026-12-11)
+
+Accepted by the owner on 2026-12-11 with packages EM-005A, EM-005B and EM-005C, subject to these clarifications, which bind those packages.
+
+**Defaults and ownership.** Rainbow Brackets and Rainbow Indents are bundled extensions, **disabled by default**, independently enableable and disableable, with no dependency on each other. Existing Rainbow Brackets preferences are preserved through migration. Ordinary indentation guides, bracket matching, folding, the minimap and other foundational editor functionality stay core settings. Markdown preview is a bundled extension, **enabled by default**; future spell checking is an independently manageable bundled extension. VCS change markers stay provider-neutral core functionality, not a Git feature.
+
+1. **Decoration correctness.** A bounded lookback must never silently produce a wrong nesting depth. Depth comes from valid incremental checkpoints or from available syntax information (the syntax tree's nesting). Where correct context is not available yet, the affected colouring is **omitted** (the text keeps its base style) until it can be resolved; it is never guessed. Tests cover large documents, deep nesting, multi-line strings and comments, mixed indentation, edits before the viewport and rapid scrolling.
+2. **One implementation.** The Rust providers are authoritative; frontends render their results and never compute them. If the frozen WebView keeps its TypeScript rainbow code, that is a documented transitional exception, not maintained or extended, and removed with the WebView workbench's disposition (NF-028). There are no two long-term decoration architectures.
+3. **Settings migration.** A legacy `editor.rainbow_brackets` value initialises the extension's enablement only when no explicit preference for `sorite.rainbow-brackets` exists. Migration is idempotent and never overrides a later user choice.
+4. **VCS package boundaries.** EM-005C proves provider-neutral markers and removal of a synthetic provider's markers without Git. The regression test for disabling the real Git extension belongs to EM-009 and the Stage B checkpoint (EM-013); the Git migration is not brought into Stage A.
+5. **Appearance.** Both extensions use theme-defined nesting colour roles, honour user colour overrides and high-contrast themes, and follow ADR 0065 layering. Disabling either restores ordinary editor rendering and releases its exclusively owned runtime resources.
+6. **Classification.** The `editor` category is approved for editor enhancements. Categories and tags stay separate from provenance-derived trust.
+7. **Performance.** Bounded caches, incremental computation, cancellation, generation checks and zero extension-owned work while disabled remain required. Visible-range decoration time, scrolling latency, editing latency and memory are measured with neither, either and both extensions enabled.
+
+The agreed scheduling and checkpoints stand (Stage A, owner stop at EM-006). No executable runtime is in scope.

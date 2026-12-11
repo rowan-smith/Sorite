@@ -8,7 +8,7 @@ Name and prove the gutter change markers as provider-neutral VCS change markers.
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -53,7 +53,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 
 ## Required automated and manual tests
 
-- Synthetic-provider tests: markers without Git, a provider with no change actions (no stage or revert offered), provider disabled removes its markers and contributions.
+- Synthetic-provider tests, independent of Git: markers without Git, a provider with no change actions (no stage or revert offered), disabling the synthetic provider removes its markers and contributions.
 
 ## Measurable acceptance criteria
 
@@ -70,3 +70,8 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(005C): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0073 accepted)
+
+- VCS change markers stay provider-neutral core functionality, not a Git feature.
+- This package does not move Git into an extension. The regression test for disabling the real Git extension is added in EM-009 and re-run at the Stage B checkpoint (EM-013).

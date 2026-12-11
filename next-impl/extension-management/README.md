@@ -1,6 +1,6 @@
 # Extension management queue — Sorite
 
-**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013. EM-005A and EM-005B wait for the owner's acceptance of ADR 0073 (proposed); until then they keep their files with that blocker note and Stage A continues without them. EM-005C needs no new decision.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
+**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013, approved on 2026-12-11 with clarifications together with ADR 0073 (see that ADR's "Owner decisions"). Both rainbow extensions are disabled by default; the real-Git disable test belongs to EM-009 and EM-013, not Stage A.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 
 ## Who works it and when (approved)
 
