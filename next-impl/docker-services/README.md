@@ -1,14 +1,18 @@
 # Docker services extension queue — Sorite
 
-**Proposed, not approved. Do not start any package before the owner approves the plan and decides D1 to D9.** Prepared 2026-12-11 at the owner's request (proposal "Docker Services Extension"). Plan, gap assessment, placement and decisions: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md and ADRs 0067, 0068 and 0069 (proposed). Evidence: /docs/docs/roadmap/docker-services-validation.md (created by DS-001).
+**Plan, D1 to D9 and ADRs 0067 to 0069 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"). This approves the plan and direction only: start each package only when its approved prerequisites are met, and never interrupt Phase 3 or the native frontend queue.** Prepared 2026-12-11 at the owner's request (proposal "Docker Services Extension"). Plan, gap assessment, placement and decisions: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md and ADRs 0067, 0068 and 0069 (accepted with amendments). Evidence: /docs/docs/roadmap/docker-services-validation.md (created by DS-001).
 
 ## Who works it and when
 
-- Inside Phase 4, as proposed in the plan: Stage A (DS-001 to DS-006) after P4-035 and before P4-036; Stages B and C (DS-007 to DS-016) after P4-036; Stages D and E (DS-017 to DS-022) after P4-039 and before P4-040. DS-023 waits for the owner's runtime decision.
+- Inside Phase 4, as approved: Stage A (DS-001 to DS-006) immediately before P4-028 if the owner approves database tooling, otherwise after P4-035 and before P4-036; Stages B and C (DS-007 to DS-016) after P4-036; Stages D and E (DS-017 to DS-022) after P4-039 and before P4-040. DS-023 waits for the owner's runtime decision.
 - The Phase 4 queue owner works Stage A (it changes `ide-core` and `ide-contracts`). Later stages change the Docker package and its provider crate; core changes they need go to the queue owner. Native views follow the native frontend ownership rules.
 - **Within this directory, always take the lowest remaining numbered file.** Identifiers are DS-001 to DS-023, unique across queues.
 
 ## Standing rules
+
+- **The Docker work never blocks the critical Phase 4 path.** While a DS checkpoint waits, Phase 4 packages that do not depend on it continue. A DS package whose prerequisite decision is open (P4-039 for 019, the ADR 0066 amendment for 018, a runtime for 023) keeps its file with a blocker note and the queue moves on. Packages not finished when Phase 4 reaches P4-040 move behind P4-043 with the owner's agreement.
+- The owner's amendments of 2026-12-11 bind every package: effect-based permissions (an operation may need several classes; elevated containers need Execute), effective-endpoint validation, no redirection by environment, CLI configuration, plugins or workspace programs, bound and re-validated destructive confirmations, no engine access for third parties, no AI execution access, grants never bypass trust; honest cancellation (local process, daemon operation, rollback are different; uncertain outcomes reconciled); run configurations stop only what they created; revocation blocks, cancels and drops sensitive cache; Compose authoritative and cached against all inputs without unredacted secrets; shared credential store and Docker credential helpers only; global limits; measurements include subprocesses and attributable daemon overhead.
+- Services stays generic and is shared with database tooling (P4-028, P4-029): no second connection manager, resource tree, stream mechanism or permission system.
 
 - Docker-specific logic stays in the Docker package and its provider crate. The core, contracts and frontends gain only generic Services shapes.
 - No executable extension runtime is selected or bypassed (ADR 0055); the provider runs as decided in ADR 0069.

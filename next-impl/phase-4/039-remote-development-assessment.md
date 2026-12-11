@@ -84,3 +84,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. If a slice is approved: the environment is shown in the project selector and as a contextual status item (U5, U17); connection state uses the shared unavailable and reconnecting states.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The decision also covers remote Docker connection kinds (SSH contexts, TCP with TLS, engines inside WSL without Docker Desktop), which ADR 0068 keeps gated until then (DS-019). A Docker connection's execution target is independent of the workspace's target.

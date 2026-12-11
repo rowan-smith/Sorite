@@ -8,7 +8,7 @@ List, inspect, create and remove volumes and networks, show their relationships 
 
 ## Relevant architectural context
 
-Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (all **proposed**; use them only as the owner approved or amended them, and stop if they are not approved). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
+Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (accepted with amendments on 2026-12-11; the amendments bind this package). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
 
 ## Dependencies and prerequisites
 

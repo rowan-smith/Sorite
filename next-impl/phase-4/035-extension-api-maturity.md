@@ -91,3 +91,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. The contribution points include, with versioned contracts: activity-bar entries and tool windows (with default and user-configurable visibility), dock tabs, settings pages, status items, notification sources, context-menu groups and run-configuration types (U6, U11, U15, U16). Contributed surfaces use the shared components and tokens and cannot exceed the contributor's grants.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Manifest view contributions must carry what Services needs (ADR 0067): the `[[contributes.services]]` table (service kinds, connection kinds with typed fields, resource kinds, actions with effects, placement, confirmation and node limit, filter facets) is added here or, if Services Stage A has already run, coordinated with DS-007. Declared views stay data drawn by host components.
