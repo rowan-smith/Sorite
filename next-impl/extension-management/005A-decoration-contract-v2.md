@@ -4,15 +4,15 @@
 
 ## Objective
 
-Add the minimum reusable contract for computed editor decorations (ADR 0073, proposed; needs the owner's acceptance first).
+Add the minimum reusable contract for computed editor decorations (ADR 0073, accepted 2026-12-11 with clarifications).
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
-- EM-004; owner acceptance of ADR 0073.
+- EM-004.
 
 ## Existing implementation to inspect or reuse
 
@@ -25,7 +25,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 
 - `sorite.decorations` 2: compiled-in providers bound through `contributes.capabilities`; kinds `Foreground(role)` and `Guide { column, level, role, active }`; version 1 pattern providers unchanged.
 - Role sequences `editor.bracketNesting.1-6` and `editor.indentNesting.1-6` in every bundled theme, with fallbacks and high-contrast values; user overrides through appearance settings.
-- Decorations subsystem cache per provider: keyed by revision, bounded checkpoints, bounded lookback, generation-tagged; dropped on deactivation with one invalidation.
+- Decorations subsystem cache per provider: keyed by revision, valid incremental checkpoints or syntax nesting (never a guessed depth from a bounded lookback; unknown context omits the colouring until resolved), generation-tagged, cancellable; dropped on deactivation with one invalidation.
 - New safe crate `ide-editor-decorations` behind a Cargo feature, no new dependency.
 
 ## Architectural and integration requirements
@@ -73,3 +73,10 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(005A): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0073 accepted)
+
+- The Rust provider implementation is authoritative; frontends render results only.
+- Correctness: depth from valid checkpoints or the syntax tree's nesting; where correct context is unavailable, omit the affected decorations until it is resolved. Tests: large documents, deep nesting, multi-line strings and comments, edits before the viewport, rapid scrolling, stale generation results.
+- Roles `editor.bracketNesting.1-6` and `editor.indentNesting.1-6` defined by every bundled theme including high-contrast ones, overridable by the user, following ADR 0065 layering.
+- The `editor` category is approved (format 5 vocabulary from EM-002/EM-003).

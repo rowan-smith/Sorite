@@ -4,7 +4,7 @@ title: Extension management and modularity
 
 # Extension management and platform modularity: assessment and plan
 
-Status: **plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)), for staged implementation at the agreed checkpoints. ADR 0073 and the [amendment after NF-013](#amendment-after-nf-013) are proposed. Nothing is implemented yet, and current Phase 3 work is not interrupted.** Requested by the owner on 2026-12-11 ("Sorite: Extension Management and Platform Modularity"), which asked for an audit of the current extension implementation, the features that bypass the registry, a gap assessment, the required changes, reconciliation with P4-035, P4-036, the Docker services plan and the existing ADRs, a staged queue, and ADRs where a significant decision is needed. Immediately achievable work (metadata, filtering) is kept apart from work that needs an executable runtime.
+Status: **plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)), for staged implementation at the agreed checkpoints. ADR 0073 and the [amendment after NF-013](#amendment-after-nf-013) were approved the same day with clarifications. Nothing is implemented yet, and current Phase 3 work is not interrupted.** Requested by the owner on 2026-12-11 ("Sorite: Extension Management and Platform Modularity"), which asked for an audit of the current extension implementation, the features that bypass the registry, a gap assessment, the required changes, reconciliation with P4-035, P4-036, the Docker services plan and the existing ADRs, a staged queue, and ADRs where a significant decision is needed. Immediately achievable work (metadata, filtering) is kept apart from work that needs an executable runtime.
 
 Deliverables:
 
@@ -15,7 +15,7 @@ Deliverables:
 | ADR 0070: extension metadata, trusted classification and discovery (manifest format 5) | [0070](../adr/0070-extension-metadata-classification-and-discovery.md) (accepted with amendments) |
 | ADR 0071: first-party functionality as bundled extensions | [0071](../adr/0071-first-party-functionality-as-bundled-extensions.md) (accepted with amendments) |
 | ADR 0072: extension deactivation, enablement scopes and resource attribution | [0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) (accepted with amendments) |
-| ADR 0073: editor decoration providers and nesting colour roles | [0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (proposed) |
+| ADR 0073: editor decoration providers and nesting colour roles | [0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (accepted with clarifications) |
 | Queue EM-001 to EM-018, plus EM-005A to EM-005C (amendment after NF-013) | `/next-impl/extension-management/` |
 
 Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
@@ -163,7 +163,7 @@ Scheduling approved: Stage A after the current Phase 3 checkpoint, coordinated w
 
 ## Amendment after NF-013
 
-Requested by the owner on 2026-12-11. **Proposed** (ADR 0073 and packages EM-005A to EM-005C); recorded here for review with the rest of Stage A.
+Requested by the owner on 2026-12-11. **Approved the same day with clarifications** (ADR 0073 "Owner decisions"): both rainbow extensions disabled by default and independent; legacy preference only initialises enablement when no explicit preference exists; no guessed nesting depth; Rust providers authoritative, a frozen WebView copy only as a transitional exception; real-Git disable test in EM-009 and EM-013, not Stage A; `editor` category approved; measurements with neither, either and both extensions.
 
 ### What NF-013 left
 
@@ -177,10 +177,10 @@ Requested by the owner on 2026-12-11. **Proposed** (ADR 0073 and packages EM-005
 | Work | Package | Owner |
 |---|---|---|
 | `sorite.decorations` 2, colour roles, decoration cache with generations, `ide-editor-decorations` crate | EM-005A | Phase 3 queue owner (core) |
-| `sorite.rainbow-brackets`, `sorite.rainbow-indents`, setting migration; frontends render core decorations and retire their copies | EM-005B | Phase 3 owner (core, crate, manifests); native frontend owner (rendering, appearance settings page in NF-023) |
+| `sorite.rainbow-brackets`, `sorite.rainbow-indents` (both disabled by default), setting migration; frontends render core decorations and retire their copies | EM-005B | Phase 3 owner (core, crate, manifests); native frontend owner (rendering, appearance settings page in NF-023) |
 | VCS change markers: naming in core, settings and docs; `GitChanges` renamed `VcsChanges` with a serde alias; synthetic-provider tests incl. disabled provider | EM-005C | Phase 3 owner (core, docs); native frontend owner (UI strings, guides) |
 | Revert, annotations, staging and navigation negotiate provider capabilities | NF-019 amendment | native frontend owner |
-| Disabling Git removes its markers | EM-009 acceptance | Phase 4 owner |
+| Disabling the real Git extension removes its markers (regression test) | EM-009 and checkpoint EM-013 | Phase 4 owner |
 
 None of this changes the approved order: EM-005A to EM-005C run inside Stage A after the Phase 3 checkpoint; the native parts join NF packages the native thread already plans (NF-019, NF-022, NF-023).
 
@@ -192,10 +192,10 @@ A feature becomes a bundled extension when at least two hold: it is specialised 
 |---|---|---|
 | Rainbow brackets, rainbow indents | **Bundled extension** | Taste, per-scroll computation, own cache (EM-005B) |
 | TODO highlights | **Bundled extension** (already) | Pattern decorations (`todo-highlights`) |
-| Markdown preview | **Bundled extension** | Owns a preview host process (NF-021); category `languages`/`productivity` |
+| Markdown preview | **Bundled extension, enabled by default** (owner decision) | Owns a preview host process (NF-021); categories `languages` and `productivity` |
 | Language support, Git, AI provider kinds, themes, icon packs, keymaps, Docker, database drivers | **Bundled extensions** | ADR 0071 (EM-009 to EM-011, DS-007, P4-028) |
 | Debugger prediction, code lenses, inlay hints, semantic tokens | **Part of the language extension** | They are provider roles; disabled with the language |
 | Live templates and snippet sets | **Data in language or pack extensions** | Contributed data; the template engine stays core |
-| Spell checking (future) | **Bundled extension** when built | Dictionaries, background work |
+| Spell checking (future) | **Independently manageable bundled extension** when built (owner decision) | Dictionaries, background work |
 | Bracket matching, auto-close, indentation guides, folding, multi-caret, find and replace, sticky scroll, word wrap, whitespace rendering, minimap, line numbers, breadcrumbs | **Core setting** | Essential editor infrastructure or a cheap toggle |
 | Local history, search, indexing, terminal, tasks, run configurations, notifications | **Core** | Shared infrastructure (ADR 0071) |

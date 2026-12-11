@@ -88,3 +88,7 @@ apps/desktop-web (src, src-tauri, session-host, hosts/, vendor/wry); CI jobs for
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The WebView workbench is the superseded interface of U22 step 9: it is removed or kept as the owner decides only after parity is confirmed and without functional regression. Whatever stays is not restyled.
+
+## Amendment 2026-12-11: transitional decoration code
+
+Owner decision with ADR 0073. If the frozen WebView kept its TypeScript rainbow bracket code as a documented transitional exception (EM-005B), it is removed here with the WebView workbench's disposition; there are no two long-term decoration architectures.
