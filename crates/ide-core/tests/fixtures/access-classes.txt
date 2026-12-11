@@ -65,6 +65,12 @@ command language.showIncomingCalls Command
 command language.showOutgoingCalls Command
 command language.showSubtypes Command
 command language.showSupertypes Command
+command run.debug Command
+command run.editConfigurations Command
+command run.rerun Command
+command run.run Command
+command run.selectConfiguration Command
+command run.stop Command
 command search.findInFiles Command
 command sorite.todo-highlights/insert-todo Command
 command tasks.build Command

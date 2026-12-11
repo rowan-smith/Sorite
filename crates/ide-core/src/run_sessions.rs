@@ -924,6 +924,22 @@ impl Ide {
         Ok(())
     }
 
+    /// The run status item's text: the selected configuration and how
+    /// many sessions are running (`None` without configurations).
+    pub fn run_status(&self) -> Option<String> {
+        let selected = self.selected_run_configuration()?;
+        let running = self
+            .run_configs
+            .sessions
+            .iter()
+            .filter(|s| !s.is_finished())
+            .count();
+        Some(match running {
+            0 => selected.config.name.clone(),
+            n => format!("{} · {n} running", selected.config.name),
+        })
+    }
+
     /// The selection with why Run and Debug are off, for the toolbar.
     pub fn run_selection(&self) -> Option<crate::run_configs::RunSelection> {
         let entry = self.selected_run_configuration()?;
