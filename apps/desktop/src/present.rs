@@ -109,11 +109,13 @@ impl Presenter for MeshPresenter {
 }
 
 /// Retained surfaces kept at most: one per pane.
-pub const MAX_SURFACES: usize = 6;
+pub const MAX_SURFACES: usize = 7;
 /// The presenter slot of the shown terminal: past the editor panes' slots.
 pub const TERMINAL_SLOT: usize = MAX_SURFACES - 1;
 /// The presenter slot of the Run window's output.
 pub const OUTPUT_SLOT: usize = MAX_SURFACES - 2;
+/// The surface of the Debugger's console.
+pub const DEBUG_CONSOLE_SLOT: usize = MAX_SURFACES - 3;
 /// Band height of a retained surface, in pixels.
 pub const BAND: u32 = 16;
 

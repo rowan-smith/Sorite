@@ -8,8 +8,9 @@
 //! ([`crate::present`]). The caret blinks for ten seconds after input and
 //! then stays on ([`crate::caret`]), so an idle editor costs no CPU.
 
+use ide_workbench::model::debug::{BreakpointKind, Marks as DebugMarks};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -392,14 +393,9 @@ fn colors_of(theme: &EditorTheme) -> Colors {
 /// What the app shows besides text and syntax, read once per frame.
 struct Extras {
     theme: EditorTheme,
-    /// Breakpoints by 1-based line: whether unverified.
-    breakpoints: BTreeMap<u32, bool>,
-    /// 1-based lines.
-    paused: Option<u32>,
-    predicted_next: Option<u32>,
-    predicted_failure: Option<u32>,
-    unreachable: Vec<std::ops::RangeInclusive<u32>>,
-    notes: BTreeMap<u32, (String, bool)>,
+    /// The debugger's marks of this file: the one debugger state the
+    /// toolbar and the Debugger read too (NF-017).
+    debug: DebugMarks,
     /// Indentation guides when the setting is on: the indent unit in
     /// columns and the guide colour.
     guides: Option<(u8, Rgba)>,
@@ -429,12 +425,7 @@ impl Extras {
         let theme = ide_workbench::model::tokens::editor_theme(ide.theme());
         let mut out = Self {
             theme,
-            breakpoints: BTreeMap::new(),
-            paused: None,
-            predicted_next: None,
-            predicted_failure: None,
-            unreachable: Vec::new(),
-            notes: BTreeMap::new(),
+            debug: DebugMarks::default(),
             guides: None,
             snippet: Vec::new(),
             found: None,
@@ -454,39 +445,7 @@ impl Extras {
             };
             out.guides = Some((unit, guide_color(&out.theme)));
         }
-        out.paused = ide
-            .debug_position()
-            .filter(|(path, _)| *path == doc.path)
-            .map(|(_, line)| line);
-        if let Some(lines) = ide.breakpoints().get(&doc.path) {
-            let live = ide.debug_session().is_some_and(|s| s.state().is_live());
-            for &line in lines {
-                let unverified = live
-                    && ide
-                        .breakpoint_status(&doc.path, line)
-                        .is_some_and(|b| !b.verified);
-                out.breakpoints.insert(line, unverified);
-            }
-        }
-        if let Some(result) = ide.prediction().for_path(&doc.path) {
-            out.unreachable = crate::prediction_ui::unreachable(result);
-            for (line, notes) in crate::prediction_ui::notes(result) {
-                let text = notes
-                    .iter()
-                    .map(|n| n.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                let failure = notes
-                    .iter()
-                    .any(|n| n.kind == crate::prediction_ui::NoteKind::Failure);
-                out.notes.insert(line, (text, failure));
-            }
-            out.predicted_next = result.next_line();
-            out.predicted_failure = match &result.end {
-                ide_core::languages::predict::PredictEnd::Fails { line, .. } => Some(*line),
-                _ => None,
-            };
-        }
+        out.debug = ide_workbench::model::debug::marks(ide, &doc.path);
         out
     }
 }
@@ -739,13 +698,20 @@ impl Source for AppSource<'_> {
         }
         let number = line as u32 + 1;
         let len = self.core.line_len(line);
-        if self.extras.unreachable.iter().any(|r| r.contains(&number)) && len > 0 {
+        if self
+            .extras
+            .debug
+            .unreachable
+            .iter()
+            .any(|r| r.contains(&number))
+            && len > 0
+        {
             out.backgrounds
                 .push((0..len, tint(rgba(theme.background), 0.6))); // not a size: a tint
             out.strikes.push((0..len, rgba(theme.gutter_foreground)));
         }
         if range.end == len
-            && let Some((text, failure)) = self.extras.notes.get(&number)
+            && let Some((text, failure)) = self.extras.debug.notes.get(&number)
         {
             let color = if *failure {
                 theme.error
@@ -769,36 +735,45 @@ impl Source for AppSource<'_> {
         let n = line as u32 + 1;
         let e = &self.extras;
         let theme = &e.theme;
-        if e.paused == Some(n) {
+        let d = &e.debug;
+        if d.paused == Some(n) {
             out.background = Some(tint(rgba(theme.warning), 0.25)); // not a size: a tint
         }
-        if let Some(unverified) = e.breakpoints.get(&n) {
+        if let Some(b) = d.breakpoints.get(&n) {
+            // Kind by shape, state by fill: a ring is off or not set.
+            let color = if b.enabled {
+                rgba(theme.error)
+            } else {
+                rgba(theme.gutter_foreground)
+            };
+            let shape = match b.kind {
+                BreakpointKind::Conditional => MarkShape::Glyph('?'),
+                BreakpointKind::Log => MarkShape::Glyph('»'),
+                BreakpointKind::Line if b.enabled && !b.unverified => MarkShape::Dot,
+                BreakpointKind::Line => MarkShape::Ring,
+            };
             out.gutter.push(Mark {
-                shape: if *unverified {
-                    MarkShape::Ring
-                } else {
-                    MarkShape::Dot
-                },
-                color: rgba(theme.error),
+                shape,
+                color,
                 column: 0,
             });
         }
         // Where the debugger stands, the predicted next statement and the
         // predicted failure: shapes, not only colour.
-        if e.paused == Some(n) {
+        if d.paused == Some(n) {
             out.gutter.push(Mark {
                 shape: MarkShape::Arrow,
                 color: rgba(theme.warning),
                 column: 1,
             });
-        } else if e.predicted_next == Some(n) {
+        } else if d.next_line == Some(n) {
             out.gutter.push(Mark {
                 shape: MarkShape::Glyph('›'),
                 color: rgba(theme.warning),
                 column: 1,
             });
         }
-        if e.predicted_failure == Some(n) {
+        if d.failure_line == Some(n) {
             out.gutter.push(Mark {
                 shape: MarkShape::Glyph('×'),
                 color: rgba(theme.error),
@@ -1700,11 +1675,12 @@ pub fn show(
                 .find(|d| d.tooltip.is_some() && d.range.contains(&offset))
                 .and_then(|d| d.tooltip.clone());
             let prediction = extras
+                .debug
                 .notes
                 .contains_key(&(pos.line as u32 + 1))
                 .then(|| ide.prediction().for_path(&d.path))
                 .flatten()
-                .map(crate::prediction_ui::explanation);
+                .map(ide_workbench::model::debug::explanation);
             let word = d.text.word_range_at(offset);
             let semantic = ide
                 .hover()

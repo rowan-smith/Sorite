@@ -895,15 +895,15 @@ fn language_acceptance(lang: &'static Lang) {
     let target = match build {
         Some(run) => targets
             .iter()
-            .find(|t| matches!(t, crate::debug_ui::DebugTarget::Artifact { run: r, target } if *r == run && target == lang.artifact))
+            .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Artifact { run: r, target } if *r == run && target == lang.artifact))
             .unwrap_or_else(|| panic!("{targets:?}")),
         None => targets
             .iter()
-            .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { path, .. } if *path == main))
+            .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == main))
             .unwrap_or_else(|| panic!("{targets:?}")),
     }
     .clone();
-    h.state_mut().debug.target = Some(target);
+    h.state_mut().debug.model.target = Some(target);
     h.key_press(Key::F5);
     let main_line = lang.main_call as u32;
     wait_for(&mut h, "the first breakpoint", SLOW, |app| {
@@ -1581,11 +1581,11 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &f.root.join(PYTHON.main));
     keyboard_to_line(&mut h, PYTHON.main_call);
     h.key_press(Key::F9);
-    h.state_mut().debug.target = h
+    h.state_mut().debug.model.target = h
         .state()
         .debug_targets()
         .into_iter()
-        .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { .. }));
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { .. }));
     h.key_press(Key::F5);
     let main = f.root.join(PYTHON.main);
     wait_for(&mut h, "the breakpoint", SLOW, |app| {
