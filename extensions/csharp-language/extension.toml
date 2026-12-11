@@ -17,6 +17,7 @@ api = "^0.1"
 [[contributes.languages]]
 id = "csharp"
 name = "C#"
+icon = { badge = "C#", tone = "green" }
 extensions = ["cs", "csx"]
 grammar = "c_sharp"
 provider_contract = 3
@@ -33,4 +34,5 @@ prediction = "sorite.csharp/predict"
 [[contributes.languages]]
 id = "dotnet-project"
 name = ".NET project file"
+icon = { badge = "NET", tone = "purple" }
 extensions = ["sln", "slnx", "csproj", "props", "targets"]

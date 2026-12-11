@@ -106,6 +106,19 @@ pub mod ids {
     pub const DEBUG_STEP_OUT: &str = "debug.stepOut";
     pub const TOGGLE_BREAKPOINT: &str = "debug.toggleBreakpoint";
     pub const TOGGLE_DEBUG: &str = "view.toggleDebug";
+    /// Run the selected run configuration without the debugger (018).
+    pub const RUN_SELECTED: &str = "run.run";
+    /// Debug the selected run configuration.
+    pub const DEBUG_SELECTED: &str = "run.debug";
+    /// Stop the newest running session (the selected configuration's
+    /// first).
+    pub const RUN_STOP: &str = "run.stop";
+    /// Start the last configuration again in the same mode.
+    pub const RUN_RERUN: &str = "run.rerun";
+    /// Open the configuration editor (a frontend view).
+    pub const EDIT_CONFIGURATIONS: &str = "run.editConfigurations";
+    /// Pick the selected configuration (a frontend picker).
+    pub const SELECT_CONFIGURATION: &str = "run.selectConfiguration";
 }
 
 /// Who registered a command.
@@ -374,7 +387,7 @@ fn builtin_category(id: &str) -> &'static str {
         "go" => "Go",
         "search" => "Search",
         "language" | "editor" => "Language",
-        "tasks" => "Run",
+        "tasks" | "run" => "Run",
         "terminal" => "Terminal",
         "debug" => "Debug",
         "ai" => "AI",
@@ -445,6 +458,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::CONFIGURE_TASKS,
         ids::TOGGLE_TASKS,
         ids::TOGGLE_DEBUG,
+        ids::EDIT_CONFIGURATIONS,
+        ids::SELECT_CONFIGURATION,
+        ids::RUN_STOP,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -455,6 +471,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_TASK,
         ids::NEW_TERMINAL,
         ids::DEBUG_START,
+        ids::RUN_SELECTED,
+        ids::DEBUG_SELECTED,
+        ids::RUN_RERUN,
     ];
     if editor.contains(&id) {
         meta.when.push(C::Editor);
@@ -496,26 +515,45 @@ fn builtin_meta(id: &str) -> CommandMeta {
     if [ids::NEW_FILE, ids::RENAME_FILE, ids::DELETE_FILE].contains(&id) {
         meta.menus.push(M::ExplorerContext);
     }
-    if [ids::SAVE, ids::DEBUG_START, ids::BUILD_TASK].contains(&id) {
+    if [
+        ids::SAVE,
+        ids::DEBUG_START,
+        ids::BUILD_TASK,
+        ids::RUN_SELECTED,
+        ids::DEBUG_SELECTED,
+        ids::RUN_STOP,
+        ids::RUN_RERUN,
+        ids::SELECT_CONFIGURATION,
+        ids::EDIT_CONFIGURATIONS,
+    ]
+    .contains(&id)
+    {
         meta.menus.push(M::Toolbar);
     }
     meta.icon = match id {
         ids::SAVE | ids::SAVE_ALL | ids::SAVE_AS | ids::NEW_FILE => Some("file"),
         ids::OPEN_FOLDER => Some("folder"),
         ids::FIND | ids::FIND_IN_FILES | ids::QUICK_OPEN => Some("search"),
-        ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK => Some("play"),
-        ids::DEBUG_START => Some("debug"),
-        ids::DEBUG_STOP => Some("stop"),
+        ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK | ids::RUN_SELECTED => Some("play"),
+        ids::DEBUG_START | ids::DEBUG_SELECTED => Some("debug"),
+        ids::DEBUG_STOP | ids::RUN_STOP => Some("stop"),
+        ids::RUN_RERUN => Some("refresh"),
+        ids::EDIT_CONFIGURATIONS => Some("settings"),
         ids::NEW_TERMINAL => Some("terminal"),
         _ if id.starts_with("ai.") => Some("sparkle"),
         _ => None,
     }
     .map(str::to_owned);
     meta.capabilities = match id {
-        ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK | ids::CONFIGURE_TASKS => {
+        ids::RUN_TASK
+        | ids::BUILD_TASK
+        | ids::TEST_TASK
+        | ids::CONFIGURE_TASKS
+        | ids::RUN_SELECTED
+        | ids::RUN_RERUN => {
             vec!["sorite.language.tasks"]
         }
-        ids::DEBUG_START => vec!["sorite.language.debug"],
+        ids::DEBUG_START | ids::DEBUG_SELECTED => vec!["sorite.language.debug"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
@@ -619,6 +657,12 @@ impl CommandRegistry {
             (ids::DEBUG_STEP_OUT, "Step Out"),
             (ids::TOGGLE_BREAKPOINT, "Toggle Breakpoint"),
             (ids::TOGGLE_DEBUG, "Toggle Debug Panel"),
+            (ids::RUN_SELECTED, "Run"),
+            (ids::DEBUG_SELECTED, "Debug"),
+            (ids::RUN_STOP, "Stop"),
+            (ids::RUN_RERUN, "Rerun"),
+            (ids::EDIT_CONFIGURATIONS, "Edit Run Configurations…"),
+            (ids::SELECT_CONFIGURATION, "Select Run Configuration…"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

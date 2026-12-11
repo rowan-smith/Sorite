@@ -1552,9 +1552,16 @@ impl LanguageProvider for DotnetDebug {
                         program.display()
                     )));
                 }
-                program.parent().map(Path::to_path_buf).unwrap_or_default()
+                config
+                    .cwd
+                    .clone()
+                    .or_else(|| program.parent().map(Path::to_path_buf))
+                    .unwrap_or_default()
             }
-            DebugRequest::Attach { .. } => PathBuf::new(),
+            DebugRequest::Attach { .. } => {
+                config.check_attach_options()?;
+                PathBuf::new()
+            }
         };
         // netcoredbg's launch arguments (the `coreclr` configuration): an
         // assembly is started through the `dotnet` host it finds itself.
@@ -1566,6 +1573,7 @@ impl LanguageProvider for DotnetDebug {
                 "program": program,
                 "args": args,
                 "cwd": cwd,
+                "env": config.env,
                 "stopAtEntry": false,
                 "console": "internalConsole",
                 "justMyCode": true,

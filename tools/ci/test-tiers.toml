@@ -14,9 +14,10 @@ ide-ai = ["adapters", "agent", "context", "providers", "service", "transport", "
 ide-debug = ["sessions"]
 ide-editor-view = ["complex_text", "features", "labels", "long_lines", "retained", "snapshots", "text_correctness"]
 ide-extensions = ["manifest_fuzz", "registry"]
-ide-core = ["access", "agent_scans", "ai", "ai_interop", "ai_privacy", "ai_tools", "capabilities", "commands", "contracts", "debugger", "declared_adapters", "exclusions", "extensions", "files", "foundations", "history", "languages", "lazy_start", "managed_toolchains", "multi_root", "nested_trust", "notifications", "output", "prediction", "presentation", "project_requirements", "proposals", "replica", "resources", "search", "search_scope", "semantics", "session", "subsystems", "supporting_files", "targets", "tasks", "tool_discovery", "toolchains", "transactions", "vcs", "vcs_diff", "vcs_history", "vcs_merge", "vcs_ops", "watch"]
+ide-core = ["access", "agent_scans", "ai", "ai_interop", "ai_privacy", "ai_tools", "capabilities", "commands", "contracts", "debugger", "declared_adapters", "exclusions", "extensions", "files", "foundations", "history", "languages", "lazy_start", "managed_toolchains", "multi_root", "nested_trust", "notifications", "output", "prediction", "presentation", "project_requirements", "proposals", "replica", "resources", "run_configs", "run_configs_providers", "search", "search_scope", "semantics", "session", "subsystems", "supporting_files", "targets", "tasks", "tool_discovery", "toolchains", "transactions", "vcs", "vcs_diff", "vcs_history", "vcs_merge", "vcs_ops", "watch"]
 ide-languages = ["lsp_semantic", "toolchain_probes"]
 ide-process = ["console", "outbound", "supervisor"]
+ide-private-file = ["owner_only"]
 ide-schemas = ["real_files"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
@@ -25,9 +26,10 @@ ide-workbench = ["boundary", "design_tokens", "editing", "explorer", "files", "k
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
-# rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real: opt-in (#[ignore])
+# rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real,
+# run_configs_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
-ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_acceptance", "java_real", "javascript_real", "python_real", "rust_real"]
+ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_acceptance", "java_real", "javascript_real", "python_real", "run_configs_real", "rust_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]
 ide-lang-java = ["jvm_real"]
 ide-toolchains = ["shell_import"]

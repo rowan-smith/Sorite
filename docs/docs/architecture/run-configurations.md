@@ -1,0 +1,84 @@
+---
+title: Run configurations
+---
+
+# Run configurations
+
+A **run configuration** is a named, saved way to run or debug something: an API with its port and environment, a test suite with a filter, or a compound that starts a backend and then its frontend. The core owns them; frontends only show them and send commands. Design: [ADR 0063](../adr/0063-run-configurations.md) (accepted with amendments).
+
+## Kinds
+
+| Kind | Run | Debug | What it uses |
+|---|---|---|---|
+| `launch` | The project's run task for the target | Build the target, then debug what the build reported; or debug a source `program` directly | Provider tasks and debug plans |
+| `test`, `benchmark`, `profile`, `build` | The project's test, test, run or build task | `test` only | Provider tasks |
+| `custom` | A program and arguments, in the first folder | No | Tasks (custom command) |
+| `attach` | No | Attach to a process | Refused until the debugger supports attach (019) |
+| `compound` | Its components, in order | At most one component under the debugger | Other configurations |
+| `provider:<task id>` | One named provider task, such as `provider:script:.:dev` | No | Provider tasks |
+
+Every configuration also takes a description, folder, project, target, toolchain requirement, build configuration, arguments, working folder, environment, steps before (task ids or other configurations), adapter, launch profile, console, browser and per-platform overrides (`[configuration.platform.windows]` and so on).
+
+## Files and precedence
+
+```mermaid
+flowchart LR
+  S[".sorite/run.toml<br/>(shared, in the folder)"] --> C[combined list]
+  P["run-configurations.toml<br/>(private, per workspace)"] --> C
+  X["run-secrets.toml<br/>(private, owner-only)"] -.-> R[at run time]
+  C --> R
+```
+
+- **Shared:** `.sorite/run.toml` in each folder, `version = 1`, one `[[configuration]]` per entry. It can be committed. It never holds a secret value: an environment entry says `secret = "<name>"`, and a value that looks like a secret gets a warning.
+- **Private:** `run-configurations.toml` in the user's configuration folder, per workspace: private configurations, the selected and default ids, favourites and order. A private configuration with the same id overrides the shared one and says so.
+- **Secrets:** `run-secrets.toml` in the user's configuration folder, readable only by the person. On Linux and macOS it is written with mode `0600`, and a file found readable by others is made private when loaded, with a warning to change its secrets. On Windows it gets a protected access list with one entry, full access for the person (nothing inherited from the folder), and the same check on load. Both come from `ide-private-file`, the one crate allowed `unsafe` (Win32 security calls; owner exception until 036). Values are read only when a run starts. The operating system's credential store replaces this file before production acceptance (Phase 3 036).
+
+A damaged entry is shown with its error and skipped; the rest of the file still loads. A file written by a newer Sorite, or one that is not valid TOML, is read-only. Saving to a shared file is refused when that file is open with unsaved changes, is a link, or is read-only. Editing, duplicating, renaming (references follow), deleting, reordering, favourites, the default and importing are core operations with the same rules from every frontend.
+
+## Running
+
+```mermaid
+stateDiagram-v2
+  [*] --> Waiting
+  Waiting --> Before: components it starts after are ready
+  Before --> Building: debug a target
+  Before --> Started
+  Building --> Started: build reported the artifact
+  Started --> Ready: readiness rule met
+  Ready --> Exited
+  Started --> Failed
+  Waiting --> Cancelled: Stop, or a component it waits for failed
+  Started --> Cancelled: Stop
+```
+
+- **Preview first.** `run_configuration_preview` shows each component's program, arguments, folder, resolved toolchain installation and environment, with secrets masked. The same checks run at the boundary when the run starts: unknown or invalid configurations, untrusted folders, a missing secret or toolchain, too many lasting components (more than the task limit) and more than one debugged component are refused with a message saying why.
+- **One lifecycle.** Every program runs as a task (the shared task runner: trust, limits, supervision, output parsing) or as a debug session (the shared debugger). Frontends never start commands themselves.
+- **Readiness.** A component is ready when it has started, when it has exited successfully, when a line of its output contains a given text, or after a delay (at most a minute). Waiting for output or for an exit is bounded: `timeout` seconds per component, default 300, 1 to 3600. Past it the component fails with "not ready within N s", its run is stopped and what waits for it is cancelled. Components with no ordering start together; the order is checked for loops when the configuration is saved.
+- **Partial failure is visible.** A failed component shows its reason; components waiting for it are cancelled and never run; the others keep running until stopped. The session summary says how many are running, ready or failed.
+- **Stop** ends only the runs and debug session the run session owns. **Rerun** starts the same configuration again as a new session.
+- **Secrets** reach the program's environment only. Every value, whatever its length, is masked as `******` in kept task output and in the lines output parsers see, so it never reaches problems, notifications or logs; a long line kept in parts never cuts a value in two. A very short value may mask ordinary text too.
+- **Folders.** A custom command runs in its configuration's folder: the folder its `root` label names, else the folder whose `.sorite/run.toml` holds it, with that folder's trust.
+
+## Commands and presentation
+
+All six are in the Run category, in the palette, main menu and toolbar. Every one has access class `Command`.
+
+| Command | Default key | Handled by | Needs |
+|---|---|---|---|
+| `run.run` (Run the selected configuration, no debugger) | Ctrl+F5 | Core | A trusted folder |
+| `run.debug` | None (F5 stays `debug.startOrContinue`) | Core | A trusted folder |
+| `run.rerun` | Ctrl+Shift+F5 | Core | A trusted folder |
+| `run.stop` | None | Core | Something running |
+| `run.selectConfiguration`, `run.editConfigurations` | None | The frontend (selector and dialog) | A workspace |
+
+The status item `sorite.status.run` shows the selected configuration and how many sessions run. Changes are reported as the `RunConfigurations` invalidation. The configuration dialog and the toolbar controls are built in the native workbench after the unified-UI foundation (UI-008); the WebView is not extended.
+
+## Limitations
+
+- Debug sessions take the configuration's arguments, variables (secrets masked in the debug console) and working folder, as Run does; a debugger written before provider contract 3.1, or an attach (which joins a running process), refuses what it cannot take before anything starts. Up to four debug sessions run at once (a compound can debug several components); attach joins only your own processes and detaching leaves the process running (019).
+- Environment variables are not passed to debug adapters yet; 019 makes Run and Debug consistent and reports what an adapter cannot take.
+- Import reads only Sorite's own format; importers for other tools would read into the same import API.
+- Secrets live in a private file, not the operating system's credential store (036, which also removes `ide-private-file` and its `unsafe` exception).
+- A toolchain is `tool` or `tool>=version`; it is resolved to an installation, never a path.
+- The limit of four running tasks is provisional (reviewed in P4H-010).
+- egui and the WebView list the new commands but have no selector or dialog; the native one comes after UI-008.

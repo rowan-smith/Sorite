@@ -221,6 +221,8 @@ Separate run/debug configuration from application and language profiles. Named r
 
 Persist/restart multiple profiles, private override and malformed settings, invalid/untrusted refusal, distinct Run vs Debug, stop/rerun correct session, .NET API + TS frontend compound with failure/cancel, cross-language switching and secret redaction; toolbar and command parity.
 
+**Status:** done in the core; the dialog and toolbar are built natively after UI-008. ADR 0063 was accepted with amendments on 2026-12-11: Run and Debug consistency goes to 019, the shared credential store to 036 (verified in P4-041), the task-limit review to P4H-010; private secrets, masking at every length, per-folder custom commands and readiness timeouts were done in 018. See [Run configurations](../architecture/run-configurations.md), [ADR 0063](../adr/0063-run-configurations.md) and the [validation ledger](./phase-3-validation.md#018--persistent-rundebug-profiles-and-global-execution-toolbar).
+
 ## 019 — Advanced shared debugger
 
 **Priority:** P1/P2. **Dependencies:** 005, 014, 015, 016, 017, 018.

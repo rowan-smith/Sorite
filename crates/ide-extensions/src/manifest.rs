@@ -345,6 +345,28 @@ pub struct LanguageContribution {
     /// as `axiom.rust/project`; they name code compiled into the IDE.
     #[serde(default)]
     pub providers: ProviderRefs,
+    /// File-type icon (format 4): `icon = { badge = "RS", tone = "orange" }`.
+    #[serde(default)]
+    pub icon: Option<IconContribution>,
+}
+
+/// A language's file-type icon as written: a badge of 1 to 3 visible
+/// characters and a tone (`green`, `blue`, `yellow`, `orange`, `purple`,
+/// `red`, `teal` or `muted`), which the theme turns into a colour.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconContribution {
+    pub badge: String,
+    pub tone: String,
+}
+
+impl LanguageContribution {
+    /// The icon, when it is valid (validation reports it otherwise).
+    pub fn icon(&self) -> Option<ide_contracts::LanguageIcon> {
+        let icon = self.icon.as_ref()?;
+        ide_contracts::LanguageIcon::new(&icon.badge, ide_contracts::IconTone::parse(&icon.tone)?)
+            .ok()
+    }
 }
 
 /// Provider references of a language, one optional id per role.
@@ -765,6 +787,14 @@ impl RawManifest {
                     ManifestError::NeedsFormat4("contributes.adapters"),
                 );
             }
+            for (i, language) in self.contributes.languages.iter().enumerate() {
+                if language.icon.is_some() {
+                    p.error(
+                        format!("contributes.languages.{i}.icon"),
+                        ManifestError::NeedsFormat4("languages.icon"),
+                    );
+                }
+            }
             for (i, setting) in self.contributes.settings.iter().enumerate() {
                 if setting.scope.is_some()
                     || matches!(
@@ -1176,6 +1206,26 @@ impl Manifest {
         }
         for (i, language) in c.languages.iter().enumerate() {
             let path = format!("contributes.languages.{i}");
+            if let Some(icon) = &language.icon {
+                let problem = match ide_contracts::IconTone::parse(&icon.tone) {
+                    None => Some(format!(
+                        "icon tone `{}` is not one of {}",
+                        icon.tone.chars().take(32).collect::<String>(),
+                        ide_contracts::IconTone::ALL
+                            .iter()
+                            .map(|t| t.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                    Some(tone) => ide_contracts::LanguageIcon::new(&icon.badge, tone).err(),
+                };
+                if let Some(message) = problem {
+                    p.error(
+                        format!("{path}.icon"),
+                        invalid("language", &language.id, message),
+                    );
+                }
+            }
             if language.extensions.is_empty() && language.file_names.is_empty() {
                 p.error(
                     &path,
@@ -1897,5 +1947,97 @@ menus = ["palette", "editorContext"]
         ));
         let unknown = V3.replace("sorite.testing", "sorite.future.thing");
         assert!(Manifest::parse(&unknown).is_ok());
+    }
+
+    fn icon_manifest(format: u32, icon: &str) -> String {
+        let header = if format >= 4 {
+            "[host]\napi = \"^0.1\"\n"
+        } else {
+            "engine = \"^0.1\"\n"
+        };
+        format!(
+            "manifest_version = {format}\nid = \"example.lang\"\nname = \"Lang\"\nversion = \"1.0.0\"\n{header}\
+             [[contributes.languages]]\nid = \"lang\"\nname = \"Lang\"\nextensions = [\"lng\"]\n{icon}\n"
+        )
+    }
+
+    #[test]
+    fn a_language_icon_is_a_short_badge_and_a_tone_in_format_4() {
+        let (manifest, problems) = check(&icon_manifest(
+            4,
+            "icon = { badge = \"C#\", tone = \"green\" }",
+        ));
+        assert!(problems.is_empty(), "{problems:?}");
+        let icon = manifest.unwrap().contributes.languages[0].icon().unwrap();
+        assert_eq!(
+            (icon.badge(), icon.tone()),
+            ("C#", ide_contracts::IconTone::Green)
+        );
+        // No icon is fine: frontends use a generic one.
+        let (manifest, problems) = check(&icon_manifest(4, ""));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(manifest.unwrap().contributes.languages[0].icon().is_none());
+    }
+
+    #[test]
+    fn bad_language_icons_are_typed_errors() {
+        for (icon, expect) in [
+            (
+                "icon = { badge = \"RUST\", tone = \"orange\" }",
+                "1 to 3 characters",
+            ),
+            (
+                "icon = { badge = \"\", tone = \"orange\" }",
+                "1 to 3 characters",
+            ),
+            ("icon = { badge = \"R S\", tone = \"orange\" }", "no spaces"),
+            (
+                "icon = { badge = \"R\\u202E\", tone = \"orange\" }",
+                "invisible",
+            ),
+            (
+                "icon = { badge = \"RS\", tone = \"#ff0000\" }",
+                "is not one of green",
+            ),
+            (
+                "icon = { badge = \"RS\", tone = \"Orange\" }",
+                "is not one of",
+            ),
+        ] {
+            let (_, problems) = check(&icon_manifest(4, icon));
+            let problem = problems
+                .iter()
+                .find(|p| p.path == "contributes.languages.0.icon")
+                .unwrap_or_else(|| panic!("{icon}: {problems:?}"));
+            assert!(
+                matches!(&problem.error, ManifestError::InvalidContribution { kind: "language", message, .. } if message.contains(expect)),
+                "{icon}: {problem:?}"
+            );
+        }
+        // Unknown keys and wrong types are refused by the format itself.
+        for icon in [
+            "icon = { badge = \"RS\", tone = \"orange\", colour = \"#fff\" }",
+            "icon = { badge = 1, tone = \"orange\" }",
+            "icon = \"RS\"",
+        ] {
+            let (manifest, problems) = check(&icon_manifest(4, icon));
+            assert!(manifest.is_none() || !problems.is_empty(), "{icon}");
+        }
+    }
+
+    #[test]
+    fn language_icons_need_format_4() {
+        for format in [2, 3] {
+            let (_, problems) = check(&icon_manifest(
+                format,
+                "icon = { badge = \"RS\", tone = \"orange\" }",
+            ));
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.error == ManifestError::NeedsFormat4("languages.icon")),
+                "{format}: {problems:?}"
+            );
+        }
     }
 }

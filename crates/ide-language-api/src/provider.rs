@@ -28,7 +28,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// contribution declares the version it was written for and is refused if
 /// it is newer.
 /// Version 2 added task actions and output parsers ([`TaskPlan`]);
-/// version 3 added prediction ([`LanguageProvider::predict`]).
+/// version 3 added prediction ([`LanguageProvider::predict`]); 3.1 added the
+/// debuggee's environment and working folder to [`DebugConfig`].
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -37,7 +38,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 0);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 1);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -397,6 +398,29 @@ pub struct DebugConfig {
     pub toolchain: Option<PathBuf>,
     /// Installations resolved by the host (the debug adapter, the runtime).
     pub tools: ResolvedTools,
+    /// Variables the debuggee gets on top of what it inherits (a run
+    /// configuration's, secrets resolved). Contract 3.1: a provider
+    /// passes them to the adapter, or refuses the plan with an error that
+    /// says so; it never drops them.
+    pub env: BTreeMap<String, String>,
+    /// The debuggee's working folder (contract 3.1, same rule); `None`
+    /// keeps the provider's choice.
+    pub cwd: Option<PathBuf>,
+}
+
+impl DebugConfig {
+    /// An attach cannot change a running process's environment or working
+    /// folder: refuse them rather than drop them.
+    pub fn check_attach_options(&self) -> Result<(), ProviderError> {
+        if matches!(self.request, DebugRequest::Attach { .. })
+            && (!self.env.is_empty() || self.cwd.is_some())
+        {
+            return Err(ProviderError::Invalid(
+                "attaching to a running process cannot set its environment variables or working folder".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

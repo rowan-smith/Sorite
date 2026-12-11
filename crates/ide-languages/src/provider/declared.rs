@@ -136,15 +136,33 @@ impl LanguageProvider for DeclaredAdapter {
         if self.kind != DeclaredKind::DebugAdapter {
             return Err(ProviderError::unsupported(self.id(), ProviderRole::Debug));
         }
-        let DebugRequest::Launch { program, .. } = &config.request else {
+        let DebugRequest::Launch { program, args } = &config.request else {
             return Err(ProviderError::Invalid(
                 "declared debug adapters only launch programs".into(),
             ));
         };
-        let cwd = program
-            .parent()
-            .map(PathBuf::from)
-            .ok_or_else(|| ProviderError::Invalid("the program has no folder".into()))?;
+        // The manifest's launch template has no place for arguments or
+        // variables: refuse them rather than drop them (ADR 0063).
+        let refused: Vec<&str> = [
+            (!args.is_empty()).then_some("arguments"),
+            (!config.env.is_empty()).then_some("environment variables"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !refused.is_empty() {
+            return Err(ProviderError::Invalid(format!(
+                "this extension's debug adapter cannot take {}",
+                refused.join(" or ")
+            )));
+        }
+        let cwd = match &config.cwd {
+            Some(cwd) => cwd.clone(),
+            None => program
+                .parent()
+                .map(PathBuf::from)
+                .ok_or_else(|| ProviderError::Invalid("the program has no folder".into()))?,
+        };
         let program_text = program.to_string_lossy().into_owned();
         let cwd_text = cwd.to_string_lossy().into_owned();
         let template = self
@@ -232,6 +250,8 @@ mod tests {
         ));
         assert!(
             a.debug_plan(&DebugConfig {
+                env: Default::default(),
+                cwd: None,
                 name: String::new(),
                 project: None,
                 request: DebugRequest::Attach { process_id: 1 },
@@ -257,6 +277,8 @@ mod tests {
         );
         let plan = a
             .debug_plan(&DebugConfig {
+                env: Default::default(),
+                cwd: None,
                 name: "a.fk".into(),
                 project: Some(projects[0].id.clone()),
                 request: DebugRequest::Launch {

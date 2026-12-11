@@ -36,7 +36,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 015 | JavaScript and TypeScript bundled vertical slice | Done (limits listed) |
 | 016 | C and C++ bundled vertical slice | Done (limits listed) |
 | 017 | Rust, .NET and Python integration improvements | Done (limits listed; later packages named) |
-| 018 | Persistent run/debug profiles and global execution toolbar | Pending |
+| 018 | Persistent run/debug profiles and global execution toolbar | Done in the core (limits listed; UI after UI-008); awaiting review |
 | 019 | Advanced shared debugger | Pending |
 | 020 | Predictive debugging across six ecosystems | Pending |
 | 021 | Shared compiled artifact inspection and virtual documents | Pending |
@@ -1628,6 +1628,77 @@ Extended run 48663683909 (on `phase3(015)`) failed in two jobs; both are fixed i
 - A Rust edition or `rust-version` newer than the selected toolchain is shown, not reported as a mismatch.
 - The MSBuild evaluation is per project and asks for seven properties; item lists (references, compile items) and per-configuration values wait for P4-008.
 - TUnit and xunit.v3 runs are unit-tested only; only MSTest.Sdk was run.
+
+## 018 — Persistent run/debug profiles and global execution toolbar
+
+**Result:** done in the core (limits listed); the dialog and toolbar wait for the native workbench, as the unified-UI amendment says. People can save named run and debug configurations (shared in the folder, private per workspace, secrets on their own machine), preview exactly what will run, Run or Debug the selected one, Stop or Rerun the session, and start compounds such as an API and its frontend with explicit readiness. Everything runs through the existing task runner and debugger. Design: [Run configurations](../architecture/run-configurations.md), [ADR 0063](../adr/0063-run-configurations.md) (accepted with amendments 2026-12-11; proposed as 0062).
+
+**Commits:** `46aab1c` (model, files, validation), `2e7c0cc` (subsystem: editing, selection, secrets, watching), `08d595f` (sessions: preview, Run, Debug, Stop, Rerun, compounds), `76fed8c` (commands, status item, provider-backed tests), `0e61d30` (real .NET + TypeScript compound test), then this close-out.
+
+### What was built
+
+- **Model (`ide-core/src/runconfig.rs`).** Kinds launch, attach, build, test, benchmark, profile, custom, compound and `provider:<task>`; every field the task lists (description, folder, project, target, toolchain requirement, build configuration, arguments, folder, environment with `secret = "<name>"` references, steps before, adapter, launch profile, console, browser, process, per-platform overrides, components). Versioned shared format (`version = 1`), per-entry errors, read-only newer or broken files, duplicate and reference checks (missing, nested compounds, loops), bounds on every list and value.
+- **Subsystem (`run_configs.rs`).** Loads `.sorite/run.toml` per folder, private `run-configurations.toml` and owner-only `run-secrets.toml`; private entries override shared ones by id. Create, edit, rename (references follow), duplicate, delete, reorder, favourite, default, select and import; shared writes refuse read-only files, links and open documents with unsaved changes. The watcher reloads on edits on disk. Marks `Invalidation::RunConfigurations` (contract 1.3). Suggestions come from discovered targets and tasks (`sorite.execution.suggestions` is now Implemented).
+- **Sessions (`run_sessions.rs`).** Preview with the resolved toolchain installation and masked secrets; the same validation again at the run boundary (trust, secrets, toolchains, limits, at most one debugged component). Run uses provider or custom tasks; Debug builds a target then debugs the reported artifact, or debugs a source program. Compounds start by `after` order and readiness (started, exited, output, delay); a failure cancels what waits for it; Stop ends only what the session owns; Rerun starts a new session.
+- **Commands and presentation.** `run.run` (Ctrl+F5), `run.debug`, `run.stop`, `run.rerun` (Ctrl+Shift+F5), `run.selectConfiguration`, `run.editConfigurations`; status item `sorite.status.run`. Built-in commands that need a trusted folder are access class `Command`; agents cannot run them.
+- **Tasks.** Secret values are masked in kept output and parsed lines (at first from 4 bytes; every length since the ADR 0063 follow-up below); the lasting-task limit rose from 2 to 4.
+
+### Unified UI
+
+The run and debug configuration dialog (U15) and the toolbar controls (U5) are built natively on the unified shell after UI-008 and NF-018, from the core API above (list, issues, preview, sessions, commands). Nothing ecosystem-specific is in the core: per-type fields come from providers' targets and tasks. The WebView workbench was not extended; its palette lists the new commands, and egui reports the two frontend commands as not handled by the core.
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Named types, all fields, platform overrides | `runconfig` unit tests (`a_shared_file_parses_and_round_trips`, `bad_entries_are_reported_and_the_rest_load`) |
+| CRUD, duplicate, rename, delete, reorder, favourite, default, import | `shared_edits_rename_duplicate_and_delete_keep_references`, `an_edit_on_disk_is_picked_up_and_imports_rename_clashes`, `shared_and_private_configurations_combine_and_persist_across_sessions` |
+| Private vs shared with precedence; persist and restart | `private_entries_override_shared_ones_and_order_is_the_persons`, `shared_and_private_configurations_combine_and_persist_across_sessions` |
+| Malformed settings, newer versions, links | `damaged_and_newer_files_are_reported_and_never_overwritten`, `a_newer_format_is_read_only_and_bad_toml_loads_nothing`, `a_link_is_neither_read_nor_written` |
+| No secrets in shared files; secret redaction | `secrets_never_reach_the_shared_file_and_are_masked_in_debug_output`, `a_configuration_runs_through_the_task_lifecycle_with_its_secret_masked_in_the_preview`, `environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots`; real compound test checks the API's output |
+| Validation at edit and execution boundary; invalid/untrusted refusal | `invalid_configurations_are_refused_at_the_edit_boundary`, `untrusted_folders_and_unresolvable_toolchains_refuse_before_anything_starts`, `compounds_need_existing_acyclic_non_compound_components`, `toolchain_references_and_paths` |
+| Provider suggestions without evaluation; cross-language switching | `suggestions_come_from_discovery_and_run_through_the_providers_tasks` (two synthetic providers) |
+| Distinct Run vs Debug; build then debug | `debugging_a_target_builds_first_then_debugs_what_the_build_reported`, `a_source_program_is_debugged_with_its_arguments_and_attach_waits_for_the_debugger` |
+| Stop and rerun the correct session; compound ordering, readiness, cancel | `a_compound_starts_in_order_waits_for_readiness_and_stops_only_its_own_runs`, `steps_before_run_in_order_and_a_failing_step_stops_the_start` |
+| Partial failure visible | `a_failing_component_shows_partial_failure_and_cancels_what_waits_for_it` |
+| .NET API + TypeScript frontend compound with failure and cancel | Real `run_configs_real`: `a_dotnet_api_and_a_typescript_frontend_run_as_one_compound_and_stop_together`, `a_failing_dotnet_api_leaves_the_frontend_unstarted_and_says_why` |
+| Toolbar and command parity | `toolbar_commands_match_the_methods_and_agents_cannot_run_them`; fixtures `commands.txt`, `access-classes.txt`, `presentation.txt` |
+| Toolchain as a requirement, preview shows the installation (amendment 2026-12-09) | `toolchain_references_and_paths`, `untrusted_folders_and_unresolvable_toolchains_refuse_before_anything_starts` |
+| Platform foundations (amendment 2026-12-10) | Subsystem in `ide-fields.txt`, writer in `writers.txt`, invalidation marks, registered commands and status item, synthetic second provider in tests |
+| Persistent selection; multiple variants of the same target | `two_variants_of_one_target_keep_their_own_arguments` (the id is the identity, not the target) |
+
+### Commands run (Linux x86_64 VM; Rust 1.97.0, .NET SDK 10.0.115, Node.js 22.23.5)
+
+- `cargo test -p ide-core`, per target (disk): lib 130 pass; `run_configs` 12, `run_configs_providers` 4, `tasks` 12, `commands` 6, `access` 11, `presentation` 8, `notifications` 5, `subsystems` 4, `proposals` 10, `foundations` 1, `files` 16, `debugger` 4, `ai_tools` 6, `output` 4, `resources` 10, `contracts` 6 pass.
+- Real: `cargo test -p ide-core --test run_configs_real -- --ignored --test-threads=1`: 2 pass. Added to the real-toolchains CI job (Node.js 22 now pinned there).
+- `cargo test -p ide-extensions`: pass. session-host lib: 9 pass. Clippy `-D warnings` (ide-core, axiom-desktop, session-host): clean. `cargo fmt`: clean. `tools/ci/selection.py check-tiers`: pass. Docs build: pass.
+
+### Limitations
+
+- Attach, and more than one debug session at a time, wait for 019; attach is refused with a clear message.
+- Debug adapters do not receive the configuration's environment variables yet (019, amendment 2).
+- Import reads only Sorite's format; no other editor's launch files.
+- Secrets are kept in a private file, not the operating system's credential store (036). The Windows access list needs `unsafe` Win32 calls in `ide-private-file`, an owner-approved exception that 036 removes.
+- Windows access-list tests run only in Windows CI (no Windows machine or Wine here); this container checks that the crate compiles and passes Clippy for `x86_64-pc-windows-gnu`.
+- No dialog or toolbar yet in any frontend (native work after UI-008); real tools checked on Linux only.
+
+### Owner decisions 2026-12-11 (ADR 0063)
+
+The owner approved ADR 0062 (renumbered 0063: the native frontend queue's UI-001 took 0062 on its branch) with seven amendments; the table in the ADR names each one's owner.
+
+| # | Amendment | Owner | Evidence or plan |
+|---|---|---|---|
+| 1 | Secrets private on every OS; never logged, previewed or shared; no minimum masking length; credential store planned | 018 follow-up; 036; P4-041 | `the_secrets_file_is_private_and_is_made_private_again_when_it_was_not` (Unix), `short_secrets_and_secrets_cut_by_the_line_limit_are_masked`, `masking_tests` (lib); `ide-private-file` `owner_only` (9 on every OS, plus 4 Unix and 6 Windows: one entry for the user shown by `icacls`, every widening by `icacls` seen and repaired, folder grants for Everyone not inherited, rename and move keep the list); the core test is no longer Unix-only. Amendments in 036 and P4-041 |
+| 2 | Run and Debug consistent; unsupported options reported | 019 | Amendment in 019 |
+| 3 | Custom commands in their own folder | 018 follow-up | `a_custom_command_runs_in_its_own_folder_of_a_multi_root_workspace` (shared file in the second folder, and a private configuration naming it by label) |
+| 4 | Bounded readiness, cancellation, cycles, clear failures | 018 follow-up | `a_component_that_never_becomes_ready_fails_after_its_timeout_and_is_stopped`; cycles `compounds_need_existing_acyclic_non_compound_components` |
+| 5 | Four-task limit provisional | P4H-010 | Amendment in P4H-010 |
+| 6 | Importers and richer fields stay possible | Constraint | ADR 0063 |
+| 7 | Native UI only | Native frontend queue | Unchanged plan (UI-008, NF-018) |
+
+**Variation on 018: Windows access list (owner decision 2026-12-11).** 018 as first delivered refused to store secrets outside the user profile on Windows, because an explicit access list needs `unsafe` Win32 calls and the workspace forbids `unsafe`. The owner then approved `unsafe` for this as a temporary exception, to be tested thoroughly and replaced by the credential store in 036. New crate `ide-private-file` (`restrict_to_owner`, `is_owner_only`): Unix mode `0600`; Windows a protected access list with one full-access entry for the current user (`SetEntriesInAclW`, `SetNamedSecurityInfoW` with `PROTECTED_DACL_SECURITY_INFORMATION`; checked with `GetNamedSecurityInfoW`, `SE_DACL_PROTECTED`, one ACE, `EqualSid`). `unsafe` is denied in the crate except its Windows module; every block has a safety comment (`clippy::undocumented_unsafe_blocks` denied); no workspace dependencies; dependency `windows-sys` 0.61 (already in the lock through other crates). The profile check is gone: the core makes the temporary file private before writing it, and checks the file on every load. 036 removes the secrets file, the crate and the exception.
+
+**CI fixes in the same change:** the WebView task test expected a secret in kept output; it now checks that the program receives the value (`received`) and that the output masks it. ide-process `outbound` test server reads the request body before answering (`ed814e3`; Windows reset the connection, os error 10054, in extended run 48729425111).
 
 ## P0 fix — Windows console windows and background launch storms
 

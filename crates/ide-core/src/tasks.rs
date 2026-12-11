@@ -59,7 +59,9 @@ pub struct TaskLimits {
 impl Default for TaskLimits {
     fn default() -> Self {
         Self {
-            max_running: 2,
+            // Four: a compound run (Phase 3 018) keeps a few services
+            // running together.
+            max_running: 4,
             max_queued: 8,
             output_bytes: 1 << 20,
             max_line_bytes: 8 * 1024,
@@ -732,9 +734,34 @@ impl Ide {
             .task_config(task)
             .cloned()
             .ok_or_else(|| format!("unknown task `{task}`"))?;
+        self.run_task_config(config)
+    }
+
+    /// Queue a task that is not in the task list (a run configuration's
+    /// step), with the same checks as [`Ide::run_task`].
+    pub(crate) fn run_task_config(&mut self, config: TaskConfig) -> Result<RunId, String> {
+        self.run_task_config_in(config, None)
+    }
+
+    /// [`Ide::run_task_config`] with a custom command run in, and relative
+    /// to, the open folder `folder` (a run configuration's own folder)
+    /// instead of the first one.
+    pub(crate) fn run_task_config_in(
+        &mut self,
+        config: TaskConfig,
+        folder: Option<&Path>,
+    ) -> Result<RunId, String> {
         // A project's task runs in (and is authorised by) the root that owns
-        // the project; a custom task is relative to the primary root.
-        let home = self.task_home(&config).ok_or("no workspace is open")?;
+        // the project; a custom task is relative to the folder it was given,
+        // else the primary root.
+        let home = match folder {
+            Some(folder) if config.is_custom() => self
+                .owner_root(folder)
+                .filter(|r| r.root() == folder)
+                .map(|r| r.root().to_path_buf())
+                .ok_or_else(|| format!("{} is not an open folder", folder.display()))?,
+            _ => self.task_home(&config).ok_or("no workspace is open")?,
+        };
         self.target_ready(&home).map_err(|e| e.to_string())?;
         let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         if self.tasks.queue.len() >= self.tasks.limits.max_queued {
@@ -1041,6 +1068,23 @@ impl Ide {
         target: &str,
         args: Vec<String>,
     ) -> Result<LaunchPlan, String> {
+        self.debug_launch_plan_with(
+            run,
+            target,
+            crate::debug::LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Ide::debug_launch_plan`] with a run configuration's options.
+    pub(crate) fn debug_launch_plan_with(
+        &self,
+        run: RunId,
+        target: &str,
+        options: crate::debug::LaunchOptions,
+    ) -> Result<LaunchPlan, String> {
         self.authorize(Permission::WorkspaceExecution)?;
         let shared = self.tasks.run(run).ok_or("that task run is gone")?;
         let artifact = {
@@ -1077,6 +1121,7 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Debug))
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
             tools: self.resolved_tools(&project.language, Some(project)),
@@ -1084,8 +1129,10 @@ impl Ide {
             project: Some(project.id.clone()),
             request: DebugRequest::Launch {
                 program: artifact.executable.clone(),
-                args,
+                args: options.args,
             },
+            env: options.env,
+            cwd: options.cwd,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1121,6 +1168,24 @@ impl Ide {
         program: &Path,
         args: Vec<String>,
     ) -> Result<LaunchPlan, String> {
+        self.debug_launch_plan_for_program_with(
+            project,
+            program,
+            crate::debug::LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Ide::debug_launch_plan_for_program`] with a run configuration's
+    /// options.
+    pub(crate) fn debug_launch_plan_for_program_with(
+        &self,
+        project: &str,
+        program: &Path,
+        options: crate::debug::LaunchOptions,
+    ) -> Result<LaunchPlan, String> {
         let owner = crate::workspace::canonicalize(program)
             .ok()
             .and_then(|p| self.owner_root(&p).map(|r| r.root().to_path_buf()))
@@ -1143,6 +1208,7 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Debug))
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
             tools: self.resolved_tools(&project.language, Some(project)),
@@ -1151,7 +1217,53 @@ impl Ide {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             project: Some(project.id.clone()),
-            request: DebugRequest::Launch { program, args },
+            request: DebugRequest::Launch {
+                program,
+                args: options.args,
+            },
+            env: options.env,
+            cwd: options.cwd,
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
+    /// Tasks that may run at once.
+    pub(crate) fn max_running_tasks(&self) -> usize {
+        self.tasks.limits.max_running
+    }
+
+    /// A debugger plan to attach to process `process` with the debug
+    /// provider of `project`. Needs workspace execution trust.
+    pub fn debug_attach_plan(&self, project: &str, process: u32) -> Result<LaunchPlan, String> {
+        let Some(report) = self.current_or_stale_projects() else {
+            return Err("projects have not been discovered yet".into());
+        };
+        let project = report
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let owner = self
+            .owner_root(&project.root)
+            .map(|r| r.root().to_path_buf())
+            .ok_or("the project is outside the open folders")?;
+        self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        let config = DebugConfig {
+            toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
+            name: format!("process {process}"),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Attach {
+                process_id: process,
+            },
+            env: Default::default(),
+            cwd: None,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1802,17 +1914,37 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
     let mut line: Vec<u8> = Vec::new();
     let max = run.limits.max_line_bytes;
     let mut last_wake = Instant::now();
+    let secrets = secret_values(run);
+    let line_overlap = secret_overlap(&secrets);
+    let mut held: Vec<u8> = Vec::new();
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
         let chunk = &buf[..n];
-        {
+        if secrets.is_empty() {
             let mut inner = lock(&run.inner);
             match stream {
                 OutputStream::Stdout => inner.stdout.push(chunk),
                 OutputStream::Stderr => inner.stderr.push(chunk),
+            }
+        } else {
+            // Kept line by line so a secret value is masked before it is
+            // stored (a line longer than the line limit is kept in parts).
+            let overlap = secret_overlap(&secrets);
+            for &b in chunk {
+                held.push(b);
+                if b == b'\n' {
+                    keep_masked(run, stream, &held, &secrets);
+                    held.clear();
+                } else if held.len() >= max + overlap {
+                    // A long line is kept in parts; the last bytes wait
+                    // for the next part so a value is never cut in two.
+                    let (masked, used) = mask_prefix(&held, &secrets, held.len() - overlap);
+                    keep_raw(run, stream, &masked);
+                    held.drain(..used);
+                }
             }
         }
         // Totals moved; the wake below is coalesced.
@@ -1821,7 +1953,7 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
             if b == b'\n' {
                 parse_line(run, stream, &line);
                 line.clear();
-            } else if line.len() < max {
+            } else if line.len() < max + line_overlap {
                 line.push(b);
             }
         }
@@ -1831,14 +1963,88 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
             notify(run);
         }
     }
+    if !held.is_empty() {
+        keep_masked(run, stream, &held, &secrets);
+    }
     if !line.is_empty() {
         parse_line(run, stream, &line);
     }
     notify(run);
 }
 
+/// Values of the run's secret variables, longest first, so the longest
+/// match wins. Every length is masked: a short value may mask ordinary
+/// text too, which is the safe side.
+fn secret_values(run: &RunShared) -> Vec<Vec<u8>> {
+    let mut values: Vec<Vec<u8>> = run
+        .config
+        .env
+        .iter()
+        .filter(|v| v.secret && !v.value.is_empty())
+        .map(|v| v.value.as_bytes().to_vec())
+        .collect();
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    values.dedup();
+    values
+}
+
+/// What must stay held back between parts of a long line so a secret is
+/// never split: one byte less than the longest value.
+fn secret_overlap(secrets: &[Vec<u8>]) -> usize {
+    secrets.first().map_or(0, |s| s.len().saturating_sub(1))
+}
+
+/// `text[..end]` with every secret value replaced by `******`, scanning
+/// once; a match that starts before `end` is consumed whole (the caller
+/// keeps enough after `end` for it). Returns the masked bytes and where
+/// the scan stopped.
+fn mask_prefix(text: &[u8], secrets: &[Vec<u8>], end: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < end.min(text.len()) {
+        match secrets.iter().find(|s| text[i..].starts_with(s)) {
+            Some(secret) => {
+                out.extend_from_slice(b"******");
+                i += secret.len();
+            }
+            None => {
+                out.push(text[i]);
+                i += 1;
+            }
+        }
+    }
+    (out, i)
+}
+
+/// `text` with every secret value replaced by `******`.
+fn mask_bytes(text: &[u8], secrets: &[Vec<u8>]) -> Vec<u8> {
+    mask_prefix(text, secrets, text.len()).0
+}
+
+fn keep_masked(run: &RunShared, stream: OutputStream, bytes: &[u8], secrets: &[Vec<u8>]) {
+    keep_raw(run, stream, &mask_bytes(bytes, secrets));
+}
+
+fn keep_raw(run: &RunShared, stream: OutputStream, bytes: &[u8]) {
+    let mut inner = lock(&run.inner);
+    match stream {
+        OutputStream::Stdout => inner.stdout.push(bytes),
+        OutputStream::Stderr => inner.stderr.push(bytes),
+    }
+}
+
 fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
-    let text = String::from_utf8_lossy(line);
+    let secrets = secret_values(run);
+    let line = if secrets.is_empty() {
+        std::borrow::Cow::Borrowed(line)
+    } else {
+        // The line may run past the limit by less than a value, so a
+        // value is masked whole before the line is cut to the limit.
+        let mut masked = mask_bytes(line, &secrets);
+        masked.truncate(run.limits.max_line_bytes);
+        std::borrow::Cow::Owned(masked)
+    };
+    let text = String::from_utf8_lossy(&line);
     let text = text.strip_suffix('\r').unwrap_or(&text);
     let mut items = Vec::new();
     // Provider code: a panic loses this line's results, not the run.
@@ -1942,5 +2148,50 @@ mod ring_tests {
         assert_eq!(late.text, "0123456789abcdef");
         // An offset past the end is clamped.
         assert_eq!(ring.since(99, 4).start, 24);
+    }
+}
+
+/// A provider written before contract 3.1 does not know a debug
+/// configuration's variables or working folder: say so rather than drop
+/// them (ADR 0063).
+fn options_supported(
+    provider: &dyn LanguageProvider,
+    options: &crate::debug::LaunchOptions,
+) -> Result<(), String> {
+    let wanted: Vec<&str> = [
+        (!options.env.is_empty()).then_some("environment variables"),
+        options.cwd.is_some().then_some("a working folder"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !wanted.is_empty() && provider.contract() < ide_contracts::ContractVersion::new(3, 1) {
+        return Err(format!(
+            "the debugger of {} cannot take {} (it was written for provider contract {})",
+            provider.id(),
+            wanted.join(" or "),
+            provider.contract()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::*;
+
+    #[test]
+    fn every_value_is_masked_once_and_the_longest_wins() {
+        let secrets = vec![b"abcd".to_vec(), b"ab".to_vec()];
+        assert_eq!(mask_bytes(b"x abcd ab a", &secrets), b"x ****** ****** a");
+    }
+
+    #[test]
+    fn a_prefix_scan_consumes_a_value_that_starts_before_its_end() {
+        let secrets = vec![b"secret".to_vec()];
+        let (out, used) = mask_prefix(b"0123secret45", &secrets, 6);
+        assert_eq!(out, b"0123******");
+        assert_eq!(used, 10);
+        assert_eq!(secret_overlap(&secrets), 5);
     }
 }

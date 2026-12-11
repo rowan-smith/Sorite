@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+pub use ide_contracts::{IconTone, LanguageIcon};
+
 use crate::formats;
 
 use crate::lsp::ServerConfig;
@@ -28,6 +30,9 @@ pub struct LanguageDefinition {
     pub providers: LanguageProviders,
     /// Where the definition came from, for diagnostics and the UI.
     pub source: DefinitionSource,
+    /// File-type icon, when the language or its contribution names one;
+    /// frontends draw a generic icon otherwise.
+    pub icon: Option<LanguageIcon>,
 }
 
 /// Maps paths to languages. Later registrations do not override earlier
@@ -53,26 +58,66 @@ pub enum RegistrationError {
 
 /// Supporting formats that are always present (data, configuration and
 /// documentation files every project has).
-const SUPPORTING: [(&str, &str, Option<GrammarId>); 11] = [
-    (formats::ids::JSON, "JSON", Some(GrammarId::Json)),
+/// A supporting format: id, name, grammar and icon (badge, tone).
+type Supporting = (
+    &'static str,
+    &'static str,
+    Option<GrammarId>,
+    Option<(&'static str, IconTone)>,
+);
+
+const SUPPORTING: [Supporting; 11] = [
+    (
+        formats::ids::JSON,
+        "JSON",
+        Some(GrammarId::Json),
+        Some(("{}", IconTone::Yellow)),
+    ),
     (
         formats::ids::JSONC,
         "JSON with Comments",
         Some(GrammarId::Json),
+        Some(("{}", IconTone::Yellow)),
     ),
-    (formats::ids::YAML, "YAML", Some(GrammarId::Yaml)),
-    (formats::ids::TOML, "TOML", Some(GrammarId::Toml)),
+    (
+        formats::ids::YAML,
+        "YAML",
+        Some(GrammarId::Yaml),
+        Some(("YML", IconTone::Purple)),
+    ),
+    (
+        formats::ids::TOML,
+        "TOML",
+        Some(GrammarId::Toml),
+        Some(("TML", IconTone::Muted)),
+    ),
     (
         formats::ids::MARKDOWN,
         "Markdown",
         Some(GrammarId::Markdown),
+        Some(("M↓", IconTone::Blue)),
     ),
-    (formats::ids::GITIGNORE, "Ignore File", None),
-    (formats::ids::GITATTRIBUTES, "Git Attributes", None),
-    (formats::ids::GITCONFIG, "Git Config", None),
-    (formats::ids::EDITORCONFIG, "EditorConfig", None),
-    (formats::ids::YARN_LOCK, "Yarn Lockfile", None),
-    (formats::ids::GRADLE_LOCK, "Gradle Lockfile", None),
+    (
+        formats::ids::GITIGNORE,
+        "Ignore File",
+        None,
+        Some(("GIT", IconTone::Muted)),
+    ),
+    (
+        formats::ids::GITATTRIBUTES,
+        "Git Attributes",
+        None,
+        Some(("GIT", IconTone::Muted)),
+    ),
+    (
+        formats::ids::GITCONFIG,
+        "Git Config",
+        None,
+        Some(("GIT", IconTone::Muted)),
+    ),
+    (formats::ids::EDITORCONFIG, "EditorConfig", None, None),
+    (formats::ids::YARN_LOCK, "Yarn Lockfile", None, None),
+    (formats::ids::GRADLE_LOCK, "Gradle Lockfile", None, None),
 ];
 
 impl LanguageRegistry {
@@ -88,6 +133,7 @@ impl LanguageRegistry {
                 server: None,
                 providers: LanguageProviders::default(),
                 source: DefinitionSource::BuiltIn,
+                icon: None,
             }],
         }
     }
@@ -98,7 +144,7 @@ impl LanguageRegistry {
     /// they can be turned off independently.
     pub fn with_builtins() -> Self {
         let mut registry = Self::empty();
-        for (id, name, grammar) in SUPPORTING {
+        for (id, name, grammar, icon) in SUPPORTING {
             let extensions = formats::EXTENSIONS
                 .iter()
                 .find(|(l, _)| *l == id)
@@ -114,6 +160,9 @@ impl LanguageRegistry {
                     server: None,
                     providers: LanguageProviders::default(),
                     source: DefinitionSource::BuiltIn,
+                    icon: icon.map(|(badge, tone)| {
+                        LanguageIcon::new(badge, tone).expect("built-in icons are valid")
+                    }),
                 })
                 .expect("built-in languages do not conflict");
         }
@@ -248,6 +297,7 @@ mod tests {
                     server: None,
                     providers: LanguageProviders::default(),
                     source: DefinitionSource::Extension("sorite.javascript".into()),
+                    icon: None,
                 })
                 .unwrap();
         }
@@ -320,6 +370,7 @@ mod tests {
                 server: None,
                 providers: LanguageProviders::default(),
                 source: DefinitionSource::Extension("example".into()),
+                icon: None,
             })
             .unwrap();
         assert_eq!(

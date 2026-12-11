@@ -5,7 +5,7 @@ sidebar_label: Phase 3A validation
 
 # Phase 3A validation
 
-:::info[All packages done; checkpoint approved 2026-12-11 subject to green extended CI]
+:::info[All packages done; checkpoint approved 2026-12-11; extended CI green]
 
 Evidence for [Phase 3A, platform foundations](./phase-3a.md). The [PF-016 checkpoint](#pf-016-phase-3a-checkpoint) compares everything with the baseline. Baseline commit `5c05155` on `claude/project-thread-yyz7ay` (Phase 3 013C complete plus its CI fixes). A package is marked done only with the evidence in its section below. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -29,7 +29,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). The [PF-016 checkp
 | PF-013 | Manifest format 4 | Done (limits listed) |
 | PF-014 | Declared protocol adapters | Done (limits listed) |
 | PF-015 | AI platform registries and the interoperability seam | Done (limits listed) |
-| PF-016 | Phase 3A checkpoint | Done; approved by the owner 2026-12-11, subject to green extended CI |
+| PF-016 | Phase 3A checkpoint | Done; approved by the owner 2026-12-11; extended CI green (run 48718077579) |
 
 ## Entry format
 
@@ -1401,7 +1401,7 @@ None of these blocks the checkpoint.
 - **Physical hardware**: every frontend and complete-workspace figure (startup, memory, typing to frame, idle CPU). All figures here are from one virtual machine with a virtual display and software rendering.
 - **macOS and Windows performance**: not measured; functional suites run there in extended CI.
 - **I-3 on macOS and Windows**: the thread check reads `/proc` and runs on Linux only.
-- **Extended CI on the checkpoint commit**: dispatched with the commit; recorded in the owner message.
+- **Extended CI**: run 48712462718 on `6641e8f` failed only on a macOS output test (another channel got a line on a second poll; the test now asserts only the notices channel, `383718c`). Run 48718077579 on `8f36b84` (the checkpoint plus that fix, NF-R7, NF-R8 and the recorded decisions) passed on all jobs, which meets the approval's condition.
 
 ### Checks run
 

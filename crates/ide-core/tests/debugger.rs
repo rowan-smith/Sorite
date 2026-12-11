@@ -100,17 +100,44 @@ fn state(ide: &Ide) -> Option<SessionState> {
 }
 
 #[test]
-fn debugging_needs_trust_and_never_attaches() {
+fn debugging_needs_trust_and_attach_never_joins_this_process_or_process_0() {
     let mut f = fixture(false);
     let err = f.ide.start_debugging(launch(&f), "program").unwrap_err();
     assert!(err.contains("restricted"), "{err}");
-    f.ide.set_workspace_trust(true).unwrap();
     let err = f
         .ide
-        .start_debugging(plan(&f, DebugRequest::Attach { process_id: 1 }), "attach")
+        .start_debugging(
+            plan(&f, DebugRequest::Attach { process_id: 4242 }),
+            "attach",
+        )
         .unwrap_err();
-    assert!(err.contains("not supported"), "{err}");
+    assert!(err.contains("restricted"), "attach needs trust too: {err}");
+    f.ide.set_workspace_trust(true).unwrap();
+    for process_id in [0, std::process::id()] {
+        let err = f
+            .ide
+            .start_debugging(plan(&f, DebugRequest::Attach { process_id }), "attach")
+            .unwrap_err();
+        assert!(err.contains("cannot attach"), "{process_id}: {err}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let err = f
+            .ide
+            .start_debugging(
+                plan(
+                    &f,
+                    DebugRequest::Attach {
+                        process_id: u32::MAX - 1,
+                    },
+                ),
+                "attach",
+            )
+            .unwrap_err();
+        assert!(err.contains("no process"), "{err}");
+    }
     assert!(f.ide.debug_session().is_none(), "no adapter was started");
+    assert!(f.ide.debug_sessions().is_empty());
 }
 
 #[test]
@@ -221,16 +248,32 @@ fn revoking_trust_ends_the_session_and_its_processes() {
         assert!(status.is_empty() || status.contains("zombie"), "{status}");
     }
 
-    // A new session replaces an old one.
+    // A new session runs beside the old one and takes the focus;
+    // stopping it leaves the other running.
     f.ide.set_workspace_trust(true).unwrap();
     let first = f.ide.start_debugging(launch(&f), "one").unwrap();
     let second = f.ide.start_debugging(launch(&f), "two").unwrap();
     assert!(second > first);
     assert_eq!(f.ide.debug_label().unwrap().1, "two");
-    poll_until(&mut f.ide, "the stop", |ide| ide.debug_position().is_some());
-    f.ide.debug_stop();
+    poll_until(&mut f.ide, "both stop", |ide| {
+        [first, second].iter().all(|id| {
+            ide.debug_session_by_id(*id)
+                .is_some_and(|s| *s.state() == SessionState::Stopped)
+        })
+    });
+    f.ide.debug_stop_session(second);
+    let ended = |ide: &Ide, id| ide.debug_session_by_id(id).map(|s| s.state().clone());
     poll_until(&mut f.ide, "the end", |ide| {
-        state(ide) == Some(SessionState::Ended)
+        ended(ide, second) == Some(SessionState::Ended)
+    });
+    assert!(
+        ended(&f.ide, first).is_some_and(|s| s.is_live()),
+        "the first keeps going"
+    );
+    f.ide.debug_focus(first).unwrap();
+    f.ide.debug_stop();
+    poll_until(&mut f.ide, "the first ends", |ide| {
+        ended(ide, first) == Some(SessionState::Ended)
     });
 }
 

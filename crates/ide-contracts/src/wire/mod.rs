@@ -5,6 +5,7 @@
 mod access;
 mod capability;
 mod error;
+mod icon;
 mod id;
 mod invalidation;
 mod proposal;
@@ -18,6 +19,7 @@ pub use capability::{
     CapabilityDescriptor, ContextRole, CostHints, MAX_CAPABILITY_ID, valid_capability_id,
 };
 pub use error::ContractError;
+pub use icon::{IconTone, LanguageIcon, MAX_ICON_BADGE_BYTES, MAX_ICON_BADGE_CHARS};
 pub use id::{ContractId, ExtensionId, QualifiedId, TargetId};
 pub use invalidation::{INVALIDATION_VERSION, Invalidation, MAX_CHANNEL_ID, RegistryKind};
 pub use proposal::{

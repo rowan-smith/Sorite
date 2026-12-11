@@ -1,0 +1,36 @@
+[package]
+name = "ide-private-file"
+description = "Makes a file readable and writable by its owner only (Unix mode 0600; on Windows a protected access list with one entry for the current user). The one crate allowed `unsafe`, for the Win32 security calls, until the operating-system credential store replaces the run secrets file (Phase 3 036)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# A leaf: no workspace dependencies.
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# The workspace forbids `unsafe`; this crate denies it everywhere except
+# the Windows module, which allows it item by item (owner exception
+# 2026-12-11, ADR 0063). Otherwise the workspace lints.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"

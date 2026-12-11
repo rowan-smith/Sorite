@@ -60,6 +60,12 @@ debug.stepInto | Step Into | Debug | None | Some("F11") | [] | [Palette, MainMen
 debug.stepOut | Step Out | Debug | None | Some("Shift+F11") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 debug.toggleBreakpoint | Toggle Breakpoint | Debug | None | Some("F9") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
 view.toggleDebug | Toggle Debug Panel | View | None | Some("Ctrl+Shift+D") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+run.run | Run | Run | Some("play") | Some("Ctrl+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+run.debug | Debug | Run | Some("debug") | None | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.debug"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+run.stop | Stop | Run | Some("stop") | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | refused(nothing is running) | refused(nothing is running)
+run.rerun | Rerun | Run | Some("refresh") | Some("Ctrl+Shift+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+run.editConfigurations | Edit Run Configurations… | Run | Some("settings") | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
+run.selectConfiguration | Select Run Configuration… | Run | None | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
 view.focusEditor | Focus Editor | View | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainSelection | AI: Explain Selection | AI | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 ai.toggleChat | AI: Toggle Chat | AI | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend

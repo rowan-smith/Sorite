@@ -11,6 +11,31 @@ use crate::semantics;
 
 /// (id, owning subsystem, handler).
 const NATIVE: &[(&str, &str, NativeFn)] = &[
+    (ids::RUN_SELECTED, "run_configs", |ide, _| {
+        start_selected(ide, crate::run_sessions::RunMode::Run)
+    }),
+    (ids::DEBUG_SELECTED, "run_configs", |ide, _| {
+        start_selected(ide, crate::run_sessions::RunMode::Debug)
+    }),
+    (ids::RUN_STOP, "run_configs", |ide, _| {
+        let selected = ide
+            .selected_run_configuration()
+            .map(|e| e.config.id.clone());
+        let running = |s: &&crate::run_sessions::RunSession| !s.is_finished();
+        let session = ide
+            .run_sessions()
+            .iter()
+            .rev()
+            .filter(running)
+            .find(|s| Some(&s.configuration) == selected.as_ref())
+            .or_else(|| ide.run_sessions().iter().rev().find(running))
+            .map(|s| s.id.clone())
+            .ok_or("nothing is running")?;
+        ide.stop_run_session(&session)
+    }),
+    (ids::RUN_RERUN, "run_configs", |ide, _| {
+        ide.rerun_last().map(|_| ())
+    }),
     (ids::SAVE, "documents", save),
     (ids::SAVE_ALL, "documents", save_all),
     (ids::UNDO, "documents", |ide, c| {
@@ -149,4 +174,13 @@ fn code_actions(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
         _ => S::FixAll,
     };
     ide.request_code_actions_in(need(call)?, scope)
+}
+
+/// Run or debug the selected configuration.
+fn start_selected(ide: &mut Ide, mode: crate::run_sessions::RunMode) -> Result<(), String> {
+    let id = ide
+        .selected_run_configuration()
+        .map(|e| e.config.id.clone())
+        .ok_or("no run configuration; add one first")?;
+    ide.start_run_configuration(&id, mode).map(|_| ())
 }

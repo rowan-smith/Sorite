@@ -159,9 +159,9 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.execution.suggestions",
         version: 1,
         title: "Run and debug configuration suggestions",
-        owner: "ide-languages",
+        owner: "ide-core run configurations (from provider projects and tasks)",
         consumers: &["run profiles", "execution toolbar"],
-        status: planned("Phase 3 task 018"),
+        status: ContractStatus::Implemented,
     },
     ContractSpec {
         id: "sorite.testing",
