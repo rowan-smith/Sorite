@@ -36,14 +36,14 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 015 | JavaScript and TypeScript bundled vertical slice | Done (limits listed) |
 | 016 | C and C++ bundled vertical slice | Done (limits listed) |
 | 017 | Rust, .NET and Python integration improvements | Done (limits listed; later packages named) |
-| 018 | Persistent run/debug profiles and global execution toolbar | Done in the core (limits listed; UI after UI-008); awaiting review |
-| 019 | Advanced shared debugger | Pending |
-| 020 | Predictive debugging across six ecosystems | Pending |
-| 021 | Shared compiled artifact inspection and virtual documents | Pending |
-| 022 | .NET IL viewer and C# decompiler | Pending |
-| 023 | Java bytecode viewer and Java decompiler | Pending |
-| 024 | Rust and C/C++ assembly, disassembly and IR | Pending |
-| 025 | Python bytecode and generated JavaScript viewers | Pending |
+| 018 | Persistent run/debug profiles and global execution toolbar | Done in the core (limits listed; UI after UI-008); approved 2026-12-11 |
+| 019 | Advanced shared debugger | Done (limits listed); approved 2026-12-11 |
+| 020 | Predictive debugging across six ecosystems | Done (limits listed) |
+| 021 | Shared compiled artifact inspection and virtual documents | Done (limits listed) |
+| 022 | .NET IL viewer and C# decompiler | Done (limits listed) |
+| 023 | Java bytecode viewer and Java decompiler | Done (limits listed) |
+| 024 | Rust and C/C++ assembly, disassembly and IR | Done (limits listed) |
+| 025 | Python bytecode and generated JavaScript viewers | Done (limits listed); checkpoint approved 2026-12-12 with one recorded verification exception |
 | 026 | Shared test discovery and explorer | Pending |
 | 027 | Coverage and opt-in continuous testing | Pending |
 | 028 | Dependency discovery, manifest/lockfile navigation and graphs | Pending |
@@ -2165,3 +2165,12 @@ Local runs: `ide-lang-python`, `ide-lang-javascript`, `ide-languages`, `ide-arti
 - **48837840783 (on 66ad62a):** every job that ran passed, including the documentation job, Windows (with the ordering fix) and the real-toolchains job. The macOS WebView job never got a runner: it showed no steps and was cancelled after 15 minutes in the queue, as in 023, so it says nothing about the code. The macOS WebView passed on 6a3c9eb (48832252239).
 
 - **Unified UI:** listings and generated files open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` and `artifact.showListing` commands, contributed through the language modules' providers. Making a listing reports progress through the notification service and can be cancelled. The native views are built after NF-018; the WebView workbench is not extended.
+
+### Owner decisions 2026-12-12 (025 checkpoint, ADR 0075)
+
+The owner approved the Phase 3 025 checkpoint and the progression, and accepted [ADR 0075](../adr/0075-listing-providers.md) with clarifications. The full text is in the ADR's "Owner decision".
+
+- **Verification exception:** the macOS WebView job of extended run 48837840783 never got a runner and was cancelled. It is a recorded verification exception for this intermediate checkpoint. It is **not** marked as passed, and the required CI checks are unchanged. It is re-run when a runner is available, and the result is recorded here.
+- **Limitations stay as documented,** including the Java debugger security restriction (java-debug 0.53.1 binds all interfaces, so Java debugging is refused), the unsupported artifact formats and the deferred native artifact views.
+- **Native integration:** the advanced debugger (019), predictive debugging (020) and the artifact viewers (021 to 025) are integrated natively after NF-018, by the native frontend queue.
+- **Next:** extension management Stage A (EM-001 to EM-006, with EM-004A and EM-005A to EM-005C) in the approved order, by this queue's owner, with evidence in the [extension management ledger](./extension-management-validation.md). Stop at EM-006 for owner review before Phase 3 026.
